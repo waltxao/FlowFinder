@@ -96,6 +96,59 @@ final class FFDragIntegrationTests: XCTestCase {
         XCTAssertFalse(target.isSinglePaneMode)
     }
 
+    // MARK: - 双栏 → 单栏标签合并（B0）
+
+    private func makeDualPaneController() -> MainWindowController {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        return controller
+    }
+
+    private func stamped(_ path: String, used: TimeInterval) -> PaneTabSession {
+        var session = PaneTabSession(state: PaneState(path: path))
+        session.lastUsedAt = Date(timeIntervalSince1970: used)
+        return session
+    }
+
+    func testCollapseMergeMovesRightTabsIntoLeftByMRU() {
+        let controller = makeDualPaneController()
+        defer { controller.close() }
+        controller.leftTabsStore?.replaceAll([stamped("/tmp/a", used: 10)])
+        controller.rightTabsStore?.replaceAll(
+            [stamped("/tmp/b", used: 20), stamped("/tmp/c", used: 30)], activeAt: 1)
+        controller.activePane = .left
+
+        controller.mergePanesForCollapse()
+
+        XCTAssertEqual(controller.leftTabsStore?.tabs.map { $0.state.path },
+                       ["/tmp/c", "/tmp/b", "/tmp/a"])
+        XCTAssertEqual(controller.leftTabsStore?.tabs[controller.leftTabsStore!.activeIndex]
+            .state.path, "/tmp/c")
+        // 隐藏侧只保留一个自动默认标签，切回双栏时不会重复出现旧标签
+        XCTAssertEqual(controller.rightTabsStore?.count, 1)
+        XCTAssertEqual(controller.rightTabsStore?.tabs.first?.isAutoCreatedDefault, true)
+    }
+
+    func testCollapseMergeDropsUnusedAutoDefaultTab() {
+        let controller = makeDualPaneController()
+        defer { controller.close() }
+        var auto = stamped("/tmp/default", used: 40)
+        auto.isAutoCreatedDefault = true
+        controller.leftTabsStore?.replaceAll([stamped("/tmp/a", used: 10)])
+        controller.rightTabsStore?.replaceAll([auto, stamped("/tmp/c", used: 30)], activeAt: 1)
+        controller.activePane = .left
+
+        controller.mergePanesForCollapse()
+
+        XCTAssertFalse(controller.leftTabsStore?.tabs.contains { $0.id == auto.id } ?? true)
+        XCTAssertEqual(controller.leftTabsStore?.tabs[controller.leftTabsStore!.activeIndex]
+            .state.path, "/tmp/c")
+        XCTAssertEqual(controller.rightTabsStore?.count, 1)
+        XCTAssertEqual(controller.rightTabsStore?.tabs.first?.isAutoCreatedDefault, true)
+    }
+
     func testInvalidDropResolvesToSourceAndCreatesNoWindow() {
         let controller = makeSinglePaneController(paths: ["/tmp/a", "/tmp/b"])
         defer { controller.close() }

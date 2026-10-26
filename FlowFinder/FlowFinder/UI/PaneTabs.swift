@@ -10,6 +10,12 @@ struct PaneTabSession {
     /// 2026-10-20 #4：占位标签标记。面板被搬空后只剩占位，
     /// 用它判断「这个面板空了 → 该关窗」。
     var isPlaceholder: Bool = false
+    /// 2026-10-27 B0：最近一次被使用（选中 / 新建 / 插入 / 整组替换）的时间。
+    /// 双栏→单栏合并时按它做 MRU 排序。
+    var lastUsedAt: Date = .distantPast
+    /// 2026-10-27 B0：自动创建的默认标签（面板初始/折叠后补位）。
+    /// 从未导航过的自动标签在双→单合并时被丢弃。
+    var isAutoCreatedDefault: Bool = false
 
     init(id: UUID = UUID(), state: PaneState) {
         self.id = id
@@ -42,6 +48,11 @@ final class PaneTabsStore {
     /// 把当前面板状态写回激活标签（导航 / 换排序 / 切视图后调用）
     func updateActiveState(_ state: PaneState) {
         guard tabs.indices.contains(activeIndex) else { return }
+        // 2026-10-27 B0：路径一旦变化就说明用户真正用这个标签导航过，
+        // 它不再是「从未导航的自动默认标签」。
+        if tabs[activeIndex].state.path != state.path {
+            tabs[activeIndex].isAutoCreatedDefault = false
+        }
         tabs[activeIndex].state = state
     }
 
@@ -51,6 +62,7 @@ final class PaneTabsStore {
         let target = min(max(index ?? tabs.count, 0), tabs.count)
         tabs.insert(session, at: target)
         activeIndex = target
+        tabs[activeIndex].lastUsedAt = Date()
         return target
     }
 
@@ -70,6 +82,7 @@ final class PaneTabsStore {
     func select(_ index: Int) -> Bool {
         guard tabs.indices.contains(index), index != activeIndex else { return false }
         activeIndex = index
+        tabs[activeIndex].lastUsedAt = Date()
         return true
     }
 
@@ -97,6 +110,7 @@ final class PaneTabsStore {
         tabs.insert(session, at: target)
         if activate || tabs.count == 1 {
             activeIndex = target
+            tabs[activeIndex].lastUsedAt = Date()
         } else if target <= activeIndex {
             activeIndex += 1
         }
@@ -150,6 +164,15 @@ final class PaneTabsStore {
     func replaceAll(_ newTabs: [PaneTabSession], activeAt index: Int = 0) {
         tabs = newTabs
         activeIndex = min(max(index, 0), max(tabs.count - 1, 0))
+    }
+
+    /// 整组替换（2026-10-27 B0：双→单合并后写回左栏）。
+    /// 空数组不覆盖，避免把面板写成没有标签的非法状态。
+    func replaceAll(_ newTabs: [PaneTabSession], activeIndex index: Int) {
+        guard !newTabs.isEmpty else { return }
+        tabs = newTabs
+        activeIndex = min(max(index, 0), tabs.count - 1)
+        tabs[activeIndex].lastUsedAt = Date()
     }
 }
 

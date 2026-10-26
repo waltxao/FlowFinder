@@ -85,6 +85,8 @@
 		FFP900000000000000000005 /* FFOrganizeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFP900000000000000000006; };
 		FFB0A1000000000000000001 /* FFWindowGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A1000000000000000002; };
 		FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A1000000000000000004; };
+		FFB0A2000000000000000001 /* FFTabMergePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A2000000000000000002; };
+		FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A2000000000000000004; };
 		FFD400020000000000000002 /* FFDragGeometryCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD400010000000000000001; };
 		FFD500020000000000000002 /* FFDragIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD500010000000000000001; };
 		FFD600020000000000000002 /* FFDragPerformanceStructureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD600010000000000000001; };
@@ -259,6 +261,8 @@
 		FFP900000000000000000006 /* FFOrganizeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOrganizeTests.swift; sourceTree = "<group>"; };
 		FFB0A1000000000000000002 /* FFWindowGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowGeometryTests.swift; sourceTree = "<group>"; };
 		FFB0A1000000000000000004 /* FFWindowGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowGeometry.swift; sourceTree = "<group>"; };
+		FFB0A2000000000000000002 /* FFTabMergePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTabMergePolicyTests.swift; sourceTree = "<group>"; };
+		FFB0A2000000000000000004 /* FFTabMergePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTabMergePolicy.swift; sourceTree = "<group>"; };
 		FFD400010000000000000001 /* FFDragGeometryCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragGeometryCacheTests.swift; sourceTree = "<group>"; };
 		FFD500010000000000000001 /* FFDragIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragIntegrationTests.swift; sourceTree = "<group>"; };
 		FFD600010000000000000001 /* FFDragPerformanceStructureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragPerformanceStructureTests.swift; sourceTree = "<group>"; };
@@ -514,6 +518,7 @@
 			children = (
 				FF0000170000000000000017 /* FileEntry.swift */,
 				FFP900000000000000000002 /* FFOrganizePlanner.swift */,
+				FFB0A2000000000000000004 /* FFTabMergePolicy.swift */,
 							FF0000000000000000200012 /* PaneState.swift */,
 				FFE500010000000000000001 /* PaneStore.swift */,
 				FF0000000000000000200014 /* SidebarItem.swift */,
@@ -637,6 +642,7 @@
 				FFF900010000000000000001 /* FFBatchRenameTests.swift */,
 				FFP900000000000000000006 /* FFOrganizeTests.swift */,
 				FFB0A1000000000000000002 /* FFWindowGeometryTests.swift */,
+				FFB0A2000000000000000002 /* FFTabMergePolicyTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
 			sourceTree = "<group>";
@@ -902,6 +908,7 @@
 				FFP900000000000000000001 /* FFOrganizePlanner.swift in Sources */,
 				FFP900000000000000000003 /* FFOrganizeSheetController.swift in Sources */,
 				FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */,
+				FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */,
 		);
 		runOnlyForDeploymentPostprocessing = 0;
 	};
@@ -957,6 +964,7 @@
 				FFF900020000000000000002 /* FFBatchRenameTests.swift in Sources */,
 				FFP900000000000000000005 /* FFOrganizeTests.swift in Sources */,
 				FFB0A1000000000000000001 /* FFWindowGeometryTests.swift in Sources */,
+				FFB0A2000000000000000001 /* FFTabMergePolicyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

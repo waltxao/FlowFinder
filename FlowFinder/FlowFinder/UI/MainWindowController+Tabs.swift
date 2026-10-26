@@ -163,6 +163,9 @@ extension MainWindowController: PaneTabStripDelegate {
             // 同窗口双栏：折叠空面板，显示另一侧
             let revealed: PaneSide = side == .left ? .right : .left
             activePane = revealed
+            // 2026-10-27 B0：收起前把空占位一侧的标签并进来（占位会被过滤，
+            // 真正的标签不会随面板隐藏而丢失），并给隐藏侧补一个自动默认标签。
+            mergePanesForCollapse()
             isSinglePaneMode = true
             UserDefaults.standard.set(true, forKey: Self.singlePaneModeKey)
             applyPaneMode()
@@ -328,6 +331,44 @@ extension MainWindowController: PaneTabStripDelegate {
         let vm = viewModel(for: side)
         vm.restoreSession(store.active.state)
         refreshTabStrip(side: side)
+    }
+
+    // MARK: - 双栏 → 单栏标签合并（2026-10-27 B0）
+
+    /// 收起前把**将被隐藏那一侧**的标签合并进单栏中仍可见的一侧。
+    ///
+    /// 用户锁定规则：
+    /// - 收起后可见的一般是左栏，此时就是「右栏标签并入左栏」，不关闭任何真实标签；
+    /// - 结果按最近使用时间（MRU）排序；
+    /// - 被并入一侧的当前激活标签成为合并后的激活标签（它刚被用过）；
+    /// - 从未导航过的自动默认标签被丢弃。
+    ///
+    /// 隐藏侧随后补一个**自动默认标签**（`isAutoCreatedDefault = true`），
+    /// 这就是「单→双时右栏只新建一个默认标签」的创建点：
+    /// 它若再没被导航过，下一次收拢时会被同一条规则丢弃，不会越积越多。
+    ///
+    /// 两条收起路径共用：工具栏单/双栏切换 + `transferTab` 搬空面板后的折叠。
+    func mergePanesForCollapse() {
+        let visibleSide = activePane
+        let hiddenSide: PaneSide = visibleSide == .left ? .right : .left
+        guard let visibleStore = tabsStore(for: visibleSide),
+              let hiddenStore = tabsStore(for: hiddenSide) else { return }
+
+        let unusedAutoIDs = Set(hiddenStore.tabs.filter(\.isAutoCreatedDefault).map(\.id))
+        let result = FFTabMergePolicy.merge(
+            left: visibleStore.tabs,
+            leftActive: visibleStore.activeIndex,
+            right: hiddenStore.tabs,
+            rightActive: hiddenStore.activeIndex,
+            unusedAutoIDs: unusedAutoIDs)
+        visibleStore.replaceAll(result.tabs, activeIndex: result.activeIndex)
+
+        var defaultSession = PaneTabSession(state: viewModel(for: hiddenSide).captureSession())
+        defaultSession.isAutoCreatedDefault = true
+        hiddenStore.replaceAll([defaultSession])
+
+        refreshTabStrip(side: hiddenSide)
+        loadActiveTab(side: visibleSide)
     }
 
     // MARK: 菜单

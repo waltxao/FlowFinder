@@ -2675,7 +2675,13 @@ public class MainWindowController: NSWindowController {
         let single = isSinglePaneMode
         isAnimatingPaneMode = true
         FFPaneModeAnimator.animate(toSingle: single, window: window) { [weak self] in
-            self?.applyPaneMode()
+            guard let self else { return }
+            // 2026-10-27 B0：双 → 单收起后合并标签（右栏并入左栏、MRU、不关标签）。
+            // 放在动画结束点，标签的合并/重排与最终布局同帧呈现，不在收缩过程中跳动。
+            if single {
+                self.mergePanesForCollapse()
+            }
+            self.applyPaneMode()
         }
         isAnimatingPaneMode = false
     }
