@@ -83,6 +83,8 @@
 		FFP900000000000000000001 /* FFOrganizePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFP900000000000000000002; };
 		FFP900000000000000000003 /* FFOrganizeSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFP900000000000000000004; };
 		FFP900000000000000000005 /* FFOrganizeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFP900000000000000000006; };
+		FFB0A1000000000000000001 /* FFWindowGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A1000000000000000002; };
+		FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A1000000000000000004; };
 		FFD400020000000000000002 /* FFDragGeometryCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD400010000000000000001; };
 		FFD500020000000000000002 /* FFDragIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD500010000000000000001; };
 		FFD600020000000000000002 /* FFDragPerformanceStructureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD600010000000000000001; };
@@ -255,6 +257,8 @@
 		FFP900000000000000000002 /* FFOrganizePlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOrganizePlanner.swift; sourceTree = "<group>"; };
 		FFP900000000000000000004 /* FFOrganizeSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOrganizeSheetController.swift; sourceTree = "<group>"; };
 		FFP900000000000000000006 /* FFOrganizeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOrganizeTests.swift; sourceTree = "<group>"; };
+		FFB0A1000000000000000002 /* FFWindowGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowGeometryTests.swift; sourceTree = "<group>"; };
+		FFB0A1000000000000000004 /* FFWindowGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowGeometry.swift; sourceTree = "<group>"; };
 		FFD400010000000000000001 /* FFDragGeometryCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragGeometryCacheTests.swift; sourceTree = "<group>"; };
 		FFD500010000000000000001 /* FFDragIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragIntegrationTests.swift; sourceTree = "<group>"; };
 		FFD600010000000000000001 /* FFDragPerformanceStructureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragPerformanceStructureTests.swift; sourceTree = "<group>"; };
@@ -498,6 +502,7 @@
 				FFN400010000000000000001 /* FFNaming.swift */,
 				FFC500010000000000000001 /* FFWindowShape.swift */,
 				FFC500030000000000000003 /* FFPaneModeAnimator.swift */,
+				FFB0A1000000000000000004 /* FFWindowGeometry.swift */,
 				FFB000010000000000000001 /* FFTagRemovalSheet.swift */,
 				FFP900000000000000000004 /* FFOrganizeSheetController.swift */,
 		);
@@ -631,6 +636,7 @@
 				FFF800010000000000000001 /* FFNewFolderRenameTests.swift */,
 				FFF900010000000000000001 /* FFBatchRenameTests.swift */,
 				FFP900000000000000000006 /* FFOrganizeTests.swift */,
+				FFB0A1000000000000000002 /* FFWindowGeometryTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
 			sourceTree = "<group>";
@@ -895,6 +901,7 @@
 				FF000000000000000020006B /* FFFormat.swift in Sources */,
 				FFP900000000000000000001 /* FFOrganizePlanner.swift in Sources */,
 				FFP900000000000000000003 /* FFOrganizeSheetController.swift in Sources */,
+				FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */,
 		);
 		runOnlyForDeploymentPostprocessing = 0;
 	};
@@ -949,6 +956,7 @@
 				FFF800020000000000000002 /* FFNewFolderRenameTests.swift in Sources */,
 				FFF900020000000000000002 /* FFBatchRenameTests.swift in Sources */,
 				FFP900000000000000000005 /* FFOrganizeTests.swift in Sources */,
+				FFB0A1000000000000000001 /* FFWindowGeometryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

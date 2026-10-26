@@ -2834,6 +2834,12 @@ public class MainWindowController: NSWindowController {
                 FFDebug.log("[PANEMODE] dual split=\(split.bounds) frames=\(split.arrangedSubviews.map { $0.frame })")
             }
         }
+        if let screen = window?.screen ?? NSScreen.main, let window = window {
+            let clamped = FFWindowGeometry.clamped(window.frame, visible: screen.visibleFrame)
+            if clamped != window.frame {
+                window.setFrame(clamped, display: true, animate: false)
+            }
+        }
         globalTopBar?.setSinglePaneMode(single)
         // 单双栏切换后标签组/工具栏位置重算
         applySidebarHiddenToolbarInset()
@@ -2853,10 +2859,16 @@ public class MainWindowController: NSWindowController {
     /// 改窗口尺寸 → 下一拍把分隔线放回原宽度，全程不写记忆。
     func resizeWindowKeepingSidebar(_ frame: NSRect) {
         guard let window = window else { return }
+        // 2026-10-27 B0：动画期间 `window.frame` 要到动画结束才更新（实测 animator 后
+        // 立即读取仍是旧 frame），所以目标 frame 必须在交给 animator 之前就夹进可见屏幕，
+        // 否则单→双恢复宽窗时会停在右缘出屏的位置。
+        let clampedFrame = (window.screen ?? NSScreen.main).map {
+            FFWindowGeometry.clamped(frame, visible: $0.visibleFrame)
+        } ?? frame
         // 2026-10-20 #2：切换动画期间走 animator（同一条弹性曲线），否则瞬时跳变
         if isAnimatingPaneMode {
             isAdjustingPaneMode = true
-            window.animator().setFrame(frame, display: true)
+            window.animator().setFrame(clampedFrame, display: true)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 let saved = self.sidebarWidthPreference
@@ -2869,7 +2881,7 @@ public class MainWindowController: NSWindowController {
         let sidebarWidth = sidebarWidthPreference
             ?? max(MainWindowController.sidebarMinWidth, sidebarView.frame.width)
         isAdjustingPaneMode = true
-        window.setFrame(frame, display: true)
+        window.setFrame(clampedFrame, display: true)
         window.contentView?.layoutSubtreeIfNeeded()
         mainSplitView?.setPosition(sidebarWidth, ofDividerAt: 0)
         isAdjustingPaneMode = false
