@@ -340,8 +340,9 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 用户锁定规则：
     /// - 收起后可见的一般是左栏，此时就是「右栏标签并入左栏」，不关闭任何真实标签；
     /// - 结果按最近使用时间（MRU）排序；
-    /// - 被并入一侧的当前激活标签成为合并后的激活标签（它刚被用过）；
-    /// - 从未导航过的自动默认标签被丢弃。
+    /// - 合并后的活动标签 = **可见（survivor）侧自己的当前标签**：
+    ///   用户本来就在这一栏，不能被隐藏侧刚用过的标签顶走（右栏活动时尤其明显）；
+    /// - 从未导航过的自动默认标签被丢弃，**两侧共用同一个过滤集合**。
     ///
     /// 隐藏侧随后补一个**自动默认标签**（`isAutoCreatedDefault = true`），
     /// 这就是「单→双时右栏只新建一个默认标签」的创建点：
@@ -354,12 +355,16 @@ extension MainWindowController: PaneTabStripDelegate {
         guard let visibleStore = tabsStore(for: visibleSide),
               let hiddenStore = tabsStore(for: hiddenSide) else { return }
 
-        let unusedAutoIDs = Set(hiddenStore.tabs.filter(\.isAutoCreatedDefault).map(\.id))
+        // 可见侧自己的自动默认标签同样要丢：否则它会被当成真实标签保留下来，
+        // 而隐藏侧又补一个新的默认标签，下次合并就在同一路径上出现两个标签。
+        let unusedAutoIDs = Set((visibleStore.tabs + hiddenStore.tabs)
+            .filter(\.isAutoCreatedDefault)
+            .map(\.id))
         let result = FFTabMergePolicy.merge(
-            left: visibleStore.tabs,
-            leftActive: visibleStore.activeIndex,
-            right: hiddenStore.tabs,
-            rightActive: hiddenStore.activeIndex,
+            survivor: visibleStore.tabs,
+            survivorActive: visibleStore.activeIndex,
+            incoming: hiddenStore.tabs,
+            incomingActive: hiddenStore.activeIndex,
             unusedAutoIDs: unusedAutoIDs)
         visibleStore.replaceAll(result.tabs, activeIndex: result.activeIndex)
 

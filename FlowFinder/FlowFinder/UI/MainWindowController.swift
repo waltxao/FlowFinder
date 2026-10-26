@@ -2676,8 +2676,9 @@ public class MainWindowController: NSWindowController {
         isAnimatingPaneMode = true
         FFPaneModeAnimator.animate(toSingle: single, window: window) { [weak self] in
             guard let self else { return }
-            // 2026-10-27 B0：双 → 单收起后合并标签（右栏并入左栏、MRU、不关标签）。
-            // 放在动画结束点，标签的合并/重排与最终布局同帧呈现，不在收缩过程中跳动。
+            // 2026-10-27 B0：双 → 单收起后合并标签（隐藏侧并入可见侧、MRU、不关标签）。
+            // 注意 `FFPaneModeAnimator.animate` 会**同步**执行本闭包（结构变更先落地，
+            // 动画只负责淡入淡出观感），所以合并在调用 togglePaneMode 的当次调用里就完成。
             if single {
                 self.mergePanesForCollapse()
             }

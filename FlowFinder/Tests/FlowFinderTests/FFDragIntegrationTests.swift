@@ -124,8 +124,9 @@ final class FFDragIntegrationTests: XCTestCase {
 
         XCTAssertEqual(controller.leftTabsStore?.tabs.map { $0.state.path },
                        ["/tmp/c", "/tmp/b", "/tmp/a"])
+        // 活动标签 = 可见（左栏）侧自己的当前标签，不是右栏刚用过的那个
         XCTAssertEqual(controller.leftTabsStore?.tabs[controller.leftTabsStore!.activeIndex]
-            .state.path, "/tmp/c")
+            .state.path, "/tmp/a")
         // 隐藏侧只保留一个自动默认标签，切回双栏时不会重复出现旧标签
         XCTAssertEqual(controller.rightTabsStore?.count, 1)
         XCTAssertEqual(controller.rightTabsStore?.tabs.first?.isAutoCreatedDefault, true)
@@ -144,9 +145,54 @@ final class FFDragIntegrationTests: XCTestCase {
 
         XCTAssertFalse(controller.leftTabsStore?.tabs.contains { $0.id == auto.id } ?? true)
         XCTAssertEqual(controller.leftTabsStore?.tabs[controller.leftTabsStore!.activeIndex]
-            .state.path, "/tmp/c")
+            .state.path, "/tmp/a")
         XCTAssertEqual(controller.rightTabsStore?.count, 1)
         XCTAssertEqual(controller.rightTabsStore?.tabs.first?.isAutoCreatedDefault, true)
+    }
+
+    /// I1：右栏是活动面板时收起，可见的右栏保留自己的活动标签，
+    /// 隐藏的左栏标签并入但不夺走焦点。
+    func testCollapseWithRightPaneActiveKeepsRightActiveTab() {
+        let controller = makeDualPaneController()
+        defer { controller.close() }
+        controller.leftTabsStore?.replaceAll([stamped("/tmp/a", used: 10)])
+        controller.rightTabsStore?.replaceAll([stamped("/tmp/b", used: 20)])
+        controller.activePane = .right
+
+        controller.mergePanesForCollapse()
+
+        XCTAssertEqual(controller.rightTabsStore?.tabs.map { $0.state.path }, ["/tmp/b", "/tmp/a"])
+        XCTAssertEqual(controller.rightTabsStore?.tabs[controller.rightTabsStore!.activeIndex]
+            .state.path, "/tmp/b")
+        // 隐藏侧只补一个自动默认标签
+        XCTAssertEqual(controller.leftTabsStore?.count, 1)
+        XCTAssertEqual(controller.leftTabsStore?.tabs.first?.isAutoCreatedDefault, true)
+    }
+
+    /// I2：可见侧的自动默认标签也要丢——否则再次收起会在同一路径上重复出一个默认标签。
+    func testCollapseDropsVisibleAutoDefaultInsteadOfDuplicating() {
+        let controller = makeDualPaneController()
+        defer { controller.close() }
+
+        // 第一次收起：左栏 = [b, a]，右栏补一个自动默认标签 D
+        controller.leftTabsStore?.replaceAll([stamped("/tmp/a", used: 10)])
+        controller.rightTabsStore?.replaceAll([stamped("/tmp/b", used: 20)])
+        controller.activePane = .left
+        controller.mergePanesForCollapse()
+        guard let auto = controller.rightTabsStore?.tabs.first,
+              auto.isAutoCreatedDefault else {
+            return XCTFail("隐藏侧没有生成自动默认标签")
+        }
+
+        // 切回双栏（标签不变）后点进右栏，再收起：可见侧就是这个自动默认标签
+        controller.activePane = .right
+        controller.mergePanesForCollapse()
+
+        XCTAssertFalse(controller.rightTabsStore?.tabs.contains { $0.id == auto.id } ?? true)
+        // 第一次合并写回时给活动标签 a 盖了新时间戳，所以第二轮的 MRU 里 a 在前
+        XCTAssertEqual(controller.rightTabsStore?.tabs.map { $0.state.path }, ["/tmp/a", "/tmp/b"])
+        XCTAssertEqual(controller.rightTabsStore?.tabs[controller.rightTabsStore!.activeIndex]
+            .state.path, "/tmp/a")
     }
 
     func testInvalidDropResolvesToSourceAndCreatesNoWindow() {
