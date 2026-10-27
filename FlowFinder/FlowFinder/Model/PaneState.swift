@@ -153,6 +153,10 @@ public class PaneViewModel: ObservableObject {
     /// 代次守卫仍是第二道防线——取消只保证结果不回传，阻塞中的那次枚举仍会占住
     /// 一个队列窗口直到 syscall 返回。
     private var loadTask: Task<Void, Never>?
+    /// Task 4 review I1: UI 层目录读取超时（秒）。
+    /// 30s 起步——10s 曾在「AI 生图」（57 项）大目录上误报超时；超时后取消枚举
+    /// 并落「目录读取超时」，不再无限 loading。internal 可写，便于测试调低。
+    var directoryTimeout: TimeInterval = 30
     /// 搜索双击定位：加载完成后自动选中的目标路径。
     private var pendingSelectionPath: String?
     /// 一次性钩子：本轮加载完成（选中项已落地、视图已 reload）后执行一次（R4-18 新建文件夹）。
@@ -1332,13 +1336,19 @@ public class PaneViewModel: ObservableObject {
         let path = state.path
         let sortField = state.sortField
         let sortAscending = state.sortAscending
+        // Task 4 review I1: 超时值同样在主线程快照，后台只读局部常量
+        let timeout = directoryTimeout
 
         // 目录枚举走 FFDirectoryService（有界并发 + 可取消），不再用全局队列 + FFI
         // 信号量热路径；排序回 MainActor（B0 决策：sortEntries 可读 self.state，
         // 大目录主线程排序代价留待 B6 测量）。
         loadTask = Task { [weak self] in
             do {
-                let entries = try await FFDirectoryService.shared.list(path: path)
+                // I1: 30s（可调）超时兜底。挂起的 syscall 不会因超时被终止，
+                // 但 UI 不再无限 loading；迟到的成功仍由代次守卫丢弃。
+                let entries = try await FFDirectoryTimeout.race(seconds: timeout) {
+                    try await FFDirectoryService.shared.list(path: path)
+                }
                 // 取消不保证阻塞中的枚举立刻返回；回主线程前再校验一次
                 try Task.checkCancellation()
                 await MainActor.run { [weak self] in
@@ -1414,10 +1424,19 @@ public class PaneViewModel: ObservableObject {
                 // 新一轮加载已接管 isLoading；这里不落任何状态
                 return
             } catch {
+                // I1: 超时落回 FFErrorText 认识的旧中文串（含「重试」与三种常见原因）；
+                // I2: 其余错误按 CocoaError 生成带 errno 的中文，保住权限路径与下一步。
+                let message: String
+                if let bridge = error as? CoreBridgeError,
+                   case .directoryListTimeout(let text) = bridge {
+                    message = text
+                } else {
+                    message = FFDirectoryErrorText.message(for: error, path: path)
+                }
                 await MainActor.run { [weak self] in
                     // 任务 F11-11: 代次校验 - 错误回退也需丢弃过时结果（C5）
                     guard let self, self.loadGeneration == generation else { return }
-                    self.state.error = error.localizedDescription
+                    self.state.error = message
                     self.state.isLoading = false
                 }
             }
