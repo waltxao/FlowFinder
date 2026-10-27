@@ -102,7 +102,9 @@ final class FFCopyUndoTests: XCTestCase {
             destination: read.destination,
             fileSize: read.fileSize,
             modified: read.modified,
-            identifier: NSObject())
+            identifier: NSObject(),
+            isDirectory: read.isDirectory,
+            capturedAt: read.capturedAt)
         XCTAssertFalse(receipt.matchesCurrentFile())
     }
 
@@ -115,8 +117,59 @@ final class FFCopyUndoTests: XCTestCase {
             destination: read.destination,
             fileSize: read.fileSize,
             modified: read.modified,
-            identifier: nil)
+            identifier: nil,
+            isDirectory: read.isDirectory,
+            capturedAt: read.capturedAt)
         XCTAssertFalse(receipt.matchesCurrentFile())
+    }
+
+    // MARK: - 目录凭证：子项内容变化时不得撤销删除
+
+    func testUndoTrashesUnchangedDirectory() throws {
+        let dir = root.appendingPathComponent("copied-folder")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("hello".utf8).write(to: dir.appendingPathComponent("a.txt"))
+        let receipt = try FFCopyReceipt.read(dir)
+        XCTAssertTrue(receipt.isDirectory)
+        let trash = FakeTrash()
+        XCTAssertTrue(try FFCopyUndoPolicy.undo(receipt, remover: trash))
+        // URL 对目录可能带尾部斜杠，按最后路径组件比对，避免表示差异。
+        XCTAssertEqual(trash.trashed.count, 1)
+        XCTAssertEqual(trash.trashed.first?.lastPathComponent, "copied-folder")
+    }
+
+    func testUndoSkipsWhenChildContentChanged() throws {
+        let dir = root.appendingPathComponent("copied-folder")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let child = dir.appendingPathComponent("a.txt")
+        try Data("hello".utf8).write(to: child)
+        let receipt = try FFCopyReceipt.read(dir)
+        // 目录自身 size/mtime/身份不变，只有子文件 mtime 变化。
+        Thread.sleep(forTimeInterval: 0.02)
+        try Data("changed-inside".utf8).write(to: child)
+        XCTAssertFalse(try FFCopyUndoPolicy.undo(receipt, remover: FakeTrash()))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    func testUndoSkipsWhenChildAddedAfterCapture() throws {
+        let dir = root.appendingPathComponent("copied-folder")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let receipt = try FFCopyReceipt.read(dir)
+        Thread.sleep(forTimeInterval: 0.02)
+        try Data("new".utf8).write(to: dir.appendingPathComponent("new.txt"))
+        XCTAssertFalse(try FFCopyUndoPolicy.undo(receipt, remover: FakeTrash()))
+    }
+
+    func testUndoSkipsWhenNestedChildChanged() throws {
+        let dir = root.appendingPathComponent("copied-folder")
+        let nested = dir.appendingPathComponent("sub")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let child = nested.appendingPathComponent("deep.txt")
+        try Data("hello".utf8).write(to: child)
+        let receipt = try FFCopyReceipt.read(dir)
+        Thread.sleep(forTimeInterval: 0.02)
+        try Data("changed-deep".utf8).write(to: child)
+        XCTAssertFalse(try FFCopyUndoPolicy.undo(receipt, remover: FakeTrash()))
     }
 
     /// 重做会新建目标文件，旧凭证必须失效；刷新后的凭证才允许撤销。

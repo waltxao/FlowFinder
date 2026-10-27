@@ -9,8 +9,16 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 在两侧面板创建完成后建立标签集合（每个面板至少一个标签）
     func installTabStrips() {
         guard leftTabsStore == nil else { return }
-        leftTabsStore = PaneTabsStore(initial: PaneTabSession(state: leftPaneViewModel.captureSession()))
-        rightTabsStore = PaneTabsStore(initial: PaneTabSession(state: rightPaneViewModel.captureSession()))
+        // 面板初始标签是自动默认标签：用户从未主动开过它，双→单收拢时应
+        // 与折叠后补位的默认标签一样被丢弃，否则首次收拢会出现两个同路径标签。
+        // 一旦用户导航（updateActiveState 检测到 path 变化）就转为真实标签。
+        // 拖出新窗口的路径会 replaceAll 成被拖走的真实标签，不受此标记影响。
+        var leftInitial = PaneTabSession(state: leftPaneViewModel.captureSession())
+        leftInitial.isAutoCreatedDefault = true
+        var rightInitial = PaneTabSession(state: rightPaneViewModel.captureSession())
+        rightInitial.isAutoCreatedDefault = true
+        leftTabsStore = PaneTabsStore(initial: leftInitial)
+        rightTabsStore = PaneTabsStore(initial: rightInitial)
         refreshTabStrip(side: .left)
         refreshTabStrip(side: .right)
     }

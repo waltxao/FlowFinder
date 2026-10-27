@@ -112,6 +112,21 @@ final class FFDragIntegrationTests: XCTestCase {
         return session
     }
 
+    /// 首次收起：两侧初始标签都是自动默认标签，不得留下两个同路径标签。
+    func testFirstCollapseDoesNotDuplicateInitialDefaultTabs() {
+        let controller = makeDualPaneController()
+        defer { controller.close() }
+        controller.activePane = .left
+        XCTAssertEqual(controller.leftTabsStore?.tabs.first?.isAutoCreatedDefault, true)
+        XCTAssertEqual(controller.rightTabsStore?.tabs.first?.isAutoCreatedDefault, true)
+
+        controller.mergePanesForCollapse()
+
+        XCTAssertEqual(controller.leftTabsStore?.count, 1)
+        XCTAssertEqual(controller.rightTabsStore?.count, 1)
+        XCTAssertEqual(controller.rightTabsStore?.tabs.first?.isAutoCreatedDefault, true)
+    }
+
     func testCollapseMergeMovesRightTabsIntoLeftByMRU() {
         let controller = makeDualPaneController()
         defer { controller.close() }

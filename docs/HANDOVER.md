@@ -6,7 +6,7 @@
 > **本地路径：** `/Volumes/Iris-Data/文件管理系统/flowfinder-native`
 > **代码规模：** Swift 118 文件 / 46,900+ 行（2026-10-24 工具模块后，未逐个文件复核）；Rust 24 文件 / 13,529 行（不变）
 > **AI 资源快照：** `resources/ai-tools/`（2026-10-22 起；**2026-10-23 增补 `skills-2026-10-23/` 19 个 FlowFinder/macOS 工具链 Skill；2026-10-25 更新 `flowfinder-docs-sync` 与 `flowfinder-xctest-batch-verification`**），清单与运行时来源对照见 `resources/ai-tools/MCP-AND-SKILLS.md`——接手 Agent 的工具链从这里恢复
-> **验证基线（2026-10-27）：** Rust **206 项全绿**（`cargo test`，Task 7 后）；全量 Swift **587 条 0 失败**（`feat/v1-b0` 分支内原位跑，59.1s，`** TEST SUCCEEDED **`，EXIT 0，日志 `/tmp/ff-b0-full-inrepo.log`）；`make build` 产物 **0.8.0-26102701**；B0 五项真机证据见 §1.36。历史基线：Rust 200 / Swift 542（2026-10-24；跳过 2 条既有环境测试：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` **单独复跑 16.656s 通过**、`FFBatch2IntegrationTests.testHardcodedTokenBudget` 外部卷阻塞 **0 条执行/150s 超时**）。**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 在 26102406 复跑；26102407–26102601 未重跑自检）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
+> **验证基线（2026-10-28）：** Rust **206 项全绿**（`cargo test`，Task 7 后）；全量 Swift **592 条 0 失败**（`feat/v1-b0` 分支内原位跑，51.4s，`** TEST SUCCEEDED **`，EXIT 0，日志 `/tmp/ff-b0-full-review-fix4.log`；含收尾评审新增 5 条）；`make build` 产物 **0.8.0-26102701**；B0 五项真机证据见 §1.36。历史基线：Swift **587 条 0 失败**（2026-10-27 验收时，`/tmp/ff-b0-full-inrepo.log`）；Rust 200 / Swift 542（2026-10-24；跳过 2 条既有环境测试：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` **单独复跑 16.656s 通过**、`FFBatch2IntegrationTests.testHardcodedTokenBudget` 外部卷阻塞 **0 条执行/150s 超时**）。**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 在 26102406 复跑；26102407–26102601 未重跑自检）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
 > **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push。**
 
 本文档是大改前的**唯一交接入口**。产品定义看 `PRODUCT.md`，视觉看 `DESIGN-SPEC.md`，
@@ -1180,6 +1180,11 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
   d) `FFDirectoryErrorText` 的 ENOENT 文案用 Cocoa 260，与 errno 4 的口径讨论未改；错误文案里的超时秒数未统一。
   e) PaneState 绕过 Rust 目录缓存（B2 计划 Swift 侧缓存）；`isHidden` 语义变宽已在 Task 4 报告 §9.3 记录。
 - **证据**：`/tmp/ff-b0-full-inrepo.log`、`/tmp/ff-debug.log`（`CACHE-DIAG` / `UNDO`）、`/tmp/ff-b0-screen4.png`、`/tmp/ff-b0-merge.png`；夹具 `/tmp/ff-b0-accept`（测试用临时目录）。真机测试期间用 AX 把窗口移到 x=945 取证，测试后窗口已回到屏内。
+
+- **收尾评审（2026-10-28）**——整支评审又修两处：
+  a) **目录撤销凭证**：目录自身 size/mtime/identifier 在子文件被编辑时不变（实测 `size=-1`、mtime 与 id 全不变），原凭证会把含编辑的整个文件夹移入废纸篓。`FFCopyReceipt` 现在记录 `isDirectory` + `capturedAt`，目录撤销递归核对后代 mtime，读取/枚举失败 fail closed；新增 4 条目录用例（未改目录可撤销、子文件修改/新增、嵌套子文件修改均跳过）。
+  b) **首次双→单重复标签**：窗口初始标签原先未标记 `isAutoCreatedDefault`，首次收拢会留下两个同路径默认标签。`installTabStrips` 现在把两侧初始标签都标为自动默认（导航后由 `updateActiveState` 清除）；新增 1 条首次收起集成回归。
+  验证：全量 Swift **592 条 0 失败**（51.4s，EXIT 0，`/tmp/ff-b0-full-review-fix4.log`）。一次 `testTextEditingCopyDoesNotTouchFileClipboard` 失败已取证为 UURemote 外部剪贴板文件 URL 污染（`~/Library/Application Support/com.netease.uuremote.server/Clipboard/...`），清理后单跑与全量均通过，非代码问题。
 
 ## 2. 产品定位
 
