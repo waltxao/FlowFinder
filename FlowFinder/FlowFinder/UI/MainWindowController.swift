@@ -2162,18 +2162,23 @@ public class MainWindowController: NSWindowController {
                 }
             }
 
+            // 复制凭证：在复制完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
+            // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
+            let copyReceipts = FFCopyReceiptBox(FFCopyReceipt.readAll(paths: copiedPairs.map { $0.dst }))
+
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.activePaneViewModel.refresh()
 
-                // 注册撤销：删除复制的文件。undoDeleteCopied 会同步注册 redo（redoCopy），
+                // 注册撤销：校验凭证后把复制的文件移入废纸篓。undoDeleteCopied 会同步注册 redo（redoCopy），
                 // 而 redoCopy 处理器内又会注册反向 undo（= undoDeleteCopied），
                 // 从而形成无限撤销/重做闭环。
                 if !copiedPairs.isEmpty {
                     let pairs = copiedPairs
+                    let receipts = copyReceipts
                     let actionName = "复制 \(pairs.count) 个项目"
                     self.ffUndoManager.registerUndo(withTarget: self) { ctrl in
-                        ctrl.undoDeleteCopied(pairs: pairs, actionName: actionName)
+                        ctrl.undoDeleteCopied(pairs: pairs, receipts: receipts, actionName: actionName)
                     }
                     self.ffUndoManager.setActionName(actionName)
                 }

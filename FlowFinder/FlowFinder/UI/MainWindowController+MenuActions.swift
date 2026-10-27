@@ -320,6 +320,13 @@ extension MainWindowController: NSMenuItemValidation {
                 }
                 let undoPairs = zip(srcs, normalDstPaths).map { (src: $0, dst: $1) } + keepBothPairs
 
+                // 复制凭证：在粘贴完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
+                // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
+                // 移动不需要凭证（撤销是移回源），保持原有移动语义。
+                let copyReceipts = isMove
+                    ? FFCopyReceiptBox()
+                    : FFCopyReceiptBox(FFCopyReceipt.readAll(paths: undoPairs.map { $0.dst }))
+
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.activePaneViewModel.refresh()
@@ -345,12 +352,13 @@ extension MainWindowController: NSMenuItemValidation {
                             self.ffUndoManager.setActionName(actionName)
                         } else {
                             let pairs = undoPairs
+                            let receipts = copyReceipts
                             let actionName = "复制 \(success) 个项目"
                             self.ffUndoManager.registerUndo(withTarget: self) { ctrl in
-                                // undo: 删除复制项。undoDeleteCopied 会同步注册 redo（redoCopy），
+                                // undo: 校验凭证后把复制项移入废纸篓。undoDeleteCopied 会同步注册 redo（redoCopy），
                                 // 而 redoCopy 处理器内又会注册反向 undo（= undoDeleteCopied），
                                 // 从而形成无限撤销/重做闭环。
-                                ctrl.undoDeleteCopied(pairs: pairs, actionName: actionName)
+                                ctrl.undoDeleteCopied(pairs: pairs, receipts: receipts, actionName: actionName)
                             }
                             self.ffUndoManager.setActionName(actionName)
                         }
@@ -417,10 +425,11 @@ extension MainWindowController: NSMenuItemValidation {
         }
     }
 
-    /// 撤销"复制"：删除刚粘贴的目标文件，并同步注册 redo（redoCopy）。
+    /// 撤销"复制"：校验目标仍是复制时那一份文件后移入废纸篓，并同步注册 redo（redoCopy）。
     /// redoCopy 处理器内又会注册反向 undo（= undoDeleteCopied），从而形成无限撤销/重做闭环：
     /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
-    func undoDeleteCopied(pairs: [(src: String, dst: String)], actionName: String) {
+    /// - Parameter receipts: 复制完成时读取的目标凭证；目标被修改/替换/删除时跳过，绝不盲删。
+    func undoDeleteCopied(pairs: [(src: String, dst: String)], receipts: FFCopyReceiptBox, actionName: String) {
         // 必须先注册 redo 再排队文件操作：registerUndo 在撤销会话内（isUndoing）会路由到 redo 栈，
         // 而文件操作异步执行，需先建立 redo 栈再排队，否则重做栈可能为空。
         undoManager?.registerUndo(withTarget: self) { ctrl in
@@ -428,8 +437,19 @@ extension MainWindowController: NSMenuItemValidation {
         }
         undoManager?.setActionName(actionName)
         Self.undoRedoQueue.async { [weak self] in
+            let captured = receipts.snapshot()
             for pair in pairs {
-                try? CoreBridge.shared.deleteFile(path: pair.dst)
+                guard let receipt = captured[pair.dst] else {
+                    FFDebug.log("[UNDO] 缺少复制凭证，跳过删除: \(pair.dst)")
+                    continue
+                }
+                do {
+                    if try !FFCopyUndoPolicy.undo(receipt, remover: FFTrashMover()) {
+                        FFDebug.log("[UNDO] 目标已变化，跳过删除: \(pair.dst)")
+                    }
+                } catch {
+                    FFDebug.log("[UNDO] 移到废纸篓失败: \(pair.dst) \(error)")
+                }
             }
             DispatchQueue.main.async {
                 self?.refreshPane(.left)
@@ -442,15 +462,25 @@ extension MainWindowController: NSMenuItemValidation {
     /// 处理器内同步注册反向 undo（undoDeleteCopied，路由到 undo 栈，isRedoing == true），
     /// 从而形成无限撤销/重做闭环。
     func redoCopy(pairs: [(src: String, dst: String)], actionName: String) {
+        // 重做会新建目标文件，撤销复制时的旧凭证必然失效：给本轮重做一个新的凭证盒，
+        // 复制成功后在 undoRedoQueue 上填充（撤销时只用这份快照，绝不在撤销时读文件）。
+        let receipts = FFCopyReceiptBox()
         // 先注册反向 undo 再排队文件操作：registerUndo 在重做会话内（isRedoing）路由到 undo 栈。
         undoManager?.registerUndo(withTarget: self) { ctrl in
-            ctrl.undoDeleteCopied(pairs: pairs, actionName: actionName)
+            ctrl.undoDeleteCopied(pairs: pairs, receipts: receipts, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
         Self.undoRedoQueue.async { [weak self] in
+            var copied: [String] = []
             for (src, dst) in pairs {
-                try? CoreBridge.shared.copyFile(src: src, dst: dst)
+                do {
+                    try CoreBridge.shared.copyFile(src: src, dst: dst)
+                    copied.append(dst)
+                } catch {
+                    FFDebug.log("[REDO] 复制失败: \(dst) \(error)")
+                }
             }
+            receipts.replace(withPaths: copied)
             DispatchQueue.main.async {
                 self?.refreshPane(.left)
                 self?.refreshPane(.right)
@@ -703,6 +733,13 @@ extension MainWindowController: NSMenuItemValidation {
                 }
             }
 
+            // 复制凭证：在复制完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
+            // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
+            // 移动不需要凭证（撤销是移回源），保持原有移动语义。
+            let copyReceipts = isMove
+                ? FFCopyReceiptBox()
+                : FFCopyReceiptBox(FFCopyReceipt.readAll(paths: movedOrCopied.map { $0.dst }))
+
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 // 刷新双方面板
@@ -729,12 +766,13 @@ extension MainWindowController: NSMenuItemValidation {
                         }
                         self.ffUndoManager.setActionName(actionName)
                     } else {
+                        let receipts = copyReceipts
                         let actionName = "复制 \(undoItems.count) 个项目"
                         self.ffUndoManager.registerUndo(withTarget: self) { ctrl in
-                            // undo: 删除复制项。undoDeleteCopied 会同步注册 redo（redoCopy），
+                            // undo: 校验凭证后把复制项移入废纸篓。undoDeleteCopied 会同步注册 redo（redoCopy），
                             // 而 redoCopy 处理器内又会注册反向 undo（= undoDeleteCopied），
                             // 从而形成无限撤销/重做闭环。
-                            ctrl.undoDeleteCopied(pairs: undoItems, actionName: actionName)
+                            ctrl.undoDeleteCopied(pairs: undoItems, receipts: receipts, actionName: actionName)
                         }
                         self.ffUndoManager.setActionName(actionName)
                     }
