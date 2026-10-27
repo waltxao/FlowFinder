@@ -345,7 +345,7 @@ class SidebarView: NSView, FFRegionAware {
         // 三个栏目标题因此严格对齐（此前标签标题比收藏标题少 6pt 缩进）。
         tagsAddButton = NSButton()
         tagsAddButton.bezelStyle = .inline
-        tagsAddButton.image = FFIcon.template(.plus, size: 11)
+        tagsAddButton.image = FFChromeIcon.image(.plus, size: 11)
         tagsAddButton.imagePosition = .imageOnly
         tagsAddButton.isBordered = false
         tagsAddButton.contentTintColor = NSColor.secondaryLabelColor
@@ -1852,7 +1852,7 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         } else {
             icon = .hardDrive
         }
-        iconView.image = FFIcon.template(icon, size: 13)
+        iconView.image = FFChromeIcon.image(icon, size: 13)
         // 2026-10-18 #4：行内不再显示「X GB 可用」，容量只在悬停气泡里出现
     }
 

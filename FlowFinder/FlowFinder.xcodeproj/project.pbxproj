@@ -90,6 +90,8 @@
 		FFB0A3000000000000000001 /* FFCopyUndoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A3000000000000000002; };
 		FFB0A3000000000000000003 /* FFCopyUndo.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A3000000000000000004; };
 		FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A4000000000000000002; };
+		FFB1A2000000000000000001 /* FFChromeIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A2000000000000000002; };
+		FFB1A2000000000000000003 /* FFChromeIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A2000000000000000004; };
 		FFB1A1000000000000000001 /* FFDeploymentTargetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A1000000000000000002; };
 		FFB0A4000000000000000003 /* FFDirectoryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A4000000000000000004; };
 		FFD400020000000000000002 /* FFDragGeometryCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD400010000000000000001; };
@@ -271,6 +273,8 @@
 		FFB0A3000000000000000002 /* FFCopyUndoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCopyUndoTests.swift; sourceTree = "<group>"; };
 		FFB0A3000000000000000004 /* FFCopyUndo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCopyUndo.swift; sourceTree = "<group>"; };
 		FFB0A4000000000000000002 /* FFDirectoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDirectoryService.swift; sourceTree = "<group>"; };
+		FFB1A2000000000000000002 /* FFChromeIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeIcon.swift; sourceTree = "<group>"; };
+		FFB1A2000000000000000004 /* FFChromeIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeIconTests.swift; sourceTree = "<group>"; };
 		FFB1A1000000000000000002 /* FFDeploymentTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDeploymentTargetTests.swift; sourceTree = "<group>"; };
 		FFB0A4000000000000000004 /* FFDirectoryServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDirectoryServiceTests.swift; sourceTree = "<group>"; };
 		FFD400010000000000000001 /* FFDragGeometryCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragGeometryCacheTests.swift; sourceTree = "<group>"; };
@@ -518,6 +522,7 @@
 				FFC500010000000000000001 /* FFWindowShape.swift */,
 				FFC500030000000000000003 /* FFPaneModeAnimator.swift */,
 				FFB0A1000000000000000004 /* FFWindowGeometry.swift */,
+				FFB1A2000000000000000002 /* FFChromeIcon.swift */,
 				FFB000010000000000000001 /* FFTagRemovalSheet.swift */,
 				FFP900000000000000000004 /* FFOrganizeSheetController.swift */,
 		);
@@ -666,6 +671,7 @@
 				FFB0A3000000000000000002 /* FFCopyUndoTests.swift */,
 				FFB0A4000000000000000004 /* FFDirectoryServiceTests.swift */,
 				FFB1A1000000000000000002 /* FFDeploymentTargetTests.swift */,
+				FFB1A2000000000000000004 /* FFChromeIconTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
 			sourceTree = "<group>";
@@ -931,6 +937,7 @@
 				FFP900000000000000000001 /* FFOrganizePlanner.swift in Sources */,
 				FFP900000000000000000003 /* FFOrganizeSheetController.swift in Sources */,
 				FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */,
+				FFB1A2000000000000000001 /* FFChromeIcon.swift in Sources */,
 				FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */,
 				FFB0A3000000000000000003 /* FFCopyUndo.swift in Sources */,
 				FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */,
@@ -993,6 +1000,7 @@
 				FFB0A3000000000000000001 /* FFCopyUndoTests.swift in Sources */,
 				FFB0A4000000000000000003 /* FFDirectoryServiceTests.swift in Sources */,
 				FFB1A1000000000000000001 /* FFDeploymentTargetTests.swift in Sources */,
+				FFB1A2000000000000000003 /* FFChromeIconTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

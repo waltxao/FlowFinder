@@ -232,7 +232,7 @@ final class FFSidebarRevealHost: NSView {
         button.bezelStyle = .inline
         button.isBordered = false
         button.imagePosition = .imageOnly
-        button.image = FFIcon.template(.panelLeftOpen, size: 16)
+        button.image = FFChromeIcon.image(.panelLeftOpen, size: 16)
         button.contentTintColor = .secondaryLabelColor
         button.toolTip = "显示侧边栏 (⌥⌘S)"
         addSubview(button)

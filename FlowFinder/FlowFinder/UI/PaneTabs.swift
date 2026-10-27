@@ -295,7 +295,7 @@ final class PaneTabItemView: NSView, FFRegionAware {
         closeButton.bezelStyle = .inline
         closeButton.isBordered = false
         closeButton.imagePosition = .imageOnly
-        closeButton.image = FFIcon.template(.x, size: FFInteractionPolicy.closeGlyphSize)
+        closeButton.image = FFChromeIcon.image(.x, size: FFInteractionPolicy.closeGlyphSize)
         closeButton.contentTintColor = NSColor.secondaryLabelColor
         closeButton.target = self
         closeButton.action = #selector(handleClose)
@@ -518,7 +518,7 @@ final class PaneTabStripView: NSView, FFRegionAware {
         plusButton.bezelStyle = .inline
         plusButton.isBordered = false
         plusButton.imagePosition = .imageOnly
-        plusButton.image = FFIcon.template(.plus, size: FFInteractionPolicy.plusGlyphSize)
+        plusButton.image = FFChromeIcon.image(.plus, size: FFInteractionPolicy.plusGlyphSize)
         plusButton.contentTintColor = NSColor.secondaryLabelColor
         plusButton.hoverCornerRadius = 6
         plusButton.toolTip = "新建标签页"
@@ -801,7 +801,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         button.bezelStyle = .inline
         button.isBordered = false
         button.imagePosition = .imageOnly
-        button.image = FFIcon.template(icon, size: FFTopBarMetrics.iconSize)
+        button.image = FFChromeIcon.image(icon, size: FFTopBarMetrics.iconSize)
         button.contentTintColor = NSColor.secondaryLabelColor
         button.hoverCornerRadius = 6
         button.toolTip = tooltip
@@ -825,20 +825,20 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     }
 
     func setSidebarVisible(_ visible: Bool) {
-        sidebarButton.image = FFIcon.template(visible ? .panelLeftClose : .panelLeftOpen,
-                                              size: FFTopBarMetrics.iconSize)
+        sidebarButton.image = FFChromeIcon.image(visible ? .panelLeftClose : .panelLeftOpen,
+                                                  size: FFTopBarMetrics.iconSize)
         sidebarButton.toolTip = visible ? "隐藏侧边栏 (⌥⌘S)" : "显示侧边栏 (⌥⌘S)"
     }
 
     func setSinglePaneMode(_ single: Bool) {
-        paneModeButton.image = FFIcon.template(single ? .square : .columns2,
-                                               size: FFTopBarMetrics.iconSize)
+        paneModeButton.image = FFChromeIcon.image(single ? .square : .columns2,
+                                                   size: FFTopBarMetrics.iconSize)
         paneModeButton.toolTip = single ? "切换到双窗口" : "切换到单窗口"
     }
 
     func setThemeIcon(for mode: AppearanceMode) {
-        themeButton.image = FFIcon.template(SidebarView.themeIcon(for: mode),
-                                            size: FFTopBarMetrics.iconSize)
+        themeButton.image = FFChromeIcon.image(SidebarView.themeIcon(for: mode),
+                                                size: FFTopBarMetrics.iconSize)
     }
 
     func refreshAppearance() {

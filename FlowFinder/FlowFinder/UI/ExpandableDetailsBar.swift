@@ -914,7 +914,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         tagsContainer.heightAnchor.constraint(equalToConstant: 18).isActive = true
 
         // v0.7.4 项 4：标签行编辑按钮（铅笔图标），点击弹出标签选择弹窗
-        tagsEditButton.image = FFIcon.template(.pencil, size: 12)
+        tagsEditButton.image = FFChromeIcon.image(.pencil, size: 12)
         tagsEditButton.contentTintColor = NSColor.secondaryLabelColor
         tagsEditButton.isBordered = false
         tagsEditButton.controlSize = .small

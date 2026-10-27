@@ -269,7 +269,7 @@ class PaneToolbar: NSView, FFRegionAware {
         searchContainer.translatesAutoresizingMaskIntoConstraints = false
 
         let searchIcon = NSImageView()
-        searchIcon.image = FFIcon.template(.search, size: 13)
+        searchIcon.image = FFChromeIcon.image(.search, size: 13)
         searchIcon.contentTintColor = NSColor.secondaryLabelColor
         searchIcon.imageScaling = .scaleProportionallyDown
         searchIcon.translatesAutoresizingMaskIntoConstraints = false
@@ -567,7 +567,7 @@ class PaneToolbar: NSView, FFRegionAware {
     ///   required 宽度约束会让抗压缩分级形同虚设）。Row1 导航按钮不传（保持固定不压缩）。
     private func createNavButton(icon: FFIconName, action: Selector, label: String, compressionPriority: NSLayoutConstraint.Priority? = nil) -> NSButton {
         let button = NSButton()
-        button.image = FFIcon.template(icon, size: 14)
+        button.image = FFChromeIcon.image(icon, size: 14)
         button.bezelStyle = .accessoryBarAction
         button.controlSize = .small
         button.imagePosition = .imageOnly

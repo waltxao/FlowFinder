@@ -20,13 +20,13 @@ final class FFWaterFillIconView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
 
-        baseIcon.image = FFIcon.template(icon, size: size)
+        baseIcon.image = FFChromeIcon.image(icon, size: size)
         baseIcon.imageScaling = .scaleProportionallyUpOrDown
         baseIcon.contentTintColor = .secondaryLabelColor
         baseIcon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(baseIcon)
 
-        fillIcon.image = FFIcon.template(icon, size: size)
+        fillIcon.image = FFChromeIcon.image(icon, size: size)
         fillIcon.imageScaling = .scaleProportionallyUpOrDown
         fillIcon.contentTintColor = FFAccent.current
         fillIcon.translatesAutoresizingMaskIntoConstraints = false
@@ -128,7 +128,7 @@ class FFGlassCircleButton: NSView {
         hoverOverlay.layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(hoverOverlay)
 
-        iconView.image = FFIcon.template(icon, size: iconSize)
+        iconView.image = FFChromeIcon.image(icon, size: iconSize)
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.contentTintColor = .secondaryLabelColor
         iconView.translatesAutoresizingMaskIntoConstraints = false
