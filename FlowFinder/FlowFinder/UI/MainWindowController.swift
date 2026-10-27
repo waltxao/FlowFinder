@@ -2996,18 +2996,24 @@ public class MainWindowController: NSWindowController {
         // 原实现把 ~/Desktop 硬编码进去且不校验，设置项「上次位置」也只是注释里的
         // 「暂回退到桌面」。现在候选序列 = 设置 → 上次位置 → 桌面 → 主目录。
         let startupChoice = UserDefaults.standard.integer(forKey: "startup_location")
-        let leftStart = FFStartupPath.resolve(
+        var leftStart = FFStartupPath.resolve(
             choice: startupChoice,
             lastLocation: UserDefaults.standard.string(forKey: FFStartupPath.lastLeftKey),
             home: homePath,
             isDirectory: FFStartupPath.isDirectoryOnDisk
         )
-        let rightStart = FFStartupPath.resolveSecondary(
+        var rightStart = FFStartupPath.resolveSecondary(
             lastLocation: UserDefaults.standard.string(forKey: FFStartupPath.lastRightKey),
             home: homePath,
             subdirectory: "Documents",
             isDirectory: FFStartupPath.isDirectoryOnDisk
         )
+        // 测试宿主固定 /tmp：TCC 在每次重签后失效，若按用户上次路径（桌面/外置卷）
+        // 加载，系统提示会阻塞 contentsOfDirectory 并楔死共享枚举队列。
+        if MainWindowController.isRunningTests {
+            leftStart = "/tmp"
+            rightStart = "/tmp"
+        }
 
         leftPaneViewModel.state.path = leftStart
         leftPaneViewModel.state.history = [leftStart]
@@ -3048,16 +3054,19 @@ public class MainWindowController: NSWindowController {
         // 权限门并行进行；若初始加载因权限失败或目录为空，授权完成后再重试一次。
         leftPaneViewModel.refresh()
         rightPaneViewModel.refresh()
-        FFPermissionGate.shared.prepareBeforeInitialLoad(window: window) { [weak self] in
-            guard let self = self else { return }
-            func needsRetry(_ vm: PaneViewModel) -> Bool {
-                !vm.state.isLoading && (vm.state.error != nil || vm.state.files.isEmpty)
-            }
-            if needsRetry(self.leftPaneViewModel) {
-                self.leftPaneViewModel.refresh()
-            }
-            if needsRetry(self.rightPaneViewModel) {
-                self.rightPaneViewModel.refresh()
+        // 测试宿主不触发权限门：系统 TCC 弹窗无法自动应答，会阻塞枚举。
+        if !MainWindowController.isRunningTests {
+            FFPermissionGate.shared.prepareBeforeInitialLoad(window: window) { [weak self] in
+                guard let self = self else { return }
+                func needsRetry(_ vm: PaneViewModel) -> Bool {
+                    !vm.state.isLoading && (vm.state.error != nil || vm.state.files.isEmpty)
+                }
+                if needsRetry(self.leftPaneViewModel) {
+                    self.leftPaneViewModel.refresh()
+                }
+                if needsRetry(self.rightPaneViewModel) {
+                    self.rightPaneViewModel.refresh()
+                }
             }
         }
     }
