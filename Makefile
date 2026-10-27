@@ -9,7 +9,7 @@ XCODEPROJ := $(SWIFT_DIR)/FlowFinder.xcodeproj
 BUILD_SCRIPT := $(SCRIPT_DIR)/build-rust.sh
 SETUP_SCRIPT := $(SCRIPT_DIR)/setup.sh
 
-export MACOSX_DEPLOYMENT_TARGET := 12.0
+export MACOSX_DEPLOYMENT_TARGET := 26.0
 
 # Xcode 开发者目录：优先 /Applications 下的 Xcode*.app，回退 xcode-select。
 # 注意 XCTest 需要完整 Xcode，Command Line Tools 不含 xcodebuild 的测试能力。
