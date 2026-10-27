@@ -1,13 +1,13 @@
 # FlowFinder 交接文档（大改前基线）
 
 > **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）· **2026-10-27 增补**（B0 可靠性批次 + 真机验收，见 §1.36）
-> **当前版本：** **0.8.0-26102701 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-27 由 `make build` 自动部署为 **26102701**，旧 26102601 备份在 `/tmp/ff-desktop-backup/`；重签后首次访问外部卷会弹系统权限提示，需用户授权）；**当前分支：`feat/v1-b0`（B0 可靠性批次，本地提交、未 push）**
+> **当前版本：** **0.8.0-26102701 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-27 由 `make build` 自动部署为 **26102701**，旧 26102601 备份在 `/tmp/ff-desktop-backup/`；重签后首次访问外部卷会弹系统权限提示，需用户授权）；**当前分支：`feat/v0.9-overhaul`（B0 已于 2026-10-28 本地 ff 合入，HEAD `a3986e6`；`feat/v1-b0` 已删除；未 push）**
 > **最新 Release：** https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2（0.8.0 Beta · 构建 0.8.0-26102601）
 > **本地路径：** `/Volumes/Iris-Data/文件管理系统/flowfinder-native`
 > **代码规模：** Swift 118 文件 / 46,900+ 行（2026-10-24 工具模块后，未逐个文件复核）；Rust 24 文件 / 13,529 行（不变）
 > **AI 资源快照：** `resources/ai-tools/`（2026-10-22 起；**2026-10-23 增补 `skills-2026-10-23/` 19 个 FlowFinder/macOS 工具链 Skill；2026-10-25 更新 `flowfinder-docs-sync` 与 `flowfinder-xctest-batch-verification`**），清单与运行时来源对照见 `resources/ai-tools/MCP-AND-SKILLS.md`——接手 Agent 的工具链从这里恢复
 > **验证基线（2026-10-28）：** Rust **206 项全绿**（`cargo test`，Task 7 后）；全量 Swift **592 条 0 失败**（`feat/v1-b0` 分支内原位跑，51.4s，`** TEST SUCCEEDED **`，EXIT 0，日志 `/tmp/ff-b0-full-review-fix4.log`；含收尾评审新增 5 条）；`make build` 产物 **0.8.0-26102701**；B0 五项真机证据见 §1.36。历史基线：Swift **587 条 0 失败**（2026-10-27 验收时，`/tmp/ff-b0-full-inrepo.log`）；Rust 200 / Swift 542（2026-10-24；跳过 2 条既有环境测试：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` **单独复跑 16.656s 通过**、`FFBatch2IntegrationTests.testHardcodedTokenBudget` 外部卷阻塞 **0 条执行/150s 超时**）。**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 在 26102406 复跑；26102407–26102601 未重跑自检）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
-> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push。**
+> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push；2026-10-28 本地 ff 合入 `feat/v0.9-overhaul`（HEAD `a3986e6`）并删除 `feat/v1-b0`，仍未 push。**
 
 本文档是大改前的**唯一交接入口**。产品定义看 `PRODUCT.md`，视觉看 `DESIGN-SPEC.md`，
 验收看 `ACCEPTANCE.md`，功能清单看 `REQUIREMENTS.md`。
@@ -1150,7 +1150,7 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 
 ## 1.36 2026-10-27 B0 可靠性批次 + 真机验收（`feat/v1-b0`，接手必读）
 
-- **分支/版本**：`feat/v1-b0`，Task 1–7 均有本地提交（未 push）；`make build` 产出 **0.8.0-26102701**，并按既有规则自动覆盖并重启桌面副本（旧 26102601 备份在 `/tmp/ff-desktop-backup/`）。
+- **分支/版本**：`feat/v1-b0`，Task 1–7 均有本地提交；**2026-10-28 已本地 ff 合入 `feat/v0.9-overhaul`（HEAD `a3986e6`）并删除 `feat/v1-b0`，未 push**；`make build` 产出 **0.8.0-26102701**，并按既有规则自动覆盖并重启桌面副本（旧 26102601 备份在 `/tmp/ff-desktop-backup/`；该副本早于 10-28 两处评审修复）。
 - **本批代码**：
 
 | 任务 | 文件 | 行为 |
