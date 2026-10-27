@@ -148,6 +148,11 @@ public class PaneViewModel: ObservableObject {
     /// 每次发起新 loadDirectory 时自增，后台完成回主线程时校验代次一致才应用结果，
     /// 避免快速导航时旧后台加载覆盖新加载（竞态导致显示错误目录内容）。
     private var loadGeneration: Int = 0
+    /// Task 4: 当前目录加载任务。
+    /// 每次发起新 loadDirectory 先取消上一轮，避免快速连续导航时积压等待中的枚举；
+    /// 代次守卫仍是第二道防线——取消只保证结果不回传，阻塞中的那次枚举仍会占住
+    /// 一个队列窗口直到 syscall 返回。
+    private var loadTask: Task<Void, Never>?
     /// 搜索双击定位：加载完成后自动选中的目标路径。
     private var pendingSelectionPath: String?
     /// 一次性钩子：本轮加载完成（选中项已落地、视图已 reload）后执行一次（R4-18 新建文件夹）。
@@ -1316,6 +1321,8 @@ public class PaneViewModel: ObservableObject {
         // 任务 F11-11: 取消上一轮挂起的分页追加任务，并自增加载代次（C5）
         // 代次校验用于丢弃快速导航时旧后台加载的过时完成结果
         cancelPagination()
+        // Task 4: 取消上一轮仍在进行的枚举，避免快速连续导航时积压慢目录请求
+        loadTask?.cancel()
         let generation = { self.loadGeneration += 1; return self.loadGeneration }()
         state.isLoading = true
         state.error = nil
@@ -1326,18 +1333,18 @@ public class PaneViewModel: ObservableObject {
         let sortField = state.sortField
         let sortAscending = state.sortAscending
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
+        // 目录枚举走 FFDirectoryService（有界并发 + 可取消），不再用全局队列 + FFI
+        // 信号量热路径；排序回 MainActor（B0 决策：sortEntries 可读 self.state，
+        // 大目录主线程排序代价留待 B6 测量）。
+        loadTask = Task { [weak self] in
             do {
-                // 活体死锁热修：等待 FFI 结果的信号量在 CoreBridge.listDirectory 内，
-                // 已加 10 秒超时兜底；超时由此处 catch 捕获并回主线程走错误浮层
-                // （清 isLoading + 显示"目录响应超时"），迟到结果被结构性丢弃。
-                let entries = try CoreBridge.shared.listDirectory(path: path)
-                // 在后台线程完成排序，避免阻塞 UI；使用捕获的快照而非读取 self.state
-                let sortedEntries = self.sortEntries(entries, field: sortField, ascending: sortAscending)
-                DispatchQueue.main.async {
+                let entries = try await FFDirectoryService.shared.list(path: path)
+                // 取消不保证阻塞中的枚举立刻返回；回主线程前再校验一次
+                try Task.checkCancellation()
+                await MainActor.run { [weak self] in
                     // 任务 F11-11: 代次校验 - 若期间又发起新 loadDirectory 则丢弃本次结果（C5）
-                    guard self.loadGeneration == generation else { return }
+                    guard let self, self.loadGeneration == generation else { return }
+                    let sortedEntries = self.sortEntries(entries, field: sortField, ascending: sortAscending)
                     // 任务 F10-10: 保存原始列表到 allFiles，applyFilter 始终基于 allFiles 过滤（修复问题11辅助）
                     self.allFiles = sortedEntries
                     // Wave3 Task 7: 后台批量预热标签缓存（前 500 条，async P1-4）。
@@ -1403,10 +1410,13 @@ public class PaneViewModel: ObservableObject {
                     }
                     self.state.isLoading = false
                 }
+            } catch is CancellationError {
+                // 新一轮加载已接管 isLoading；这里不落任何状态
+                return
             } catch {
-                DispatchQueue.main.async {
+                await MainActor.run { [weak self] in
                     // 任务 F11-11: 代次校验 - 错误回退也需丢弃过时结果（C5）
-                    guard self.loadGeneration == generation else { return }
+                    guard let self, self.loadGeneration == generation else { return }
                     self.state.error = error.localizedDescription
                     self.state.isLoading = false
                 }
@@ -1414,7 +1424,7 @@ public class PaneViewModel: ObservableObject {
         }
     }
 
-    /// 在后台线程排序（不触发 @Published 变更）。
+    /// 排序（在 MainActor 上调用，不触发 @Published 变更）。
     /// 排序字段与方向通过参数传入（快照），避免读取 `state` 造成数据竞争。
     private func sortEntries(_ entries: [FileEntry], field: SortField, ascending: Bool) -> [FileEntry] {
         let folderFirst = FFAppSettings.folderFirstSort()
