@@ -87,6 +87,9 @@
 		FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A1000000000000000004; };
 		FFB0A2000000000000000001 /* FFTabMergePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A2000000000000000002; };
 		FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A2000000000000000004; };
+		FFB1A3000000000000000001 /* FFTabContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A3000000000000000002; };
+		FFB1A3000000000000000003 /* FFToolTabPlacementPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A3000000000000000004; };
+		FFB1A3000000000000000005 /* FFToolTabPlacementPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A3000000000000000006; };
 		FFB0A3000000000000000001 /* FFCopyUndoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A3000000000000000002; };
 		FFB0A3000000000000000003 /* FFCopyUndo.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A3000000000000000004; };
 		FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A4000000000000000002; };
@@ -270,6 +273,9 @@
 		FFB0A1000000000000000004 /* FFWindowGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowGeometry.swift; sourceTree = "<group>"; };
 		FFB0A2000000000000000002 /* FFTabMergePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTabMergePolicyTests.swift; sourceTree = "<group>"; };
 		FFB0A2000000000000000004 /* FFTabMergePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTabMergePolicy.swift; sourceTree = "<group>"; };
+		FFB1A3000000000000000002 /* FFTabContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTabContent.swift; sourceTree = "<group>"; };
+		FFB1A3000000000000000004 /* FFToolTabPlacementPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFToolTabPlacementPolicy.swift; sourceTree = "<group>"; };
+		FFB1A3000000000000000006 /* FFToolTabPlacementPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFToolTabPlacementPolicyTests.swift; sourceTree = "<group>"; };
 		FFB0A3000000000000000002 /* FFCopyUndoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCopyUndoTests.swift; sourceTree = "<group>"; };
 		FFB0A3000000000000000004 /* FFCopyUndo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCopyUndo.swift; sourceTree = "<group>"; };
 		FFB0A4000000000000000002 /* FFDirectoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDirectoryService.swift; sourceTree = "<group>"; };
@@ -535,6 +541,8 @@
 				FF0000170000000000000017 /* FileEntry.swift */,
 				FFP900000000000000000002 /* FFOrganizePlanner.swift */,
 				FFB0A2000000000000000004 /* FFTabMergePolicy.swift */,
+				FFB1A3000000000000000002 /* FFTabContent.swift */,
+				FFB1A3000000000000000004 /* FFToolTabPlacementPolicy.swift */,
 							FF0000000000000000200012 /* PaneState.swift */,
 				FFE500010000000000000001 /* PaneStore.swift */,
 				FF0000000000000000200014 /* SidebarItem.swift */,
@@ -668,6 +676,7 @@
 				FFP900000000000000000006 /* FFOrganizeTests.swift */,
 				FFB0A1000000000000000002 /* FFWindowGeometryTests.swift */,
 				FFB0A2000000000000000002 /* FFTabMergePolicyTests.swift */,
+				FFB1A3000000000000000006 /* FFToolTabPlacementPolicyTests.swift */,
 				FFB0A3000000000000000002 /* FFCopyUndoTests.swift */,
 				FFB0A4000000000000000004 /* FFDirectoryServiceTests.swift */,
 				FFB1A1000000000000000002 /* FFDeploymentTargetTests.swift */,
@@ -939,6 +948,8 @@
 				FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */,
 				FFB1A2000000000000000001 /* FFChromeIcon.swift in Sources */,
 				FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */,
+				FFB1A3000000000000000001 /* FFTabContent.swift in Sources */,
+				FFB1A3000000000000000003 /* FFToolTabPlacementPolicy.swift in Sources */,
 				FFB0A3000000000000000003 /* FFCopyUndo.swift in Sources */,
 				FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */,
 		);
@@ -997,6 +1008,7 @@
 				FFP900000000000000000005 /* FFOrganizeTests.swift in Sources */,
 				FFB0A1000000000000000001 /* FFWindowGeometryTests.swift in Sources */,
 				FFB0A2000000000000000001 /* FFTabMergePolicyTests.swift in Sources */,
+				FFB1A3000000000000000005 /* FFToolTabPlacementPolicyTests.swift in Sources */,
 				FFB0A3000000000000000001 /* FFCopyUndoTests.swift in Sources */,
 				FFB0A4000000000000000003 /* FFDirectoryServiceTests.swift in Sources */,
 				FFB1A1000000000000000001 /* FFDeploymentTargetTests.swift in Sources */,

@@ -16,14 +16,21 @@ struct PaneTabSession {
     /// 2026-10-27 B0：自动创建的默认标签（面板初始/折叠后补位）。
     /// 从未导航过的自动标签在双→单合并时被丢弃。
     var isAutoCreatedDefault: Bool = false
+    /// B1 异构标签：文件浏览或某个工具页。默认文件，旧会话/旧调用点行为不变。
+    var content: FFTabContent = .files
 
     init(id: UUID = UUID(), state: PaneState) {
         self.id = id
         self.state = state
     }
 
-    /// 标签标题：根路径显示卷名，其余取最后一段
+    var isFileTab: Bool { content.isFiles }
+
+    var toolID: FFToolTabID? { content.toolID }
+
+    /// 标签标题：工具标签取工具名；文件标签根路径显示卷名，其余取最后一段
     var title: String {
+        if let toolID { return toolID.title }
         if state.path == "/" { return "Macintosh HD" }
         let name = (state.path as NSString).lastPathComponent
         if !name.isEmpty { return name }
