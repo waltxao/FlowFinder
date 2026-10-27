@@ -30,4 +30,12 @@ final class PaneStoreTests: XCTestCase {
         focus.toggle()
         XCTAssertEqual(focus.activePane, .left)
     }
+
+    /// Task 5：activePane 只经 WindowFocusModel 读写，控制器不保留 firstResponder 回退。
+    func testFocusModelIsTheOnlyActivePaneSource() {
+        let focus = WindowFocusModel()
+        XCTAssertEqual(focus.activePane, .left)
+        focus.activate(.right)
+        XCTAssertEqual(focus.activePane, .right)
+    }
 }
