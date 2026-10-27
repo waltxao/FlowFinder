@@ -1,13 +1,13 @@
 # FlowFinder 交接文档（大改前基线）
 
-> **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）
-> **当前版本：** **0.8.0-26102601 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-26 手动部署为 **26102601**，旧 26102501 备份在 `/tmp/ff-desktop-backup/`；重签后 TCC 待用户重新授权）；**当前分支：`feat/v0.9-overhaul`（分支名沿用；产品版本按用户裁定为 0.8.0）**
+> **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）· **2026-10-27 增补**（B0 可靠性批次 + 真机验收，见 §1.36）
+> **当前版本：** **0.8.0-26102701 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-27 由 `make build` 自动部署为 **26102701**，旧 26102601 备份在 `/tmp/ff-desktop-backup/`；重签后首次访问外部卷会弹系统权限提示，需用户授权）；**当前分支：`feat/v1-b0`（B0 可靠性批次，本地提交、未 push）**
 > **最新 Release：** https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2（0.8.0 Beta · 构建 0.8.0-26102601）
 > **本地路径：** `/Volumes/Iris-Data/文件管理系统/flowfinder-native`
 > **代码规模：** Swift 118 文件 / 46,900+ 行（2026-10-24 工具模块后，未逐个文件复核）；Rust 24 文件 / 13,529 行（不变）
 > **AI 资源快照：** `resources/ai-tools/`（2026-10-22 起；**2026-10-23 增补 `skills-2026-10-23/` 19 个 FlowFinder/macOS 工具链 Skill；2026-10-25 更新 `flowfinder-docs-sync` 与 `flowfinder-xctest-batch-verification`**），清单与运行时来源对照见 `resources/ai-tools/MCP-AND-SKILLS.md`——接手 Agent 的工具链从这里恢复
-> **验证基线：** Rust 200 项全绿（2026-10-24）；**全量 Swift 542 条 0 失败**（2026-10-24 实测；跳过 2 条既有环境测试：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` **单独复跑 16.656s 通过**、`FFBatch2IntegrationTests.testHardcodedTokenBudget` 外部卷阻塞 **0 条执行/150s 超时**）。**2026-10-25 新增 1 条回归单测 `testSearchEnterWithEmptyQueryDoesNotOpenFirstItem` 单跑通过（0.914s），全套未重跑**。**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 在 26102406 复跑；26102407–26102601 未重跑自检）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
-> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。
+> **验证基线（2026-10-27）：** Rust **206 项全绿**（`cargo test`，Task 7 后）；全量 Swift **587 条 0 失败**（`feat/v1-b0` 分支内原位跑，59.1s，`** TEST SUCCEEDED **`，EXIT 0，日志 `/tmp/ff-b0-full-inrepo.log`）；`make build` 产物 **0.8.0-26102701**；B0 五项真机证据见 §1.36。历史基线：Rust 200 / Swift 542（2026-10-24；跳过 2 条既有环境测试：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` **单独复跑 16.656s 通过**、`FFBatch2IntegrationTests.testHardcodedTokenBudget` 外部卷阻塞 **0 条执行/150s 超时**）。**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 在 26102406 复跑；26102407–26102601 未重跑自检）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
+> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push。**
 
 本文档是大改前的**唯一交接入口**。产品定义看 `PRODUCT.md`，视觉看 `DESIGN-SPEC.md`，
 验收看 `ACCEPTANCE.md`，功能清单看 `REQUIREMENTS.md`。
@@ -1147,6 +1147,39 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 - **验证**：CFBundleShortVersionString `0.8.0` / CFBundleVersion `26102601`；`codesign --verify --deep --strict` 通过；DMG/ZIP `shasum -a 256 -c` OK；XCTest 542（2026-10-24，全套未重跑）/ 自检 153 + 20 轮 / Rust 200。
 - **分支**：发布提交推送到 `feat/v0.9-overhaul`，并快进 `main`；tag 用 `--target <40位SHA>` 固定到发布提交，发布后回读校验。
 - **桌面副本**：2026-10-26 已用 Release 构建 `build-beta/DerivedData/Build/Products/Release/FlowFinder.app` 执行 `deploy-desktop-copy.sh`，桌面副本从 26102501 更新为 **26102601**（旧包备份 `/tmp/ff-desktop-backup/FlowFinder-26102501.app`）；重签后 TCC 权限被重置，应用启动弹出「需要文件访问权限」与系统「访问桌面」提示，待用户授权。
+
+## 1.36 2026-10-27 B0 可靠性批次 + 真机验收（`feat/v1-b0`，接手必读）
+
+- **分支/版本**：`feat/v1-b0`，Task 1–7 均有本地提交（未 push）；`make build` 产出 **0.8.0-26102701**，并按既有规则自动覆盖并重启桌面副本（旧 26102601 备份在 `/tmp/ff-desktop-backup/`）。
+- **本批代码**：
+
+| 任务 | 文件 | 行为 |
+|---|---|---|
+| 1 窗口几何 | `UI/FFWindowGeometry.swift` + `MainWindowController` 接线 | 单/双栏与加宽目标帧按 `NSScreen.visibleFrame` 钳制；单测 5/5 |
+| 2 标签合并 | `Model/FFTabMergePolicy.swift`、`PaneTabs.swift`、`MainWindowController+Tabs.swift` | 双→单按 MRU 合并两栏标签，活动标签取可见/最近使用，自动默认标签双端统一丢弃 |
+| 3 复制撤销 | `Service/FFCopyUndo.swift` + 4 个复制入口 | 仅整批成功才捕获收据；撤销前校验 size/mtime/文件身份，目标被改则跳过；删除走废纸篓 |
+| 4 目录枚举 | `Service/FFDirectoryService.swift` + `PaneState.loadDirectory` | 4 槽 OperationQueue、可取消、30s 超时、errno 中文文案；排序回 MainActor；代次守卫保留 |
+| 5 焦点 | `PaneStoreTests` 新增 1 条 | 固定 activePane 单源 |
+| 7 Rust 原子替换 | `rust-core/src/core/parallel_ops.rs` | 目标目录临时文件 + 备份 rename + 交换；失败恢复原文件；目录替换/回滚有测试 |
+
+- **验证数字**：分支内全量 Swift **587 条 0 失败**（59.1s，`** TEST SUCCEEDED **`，EXIT 0，`/tmp/ff-b0-full-inrepo.log`）；Rust **206/206**；`make build` 成功。
+- **真机五项**（桌面副本 PID 32108；1920×1080，visible `0,62,1920,988`）：
+
+| 项 | 实测 |
+|---|---|
+| 1. AI 生图 57 项不误报超时 | 冷启动两栏各载入 57 项（日志 9:38:36.667/.669），无超时；独立脚本实测枚举 57 项 `listMs=0.9`。**首次例外**：重建后首次访问该卷的两次加载分别在 9:33:33/9:33:50 以 30s「目录读取超时」结束，期间没有任何 `loadDirectory 完成` 日志；系统权限授权完成后刷新与再次冷启动均正常——判为权限弹窗阻塞 syscall 的首轮场景（见风险 a） |
+| 2. x=945 双栏不跑出屏幕 | AX 把窗口设到 x=945 后切双栏，实测 **x=520 / 1400×900 / 右缘 1920**，完全在屏内（钳制生效） |
+| 3. 复制撤销 | `/tmp/ff-b0-accept` 夹具：改过目标的 ⌘Z 保留 29 字节文件，日志 `[UNDO] 目标已变化，跳过移入废纸篓`；未改副本 ⌘Z 后目标目录为空（按 `FFTrashMover.trashItem` 进废纸篓，单测覆盖） |
+| 4. 双→单标签合并 | 合并前左 1（AI 生图，默认标签）+ 右 3（Applications 激活/Desktop/AI 生图）；合并后单栏 3 标签，Applications 保持激活，默认标签按策略丢弃 |
+| 5. 20+ 轮切换稳定性 | 30 轮单双栏快速切换：线程 **6→7→6**、RSS 243→299MB（含 Applications 202 项）、窗口 894×900 始终在屏内，无崩溃/卡死 |
+
+- **已知风险（转入 B1/B2）**：
+  a) **权限弹窗期间仍会 30s 误报超时**：TCC「访问可移除卷宗」未响应时 syscall 阻塞，超时计时器先到，UI 落错误；用户授权后同一目录秒开。B1 需权限感知/延长或区分阻塞原因。
+  b) 4 槽 OperationQueue 仍可能被挂起 syscall 占满；取消只放走调用方（Task 4 报告 §9.1/§9.7）。
+  c) 原子替换的临时/备份文件无启动清扫；`move_single` 的替换未纳入本次 Rust 原子路径。
+  d) `FFDirectoryErrorText` 的 ENOENT 文案用 Cocoa 260，与 errno 4 的口径讨论未改；错误文案里的超时秒数未统一。
+  e) PaneState 绕过 Rust 目录缓存（B2 计划 Swift 侧缓存）；`isHidden` 语义变宽已在 Task 4 报告 §9.3 记录。
+- **证据**：`/tmp/ff-b0-full-inrepo.log`、`/tmp/ff-debug.log`（`CACHE-DIAG` / `UNDO`）、`/tmp/ff-b0-screen4.png`、`/tmp/ff-b0-merge.png`；夹具 `/tmp/ff-b0-accept`（测试用临时目录）。真机测试期间用 AX 把窗口移到 x=945 取证，测试后窗口已回到屏内。
 
 ## 2. 产品定位
 
