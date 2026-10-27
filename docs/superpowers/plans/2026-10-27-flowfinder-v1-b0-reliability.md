@@ -766,6 +766,138 @@ git commit -m "docs: record B0 reliability verification results"
 
 ---
 
+### Task 7: Rust 复制失败不得删除已存在的目标（P0 follow-up）
+
+**Files:**
+- Modify: `rust-core/src/core/parallel_ops.rs:65-80`（`copy_single`）
+- Test: `rust-core/src/core/parallel_ops.rs` 的 `#[cfg(test)] mod tests`
+
+**Interfaces:**
+- Produces: `fn replace_path_atomically<F>(dst: &Path, copy_into: F) -> io::Result<()>` where `F: FnOnce(&Path) -> io::Result<()>`
+
+- [ ] **Step 1: 写失败测试**
+
+```rust
+#[test]
+fn test_failed_replace_leaves_existing_destination() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src.txt");
+    let dst = dir.path().join("dst.txt");
+    fs::write(&src, b"new").unwrap();
+    fs::write(&dst, b"original").unwrap();
+
+    let result = replace_path_atomically(&dst, |tmp| {
+        fs::write(tmp, b"partial").unwrap();
+        Err(io::Error::new(io::ErrorKind::Other, "simulated failure"))
+    });
+
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "original");
+    assert!(fs::read_dir(dir.path()).unwrap().all(|e| {
+        !e.unwrap().file_name().to_string_lossy().starts_with(".flowfinder-copy-")
+    }));
+}
+
+#[test]
+fn test_replace_overwrites_destination_without_leftovers() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src.txt");
+    let dst = dir.path().join("dst.txt");
+    fs::write(&src, b"new").unwrap();
+    fs::write(&dst, b"original").unwrap();
+
+    replace_path_atomically(&dst, |tmp| {
+        fs::copy(&src, tmp).map(|_| ())
+    }).unwrap();
+
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "new");
+    assert!(fs::read_dir(dir.path()).unwrap().all(|e| {
+        !e.unwrap().file_name().to_string_lossy().starts_with(".flowfinder-copy-")
+    }));
+}
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `cd rust-core && cargo test replace_ -- --nocapture`
+Expected: 编译失败 `cannot find function replace_path_atomically`。
+
+- [ ] **Step 3: 实现**
+
+```rust
+fn replace_path_atomically<F>(dst: &Path, copy_into: F) -> io::Result<()>
+where
+    F: FnOnce(&Path) -> io::Result<()>,
+{
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = dst.parent().unwrap_or_else(|| Path::new("."));
+    let unique = format!(
+        ".flowfinder-copy-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let temp = parent.join(&unique);
+    let backup = parent.join(format!("{unique}.backup"));
+
+    if let Err(e) = copy_into(&temp) {
+        let _ = crate::core::cow_copy::remove_path(&temp);
+        return Err(e);
+    }
+
+    if std::fs::symlink_metadata(dst).is_ok() {
+        if let Err(e) = std::fs::rename(dst, &backup) {
+            let _ = crate::core::cow_copy::remove_path(&temp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&temp, dst) {
+            let _ = std::fs::rename(&backup, dst);
+            let _ = crate::core::cow_copy::remove_path(&temp);
+            return Err(e);
+        }
+        let _ = crate::core::cow_copy::remove_path(&backup);
+        return Ok(());
+    }
+
+    if let Err(e) = std::fs::rename(&temp, dst) {
+        let _ = crate::core::cow_copy::remove_path(&temp);
+        return Err(e);
+    }
+    Ok(())
+}
+```
+
+- [ ] **Step 4: 接入 `copy_single`**
+
+```rust
+fn copy_single(src: &str, dst_dir: &str) -> io::Result<()> {
+    let src_path = Path::new(src);
+    let file_name = src_path.file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "无法获取文件名"))?;
+    let dst_path = Path::new(dst_dir).join(file_name);
+
+    replace_path_atomically(&dst_path, |tmp| {
+        crate::core::cow_copy::copy_file_cow(src_path, tmp).map(|_| ())
+    })
+}
+```
+
+- [ ] **Step 5: 跑测试**
+
+Run: `cd rust-core && cargo test`
+Expected: 全部通过，无 `.flowfinder-copy-` 残留。
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add rust-core/src/core/parallel_ops.rs
+git commit -m "fix(copy): replace atomically so a failed copy never deletes an existing destination"
+```
+
+**范围说明：** 本任务只修 `copy_single`。`move_single` 的替换分支（先删目标再 rename）有同类风险，已记入台账作为后续任务；不要在本任务扩大。
+
+---
+
 ## Self-Review
 
 - **Spec coverage:** B0 对应规格 §14.4（枚举）、§14.5（撤销）、§3.1（窗口）、§3.3（双→单合并）、§14.3（activePane）。其余规格项在 B1–B6。
