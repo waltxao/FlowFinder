@@ -25,7 +25,9 @@ struct FFCopyReceipt {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey]
         let v = try fresh.resourceValues(forKeys: keys)
         return FFCopyReceipt(
-            destination: url,
+            // 保存用于读取的 fresh 实例，而不是可能带着旧 resourceValues 缓存的调用方 URL；
+            // FFTrashMover 只取 path，行为不变。
+            destination: fresh,
             fileSize: UInt64(v.fileSize ?? 0),
             modified: v.contentModificationDate ?? .distantPast,
             identifier: v.fileResourceIdentifier as? NSObject)
@@ -45,7 +47,15 @@ struct FFCopyReceipt {
     func matchesCurrentFile() -> Bool {
         guard let now = try? Self.read(destination) else { return false }
         guard now.fileSize == fileSize, now.modified == modified else { return false }
-        if let identifier, let current = now.identifier { return identifier.isEqual(current) }
+        return Self.identifiersMatch(identifier, now.identifier)
+    }
+
+    /// 资源标识比较（fail closed）：任一侧有标识时必须双方相等；
+    /// 只有双方都拿不到标识（部分网络卷）才退化为 size+mtime 判定。
+    static func identifiersMatch(_ stored: NSObject?, _ current: NSObject?) -> Bool {
+        if stored != nil || current != nil {
+            return stored?.isEqual(current) ?? false
+        }
         return true
     }
 }
@@ -68,6 +78,16 @@ final class FFCopyReceiptBox {
     /// 仅在 `MainWindowController.undoRedoQueue` 上调用：用刚复制成功的目标重建凭证。
     func replace(withPaths paths: [String]) {
         receipts = FFCopyReceipt.readAll(paths: paths)
+    }
+}
+
+/// 复制凭证的捕获门槛。
+/// 只有整批复制全部成功才捕获凭证：批量接口只返回成功计数，无法逐项得知哪些目标
+/// 真的被写入；部分失败时（"替换"冲突下失败的目标仍是用户原有文件）按存在性捕获
+/// 会让 ⌘Z 把用户原有文件移入废纸篓。捕获不到凭证 => 撤销跳过，宁可少删。
+enum FFCopyCaptureGate {
+    static func shouldCapture(success: Int, total: Int) -> Bool {
+        total > 0 && success == total
     }
 }
 

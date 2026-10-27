@@ -53,6 +53,72 @@ final class FFCopyUndoTests: XCTestCase {
         XCTAssertEqual(Set(receipts.keys), [dst.path])
     }
 
+    // MARK: - I1: receipts are captured only for a fully successful batch
+
+    func testCaptureGateAllowsFullSuccess() {
+        XCTAssertTrue(FFCopyCaptureGate.shouldCapture(success: 1, total: 1))
+        XCTAssertTrue(FFCopyCaptureGate.shouldCapture(success: 3, total: 3))
+    }
+
+    /// 部分失败时不能捕获凭证：替换冲突下失败的目标仍是用户原有文件，
+    /// 按存在性捕获会让 ⌘Z 把这份原有文件移入废纸篓。
+    func testCaptureGateRejectsPartialSuccess() {
+        XCTAssertFalse(FFCopyCaptureGate.shouldCapture(success: 2, total: 3))
+        XCTAssertFalse(FFCopyCaptureGate.shouldCapture(success: 0, total: 3))
+    }
+
+    func testCaptureGateRejectsEmptyBatch() {
+        XCTAssertFalse(FFCopyCaptureGate.shouldCapture(success: 0, total: 0))
+    }
+
+    // MARK: - M1: identifier comparison fails closed
+
+    /// 凭证里存了资源标识、当前读取却拿不到标识时必须判为不匹配（不能退化成 size+mtime）。
+    func testIdentifierMatchFailsClosedWhenStoredPresentCurrentMissing() {
+        XCTAssertFalse(FFCopyReceipt.identifiersMatch(NSObject(), nil))
+    }
+
+    /// 当前有标识、凭证没有：同样无法证明是同一份文件，不匹配。
+    func testIdentifierMatchFailsClosedWhenStoredMissingCurrentPresent() {
+        XCTAssertFalse(FFCopyReceipt.identifiersMatch(nil, NSObject()))
+    }
+
+    /// 双方都没有资源标识（部分网络卷）时才退化为 size+mtime 判定。
+    func testIdentifierMatchAcceptsBothMissing() {
+        XCTAssertTrue(FFCopyReceipt.identifiersMatch(nil, nil))
+    }
+
+    func testIdentifierMatchAcceptsEqualIdentifier() {
+        let identifier = NSObject()
+        XCTAssertTrue(FFCopyReceipt.identifiersMatch(identifier, identifier))
+        XCTAssertFalse(FFCopyReceipt.identifiersMatch(identifier, NSObject()))
+    }
+
+    func testMatchesRejectsDifferentIdentifierWhenBothPresent() throws {
+        let dst = root.appendingPathComponent("copy.txt")
+        try Data("hello".utf8).write(to: dst)
+        let read = try FFCopyReceipt.read(dst)
+        let receipt = FFCopyReceipt(
+            destination: read.destination,
+            fileSize: read.fileSize,
+            modified: read.modified,
+            identifier: NSObject())
+        XCTAssertFalse(receipt.matchesCurrentFile())
+    }
+
+    /// 凭证没有标识、当前能读到标识时同样无法证明是同一份文件：fail closed。
+    func testMatchesRejectsWhenReceiptHasNoIdentifierButCurrentDoes() throws {
+        let dst = root.appendingPathComponent("copy.txt")
+        try Data("hello".utf8).write(to: dst)
+        let read = try FFCopyReceipt.read(dst)
+        let receipt = FFCopyReceipt(
+            destination: read.destination,
+            fileSize: read.fileSize,
+            modified: read.modified,
+            identifier: nil)
+        XCTAssertFalse(receipt.matchesCurrentFile())
+    }
+
     /// 重做会新建目标文件，旧凭证必须失效；刷新后的凭证才允许撤销。
     func testReceiptBoxRefreshedAfterRecopyCanBeUndone() throws {
         let dst = root.appendingPathComponent("copy.txt")

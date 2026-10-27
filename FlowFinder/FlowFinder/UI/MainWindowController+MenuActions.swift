@@ -322,10 +322,13 @@ extension MainWindowController: NSMenuItemValidation {
 
                 // 复制凭证：在粘贴完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
                 // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
+                // 只有整批成功才捕获：部分失败时（"替换"冲突下复制失败）目标位置可能
+                // 仍是用户原有文件，捕获它会让 ⌘Z 把这份原有文件移入废纸篓。
                 // 移动不需要凭证（撤销是移回源），保持原有移动语义。
-                let copyReceipts = isMove
-                    ? FFCopyReceiptBox()
-                    : FFCopyReceiptBox(FFCopyReceipt.readAll(paths: undoPairs.map { $0.dst }))
+                let copyReceipts: FFCopyReceiptBox? = !isMove
+                    && FFCopyCaptureGate.shouldCapture(success: success, total: total)
+                    ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: undoPairs.map { $0.dst }))
+                    : nil
 
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
@@ -352,7 +355,8 @@ extension MainWindowController: NSMenuItemValidation {
                             self.ffUndoManager.setActionName(actionName)
                         } else {
                             let pairs = undoPairs
-                            let receipts = copyReceipts
+                            // 整批未全部成功时 copyReceipts 为 nil：空凭证盒 => 撤销全部跳过。
+                            let receipts = copyReceipts ?? FFCopyReceiptBox()
                             let actionName = "复制 \(success) 个项目"
                             self.ffUndoManager.registerUndo(withTarget: self) { ctrl in
                                 // undo: 校验凭证后把复制项移入废纸篓。undoDeleteCopied 会同步注册 redo（redoCopy），
@@ -440,12 +444,12 @@ extension MainWindowController: NSMenuItemValidation {
             let captured = receipts.snapshot()
             for pair in pairs {
                 guard let receipt = captured[pair.dst] else {
-                    FFDebug.log("[UNDO] 缺少复制凭证，跳过删除: \(pair.dst)")
+                    FFDebug.log("[UNDO] 缺少复制凭证，跳过移入废纸篓: \(pair.dst)")
                     continue
                 }
                 do {
                     if try !FFCopyUndoPolicy.undo(receipt, remover: FFTrashMover()) {
-                        FFDebug.log("[UNDO] 目标已变化，跳过删除: \(pair.dst)")
+                        FFDebug.log("[UNDO] 目标已变化，跳过移入废纸篓: \(pair.dst)")
                     }
                 } catch {
                     FFDebug.log("[UNDO] 移到废纸篓失败: \(pair.dst) \(error)")
@@ -735,10 +739,13 @@ extension MainWindowController: NSMenuItemValidation {
 
             // 复制凭证：在复制完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
             // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
+            // 只有整批成功才捕获：部分失败时（"替换"冲突下复制失败）目标位置可能
+            // 仍是用户原有文件，捕获它会让 ⌘Z 把这份原有文件移入废纸篓。
             // 移动不需要凭证（撤销是移回源），保持原有移动语义。
-            let copyReceipts = isMove
-                ? FFCopyReceiptBox()
-                : FFCopyReceiptBox(FFCopyReceipt.readAll(paths: movedOrCopied.map { $0.dst }))
+            let copyReceipts: FFCopyReceiptBox? = !isMove
+                && FFCopyCaptureGate.shouldCapture(success: successCount, total: totalCount)
+                ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: movedOrCopied.map { $0.dst }))
+                : nil
 
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
@@ -766,7 +773,8 @@ extension MainWindowController: NSMenuItemValidation {
                         }
                         self.ffUndoManager.setActionName(actionName)
                     } else {
-                        let receipts = copyReceipts
+                        // 整批未全部成功时 copyReceipts 为 nil：空凭证盒 => 撤销全部跳过。
+                        let receipts = copyReceipts ?? FFCopyReceiptBox()
                         let actionName = "复制 \(undoItems.count) 个项目"
                         self.ffUndoManager.registerUndo(withTarget: self) { ctrl in
                             // undo: 校验凭证后把复制项移入废纸篓。undoDeleteCopied 会同步注册 redo（redoCopy），
