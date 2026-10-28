@@ -324,6 +324,12 @@ main > * {
   color: #2059c9;
 }
 
+.status-chip[data-tone="blocked"] {
+  background: #fdecec;
+  border-color: #f2c2c2;
+  color: #a32626;
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
@@ -769,6 +775,139 @@ main > * {
   overflow-wrap: anywhere;
 }
 
+/* 模块页：职责 / 设计 / 交互 / 实现 / 差距 / 代码映射 / 台账 七段 */
+.module-section + .module-section {
+  margin-top: 16px;
+}
+
+.module-lede {
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+.module-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.module-block {
+  margin-top: 16px;
+}
+
+.module-block:first-child {
+  margin-top: 0;
+}
+
+.module-block__title {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.module-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.module-columns .module-block {
+  margin-top: 0;
+}
+
+.entity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entity-list li {
+  position: relative;
+  padding-left: 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.entity-list li::before {
+  position: absolute;
+  top: 0.62em;
+  left: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  content: "";
+}
+
+.entity-title {
+  display: block;
+  font-weight: 600;
+}
+
+.entity-meta {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.entity-list .status-chip {
+  margin-left: 4px;
+  vertical-align: 1px;
+}
+
+.code-map {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.code-map li {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.code-map code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.demo-area {
+  margin: 0 0 16px;
+}
+
+.demo-placeholder {
+  margin: 0;
+  padding: 44px 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.demo-frame {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--shadow);
+}
+
 .record-list,
 .term-list {
   display: flex;
@@ -866,6 +1005,10 @@ pre[data-selftest] {
   }
 
   .record {
+    grid-template-columns: 1fr;
+  }
+
+  .module-columns {
     grid-template-columns: 1fr;
   }
 

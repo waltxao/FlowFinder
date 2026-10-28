@@ -41,6 +41,19 @@
     accepted: { label: '已验收', tone: 'accepted' }
   };
 
+  const GROUP_LABELS = {
+    window: '窗口',
+    tools: '工具',
+    system: '系统'
+  };
+
+  const DECISION_STATUS = {
+    pending: { label: '待确认', tone: 'pending' },
+    confirmed: { label: '已确认', tone: 'accepted' },
+    deferred: { label: '暂缓', tone: 'neutral' },
+    rejected: { label: '已拒绝', tone: 'neutral' }
+  };
+
   // Task 4 起沿用同一权重口径：未开始 0 / 进行中 0.4 / 已实现待验 0.75 / 验收通过 1。
   const IMPL_WEIGHTS = {
     not_started: 0,
@@ -458,39 +471,280 @@
     <p class="formula-note">完成度权重：未开始 0 · 进行中 0.4 · 已实现待验 0.75 · 验收通过 1；当前加权 ${weighted.toFixed(2)} / ${TOTAL_MODULES}（分母固定 16）。</p>`;
   }
 
+  function decisionsForModule(moduleId) {
+    const decisions = Array.isArray(DATA.decisions) ? DATA.decisions : [];
+    return decisions.filter((decision) => isRecord(decision) && decision.moduleId === moduleId);
+  }
+
+  function pendingDecisionsForModule(moduleId) {
+    return decisionsForModule(moduleId).filter((decision) => decision.status === 'pending');
+  }
+
+  function blockedChipHTML() {
+    return '<span class="status-chip" data-tone="blocked" data-status="blocked" data-blocked="true">阻塞（待确认）</span>';
+  }
+
+  function decisionStatusChip(status) {
+    const info = DECISION_STATUS[status] || { label: '未知', tone: 'neutral' };
+    return `<span class="status-chip" data-tone="${info.tone}" data-decision-status="${escapeHtml(status)}">${info.label}</span>`;
+  }
+
+  // Task 8 前台账为空数组：只按 moduleIds 精确过滤，不凭关键词伪造条目。
+  function ledgerForModule(moduleId) {
+    if (!Array.isArray(externalData.ledger)) return [];
+    return externalData.ledger.filter(
+      (entry) => isRecord(entry) && Array.isArray(entry.moduleIds) && entry.moduleIds.includes(moduleId)
+    );
+  }
+
+  function moduleListHTML(items, attribute) {
+    return `<ul class="entity-list">${items
+      .map((item, index) => `<li ${attribute}="${index}">${escapeHtml(item)}</li>`)
+      .join('')}</ul>`;
+  }
+
+  function demoAreaHTML(module) {
+    const isLive = module.demo.type === 'live';
+    const placeholder = isLive ? '演示待接入（Task 11–13）' : '静态帧待生成（Task 14）';
+    return `<div class="demo-area" data-demo-area data-demo-module="${escapeHtml(module.id)}" data-demo-type="${escapeHtml(module.demo.type)}">
+      <p class="demo-placeholder" data-demo-placeholder="${escapeHtml(module.demo.type)}">${placeholder}</p>
+    </div>`;
+  }
+
+  function evidenceListHTML(module) {
+    const entries = Array.isArray(module.evidence) ? module.evidence : [];
+    if (entries.length === 0) {
+      return '<p class="empty-note">暂无已采集证据；真机截图与测试日志将在 Task 15 接入。</p>';
+    }
+    return `<ul class="entity-list">${entries
+      .map((entry, index) => {
+        if (!isRecord(entry)) return '';
+        const meta = [entry.date, entry.version].filter(Boolean).map(escapeHtml).join(' · ');
+        return `<li data-evidence="${index}">
+          <span class="entity-title">${escapeHtml(entry.label || '证据')}</span>
+          ${entry.path ? `<span class="entity-meta mono">${escapeHtml(entry.path)}</span>` : ''}
+          ${meta ? `<span class="entity-meta">${meta}</span>` : ''}
+        </li>`;
+      })
+      .join('')}</ul>`;
+  }
+
+  // 本地文件存在性探测：file:// 下 fetch 被拦截，样式表/图片子资源仍可加载。
+  const assetProbeCache = new Map();
+
+  function probeAsset(src, kind, callback) {
+    const key = `${kind}:${src}`;
+    if (assetProbeCache.has(key)) {
+      callback(assetProbeCache.get(key));
+      return;
+    }
+
+    let settled = false;
+    const settle = (exists) => {
+      if (settled) return;
+      settled = true;
+      assetProbeCache.set(key, exists);
+      callback(exists);
+    };
+
+    if (kind === 'image') {
+      const image = new Image();
+      image.onload = () => settle(true);
+      image.onerror = () => settle(false);
+      image.src = src;
+      return;
+    }
+
+    const probe = document.createElement('link');
+    probe.rel = 'stylesheet';
+    probe.media = 'not all';
+    probe.href = src;
+    probe.onload = () => {
+      probe.remove();
+      settle(true);
+    };
+    probe.onerror = () => {
+      probe.remove();
+      settle(false);
+    };
+    document.head.appendChild(probe);
+  }
+
+  function hydrateDemoAreas() {
+    const areas = document.querySelectorAll('[data-demo-area]');
+
+    for (const area of areas) {
+      const moduleId = area.getAttribute('data-demo-module');
+      const module = DATA.modules.find((candidate) => candidate.id === moduleId);
+      if (!module) continue;
+
+      const isLive = module.demo.type === 'live';
+      const frame = Array.isArray(module.demo.frame) ? module.demo.frame : [900, 720];
+      const label = `${module.title} · ${isLive ? '可操作演示' : '静态帧'}`;
+
+      probeAsset(module.demo.src, isLive ? 'document' : 'image', (exists) => {
+        if (!exists || !area.isConnected) return;
+
+        if (isLive) {
+          area.innerHTML = `<iframe class="demo-frame demo-frame--live" data-demo-frame="live" src="${escapeHtml(module.demo.src)}" title="${escapeHtml(label)}" width="${frame[0]}" height="${frame[1]}"></iframe>`;
+        } else {
+          area.innerHTML = `<img class="demo-frame" data-demo-frame="static" src="${escapeHtml(module.demo.src)}" alt="${escapeHtml(label)}" width="${frame[0]}" height="${frame[1]}">`;
+        }
+        area.setAttribute('data-demo-ready', 'true');
+      });
+    }
+  }
+
   function modulePageHTML() {
     const module = DATA.modules.find((candidate) => candidate.id === currentRoute.id);
     if (!module) return renderOverview();
 
-    const decisions = Array.isArray(DATA.decisions) ? DATA.decisions : [];
-    const pending = decisions.filter(
-      (decision) => decision.moduleId === module.id && decision.status === 'pending'
-    );
-    const gaps = module.gaps.length > 0 ? module.gaps.map(escapeHtml).join('；') : '暂无差距记录';
+    const moduleDecisions = decisionsForModule(module.id);
+    const pending = pendingDecisionsForModule(module.id);
+    const hasPending = pending.length > 0;
+    const groupLabel = GROUP_LABELS[module.group] || module.group;
+    const demoLabel = module.demo.type === 'live' ? '可操作演示' : '静态帧';
+    const frame = Array.isArray(module.demo.frame) ? module.demo.frame : [];
+    const sourceMocks = module.sourceMocks.length > 0
+      ? module.sourceMocks.map(escapeHtml).join('、')
+      : '无独立确认稿';
+    const gaps = Array.isArray(module.gaps) ? module.gaps : [];
+    const evidence = Array.isArray(module.evidence) ? module.evidence : [];
+    const ledgerEntries = ledgerForModule(module.id);
+    const hasLedger = Array.isArray(externalData.ledger);
+
+    const relatedDecisionsHTML = moduleDecisions.length > 0
+      ? `<ul class="entity-list">${moduleDecisions.map((decision) => `<li data-related-decision="${escapeHtml(decision.id)}">
+          <span class="entity-title">${escapeHtml(decision.title)} ${decisionStatusChip(decision.status)}</span>
+          <span class="entity-meta">${escapeHtml(decision.question)}</span>
+        </li>`).join('')}</ul>`
+      : '<p class="empty-note">本模块暂无关联决策。</p>';
+
+    const relatedGapsHTML = gaps.length > 0
+      ? `<ul class="entity-list">${gaps
+        .map((gap, index) => `<li data-related-gap="${index}">${escapeHtml(gap)}</li>`)
+        .join('')}</ul>`
+      : '<p class="empty-note">暂无差距记录。</p>';
+
+    let ledgerBody;
+    if (!hasLedger) {
+      ledgerBody = '<p class="empty-note">台账尚未接入（Task 8）</p>';
+    } else if (ledgerEntries.length === 0) {
+      ledgerBody = `<p class="empty-note">暂无与「${escapeHtml(module.nav || module.title)}」相关的台账条目。</p>`;
+    } else {
+      ledgerBody = `<ol class="ledger-list">${ledgerEntries.map(ledgerEntryHTML).join('')}</ol>`;
+    }
 
     return `<nav class="breadcrumb" aria-label="面包屑">
       <a href="#/overview">总览</a><span aria-hidden="true">/</span><span>模块</span><span aria-hidden="true">/</span><span>${escapeHtml(module.title)}</span>
     </nav>
     <header class="page-header">
       <div>
-        <p class="eyebrow">模块 ${module.order} / ${DATA.modules.length}</p>
+        <p class="eyebrow">模块 ${module.order} / ${DATA.modules.length} · ${escapeHtml(groupLabel)}</p>
         <h1>${escapeHtml(module.title)}</h1>
         <p class="page-lede">${escapeHtml(module.responsibility)}</p>
       </div>
-      <div class="chip-row">${statusChip('design', module.designStatus)}${statusChip('impl', module.implStatus)}</div>
+      <div class="chip-row">${statusChip('design', module.designStatus)}${statusChip('impl', module.implStatus)}${hasPending ? blockedChipHTML() : ''}</div>
     </header>
-    <section class="card" aria-labelledby="module-skeleton-title">
+    <section class="card module-section" data-section="responsibility" aria-labelledby="module-responsibility-title">
       <div class="card__header">
-        <h2 id="module-skeleton-title">模块页骨架</h2>
-        <span class="card__hint">七段模板由后续任务填充</span>
+        <h2 id="module-responsibility-title">职责与范围</h2>
+        <span class="card__hint">${escapeHtml(module.id)} · ${escapeHtml(module.batches.join(' / '))}</span>
       </div>
+      <p class="module-lede">${escapeHtml(module.responsibility)}</p>
       <dl class="facts">
-        <div><dt>批次</dt><dd>${escapeHtml(module.batches.join(' / '))}</dd></div>
-        <div><dt>演示类型</dt><dd>${module.demo.type === 'live' ? '可操作演示' : '静态帧'}</dd></div>
-        <div><dt>待确认决策</dt><dd>${pending.length > 0 ? pending.map((decision) => escapeHtml(decision.title)).join('、') : '无'}</dd></div>
-        <div><dt>差距</dt><dd>${gaps}</dd></div>
+        <div><dt>所属分组</dt><dd>${escapeHtml(groupLabel)}</dd></div>
+        <div><dt>实现批次</dt><dd>${escapeHtml(module.batches.join(' / '))}</dd></div>
+        <div><dt>设计来源稿</dt><dd>${sourceMocks}</dd></div>
       </dl>
-      <p class="placeholder">本模块的「职责与范围 / 设计目标 / 交互与状态 / 当前实现与证据 / 差距与待办 / 代码映射 / 相关台账」将在后续任务中展开。</p>
+      ${module.sourceNote ? `<p class="module-note">${escapeHtml(module.sourceNote)}</p>` : ''}
+    </section>
+    <section class="card module-section" data-section="design" aria-labelledby="module-design-title">
+      <div class="card__header">
+        <h2 id="module-design-title">设计目标</h2>
+        <span class="card__hint">${demoLabel}${frame.length === 2 ? ` · ${frame[0]}×${frame[1]}` : ''}</span>
+      </div>
+      <div data-slot="design">
+        ${demoAreaHTML(module)}
+        <div class="module-block">
+          <h3 class="module-block__title">必须一致（${module.mustMatch.length} 条）</h3>
+          ${moduleListHTML(module.mustMatch, 'data-must-match')}
+        </div>
+      </div>
+    </section>
+    <section class="card module-section" data-section="interactions" aria-labelledby="module-interactions-title">
+      <div class="card__header">
+        <h2 id="module-interactions-title">交互与状态</h2>
+        <span class="card__hint">${module.interactions.length} 个交互 · ${module.states.length} 个状态</span>
+      </div>
+      <div class="module-columns">
+        <div class="module-block">
+          <h3 class="module-block__title">交互</h3>
+          ${moduleListHTML(module.interactions, 'data-interaction')}
+        </div>
+        <div class="module-block">
+          <h3 class="module-block__title">状态</h3>
+          ${moduleListHTML(module.states, 'data-state')}
+        </div>
+      </div>
+    </section>
+    <section class="card module-section" data-section="implementation" aria-labelledby="module-implementation-title">
+      <div class="card__header">
+        <h2 id="module-implementation-title">当前实现与证据</h2>
+        <span class="card__hint">${implStatusInfo(module.implStatus).label} · ${escapeHtml(module.acceptance.desktopVersion)}</span>
+      </div>
+      <div data-slot="implementation">
+        <dl class="facts">
+          <div><dt>实现状态</dt><dd>${statusChip('impl', module.implStatus)}</dd></div>
+          <div><dt>验收测试</dt><dd>${escapeHtml(module.acceptance.tests)}</dd></div>
+          <div><dt>真机截图</dt><dd>${module.acceptance.screenshots} 张</dd></div>
+          <div><dt>文档同步</dt><dd>${module.acceptance.docs ? '已同步' : '未同步'}</dd></div>
+          <div><dt>桌面对照版本</dt><dd class="mono">${escapeHtml(module.acceptance.desktopVersion)}</dd></div>
+        </dl>
+        <div class="module-block">
+          <h3 class="module-block__title">证据（${evidence.length} 条）</h3>
+          ${evidenceListHTML(module)}
+        </div>
+      </div>
+    </section>
+    <section class="card module-section" data-section="gaps" aria-labelledby="module-gaps-title">
+      <div class="card__header">
+        <h2 id="module-gaps-title">差距与待办</h2>
+        <span class="card__hint">${hasPending ? '存在待确认决策，确认前阻塞实现' : `${gaps.length} 条差距`}</span>
+      </div>
+      <div data-slot="gaps">
+        ${gaps.length > 0 ? moduleListHTML(gaps, 'data-gap') : '<p class="empty-note">暂无差距记录。</p>'}
+      </div>
+    </section>
+    <section class="card module-section" data-section="code-map" aria-labelledby="module-code-map-title">
+      <div class="card__header">
+        <h2 id="module-code-map-title">代码映射</h2>
+        <span class="card__hint">${module.codeMap.length} 条路径 · ${moduleDecisions.length} 条关联决策</span>
+      </div>
+      <div class="module-block">
+        <h3 class="module-block__title">代码路径</h3>
+        <ul class="code-map">${module.codeMap
+          .map((entry, index) => `<li data-code-map-entry="${index}"><code>${escapeHtml(entry.path)}:${escapeHtml(entry.symbol)}</code></li>`)
+          .join('')}</ul>
+      </div>
+      <div class="module-columns">
+        <div class="module-block">
+          <h3 class="module-block__title">关联决策</h3>
+          ${relatedDecisionsHTML}
+        </div>
+        <div class="module-block">
+          <h3 class="module-block__title">关联差距</h3>
+          ${relatedGapsHTML}
+        </div>
+      </div>
+    </section>
+    <section class="card module-section" data-section="related-ledger" aria-labelledby="module-ledger-title">
+      <div class="card__header">
+        <h2 id="module-ledger-title">相关台账</h2>
+        <span class="card__hint">${hasLedger ? `匹配 ${ledgerEntries.length} 条` : '等待台账抽取'}</span>
+      </div>
+      <p class="module-note">台账关键词：${module.ledgerTags.map(escapeHtml).join(' · ')}</p>
+      ${ledgerBody}
     </section>`;
   }
 
@@ -638,7 +892,7 @@
         changed = true;
       }
 
-      if (changed && currentRoute.name === 'overview') renderRoute();
+      if (changed) renderRoute();
     });
   }
 
@@ -696,6 +950,7 @@
       currentRoute.name === 'module' ? ` data-module-id="${escapeHtml(currentRoute.id)}"` : '';
     app.innerHTML = `${sidebarHTML()}<main data-page="${currentRoute.name}" data-route="${escapeHtml(currentRoute.path)}"${moduleAttribute}>${pageHTML()}</main>`;
     document.title = `${pageTitle()} · FlowFinder 设计仪表盘`;
+    if (currentRoute.name === 'module') hydrateDemoAreas();
     appendSelfTest();
   }
 
