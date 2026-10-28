@@ -2702,6 +2702,7 @@ public class MainWindowController: NSWindowController {
         alignTrafficLightsToTopBar()
         leftToolsModule?.updateDockBarWidth()
         rightToolsModule?.updateDockBarWidth()
+        applyDockNarrowMode()
         // 窗口尺寸变了，超椭圆遮罩要跟着重算（否则圆角会被拉伸）
         if let window { FFWindowShape.update(on: window) }
     }
@@ -3052,8 +3053,19 @@ public class MainWindowController: NSWindowController {
     func applyDockCompactMode() {
         leftDetailsBar?.setCompactDock(!isSinglePaneMode)
         rightDetailsBar?.setCompactDock(!isSinglePaneMode)
+        applyDockNarrowMode()
         leftToolsModule?.updateDockBarWidth()
         rightToolsModule?.updateDockBarWidth()
+        applyDockNarrowMode()
+    }
+
+    /// B2 §3.6：焦点栏窄于 380 时动作条只留打开/复制/更多。
+    func applyDockNarrowMode() {
+        let threshold = FFMainWindowMetrics.Dock.narrowPaneThreshold
+        let leftWidth = leftContentHost?.bounds.width ?? threshold
+        let rightWidth = rightContentHost?.bounds.width ?? threshold
+        leftDetailsBar?.setDockNarrow(leftWidth < threshold)
+        rightDetailsBar?.setDockNarrow(rightWidth < threshold)
     }
 
     func updateDockVisibility() {

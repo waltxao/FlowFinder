@@ -36,6 +36,19 @@ final class FFDockActionTests: XCTestCase {
         XCTAssertEqual([open, copy, move, more], [1, 1, 1, 1])
     }
 
+    func testNarrowDockKeepsTwoMainActionsAndMore() {
+        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 380, height: 132))
+        bar.setDockNarrow(true)
+        XCTAssertTrue(bar.isDockNarrowForTesting)
+        XCTAssertFalse(bar.dockActionButtonsForTesting[0].isHidden)
+        XCTAssertFalse(bar.dockActionButtonsForTesting[1].isHidden)
+        XCTAssertTrue(bar.dockActionButtonsForTesting[2].isHidden)
+        XCTAssertFalse(bar.dockActionButtonsForTesting[3].isHidden)
+
+        bar.setDockNarrow(false)
+        XCTAssertFalse(bar.dockActionButtonsForTesting[2].isHidden)
+    }
+
     func testActionButtonsHaveAccessibilityLabels() {
         let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: 132))
         let labels = bar.dockActionButtonsForTesting.compactMap { $0.accessibilityLabel() }

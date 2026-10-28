@@ -350,6 +350,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     var onDockMore: (() -> Void)?
     private let dockActionRow = NSStackView()
     private var dockActionButtons: [NSButton] = []
+    private(set) var isDockNarrow = false
     /// 三档状态机（D-02 / D-02a / D-08）
     private var tierState: FFDetailsBarTierState
     /// 顶部小白条（点击切换 / 拖动调高）
@@ -1813,6 +1814,16 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
     var dockActionRowForTesting: NSStackView { dockActionRow }
     var dockActionButtonsForTesting: [NSButton] { dockActionButtons }
+    var isDockNarrowForTesting: Bool { isDockNarrow }
+
+    /// B2 §3.6：焦点栏 <380 时动作下移到底行，只保留 2 个主操作 + 更多（隐藏“移动”）。
+    func setDockNarrow(_ narrow: Bool) {
+        guard narrow != isDockNarrow else { return }
+        isDockNarrow = narrow
+        if dockActionButtons.count == 4 {
+            dockActionButtons[2].isHidden = narrow
+        }
+    }
 
     /// B2 §3.6：双栏底坞 44pt，单栏 54pt；只改收起态高度，展开档位不变。
     func setCompactDock(_ compact: Bool) {
