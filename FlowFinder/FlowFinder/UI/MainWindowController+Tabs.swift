@@ -56,13 +56,14 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 按激活标签的内容类型切换文件 UI / 工具页（B1）。
     func applyActiveTabContent(side: PaneSide) {
         guard let store = tabsStore(for: side), let host = contentHost(for: side) else { return }
-        if let tool = store.active.toolID {
-            if tool == .settings {
+        let flags = FFChromeVisibility.flags(for: store.active.content, isSinglePane: isSinglePaneMode)
+        if flags.fileToolbar || flags.detailsBar || flags.dock {
+            host.showFiles()
+        } else {
+            if store.active.toolID == .settings {
                 FFSettingsToolPage.shared.attach(to: host)
             }
             host.showTool()
-        } else {
-            host.showFiles()
         }
     }
 
