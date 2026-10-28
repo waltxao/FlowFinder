@@ -311,6 +311,115 @@ private final class FFFlippedDocumentView: NSView {
 /// 接口：
 ///   - `update(with entry: FileEntry?)` 更新显示的文件信息
 ///   - `isExpanded: Bool` 展开/收起状态
+
+// MARK: - 240 确认稿 A 的卡内布局（大预览 + 双列字段 + 标签 + 说明）
+
+/// 只负责 240 档的排布与静态字段展示；数据由 ExpandableDetailsBar 灌入，
+/// 标签与说明控件由详情栏在进出大档时搬进搬出，避免复制编辑逻辑。
+final class FFLargeDetailsBody: NSView {
+    let preview = NSImageView()
+    let tagsHost = NSView()
+    let descBox = NSView()
+    private let typeCaption = FFLargeDetailsBody.caption("种类")
+    private let typeValue = FFLargeDetailsBody.value()
+    private let sizeCaption = FFLargeDetailsBody.caption("大小")
+    private let sizeValue = FFLargeDetailsBody.value()
+    private let extraCaption = FFLargeDetailsBody.caption("信息")
+    private let extraValue = FFLargeDetailsBody.value()
+    private let modifiedCaption = FFLargeDetailsBody.caption("修改")
+    private let modifiedValue = FFLargeDetailsBody.value()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        preview.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 110).isActive = true
+        addSubview(preview)
+
+        func cell(_ caption: NSTextField, _ value: NSTextField) -> NSStackView {
+            let stack = NSStackView(views: [caption, value])
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 1
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            return stack
+        }
+        let col1 = NSStackView(views: [cell(typeCaption, typeValue), cell(sizeCaption, sizeValue)])
+        let col2 = NSStackView(views: [cell(extraCaption, extraValue), cell(modifiedCaption, modifiedValue)])
+        for col in [col1, col2] {
+            col.orientation = .vertical
+            col.alignment = .leading
+            col.spacing = 6
+        }
+        let grid = NSStackView(views: [col1, col2])
+        grid.orientation = .horizontal
+        grid.alignment = .top
+        grid.spacing = 20
+        grid.translatesAutoresizingMaskIntoConstraints = false
+
+        tagsHost.translatesAutoresizingMaskIntoConstraints = false
+        descBox.translatesAutoresizingMaskIntoConstraints = false
+        descBox.wantsLayer = true
+        descBox.layer?.cornerRadius = 8
+        descBox.layer?.cornerCurve = .continuous
+        descBox.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.55).cgColor
+        descBox.layer?.borderWidth = 0.5
+        descBox.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
+
+        let right = NSStackView(views: [grid, tagsHost, descBox])
+        right.orientation = .vertical
+        right.alignment = .leading
+        right.spacing = 8
+        right.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(right)
+
+        NSLayoutConstraint.activate([
+            preview.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            preview.centerYAnchor.constraint(equalTo: centerYAnchor),
+            right.leadingAnchor.constraint(equalTo: preview.trailingAnchor, constant: 16),
+            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            right.topAnchor.constraint(equalTo: topAnchor, constant: 46),
+            right.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+            tagsHost.heightAnchor.constraint(equalToConstant: 20),
+            tagsHost.widthAnchor.constraint(equalTo: right.widthAnchor),
+            descBox.heightAnchor.constraint(equalToConstant: 28),
+            descBox.widthAnchor.constraint(equalTo: right.widthAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("FFLargeDetailsBody 不支持 IB 初始化") }
+
+    private static func caption(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = FFDesign.Text.xs
+        label.textColor = NSColor.tertiaryLabelColor
+        label.maximumNumberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        return label
+    }
+
+    private static func value() -> NSTextField {
+        let label = NSTextField(labelWithString: "—")
+        label.font = FFDesign.Text.caption
+        label.textColor = NSColor.labelColor
+        label.maximumNumberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        return label
+    }
+
+    func setMeta(type: String, size: String, extraCaption: String?, extraValue: String?, modified: String) {
+        typeValue.stringValue = type.isEmpty ? "—" : type
+        sizeValue.stringValue = size.isEmpty ? "—" : size
+        self.extraCaption.stringValue = extraCaption ?? "信息"
+        self.extraValue.stringValue = extraValue ?? "—"
+        modifiedValue.stringValue = modified.isEmpty ? "—" : modified
+    }
+}
+
 class ExpandableDetailsBar: NSView, FFRegionAware {
 
     /// 详情栏浮层属于面板区：按下不产生任何拖动
@@ -448,6 +557,12 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private var modulesTopC: NSLayoutConstraint!
     private var iconSizeBeforeLarge: CGFloat?
     /// 240 卡片保留的 4 个核心字段行（确认稿 A）
+    private var largeBody: FFLargeDetailsBody!
+    private var tagsValueViewRef: NSStackView!
+    private var tagsEditWidthC: NSLayoutConstraint!
+    private var largeExtraCaptionText: String?
+    private var largeExtraValueText: String?
+    private var largeHandleEditing = false
     private var nameRowView: NSStackView!
     private var typeRowView: NSStackView!
     private var sizeRowView: NSStackView!
@@ -964,7 +1079,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         tagsEditButton.action = #selector(editTagsClicked)
         tagsEditButton.toolTip = "编辑标签"
         tagsEditButton.translatesAutoresizingMaskIntoConstraints = false
-        tagsEditButton.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        tagsEditWidthC = tagsEditButton.widthAnchor.constraint(equalToConstant: 16)
+        tagsEditWidthC.isActive = true
         tagsEditButton.heightAnchor.constraint(equalToConstant: 16).isActive = true
 
         // 标签值视图 = 药丸容器 + 编辑按钮（水平排列）
@@ -973,6 +1089,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         tagsValueView.alignment = .centerY
         tagsValueView.spacing = 6
         tagsValueView.translatesAutoresizingMaskIntoConstraints = false
+        tagsValueViewRef = tagsValueView
 
         // 文件说明：可编辑文本字段（双击进入编辑，回车保存至 Finder 注释）
         // Wave4 Task 5：说明值统一 body(11pt)，与其它详情值同档
@@ -1498,6 +1615,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     override func layout() {
         super.layout()
         updatePillShape()
+        syncLargeBodyContent()
         guard isExpanded || heightConstraint.constant > collapsedHeight + 1,
               bounds.size != lastArrangedSize, !isFlowDeferred else { return }
         isFlowDeferred = true
@@ -1891,11 +2009,11 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         hairline.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
         largeBottomHandle.addSubview(hairline)
 
-        largeHandleName.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        largeHandleName.font = FFDesign.Text.baseSemibold
         largeHandleName.textColor = NSColor.labelColor
         largeHandleName.lineBreakMode = .byTruncatingTail
         largeHandleName.maximumNumberOfLines = 1
-        largeHandleSub.font = NSFont.systemFont(ofSize: 10.5)
+        largeHandleSub.font = FFDesign.Text.xs
         largeHandleSub.textColor = NSColor.secondaryLabelColor
         largeHandleSub.lineBreakMode = .byTruncatingTail
         largeHandleSub.maximumNumberOfLines = 1
@@ -1926,15 +2044,67 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             largeHandleChevron.heightAnchor.constraint(equalToConstant: 14),
         ])
 
+        largeHandleName.isEditable = false
+        largeHandleName.delegate = self
+        let rename = NSClickGestureRecognizer(target: self, action: #selector(beginLargeHandleRename))
+        largeHandleName.addGestureRecognizer(rename)
+        largeBottomHandle.setAccessibilityElement(true)
+        largeBottomHandle.setAccessibilityRole(.slider)
+        largeBottomHandle.setAccessibilityLabel("调整详情栏高度")
+        largeBottomHandle.setAccessibilityHelp("点击折叠，拖动调整高度，点击文件名可改名")
+
         let click = NSClickGestureRecognizer(target: self, action: #selector(largeHandleClicked))
         largeBottomHandle.addGestureRecognizer(click)
         let pan = NSPanGestureRecognizer(target: self, action: #selector(largeHandlePanned(_:)))
         largeBottomHandle.addGestureRecognizer(pan)
 
         expandedView.addSubview(dockActionRow)
+
+        let body = FFLargeDetailsBody()
+        expandedView.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor),
+            body.topAnchor.constraint(equalTo: expandedView.topAnchor),
+            body.bottomAnchor.constraint(equalTo: expandedView.bottomAnchor),
+        ])
+        largeBody = body
     }
 
     @objc private func largeHandleClicked() { handleGripClick() }
+
+    @objc private func beginLargeHandleRename() {
+        guard entry != nil else { return }
+        largeHandleEditing = true
+        largeHandleName.isEditable = true
+        largeHandleName.isSelectable = true
+        largeHandleName.drawsBackground = true
+        largeHandleName.backgroundColor = NSColor.textBackgroundColor
+        window?.makeFirstResponder(largeHandleName)
+        if let editor = largeHandleName.currentEditor() {
+            let name = largeHandleName.stringValue as NSString
+            let extRange = name.range(of: ".", options: .backwards)
+            if extRange.location == NSNotFound || extRange.location == 0 {
+                editor.selectAll(nil)
+            } else {
+                editor.selectedRange = NSRange(location: 0, length: extRange.location)
+            }
+        }
+    }
+
+    private func commitLargeHandleRename() {
+        largeHandleEditing = false
+        let newName = largeHandleName.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = entry?.name ?? newName
+        largeHandleName.isEditable = false
+        largeHandleName.isSelectable = false
+        largeHandleName.drawsBackground = false
+        guard let entry, !newName.isEmpty, newName != original else {
+            largeHandleName.stringValue = original
+            return
+        }
+        onRename?(entry.path, newName)
+    }
 
     @objc private func largeHandlePanned(_ gesture: NSPanGestureRecognizer) {
         switch gesture.state {
@@ -1953,7 +2123,75 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
     private var largeHandleDragStart: CGFloat?
 
+    /// 240 确认稿 A：卡内独立布局启用时，把标签与说明控件搬进大卡片；
+    /// 回到标准档时搬回原信息行，编辑逻辑保持一份。
+    private func setLargeBodyActive(_ active: Bool) {
+        guard let largeBody, let tagsValueViewRef else { return }
+        if active == !largeBody.isHidden { return }
+        largeBody.isHidden = !active
+        contentModules?.isHidden = active
+        if active {
+            tagsValueViewRef.removeFromSuperview()
+            largeBody.tagsHost.addSubview(tagsValueViewRef)
+            NSLayoutConstraint.activate([
+                tagsValueViewRef.leadingAnchor.constraint(equalTo: largeBody.tagsHost.leadingAnchor),
+                tagsValueViewRef.centerYAnchor.constraint(equalTo: largeBody.tagsHost.centerYAnchor),
+            ])
+            tagsEditButton.image = nil
+            tagsEditButton.title = "+ 编辑标签"
+            tagsEditButton.imagePosition = .noImage
+            tagsEditButton.font = FFDesign.Text.xs
+            tagsEditButton.contentTintColor = NSColor.secondaryLabelColor
+            tagsEditWidthC?.constant = 66
+            descriptionField.removeFromSuperview()
+            largeBody.descBox.addSubview(descriptionField)
+            NSLayoutConstraint.activate([
+                descriptionField.leadingAnchor.constraint(equalTo: largeBody.descBox.leadingAnchor, constant: 8),
+                descriptionField.trailingAnchor.constraint(equalTo: largeBody.descBox.trailingAnchor, constant: -8),
+                descriptionField.centerYAnchor.constraint(equalTo: largeBody.descBox.centerYAnchor),
+            ])
+        } else {
+            tagsValueViewRef.removeFromSuperview()
+            tagsRowView.addArrangedSubview(tagsValueViewRef)
+            tagsEditButton.title = ""
+            tagsEditButton.image = FFChromeIcon.image(.pencil, size: 12)
+            tagsEditButton.imagePosition = .imageOnly
+            tagsEditButton.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            tagsEditWidthC?.constant = 16
+            descriptionField.removeFromSuperview()
+            descRowView.addArrangedSubview(descriptionField)
+        }
+        syncLargeBodyContent()
+    }
+
+    private func updateLargeBodySelectionState() {
+        guard largeBody != nil else { return }
+        let active = tierState.tier == .large && selectedCount <= 1
+        setLargeBodyActive(active)
+        dockActionRow.isHidden = !(active && !selectedFiles.isEmpty)
+    }
+
+    /// 大卡片静态字段与预览跟随既有字段更新（文件夹大小异步回填也能同步）。
+    private func syncLargeBodyContent() {
+        guard let largeBody, !largeBody.isHidden else { return }
+        largeBody.setMeta(type: typeField.stringValue,
+                          size: sizeField.stringValue,
+                          extraCaption: largeExtraCaptionText,
+                          extraValue: largeExtraValueText,
+                          modified: modifiedField.stringValue)
+        if let image = bigIconView.image {
+            largeBody.preview.image = image
+            largeBody.preview.contentTintColor = bigIconView.contentTintColor
+        }
+    }
+
     var largeBottomHandleHiddenForTesting: Bool { largeBottomHandle.isHidden }
+    var largeTagsHostForTesting: NSView? { largeBody?.tagsHost }
+    var largeDescBoxForTesting: NSView? { largeBody?.descBox }
+    var tagsValueSuperviewForTesting: NSView? { tagsValueViewRef?.superview }
+    var descriptionSuperviewForTesting: NSView? { descriptionField.superview }
+    var tagsRowSuperviewForTesting: NSView? { tagsRowView }
+    var descRowSuperviewForTesting: NSView? { descRowView }
     var largeHandleNameForTesting: String { largeHandleName.stringValue }
     var topGripHiddenForTesting: Bool { gripHandle?.isHidden ?? true }
     var largePreviewSizeForTesting: CGFloat { previewIconSize }
@@ -2035,7 +2273,6 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         iconResizeHandle?.isHidden = !expanded || large
         statusLabel?.isHidden = !expanded || large
         largeBottomHandle.isHidden = !large
-        dockActionRow.isHidden = !(large && expanded && !selectedFiles.isEmpty)
 
         let inset: CGFloat = large ? 16 : 30
         expandedSideInset = inset
@@ -2061,6 +2298,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             iconSizeBeforeLarge = nil
             applyPreviewIconSize(previous, persist: false)
         }
+        updateLargeBodySelectionState()
 
         if expanded {
             loadThumbnail()
@@ -2106,7 +2344,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
     private func refresh() {
         // 动作行只在 240 大档显示（确认稿 A 顶行动作）。
-        dockActionRow.isHidden = selectedFiles.isEmpty || tierState.tier != .large
+        dockActionRow.isHidden = true
         // 文件变化时取消上一次的缩略图请求
         if let oldPath = thumbnailLoadPath, oldPath != entry?.path {
             ThumbnailManager.shared.cancelGeneration(for: oldPath)
@@ -2213,6 +2451,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         // 文件类型专属信息（分辨率 / EXIF / 时长 / 编码 等）
         updateFileTypeSpecificInfo(entry: entry)
 
+        updateLargeBodySelectionState()
+        syncLargeBodyContent()
         rearrangeFlow()
 
         if isExpanded { loadThumbnail() }
@@ -2688,6 +2928,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             row.removeFromSuperview()
         }
         appendedTypeInfoRows.removeAll()
+        largeExtraCaptionText = nil
+        largeExtraValueText = nil
         cancelMetadataRequest()
 
         // 收起态不读媒体；展开后由 applyExpandedState 触发。
@@ -2730,6 +2972,11 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             mainColumn1?.addArrangedSubview(row)
             appendedTypeInfoRows.append(row)
         }
+        if let first = rows.first {
+            largeExtraCaptionText = first.0
+            largeExtraValueText = first.1
+        }
+        syncLargeBodyContent()
         rearrangeFlow()
     }
 
@@ -3012,6 +3259,16 @@ extension ExpandableDetailsBar: NSTextFieldDelegate {
     func control(_ control: NSControl,
                  textView: NSTextView,
                  doCommandBy commandSelector: Selector) -> Bool {
+        if control === largeHandleName,
+           commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            largeHandleEditing = false
+            largeHandleName.stringValue = entry?.name ?? largeHandleName.stringValue
+            largeHandleName.isEditable = false
+            largeHandleName.isSelectable = false
+            largeHandleName.drawsBackground = false
+            window?.makeFirstResponder(nil)
+            return true
+        }
         if control === nameField,
            commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             nameField.stringValue = entry?.name ?? nameField.stringValue
@@ -3029,6 +3286,8 @@ extension ExpandableDetailsBar: NSTextFieldDelegate {
             // v0.7.4 项 3：名称字段编辑结束 → 提交改名
             if let field = obj.object as? NSTextField, field === nameField {
                 commitNameEditing()
+            } else if let field = obj.object as? NSTextField, field === largeHandleName {
+                commitLargeHandleRename()
             }
             return
         }

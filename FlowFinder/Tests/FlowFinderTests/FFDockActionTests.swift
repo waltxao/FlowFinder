@@ -129,6 +129,20 @@ final class FFLargeDockCardTests: XCTestCase {
                        "240 只保留种类/大小/修改 + 标签 + 说明；名称/位置/创建日期不进入卡片")
     }
 
+    func testLargeBodyRehostsTagsAndDescriptionThenRestores() {
+        let (bar, container) = makeBar()
+        bar.update(with: [FileEntry(path: "/tmp/case.txt", name: "case.txt", isDirectory: false)])
+        bar.isExpanded = true
+        container.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(bar.tagsValueSuperviewForTesting === bar.largeTagsHostForTesting)
+        XCTAssertTrue(bar.descriptionSuperviewForTesting === bar.largeDescBoxForTesting)
+
+        bar.setTierForTesting(.collapsed)
+        XCTAssertTrue(bar.tagsValueSuperviewForTesting === bar.tagsRowSuperviewForTesting)
+        XCTAssertTrue(bar.descriptionSuperviewForTesting === bar.descRowSuperviewForTesting)
+    }
+
     func testLeavingLargeRestoresPreviewAndChrome() {
         let (bar, container) = makeBar()
         bar.update(with: [FileEntry(path: "/tmp/case.txt", name: "case.txt", isDirectory: false)])
