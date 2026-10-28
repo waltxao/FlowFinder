@@ -49,6 +49,20 @@ extension MainWindowController: PaneTabStripDelegate {
         side == .left ? leftTabsStore : rightTabsStore
     }
 
+    func contentHost(for side: PaneSide) -> FFPaneContentHostView? {
+        side == .left ? leftContentHost : rightContentHost
+    }
+
+    /// 按激活标签的内容类型切换文件 UI / 工具页（B1）。
+    func applyActiveTabContent(side: PaneSide) {
+        guard let store = tabsStore(for: side), let host = contentHost(for: side) else { return }
+        if store.active.toolID != nil {
+            host.showTool()
+        } else {
+            host.showFiles()
+        }
+    }
+
     func tabStrip(for side: PaneSide) -> PaneTabStripView? {
         side == .left ? leftTabStrip : rightTabStrip
     }
@@ -338,6 +352,7 @@ extension MainWindowController: PaneTabStripDelegate {
         guard let store = tabsStore(for: side) else { return }
         let vm = viewModel(for: side)
         vm.restoreSession(store.active.state)
+        applyActiveTabContent(side: side)
         refreshTabStrip(side: side)
     }
 

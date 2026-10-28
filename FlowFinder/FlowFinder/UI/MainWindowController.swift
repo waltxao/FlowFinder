@@ -440,6 +440,9 @@ public class MainWindowController: NSWindowController {
     /// #3：分栏两端的卡片包装视图（单窗模式靠 isHidden 收起一侧）
     var leftPaneWrapper: NSView!
     var rightPaneWrapper: NSView!
+    /// B1：每侧的内容宿主（文件 UI ↔ 工具标签页）。
+    var leftContentHost: FFPaneContentHostView!
+    var rightContentHost: FFPaneContentHostView!
     /// #3：当前是否单窗口模式（持久化到 single_pane_mode）
     var isSinglePaneMode = false
     /// 批次 1 B1-07：SMB 断线/重连的底部提示
@@ -1358,6 +1361,19 @@ public class MainWindowController: NSWindowController {
         )
         toolsModule.install()
 
+        // B1：内容宿主覆盖在文件 UI 之上，只在工具标签激活时显示并让文件 UI 让位。
+        let contentHost = FFPaneContentHostView()
+        container.addSubview(contentHost)
+        NSLayoutConstraint.activate([
+            contentHost.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            contentHost.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            contentHost.topAnchor.constraint(equalTo: container.topAnchor),
+            contentHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        contentHost.adoptFileViews([contentClip, detailsBar,
+                                    toolsModule.button, toolsModule.closeButton,
+                                    toolsModule.cluster, toolsModule.detailsCircle])
+
         // 保存引用
         switch side {
         case .left:
@@ -1367,6 +1383,7 @@ public class MainWindowController: NSWindowController {
             leftFileGridView = gridView
             leftDetailsBar = detailsBar
             leftToolsModule = toolsModule
+            leftContentHost = contentHost
         case .right:
             rightPaneToolbar = toolbar
             rightBreadcrumbBar = breadcrumbBar
@@ -1374,6 +1391,7 @@ public class MainWindowController: NSWindowController {
             rightFileGridView = gridView
             rightDetailsBar = detailsBar
             rightToolsModule = toolsModule
+            rightContentHost = contentHost
         }
 
         return container
