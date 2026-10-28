@@ -15,6 +15,13 @@ struct FFDockLayout: Equatable {
 }
 
 enum FFDockLayoutPolicy {
+    /// 详情栏 leading=8 时，为得到固定宽度需要的 trailing 常量（容器宽度变化时重算）。
+    static func trailingConstant(containerWidth: CGFloat,
+                                 preferredWidth: CGFloat,
+                                 leading: CGFloat = 8) -> CGFloat {
+        let width = min(preferredWidth, max(0, containerWidth - leading * 2))
+        return width + leading - containerWidth
+    }
     static func layout(isSinglePane: Bool,
                        paneWidth: CGFloat,
                        isExpanded: Bool) -> FFDockLayout {

@@ -35,6 +35,13 @@ final class FFDockLayoutPolicyTests: XCTestCase {
         XCTAssertEqual(layout.visibleActions, 2)
     }
 
+    func testFixedWidthTrailingMath() {
+        XCTAssertEqual(FFDockLayoutPolicy.trailingConstant(containerWidth: 600, preferredWidth: 300), -292)
+        XCTAssertEqual(FFDockLayoutPolicy.trailingConstant(containerWidth: 600, preferredWidth: 552), -40)
+        // 容器太窄时夹到两侧 8pt 留白
+        XCTAssertEqual(FFDockLayoutPolicy.trailingConstant(containerWidth: 400, preferredWidth: 552), -8)
+    }
+
     func testThresholdIsInclusive() {
         let layout = FFDockLayoutPolicy.layout(isSinglePane: true, paneWidth: 380, isExpanded: false)
         XCTAssertFalse(layout.actionsBottomRow)

@@ -728,6 +728,8 @@ final class FFToolsModuleCoordinator {
     private let detailsBar: ExpandableDetailsBar
     private let side: PaneSide
     private let contextProvider: () -> FFToolContext?
+    /// B2：收起/展开的固定底坞宽度（单栏 300/552，双栏 180/402），由控制器注入。
+    var dockBarWidthProvider: ((Bool) -> CGFloat)?
     private let taskSummaryProvider: () -> FFTaskSummary
 
     let button = FFRoundToolButton()
@@ -843,11 +845,28 @@ final class FFToolsModuleCoordinator {
 
     /// 展开/收起：展开时隐藏工具按钮并让胶囊铺到右侧 8pt；收起时恢复 54pt 圆钮。
     func detailsBarExpansionDidChange(_ expanded: Bool) {
-        detailsBarTrailingConstraint.constant = expanded ? -8 : -70
         button.isHidden = expanded
+        updateDockBarWidth()
         if expanded {
             closeTools()
         }
+    }
+
+    /// 按注入的固定宽度更新 trailing 常量：leading=8，宽度 = 容器宽 - 8 - |trailing|。
+    func updateDockBarWidth() {
+        guard !isToolsOpen else { return }
+        guard let provider = dockBarWidthProvider else {
+            // 旧行为：无宽度提供方时展开铺满、收起让出工具钮。
+            detailsBarTrailingConstraint.constant = detailsBar.isExpanded ? -8 : -70
+            container.layoutSubtreeIfNeeded()
+            return
+        }
+        let containerWidth = container.bounds.width
+        guard containerWidth > 0 else { return }
+        detailsBarTrailingConstraint.constant = FFDockLayoutPolicy.trailingConstant(
+            containerWidth: containerWidth,
+            preferredWidth: provider(detailsBar.isExpanded))
+        container.layoutSubtreeIfNeeded()
     }
 
     private var canAnimateMorph: Bool {
@@ -967,7 +986,7 @@ final class FFToolsModuleCoordinator {
             guard let self, self.morphGeneration == generation, !self.isToolsOpen else { return }
             self.detailsBarWidthConstraint.isActive = false
             self.detailsBarTrailingConstraint.isActive = true
-            self.detailsBarTrailingConstraint.constant = self.detailsBar.isExpanded ? -8 : -70
+            self.updateDockBarWidth()
             self.container.layoutSubtreeIfNeeded()
             self.finishClosing(restoreContentAnimated: true)
         }
@@ -982,7 +1001,7 @@ final class FFToolsModuleCoordinator {
         }
         detailsBarWidthConstraint.isActive = false
         detailsBarTrailingConstraint.isActive = true
-        detailsBarTrailingConstraint.constant = detailsBar.isExpanded ? -8 : -70
+        updateDockBarWidth()
         button.isHidden = detailsBar.isExpanded
         button.alphaValue = 1
         closeButton.isHidden = true
