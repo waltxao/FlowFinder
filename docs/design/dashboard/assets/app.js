@@ -1,11 +1,15 @@
 /*
  * FlowFinder 设计仪表盘 — SPA 壳与 hash 路由。
- * 纯静态实现：只读取 window.DASHBOARD_DATA，不使用网络、fetch 或外部依赖。
+ * 主数据只读取 window.DASHBOARD_DATA，不使用外部依赖。
+ * data/ledger.json 与 data/sync.json 为可选增强：读取失败时保持明确空态，
+ * 页面在 file:// 下仍可完整使用（file:// 可能拦截本地 JSON 请求）。
  */
 (function () {
   'use strict';
 
   const DATA = window.DASHBOARD_DATA;
+  const TOTAL_MODULES = 16;
+  const RECENT_LEDGER_LIMIT = 5;
 
   const ROUTE_LABELS = {
     overview: '总览',
@@ -55,8 +59,18 @@
 
   let currentRoute = { name: 'overview', id: null, path: 'overview' };
 
+  // 可选的运行时数据：存在时使用，缺省时保持空态，绝不伪造台账条目。
+  const externalData = {
+    ledger: hasData() && Array.isArray(DATA.ledger) ? DATA.ledger : null,
+    sync: hasData() && isRecord(DATA.sync) ? DATA.sync : null
+  };
+
   function hasData() {
     return Boolean(DATA && Array.isArray(DATA.modules) && Array.isArray(DATA.batches));
+  }
+
+  function isRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
   }
 
   function escapeHtml(value) {
@@ -208,8 +222,160 @@
       modules,
       totals,
       weighted,
-      completion: modules.length === 0 ? 0 : Math.round((weighted / modules.length) * 100)
+      completion: TOTAL_MODULES === 0 ? 0 : Math.round((weighted / TOTAL_MODULES) * 100)
     };
+  }
+
+  function completionRingHTML(completion) {
+    const dashOffset = 100 - completion;
+    return `<div class="completion-ring" role="img" aria-label="完成度 ${completion}%">
+      <svg viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+        <circle class="completion-ring__track" cx="60" cy="60" r="50" pathLength="100"></circle>
+        <circle class="completion-ring__value" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${dashOffset}"></circle>
+      </svg>
+      <span class="completion-ring__text"><strong>${completion}%</strong><span>加权完成度</span></span>
+    </div>`;
+  }
+
+  function batchStripHTML() {
+    const batches = Array.isArray(DATA.batches) ? DATA.batches : [];
+    return `<section class="card batch-strip-card" data-section="batches" aria-labelledby="batch-strip-title">
+      <div class="card__header">
+        <h2 id="batch-strip-title">批次状态</h2>
+        <a class="text-link" href="#/batches">全部批次</a>
+      </div>
+      <ol class="batch-strip">
+        ${batches.map((batch) => `<li class="batch-pill" data-batch="${escapeHtml(batch.id)}" data-status="${escapeHtml(batch.status)}">
+          <span class="batch-pill__id">${escapeHtml(batch.id)}</span>
+          <span class="batch-pill__title">${escapeHtml(batch.title)}</span>
+          ${batchStatusChip(batch.status)}
+        </li>`).join('')}
+      </ol>
+    </section>`;
+  }
+
+  function pendingDecisionsCardHTML(pending) {
+    if (pending.length === 0) {
+      return `<section class="card" data-section="pending-decisions" aria-labelledby="pending-decisions-title">
+        <div class="card__header"><h2 id="pending-decisions-title">待确认决策</h2><span class="card__hint">0 条待确认</span></div>
+        <p class="empty-note">暂无待确认决策。</p>
+      </section>`;
+    }
+
+    const moduleById = new Map(modulesInOrder().map((module) => [module.id, module]));
+    const rows = pending.map((decision) => {
+      const module = moduleById.get(decision.moduleId);
+      const moduleTitle = module ? module.title : decision.moduleId;
+      const link = module
+        ? `<a class="text-link" href="${moduleHref(module)}" data-decision-module="${escapeHtml(module.id)}">查看模块</a>`
+        : '';
+      return `<li class="decision-row" data-pending-decision="${escapeHtml(decision.id)}">
+        <div class="decision-row__body">
+          <p class="decision-row__title">${escapeHtml(decision.title)}</p>
+          <p class="decision-row__meta">${escapeHtml(moduleTitle)} · ${escapeHtml(decision.question)}</p>
+        </div>
+        ${link}
+      </li>`;
+    }).join('');
+
+    return `<section class="card" data-section="pending-decisions" aria-labelledby="pending-decisions-title">
+      <div class="card__header">
+        <h2 id="pending-decisions-title">待确认决策</h2>
+        <span class="card__hint">${pending.length} 条待确认 · 确认前阻塞实现</span>
+      </div>
+      <ul class="decision-list">${rows}</ul>
+    </section>`;
+  }
+
+  function ledgerEntryHTML(entry) {
+    const moduleLinks = (Array.isArray(entry.moduleIds) ? entry.moduleIds : [])
+      .map((moduleId) => modulesInOrder().find((module) => module.id === moduleId))
+      .filter(Boolean)
+      .map((module) => `<a class="ledger-row__module" href="${moduleHref(module)}">${escapeHtml(module.nav || module.title)}</a>`)
+      .join('');
+    const batch = entry.batch ? `<span class="ledger-row__batch">${escapeHtml(entry.batch)}</span>` : '';
+    const meta = [batch, moduleLinks].filter(Boolean).join(' ');
+    return `<li class="ledger-row" data-ledger-entry>
+      <span class="ledger-row__date">${escapeHtml(entry.date || '—')}</span>
+      <div class="ledger-row__body">
+        <p class="ledger-row__text">${escapeHtml(entry.text)}</p>
+        ${meta ? `<p class="ledger-row__meta">${meta}</p>` : ''}
+      </div>
+    </li>`;
+  }
+
+  function recentChangesCardHTML() {
+    const ledger = externalData.ledger;
+    if (!Array.isArray(ledger)) {
+      return `<section class="card" data-section="recent-changes" aria-labelledby="recent-changes-title">
+        <div class="card__header"><h2 id="recent-changes-title">最近变更</h2><span class="card__hint">等待台账抽取</span></div>
+        <p class="empty-note">台账尚未接入（Task 8）</p>
+      </section>`;
+    }
+
+    const entries = ledger
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => isRecord(entry) && typeof entry.text === 'string' && entry.text.trim())
+      .sort((left, right) => {
+        const byDate = String(right.entry.date || '').localeCompare(String(left.entry.date || ''));
+        return byDate !== 0 ? byDate : left.index - right.index;
+      })
+      .slice(0, RECENT_LEDGER_LIMIT)
+      .map(({ entry }) => entry);
+
+    return `<section class="card" data-section="recent-changes" aria-labelledby="recent-changes-title">
+      <div class="card__header">
+        <h2 id="recent-changes-title">最近变更</h2>
+        <span class="card__hint">最近 ${RECENT_LEDGER_LIMIT} 条台账记录</span>
+      </div>
+      ${entries.length === 0
+        ? '<p class="empty-note">暂无台账条目。</p>'
+        : `<ol class="ledger-list">${entries.map(ledgerEntryHTML).join('')}</ol>`}
+    </section>`;
+  }
+
+  function evidenceVersionMismatches() {
+    const desktopVersion = (DATA.meta && DATA.meta.desktopVersion) || '';
+    const mismatches = [];
+    for (const module of modulesInOrder()) {
+      const evidence = Array.isArray(module.evidence) ? module.evidence : [];
+      for (const entry of evidence) {
+        if (!isRecord(entry) || !entry.version) continue;
+        if (entry.version !== desktopVersion) mismatches.push({ module, entry });
+      }
+    }
+    return mismatches;
+  }
+
+  function staleState() {
+    const meta = DATA.meta || {};
+    const reasons = [];
+    const sync = externalData.sync;
+
+    if (isRecord(sync) && sync.head && meta.lastSyncedCommit && sync.head !== meta.lastSyncedCommit) {
+      reasons.push(`data.js 同步提交 ${meta.lastSyncedCommit} 与 data/sync.json 的最新提交 ${sync.head} 不一致`);
+    }
+
+    const mismatches = evidenceVersionMismatches();
+    if (mismatches.length > 0) {
+      const versions = [...new Set(mismatches.map(({ entry }) => entry.version))].join('、');
+      const modules = [...new Set(mismatches.map(({ module }) => module.title))].join('、');
+      reasons.push(`证据版本 ${versions} 与桌面版本 ${meta.desktopVersion || '—'} 不一致（${modules}）`);
+    }
+
+    return reasons.length === 0 ? null : { reasons, hasSync: isRecord(sync) };
+  }
+
+  function staleBannerHTML() {
+    const stale = staleState();
+    if (!stale) return '';
+    return `<aside class="stale-banner" data-banner="stale" role="status">
+      <div class="stale-banner__body">
+        <strong>数据过期</strong>
+        <p>${stale.reasons.map(escapeHtml).join('；')}</p>
+      </div>
+      <span class="stale-banner__source">${stale.hasSync ? '来源 data/sync.json' : '来源 data.js 证据'}</span>
+    </aside>`;
   }
 
   function moduleTableRow(module) {
@@ -222,13 +388,14 @@
     </tr>`;
   }
 
-  function overviewPageHTML() {
+  function renderOverview() {
     const { modules, totals, weighted, completion } = computeProgress();
     const decisions = Array.isArray(DATA.decisions) ? DATA.decisions : [];
-    const pendingDecisions = decisions.filter((decision) => decision.status === 'pending').length;
+    const pending = decisions.filter((decision) => decision.status === 'pending');
     const meta = DATA.meta || {};
 
-    return `<header class="page-header">
+    return `${staleBannerHTML()}
+    <header class="page-header">
       <div>
         <p class="eyebrow">设计与实现事实源</p>
         <h1>总览</h1>
@@ -241,10 +408,14 @@
       </div>
     </header>
     <section class="stat-grid" aria-label="完成度统计">
-      <article class="stat-card stat-card--hero" data-stat="completion" data-value="${completion}">
-        <span class="stat-label">完成度</span>
-        <strong class="stat-value">${completion}%</strong>
-        <span class="stat-hint">按实现状态加权 · 分母 ${modules.length} 个模块</span>
+      <article class="stat-card stat-card--hero completion-card" data-stat="completion" data-value="${completion}">
+        ${completionRingHTML(completion)}
+        <p class="completion-formula">加权 ${weighted.toFixed(2)} / ${TOTAL_MODULES} · 权重 0 / 0.4 / 0.75 / 1</p>
+      </article>
+      <article class="stat-card" data-stat="modules-accepted" data-value="${totals.accepted}">
+        <span class="stat-label">验收通过</span>
+        <strong class="stat-value">${totals.accepted}</strong>
+        <span class="stat-hint">设计、实现与证据齐全</span>
       </article>
       <article class="stat-card" data-stat="modules-implemented" data-value="${totals.implemented}">
         <span class="stat-label">已实现待验</span>
@@ -261,21 +432,21 @@
         <strong class="stat-value">${totals.not_started}</strong>
         <span class="stat-hint">等待设计冻结后实施</span>
       </article>
-      <article class="stat-card" data-stat="modules-accepted" data-value="${totals.accepted}">
-        <span class="stat-label">验收通过</span>
-        <strong class="stat-value">${totals.accepted}</strong>
-        <span class="stat-hint">设计、实现与证据齐全</span>
-      </article>
-      <article class="stat-card" data-stat="pending-decisions" data-value="${pendingDecisions}">
+      <article class="stat-card" data-stat="pending-decisions" data-value="${pending.length}">
         <span class="stat-label">待确认决策</span>
-        <strong class="stat-value">${pendingDecisions}</strong>
+        <strong class="stat-value">${pending.length}</strong>
         <span class="stat-hint">确认前阻塞对应实现</span>
       </article>
     </section>
-    <section class="card" aria-labelledby="module-status-title">
+    ${batchStripHTML()}
+    <div class="overview-columns">
+      ${pendingDecisionsCardHTML(pending)}
+      ${recentChangesCardHTML()}
+    </div>
+    <section class="card module-status-card" aria-labelledby="module-status-title">
       <div class="card__header">
         <h2 id="module-status-title">模块状态</h2>
-        <span class="card__hint">${totals.implemented + totals.accepted} 个已实现 · ${pendingDecisions} 个决策待确认</span>
+        <span class="card__hint">${totals.implemented + totals.accepted} 个已实现 · ${pending.length} 个决策待确认</span>
       </div>
       <div class="table-wrap">
         <table class="table">
@@ -284,12 +455,12 @@
         </table>
       </div>
     </section>
-    <p class="formula-note">完成度权重：未开始 0 · 进行中 0.4 · 已实现待验 0.75 · 验收通过 1；当前加权 ${weighted.toFixed(2)} / ${modules.length}。</p>`;
+    <p class="formula-note">完成度权重：未开始 0 · 进行中 0.4 · 已实现待验 0.75 · 验收通过 1；当前加权 ${weighted.toFixed(2)} / ${TOTAL_MODULES}（分母固定 16）。</p>`;
   }
 
   function modulePageHTML() {
     const module = DATA.modules.find((candidate) => candidate.id === currentRoute.id);
-    if (!module) return overviewPageHTML();
+    if (!module) return renderOverview();
 
     const decisions = Array.isArray(DATA.decisions) ? DATA.decisions : [];
     const pending = decisions.filter(
@@ -426,7 +597,7 @@
         return termsPageHTML();
       case 'overview':
       default:
-        return overviewPageHTML();
+        return renderOverview();
     }
   }
 
@@ -438,14 +609,60 @@
     return ROUTE_LABELS[currentRoute.name] || ROUTE_LABELS.overview;
   }
 
+  // 可选增强：台账与同步戳。读取失败（含 file:// 拦截）时保持空态。
+  function fetchOptionalJSON(relativePath) {
+    if (typeof window.fetch !== 'function') return Promise.resolve(null);
+    return window
+      .fetch(relativePath, { cache: 'no-store' })
+      .then((response) => (response && response.ok ? response.json() : null))
+      .catch(() => null);
+  }
+
+  function loadOptionalExternalData() {
+    Promise.all([
+      fetchOptionalJSON('data/ledger.json'),
+      fetchOptionalJSON('data/sync.json')
+    ]).then(([ledger, sync]) => {
+      let changed = false;
+
+      if (Array.isArray(ledger)) {
+        externalData.ledger = ledger;
+        changed = true;
+      } else if (isRecord(ledger) && Array.isArray(ledger.entries)) {
+        externalData.ledger = ledger.entries;
+        changed = true;
+      }
+
+      if (isRecord(sync)) {
+        externalData.sync = sync;
+        changed = true;
+      }
+
+      if (changed && currentRoute.name === 'overview') renderRoute();
+    });
+  }
+
   function selfTestResult() {
     const modules = hasData() ? modulesInOrder() : [];
-    return JSON.stringify({
+    const result = {
       route: currentRoute.path,
       modules: modules.length,
       navItems: document.querySelectorAll('.sidebar nav a').length,
       moduleRoutes: modules.map((module) => moduleHref(module))
-    });
+    };
+
+    if (currentRoute.name === 'overview' && hasData()) {
+      const progress = computeProgress();
+      const decisions = Array.isArray(DATA.decisions) ? DATA.decisions : [];
+      result.overview = {
+        completion: progress.completion,
+        pendingDecisions: decisions.filter((decision) => decision.status === 'pending').length,
+        stale: staleState() !== null,
+        ledgerLoaded: Array.isArray(externalData.ledger)
+      };
+    }
+
+    return JSON.stringify(result);
   }
 
   function appendSelfTest() {
@@ -488,6 +705,7 @@
     normalizeInitialHash();
     window.addEventListener('hashchange', renderRoute);
     renderRoute();
+    loadOptionalExternalData();
   }
 
   if (document.readyState === 'loading') {
