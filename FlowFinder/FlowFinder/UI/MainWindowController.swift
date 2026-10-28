@@ -281,6 +281,51 @@ final class FFSidebarRevealHost: NSView {
 
 // MARK: - MainWindowController
 
+/// 窗口级渐变画布（确认稿 ff-glass-scope）：侧栏/顶栏透明叠在其上，
+/// 列表卡片保持不透明白底；深色模式使用对应深色渐变。
+final class FFWindowCanvasGradientView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("FFWindowCanvasGradientView 不支持 IB 初始化") }
+
+    override func makeBackingLayer() -> CALayer {
+        let gradient = CAGradientLayer()
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 0.7, y: 1)
+        gradient.locations = [0, 0.42, 1]
+        return gradient
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    private func updateColors() {
+        guard let gradient = layer as? CAGradientLayer else { return }
+        var colors: [CGColor] = []
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let palette: [NSColor] = isDark
+                ? [NSColor(hex: "#1a1a2e") ?? .black, NSColor(hex: "#16213e") ?? .black,
+                   NSColor(hex: "#0f3460") ?? .black, NSColor(hex: "#1a1a3e") ?? .black]
+                : [NSColor(hex: "#e9f1ff") ?? .white, NSColor(hex: "#f3ecff") ?? .white,
+                   NSColor(hex: "#e9fbf4") ?? .white]
+            if isDark { gradient.locations = [0, 0.4, 0.7, 1] } else { gradient.locations = [0, 0.42, 1] }
+            colors = palette.map(\.cgColor)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.colors = colors
+        CATransaction.commit()
+    }
+}
+
 public class MainWindowController: NSWindowController {
 
     /// 撤销/重做文件操作串行队列：保证 undo 与 redo 的文件操作按序执行，
@@ -943,6 +988,17 @@ public class MainWindowController: NSWindowController {
                 visualEffectView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
             ])
         }
+
+        // 确认稿 ff-glass-scope：侧栏/顶栏透明，需要一层带色渐变作玻璃底；
+        // 列表卡片仍为不透明白底。
+        let canvas = FFWindowCanvasGradientView(frame: .zero)
+        containerView.addSubview(canvas)
+        NSLayoutConstraint.activate([
+            canvas.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            canvas.topAnchor.constraint(equalTo: containerView.topAnchor),
+            canvas.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+        ])
 
         // mainContainer 作为玻璃背景的兄弟视图（在上方），确保鼠标事件直达
         containerView.addSubview(mainContainer)
@@ -2965,6 +3021,8 @@ public class MainWindowController: NSWindowController {
             }
         }
         globalTopBar?.setSinglePaneMode(single)
+        leftFileListView?.setSinglePaneMode(single)
+        rightFileListView?.setSinglePaneMode(single)
         // 单双栏切换后标签组/工具栏位置重算
         applySidebarHiddenToolbarInset()
         refreshAllTitleHeaders()

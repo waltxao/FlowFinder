@@ -679,6 +679,8 @@ private struct FFDisplayRow {
 /// NSTableView-based file list view with 4 columns (名称/修改日期/类型/大小)
 /// 标签以药丸形式内联显示在名称列的文件名之后
 public class FileListView: NSView, FFRegionAware {
+    /// 单栏 40 / 双栏 34（确认稿 ff-rowheight B）。
+    var isSinglePaneMode = false
 
     /// 文件列表属于面板区：空白处保留框选，按下不产生任何拖动
     var ffRegion: FFRegion { .panel }
@@ -1099,7 +1101,7 @@ public class FileListView: NSView, FFRegionAware {
         tableView.usesAlternatingRowBackgroundColors = false
         // Wave4 Task 4: 行高走密度三档（紧凑 22 / 标准 26 / 宽松 32），默认标准；
         // 带标签行高在 heightOfRow 中按档位联动（42/48/56）
-        tableView.rowHeight = FFListDensity.current.baseRowHeight
+        tableView.rowHeight = FFListDensity.current.rowHeight(isSinglePane: isSinglePaneMode)
         // 设置页切换密度后广播刷新（重读档位 + 重算行高）
         NotificationCenter.default.addObserver(
             self, selector: #selector(listDensityDidChange),
@@ -2185,17 +2187,25 @@ extension FileListView: NSTableViewDelegate {
         // 任务 F10-8 / F11-5: 分组标题行高度 24（仿访达，留出标题+计数徽章+底部分隔线空间）
         // 需求 #11：标签改为名称后的色点，不再撑高行——所有文件行统一走密度档位（26/30/36）
         let density = FFListDensity.current
-        guard row < displayRows.count else { return density.baseRowHeight }
+        guard row < displayRows.count else { return density.rowHeight(isSinglePane: isSinglePaneMode) }
         let displayRow = displayRows[row]
         if displayRow.isHeader { return 24 }
-        return density.baseRowHeight
+        return density.rowHeight(isSinglePane: isSinglePaneMode)
     }
 
     // MARK: - Wave4 Task 4: 列表密度切换
 
     /// 设置页（或将来其他入口）切换密度后：重读档位并整表刷新行高
     @objc private func listDensityDidChange() {
-        tableView.rowHeight = FFListDensity.current.baseRowHeight
+        tableView.rowHeight = FFListDensity.current.rowHeight(isSinglePane: isSinglePaneMode)
+        reloadData()
+    }
+
+    /// 单/双栏模式由控制器同步；行高按确认稿取 40（单）或 34（双）。
+    func setSinglePaneMode(_ single: Bool) {
+        guard isSinglePaneMode != single else { return }
+        isSinglePaneMode = single
+        tableView.rowHeight = FFListDensity.current.rowHeight(isSinglePane: single)
         reloadData()
     }
 

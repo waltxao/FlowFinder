@@ -30,6 +30,8 @@ enum SidebarMetrics {
     static let sectionHeaderHeight: CGFloat = 22
     /// 收藏项行高（B2 规格 §3.2：30）
     static let rowHeight: CGFloat = 30
+    /// 位置行：名称 + 容量文字 + 2pt 容量条（确认稿侧栏）。
+    static let deviceRowHeight: CGFloat = 44
     /// 空态引导行
     static let emptyHintHeight: CGFloat = 26
 }
@@ -825,7 +827,7 @@ class SidebarView: NSView, FFRegionAware {
             let row = makePlaceRow(dev)
             placesRowsStack.addArrangedSubview(row)
             NSLayoutConstraint.activate([
-                row.heightAnchor.constraint(equalToConstant: SidebarMetrics.rowHeight),
+                row.heightAnchor.constraint(equalToConstant: SidebarMetrics.deviceRowHeight),
                 row.widthAnchor.constraint(equalTo: placesRowsStack.widthAnchor),
             ])
         }
@@ -1766,6 +1768,11 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
         return ""
     }
 
+    /// 位置行 44pt：名称 + 容量文字 + 2pt 容量条（确认稿侧栏）。
+    override func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        44
+    }
+
     // MARK: - B9: 覆盖 viewFor，使用自定义 DeviceCellView
 
     override func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -1799,6 +1806,11 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
 
     private let iconView = NSImageView()
     private let nameField = NSTextField(labelWithString: "")
+    private let capacityLabel = NSTextField(labelWithString: "")
+    private let capacityTrack = NSView()
+    private let capacityFill = NSView()
+    private var capacityFillWidth: NSLayoutConstraint!
+    private var usageRatio: CGFloat = 0
 
     /// 当前设备名（供 tooltip 使用）
     private var deviceName: String = ""
@@ -1837,6 +1849,24 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         // 2026-10-18 #4：位置行不再显示「X GB 可用」——访达同构只留图标 + 名称，
         // 容量信息保留在悬停气泡里（不占行宽、不打断扫读）。
 
+        capacityLabel.font = FFDesign.Text.xs
+        capacityLabel.textColor = NSColor.secondaryLabelColor
+        capacityLabel.lineBreakMode = .byTruncatingTail
+        capacityLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(capacityLabel)
+
+        capacityTrack.wantsLayer = true
+        capacityTrack.layer?.cornerRadius = 1
+        capacityTrack.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
+        capacityTrack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(capacityTrack)
+
+        capacityFill.wantsLayer = true
+        capacityFill.layer?.cornerRadius = 1
+        capacityFill.translatesAutoresizingMaskIntoConstraints = false
+        capacityTrack.addSubview(capacityFill)
+        capacityFillWidth = capacityFill.widthAnchor.constraint(equalToConstant: 0)
+
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -1845,8 +1875,22 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
 
             nameField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
             nameField.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
-            nameField.centerYAnchor.constraint(equalTo: centerYAnchor),
+            nameField.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             nameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
+
+            capacityLabel.leadingAnchor.constraint(equalTo: nameField.leadingAnchor),
+            capacityLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            capacityLabel.topAnchor.constraint(equalTo: nameField.bottomAnchor, constant: 1),
+
+            capacityTrack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            capacityTrack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            capacityTrack.topAnchor.constraint(equalTo: capacityLabel.bottomAnchor, constant: 4),
+            capacityTrack.heightAnchor.constraint(equalToConstant: 2),
+
+            capacityFill.leadingAnchor.constraint(equalTo: capacityTrack.leadingAnchor),
+            capacityFill.centerYAnchor.constraint(equalTo: capacityTrack.centerYAnchor),
+            capacityFill.heightAnchor.constraint(equalTo: capacityTrack.heightAnchor),
+            capacityFillWidth,
         ])
     }
 
@@ -1862,7 +1906,39 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
 
         // 设备图标（B2：外置卷 externaldrive、网络卷 network 可区分）
         iconView.image = FFChromeIcon.image(FFSidebarDevicePolicy.iconName(for: dev), size: 13)
-        // 2026-10-18 #4：行内不再显示「X GB 可用」，容量只在悬停气泡里出现
+
+        if dev.totalSize > 0 {
+            usageRatio = CGFloat(dev.totalSize - min(dev.freeSize, dev.totalSize)) / CGFloat(dev.totalSize)
+            capacityLabel.stringValue = "\(Self.formatBytes(dev.freeSize)) 可用，共 \(Self.formatBytes(dev.totalSize))"
+        } else {
+            usageRatio = 0
+            capacityLabel.stringValue = "容量未知"
+        }
+        let fillColor = usageRatio >= 0.85 ? NSColor.systemOrange : FFAccent.current
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            capacityFill.layer?.backgroundColor = fillColor.cgColor
+        }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let width = max(0, capacityTrack.bounds.width * usageRatio)
+        if abs(capacityFillWidth.constant - width) > 0.5 {
+            capacityFillWidth.constant = width
+        }
+    }
+
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useGB, .useMB, .useTB]
+        formatter.includesUnit = true
+        return formatter
+    }()
+
+    private static func formatBytes(_ bytes: UInt64) -> String {
+        byteFormatter.string(fromByteCount: Int64(clamping: bytes))
     }
 
     // MARK: - Tracking Area (悬停检测)
@@ -2011,6 +2087,10 @@ private class TagRowView: NSView, FFRegionAware {
     var isFiltered: Bool = false {
         didSet { guard isFiltered != oldValue else { return }; applyBackground() }
     }
+    /// 标签色：侧栏胶囊底色 = 标签色 14%，悬停 22%，筛选 30%。
+    var tagColor: NSColor = .systemBlue {
+        didSet { applyBackground() }
+    }
     /// B2：键盘激活（空格/回车）与拖文件入标签。
     var onActivate: (() -> Void)?
     var onFilesDropped: (([URL]) -> Void)?
@@ -2027,7 +2107,7 @@ private class TagRowView: NSView, FFRegionAware {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = SidebarMetrics.rowHeight / 2
+        layer?.cornerRadius = 9
         layer?.backgroundColor = NSColor.clear.cgColor
         registerForDraggedTypes([.fileURL])
     }
@@ -2035,7 +2115,7 @@ private class TagRowView: NSView, FFRegionAware {
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         wantsLayer = true
-        layer?.cornerRadius = SidebarMetrics.rowHeight / 2
+        layer?.cornerRadius = 9
         registerForDraggedTypes([.fileURL])
     }
 
@@ -2125,11 +2205,11 @@ private class TagRowView: NSView, FFRegionAware {
     private func applyBackground() {
         let color: NSColor
         if isFiltered {
-            color = FFAccent.current.withAlphaComponent(0.15)
+            color = tagColor.withAlphaComponent(0.30)
         } else if isHovered {
-            color = NSColor.labelColor.withAlphaComponent(0.06)
+            color = tagColor.withAlphaComponent(0.22)
         } else {
-            color = .clear
+            color = tagColor.withAlphaComponent(0.14)
         }
         var resolved = NSColor.clear.cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -2170,8 +2250,8 @@ private class TagFlowView: NSView {
         let sv = NSStackView()
         sv.orientation = .vertical
         // 行式：每行铺满侧栏宽度（计数需右对齐），故用 .width 而非 .leading 对齐
-        sv.alignment = .width
-        sv.spacing = 2                   // 行式行间距 2pt（DESIGN-SPEC §5.2）
+        sv.alignment = .leading
+        sv.spacing = 4                   // 胶囊标签：左对齐、4pt 间距
         sv.distribution = .fill           // 各行按内容填充
         sv.translatesAutoresizingMaskIntoConstraints = false
         sv.wantsLayer = true
@@ -2181,10 +2261,10 @@ private class TagFlowView: NSView {
 
     // MARK: - Layout Constants (行式，DESIGN-SPEC §5.2)
 
-    /// 行高 24pt
-    private let rowHeight: CGFloat = 24
-    /// 行间距 2pt
-    private let rowSpacing: CGFloat = 2
+    /// 胶囊高 18pt
+    private let rowHeight: CGFloat = 18
+    /// 胶囊间距 4pt
+    private let rowSpacing: CGFloat = 4
     private let dotSize: CGFloat = 8
     /// 行左内边距（色点距行左缘）
     private let rowPaddingLeading: CGFloat = 6
@@ -2292,32 +2372,25 @@ private class TagFlowView: NSView {
         row.translatesAutoresizingMaskIntoConstraints = false
         row.identifier = NSUserInterfaceItemIdentifier(tag.id)
         row.isFiltered = isHighlighted
+        row.tagColor = tagColor
         row.toolTip = tag.name
 
-        // 圆点（8x8，tag.color）
-        let dot = NSView()
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = tagColor.cgColor
-        dot.layer?.cornerRadius = dotSize / 2
-        dot.translatesAutoresizingMaskIntoConstraints = false
-
-        // 名称（13pt；筛选态加粗）
+        // 名称：标签色文字，胶囊底色由 TagRowView 统一绘制
         let label = NSTextField(labelWithString: tag.name)
         label.font = isHighlighted
-            ? NSFont.boldSystemFont(ofSize: 13)
-            : NSFont.systemFont(ofSize: 13)
-        label.textColor = NSColor.labelColor
+            ? NSFont.boldSystemFont(ofSize: 12)
+            : NSFont.systemFont(ofSize: 12)
+        label.textColor = tagColor
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
-        // 名称吸收剩余宽度，把计数推到最右；空间不足时优先截断名称
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.required, for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        // 计数（11pt 次级灰，右对齐；0 / 未知不显示）
+        // 计数：同色系弱化，跟在名称后（胶囊内）
         let countLabel = NSTextField(labelWithString: "")
-        countLabel.font = NSFont.systemFont(ofSize: 11)
-        countLabel.textColor = NSColor.secondaryLabelColor
-        countLabel.alignment = .right
+        countLabel.font = FFDesign.Text.xs
+        countLabel.textColor = tagColor.withAlphaComponent(0.75)
+        countLabel.alignment = .left
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -2325,21 +2398,15 @@ private class TagFlowView: NSView {
         countLabel.stringValue = count > 0 ? "\(count)" : ""
         countLabel.isHidden = count <= 0
 
-        row.addSubview(dot)
         row.addSubview(label)
         row.addSubview(countLabel)
 
         NSLayoutConstraint.activate([
-            dot.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: rowPaddingLeading),
-            dot.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: dotSize),
-            dot.heightAnchor.constraint(equalToConstant: dotSize),
-
-            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: dotLabelGap),
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 8),
             label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
 
-            countLabel.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
-            countLabel.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -rowPaddingTrailing),
+            countLabel.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 5),
+            countLabel.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -8),
             countLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
         ])
 

@@ -39,12 +39,12 @@ final class FFMainWindowMetricsTests: XCTestCase {
     }
 
     func testDensityHeightsMatchSpec() {
-        XCTAssertEqual(FFListDensity.relaxed.baseRowHeight, 38)
-        XCTAssertEqual(FFListDensity.relaxed.taggedRowHeight, 44)
-        XCTAssertEqual(FFListDensity.standard.baseRowHeight, 34)
-        XCTAssertEqual(FFListDensity.standard.taggedRowHeight, 40)
-        XCTAssertEqual(FFListDensity.compact.baseRowHeight, 30)
-        XCTAssertEqual(FFListDensity.compact.taggedRowHeight, 36)
+        XCTAssertEqual(FFListDensity.relaxed.rowHeight(isSinglePane: true), 44)
+        XCTAssertEqual(FFListDensity.relaxed.rowHeight(isSinglePane: false), 38)
+        XCTAssertEqual(FFListDensity.standard.rowHeight(isSinglePane: true), 40)
+        XCTAssertEqual(FFListDensity.standard.rowHeight(isSinglePane: false), 34)
+        XCTAssertEqual(FFListDensity.compact.rowHeight(isSinglePane: true), 36)
+        XCTAssertEqual(FFListDensity.compact.rowHeight(isSinglePane: false), 30)
     }
 
     func testSidebarRowHeightHasSingleSource() {
