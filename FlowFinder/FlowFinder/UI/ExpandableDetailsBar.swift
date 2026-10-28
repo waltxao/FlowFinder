@@ -399,8 +399,10 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private var columnViews: [NSStackView] = []
 
     /// 展开/收起状态。设置时自动带动画过渡。
+    private var isSyncingExpandedFlag = false
     var isExpanded: Bool = false {
         didSet {
+            guard !isSyncingExpandedFlag else { return }
             guard isExpanded != oldValue else { return }
             let last = tierState.lastExpanded
             tierState = FFDetailsBarTierState(tier: isExpanded ? last : .collapsed,
@@ -500,6 +502,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     /// 底部预留空白，使滚到底时最后一行完整露出。回调在收起/展开/拖拽/远端同步后触发，
     /// 参数为详情栏当前高度（含浮层距容器底部的 8pt 由接收方自行补上）。
     var onHeightChanged: ((CGFloat) -> Void)?
+    /// B2：档位变化（含拉手 Increment/Decrement）后通知外部重算固定宽度。
+    var onTierChanged: (() -> Void)?
 
     /// V0.8.0：当前高度（收起 = 54，展开 = 记忆的可调高度）。
     /// 供 MainWindowController 在接线后做一次初始同步——`applyExpandedState` 在
@@ -1102,7 +1106,6 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
         expandedStack.addArrangedSubview(modules)
         setupDockActionRow()
-        expandedStack.addArrangedSubview(dockActionRow)
         // fileTypeInfoContainer 常年空置——专属信息行在 mainColumn1；从堆栈摘除避免与 modules 等高约束打架。
         // 属性与 clearFileTypeSpecificInfo 保持不动
 
@@ -1857,6 +1860,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         let height = appliedTierHeight()
         heightConstraint.constant = height
         let expanded = tierState.tier != .collapsed
+        isSyncingExpandedFlag = true
+        isExpanded = expanded
+        isSyncingExpandedFlag = false
         compactView.isHidden = expanded
         expandedView.isHidden = !expanded
         dividerIconToCol1?.isHidden = !expanded
@@ -1900,6 +1906,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
         // 通知外部同步列表底部留白（收起/展开/吸附都会改变遮挡高度）
         onHeightChanged?(height)
+        onTierChanged?()
     }
 
     // MARK: - 路径交互（Phase 4：点击/右键均复制）

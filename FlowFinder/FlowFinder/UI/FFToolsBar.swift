@@ -811,6 +811,9 @@ final class FFToolsModuleCoordinator {
         detailsBar.onExpansionChanged = { [weak self] expanded in
             self?.detailsBarExpansionDidChange(expanded)
         }
+        detailsBar.onTierChanged = { [weak self] in
+            self?.updateDockBarWidth()
+        }
 
         applyTaskSummary(currentTaskSummary)
         Publishers.CombineLatest(FFTaskService.shared.$tasks,
@@ -847,6 +850,10 @@ final class FFToolsModuleCoordinator {
     func detailsBarExpansionDidChange(_ expanded: Bool) {
         button.isHidden = expanded
         updateDockBarWidth()
+        // 展开回调可能先于档位状态落定，下一拍按最终 isExpanded 再算一次固定宽度。
+        DispatchQueue.main.async { [weak self] in
+            self?.updateDockBarWidth()
+        }
         if expanded {
             closeTools()
         }
@@ -863,9 +870,10 @@ final class FFToolsModuleCoordinator {
         }
         let containerWidth = container.bounds.width
         guard containerWidth > 0 else { return }
+        let preferred = provider(detailsBar.isExpanded)
         detailsBarTrailingConstraint.constant = FFDockLayoutPolicy.trailingConstant(
             containerWidth: containerWidth,
-            preferredWidth: provider(detailsBar.isExpanded))
+            preferredWidth: preferred)
         container.layoutSubtreeIfNeeded()
     }
 
