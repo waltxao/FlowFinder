@@ -322,7 +322,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     // MARK: - Constants
 
     /// 收起态高度 54pt（药丸：圆角 = 高度 / 2 = 27）
-    private let collapsedHeight: CGFloat = 54
+    private(set) var collapsedHeight: CGFloat = FFMainWindowMetrics.Dock.singlePillHeight
     /// 状态栏高度（仅展开态显示；收起态让位给 54pt 药丸）
     private let statusBarHeight: CGFloat = 18
     /// 顶部小白条热区高度（2026-10-23：为拉手预留，内容从 14pt 开始）
@@ -1764,6 +1764,20 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         case .large:
             return FFDetailsLayoutPolicy.largeTierHeight(forPaneHeight: paneHeight)
         }
+    }
+
+    /// B2 §3.6：双栏底坞 44pt，单栏 54pt；只改收起态高度，展开档位不变。
+    func setCompactDock(_ compact: Bool) {
+        let target = compact ? FFMainWindowMetrics.Dock.dualPillHeight
+                             : FFMainWindowMetrics.Dock.singlePillHeight
+        guard abs(collapsedHeight - target) > 0.5 else { return }
+        let wasCollapsed = tierState.tier == .collapsed
+        collapsedHeight = target
+        if wasCollapsed {
+            heightConstraint.constant = target
+            onHeightChanged?(target)
+        }
+        updatePillShape()
     }
 
     /// 收起态是药丸（圆角 = 高度/2 = 27）；展开态是卡片（12pt 圆角），

@@ -68,6 +68,20 @@ final class FFDockVisibilityTests: XCTestCase {
         XCTAssertFalse(controller.rightToolsHost.isHidden)
     }
 
+    func testDualPaneUsesCompactDockHeightAndSingleUses54() {
+        let dual = makeController(single: false)
+        defer { dual.close() }
+        dual.applyDockCompactMode()
+        XCTAssertEqual(dual.leftDetailsBarForTesting?.currentHeight,
+                       FFMainWindowMetrics.Dock.dualPillHeight)
+
+        let single = makeController(single: true)
+        defer { single.close() }
+        single.applyDockCompactMode()
+        XCTAssertEqual(single.leftDetailsBarForTesting?.currentHeight,
+                       FFMainWindowMetrics.Dock.singlePillHeight)
+    }
+
     func testToolTabHidesItsPaneDock() {
         let controller = makeController()
         defer { controller.close() }

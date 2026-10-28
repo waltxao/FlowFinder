@@ -1162,6 +1162,7 @@ public class MainWindowController: NSWindowController {
         // #7：两侧面板就绪后建立初始标签
         installTabStrips()
         updateDockVisibility()
+        applyDockCompactMode()
 
         taskCoordinator.start()
     }
@@ -2946,6 +2947,7 @@ public class MainWindowController: NSWindowController {
         applySidebarHiddenToolbarInset()
         refreshAllTitleHeaders()
         updateDockVisibility()
+        applyDockCompactMode()
         // 2026-10-20 #3：不再有「单栏单标签 → 拖面板退化成拖窗口」这层状态分支。
         // 拖面板只从标签起手，拖窗口只认区域白名单——行为不再随状态变化。
         updateActivePaneVisual()
@@ -2991,6 +2993,12 @@ public class MainWindowController: NSWindowController {
     }
 
     /// B2 §3.6：双栏时底坞只在焦点栏显示；工具标签不显示文件底坞。
+    /// B2 §3.6：双栏底坞收起高度 44，单栏 54。
+    func applyDockCompactMode() {
+        leftDetailsBar?.setCompactDock(!isSinglePaneMode)
+        rightDetailsBar?.setCompactDock(!isSinglePaneMode)
+    }
+
     func updateDockVisibility() {
         for side in [PaneSide.left, .right] {
             let content = tabsStore(for: side)?.active.content ?? .files
