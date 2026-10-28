@@ -98,6 +98,8 @@
 		FFB1A5000000000000000001 /* FFSettingsToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A5000000000000000002; };
 		FFB1A6000000000000000001 /* FFChromeVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A6000000000000000002; };
 		FFB1C0000000000000000001 /* AppCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1C0000000000000000002; };
+		FFB2A1000000000000000001 /* FFMainWindowMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A1000000000000000002; };
+		FFB2A1000000000000000003 /* FFMainWindowMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A1000000000000000004; };
 		FFB1C0000000000000000003 /* WindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1C0000000000000000004; };
 		FFB1C0000000000000000005 /* FeatureCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1C0000000000000000006; };
 		FFB1C0000000000000000007 /* FFCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1C0000000000000000008; };
@@ -296,6 +298,8 @@
 		FFB1A5000000000000000002 /* FFSettingsToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSettingsToolPage.swift; sourceTree = "<group>"; };
 		FFB1A6000000000000000002 /* FFChromeVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeVisibility.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000002 /* AppCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCoordinator.swift; sourceTree = "<group>"; };
+		FFB2A1000000000000000002 /* FFMainWindowMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFMainWindowMetrics.swift; sourceTree = "<group>"; };
+		FFB2A1000000000000000004 /* FFMainWindowMetricsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFMainWindowMetricsTests.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000004 /* WindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowCoordinator.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000006 /* FeatureCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureCoordinator.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000008 /* FFCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCoordinatorTests.swift; sourceTree = "<group>"; };
@@ -575,6 +579,7 @@
 				FFB1A4000000000000000002 /* FFPaneContentHostView.swift */,
 				FFB1A5000000000000000002 /* FFSettingsToolPage.swift */,
 				FFB1A6000000000000000004 /* FFGlassShell.swift */,
+				FFB2A1000000000000000002 /* FFMainWindowMetrics.swift */,
 				FFB1A5000000000000000004 /* MainWindowController+ToolTabs.swift */,
 				FFB000010000000000000001 /* FFTagRemovalSheet.swift */,
 				FFP900000000000000000004 /* FFOrganizeSheetController.swift */,
@@ -732,6 +737,7 @@
 				FFB1A4000000000000000004 /* FFPaneContentHostViewTests.swift */,
 				FFB1A5000000000000000006 /* FFSettingsToolTabTests.swift */,
 				FFB1A6000000000000000006 /* FFGlassShellTests.swift */,
+				FFB2A1000000000000000004 /* FFMainWindowMetricsTests.swift */,
 				FFB1C0000000000000000008 /* FFCoordinatorTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
@@ -1006,6 +1012,7 @@
 				FFB1C0000000000000000003 /* WindowCoordinator.swift in Sources */,
 				FFB1C0000000000000000005 /* FeatureCoordinator.swift in Sources */,
 				FFB1A6000000000000000003 /* FFGlassShell.swift in Sources */,
+				FFB2A1000000000000000001 /* FFMainWindowMetrics.swift in Sources */,
 				FFB1A5000000000000000003 /* MainWindowController+ToolTabs.swift in Sources */,
 				FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */,
 				FFB1A3000000000000000001 /* FFTabContent.swift in Sources */,
@@ -1076,6 +1083,7 @@
 				FFB1A4000000000000000003 /* FFPaneContentHostViewTests.swift in Sources */,
 				FFB1A5000000000000000005 /* FFSettingsToolTabTests.swift in Sources */,
 				FFB1A6000000000000000005 /* FFGlassShellTests.swift in Sources */,
+				FFB2A1000000000000000003 /* FFMainWindowMetricsTests.swift in Sources */,
 				FFB1C0000000000000000007 /* FFCoordinatorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

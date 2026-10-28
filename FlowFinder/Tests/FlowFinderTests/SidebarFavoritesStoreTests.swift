@@ -202,7 +202,7 @@ final class SidebarFavoritesStoreTests: XCTestCase {
 
     func testSidebarMetricsLocked() {
         XCTAssertEqual(SidebarMetrics.sectionHeaderHeight, 22, "分区标题行高（访达 group row）")
-        XCTAssertEqual(SidebarMetrics.rowHeight, 28, "收藏项行高")
+        XCTAssertEqual(SidebarMetrics.rowHeight, 30, "收藏项行高")
         XCTAssertEqual(SidebarMetrics.emptyHintHeight, 26, "空态引导行高")
     }
 }

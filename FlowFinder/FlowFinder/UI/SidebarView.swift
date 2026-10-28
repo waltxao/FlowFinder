@@ -28,8 +28,8 @@ enum SidebarMetrics {
     static let rowIconSize: CGFloat = 18
     /// 分区标题行（访达 group row：11pt 灰色小字）
     static let sectionHeaderHeight: CGFloat = 22
-    /// 收藏项行高
-    static let rowHeight: CGFloat = 28
+    /// 收藏项行高（B2 规格 §3.2：30）
+    static let rowHeight: CGFloat = 30
     /// 空态引导行
     static let emptyHintHeight: CGFloat = 26
 }

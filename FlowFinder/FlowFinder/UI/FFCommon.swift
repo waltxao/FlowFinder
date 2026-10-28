@@ -372,28 +372,29 @@ enum FFUserDefaultsKeys {
 
 // MARK: - FFListDensity（Wave4 Task 4: 列表密度三档）
 
-/// 列表密度三档：紧凑 22 / 标准 26 / 宽松 32（带标签行 42/48/56 联动）。
+/// 列表密度三档（B2 规格 §3.5）：宽松 38/44、标准 34/40、紧凑 30/36。
+/// 斜杠后为带标签行（文件名 + chip 行）。
 /// UserDefaults key `list_density`，默认标准；切换经 .listDensityChanged 广播刷新。
 enum FFListDensity: String, CaseIterable {
     case compact = "compact"
     case standard = "standard"
     case relaxed = "relaxed"
 
-    /// 基础行高（无标签文件行）。2026-10-19 #11：标准档 30pt 单行
+    /// 基础行高（无标签文件行）。
     var baseRowHeight: CGFloat {
         switch self {
-        case .compact: return 26
-        case .standard: return 30
-        case .relaxed: return 36
+        case .compact: return 30
+        case .standard: return 34
+        case .relaxed: return 38
         }
     }
 
-    /// 带标签行高（文件名行 + 标签药丸行，随档位联动）
+    /// 带标签行高（文件名行 + 标签 chip 行，随档位联动）
     var taggedRowHeight: CGFloat {
         switch self {
-        case .compact: return 44
-        case .standard: return 48
-        case .relaxed: return 56
+        case .compact: return 36
+        case .standard: return 40
+        case .relaxed: return 44
         }
     }
 
