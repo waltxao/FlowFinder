@@ -6,6 +6,9 @@ enum FFMainWindowMetrics {
     static let sidebarRowHeight: CGFloat = 30
     static let sidebarIconSize: CGFloat = 18
 
+    /// B2 侧栏选中胶囊：整行高度的半圆端。
+    static func sidebarCapsuleRadius(forRowHeight height: CGFloat) -> CGFloat { height / 2 }
+
     static let focusRingWidth: CGFloat = 1.5
 
     static let titleLargeFontSize: CGFloat = 22

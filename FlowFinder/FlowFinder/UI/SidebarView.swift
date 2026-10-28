@@ -187,23 +187,27 @@ private class FFSidebarRowView: NSTableRowView, FFRegionAware {
     var ffRegion: FFRegion { .panel }
     /// 高亮左右内边距（覆盖 cell 内容：图标左缘 x=0 到文字右缘）
     private let highlightInsetH: CGFloat = 3
-    /// 高亮圆角
-    private let highlightRadius: CGFloat = 6
-
     override func drawSelection(in dirtyRect: NSRect) {
         guard isSelected else { return }
-        // 高亮覆盖整行内容区域：左右各留 3pt，上下铺满（消除行间缝隙）
+        // B2 §3.2：玻璃胶囊——左右 3pt 内缩、整行高度、半圆端。
         let highlightRect = NSRect(
             x: bounds.minX + highlightInsetH,
             y: bounds.minY,
             width: bounds.width - highlightInsetH * 2,
             height: bounds.height
         )
-        let path = NSBezierPath(roundedRect: highlightRect, xRadius: highlightRadius, yRadius: highlightRadius)
-        // 选中时用强调色；窗口失焦时用「未强调选中」系统灰（与列表同一令牌，C-05）
-        let color: NSColor = isEmphasized ? FFAccent.current : .unemphasizedSelectedContentBackgroundColor
-        color.setFill()
+        let radius = FFMainWindowMetrics.sidebarCapsuleRadius(forRowHeight: bounds.height)
+        let path = NSBezierPath(roundedRect: highlightRect, xRadius: radius, yRadius: radius)
+        let emphasized = isEmphasized
+        let fill = emphasized
+            ? FFAccent.current.withAlphaComponent(0.22)
+            : NSColor.unemphasizedSelectedContentBackgroundColor.withAlphaComponent(0.55)
+        fill.setFill()
         path.fill()
+        let border = (emphasized ? NSColor.white : NSColor.labelColor).withAlphaComponent(emphasized ? 0.28 : 0.10)
+        border.setStroke()
+        path.lineWidth = 1
+        path.stroke()
     }
 }
 
@@ -225,8 +229,6 @@ class SidebarView: NSView, FFRegionAware {
     private var brandView: NSView!
     /// 2026-10-18 #7：应用名称改渐变绘制（取色自应用图标）
     private var appNameView: FFGradientLabelView!
-    /// 2026-10-18：应用名称下方的版本行
-    private var brandVersionLabel: NSTextField!
     /// 2026-10-21：主题/单双栏/侧栏开关在窗口级全局顶栏；工具入口回到品牌旁（R19-2 D-02）。
     /// 由 MainWindowController 注入：每次打开工具页时构建最新活动面板上下文。
     var toolContextProvider: (() -> FFToolContext?)?
@@ -240,9 +242,6 @@ class SidebarView: NSView, FFRegionAware {
     var toolPillForTesting: FFPillButton { toolPill }
     var toolPageForTesting: SidebarToolPageView? { toolPageView }
     var sidebarContentVisibleForTesting: Bool { sidebarScrollView.isHidden == false }
-    var brandViewsForTesting: (name: NSView, version: NSView, pill: NSView) {
-        (appNameView, brandVersionLabel, toolPill)
-    }
     /// 批次 1 B1-10：工具页显示状态变化时重建窗口 keyViewLoop
     var onToolPageVisibilityChanged: (() -> Void)?
     var toolPillFocusView: NSView { toolPill }
@@ -301,20 +300,10 @@ class SidebarView: NSView, FFRegionAware {
         appNameView = FFGradientLabelView(text: "FlowFinder", font: FFDesign.Text.xl)
         brandView.addSubview(appNameView)
 
-        // 版本号：0.7.9 (7901)。打包进 .app 后读 Info.plist；测试宿主等无 bundle 场景回退占位
-        brandVersionLabel = NSTextField(labelWithString: FFBuildInfo.displayVersion)
-        brandVersionLabel.font = FFDesign.Text.xs          // 10pt（原 11pt，2026-10-18 #7 缩小）
-        brandVersionLabel.textColor = NSColor.secondaryLabelColor
-        brandVersionLabel.lineBreakMode = .byTruncatingTail
-        brandVersionLabel.translatesAutoresizingMaskIntoConstraints = false
-        brandView.addSubview(brandVersionLabel)
-
         // 2026-10-19 #7：设置入口不在名称旁——点击名称/版本直达设置里的「关于」分区。
         // 点击名称区域弹出设置（范围只限名称/版本）
         let brandClick = NSClickGestureRecognizer(target: self, action: #selector(openSettings))
         appNameView.addGestureRecognizer(brandClick)
-        let versionClick = NSClickGestureRecognizer(target: self, action: #selector(openSettings))
-        brandVersionLabel.addGestureRecognizer(versionClick)
 
         // 2026-10-24：工具入口迁到底栏右侧圆钮；pill 保留对象仅供旧测试直接调用 onClick，不再显示
         toolPill = FFPillButton(title: "工具", icon: .wrench, height: 24)
@@ -331,14 +320,8 @@ class SidebarView: NSView, FFRegionAware {
             appNameView.leadingAnchor.constraint(equalTo: brandView.leadingAnchor),
             appNameView.topAnchor.constraint(equalTo: brandView.topAnchor, constant: 2),
 
-            brandVersionLabel.leadingAnchor.constraint(equalTo: brandView.leadingAnchor, constant: 1),
-            brandVersionLabel.topAnchor.constraint(equalTo: appNameView.bottomAnchor, constant: 0),
-
             // 侧栏拖窄时名称不得溢出品牌区（渐变文字按此宽度做尾部省略）
-            appNameView.trailingAnchor.constraint(lessThanOrEqualTo: brandView.trailingAnchor),
-            // 版本号同样不越界
-            brandVersionLabel.trailingAnchor.constraint(lessThanOrEqualTo: brandView.trailingAnchor),
-        ])
+            appNameView.trailingAnchor.constraint(lessThanOrEqualTo: brandView.trailingAnchor),        ])
 
         // v0.8.0 P1：「个人收藏」标题改为 outline 分区标题行（group row），不再用外置 label。
         // 2026-10-18 #4/#5：位置与标签也用同一套分区标题视图——同字号、同缩进、同行高，
@@ -854,7 +837,24 @@ class SidebarView: NSView, FFRegionAware {
         cell.configure(dev: dev, extInfo: placesDataSource.deviceExtendedInfo[dev.path])
         cell.identifier = NSUserInterfaceItemIdentifier(dev.path)
         cell.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(handlePlaceRowClick(_:))))
+        // B2 §3.2：可移除/网络卷提供右键「推出」
+        if FFSidebarDevicePolicy.canEject(dev) {
+            let menu = NSMenu()
+            let eject = NSMenuItem(title: "推出", action: #selector(ejectPlace(_:)), keyEquivalent: "")
+            eject.target = self
+            eject.representedObject = dev.path
+            menu.addItem(eject)
+            cell.menu = menu
+        }
         return cell
+    }
+
+    @objc private func ejectPlace(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        if !NSWorkspace.shared.unmountAndEjectDevice(atPath: path) {
+            NSSound.beep()
+            FFDebug.log("[SIDEBAR] 推出失败 path=\(path)")
+        }
     }
 
     @objc private func handlePlaceRowClick(_ sender: NSClickGestureRecognizer) {
@@ -1056,6 +1056,9 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
     /// v0.8.0 P1: 程序化选中（重排后恢复选中）不应触发导航
     var suppressSelectionNotification = false
 
+    /// B2：选中行加粗重绘用（记录上一次选中行）
+    private var lastSidebarSelectedRow = -1
+
     /// v0.8.0 P1: 导航许可判定（失效收藏返回 false，点击/Enter 均无动作）
     var isItemNavigable: ((SidebarItem) -> Bool)?
 
@@ -1120,7 +1123,10 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
 
         // 默认布局：图标 + 文字（收藏夹项）
         let textField = NSTextField(labelWithString: "")
-        textField.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let itemRow = outlineView.row(forItem: item)
+        let selected = itemRow >= 0 && outlineView.selectedRow == itemRow
+        textField.font = NSFont.systemFont(ofSize: NSFont.systemFontSize,
+                                         weight: selected ? .semibold : .regular)
         textField.textColor = NSColor.labelColor
         textField.lineBreakMode = .byTruncatingTail
         textField.translatesAutoresizingMaskIntoConstraints = false
@@ -1255,6 +1261,17 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
         guard !suppressSelectionNotification else { return }
         guard let outlineView = notification.object as? NSOutlineView else { return }
         let selectedRow = outlineView.selectedRow
+        // B2 §3.2：选中行文字半粗体——重绘旧/新行，视图回调按选中态取字重。
+        if lastSidebarSelectedRow >= 0, lastSidebarSelectedRow != selectedRow,
+           lastSidebarSelectedRow < outlineView.numberOfRows {
+            outlineView.reloadData(forRowIndexes: IndexSet(integer: lastSidebarSelectedRow),
+                                   columnIndexes: IndexSet(integer: 0))
+        }
+        if selectedRow >= 0, selectedRow < outlineView.numberOfRows {
+            outlineView.reloadData(forRowIndexes: IndexSet(integer: selectedRow),
+                                   columnIndexes: IndexSet(integer: 0))
+        }
+        lastSidebarSelectedRow = selectedRow
         guard selectedRow >= 0 else { return }
 
         let item = outlineView.item(atRow: selectedRow)
@@ -1843,16 +1860,8 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
 
         nameField.stringValue = dev.name
 
-        // 设备图标
-        let icon: FFIconName
-        if dev.path == "/" {
-            icon = .hardDrive
-        } else if dev.isNetwork {
-            icon = .server
-        } else {
-            icon = .hardDrive
-        }
-        iconView.image = FFChromeIcon.image(icon, size: 13)
+        // 设备图标（B2：外置卷 externaldrive、网络卷 network 可区分）
+        iconView.image = FFChromeIcon.image(FFSidebarDevicePolicy.iconName(for: dev), size: 13)
         // 2026-10-18 #4：行内不再显示「X GB 可用」，容量只在悬停气泡里出现
     }
 
@@ -2002,9 +2011,15 @@ private class TagRowView: NSView, FFRegionAware {
     var isFiltered: Bool = false {
         didSet { guard isFiltered != oldValue else { return }; applyBackground() }
     }
+    /// B2：键盘激活（空格/回车）与拖文件入标签。
+    var onActivate: (() -> Void)?
+    var onFilesDropped: (([URL]) -> Void)?
 
     private var isHovered: Bool = false {
         didSet { guard isHovered != oldValue else { return }; applyBackground() }
+    }
+    private var isFocused = false {
+        didSet { applyFocusRing() }
     }
 
     private var trackingAreaRef: NSTrackingArea?
@@ -2012,14 +2027,71 @@ private class TagRowView: NSView, FFRegionAware {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 5
+        layer?.cornerRadius = SidebarMetrics.rowHeight / 2
         layer?.backgroundColor = NSColor.clear.cgColor
+        registerForDraggedTypes([.fileURL])
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         wantsLayer = true
-        layer?.cornerRadius = 5
+        layer?.cornerRadius = SidebarMetrics.rowHeight / 2
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        isFocused = true
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isFocused = false
+        return true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // 空格 / 回车触发筛选，与点按一致
+        if event.keyCode == 49 || event.keyCode == 36 {
+            onActivate?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: nil) ? .copy : []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: nil) ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+        guard !urls.isEmpty else { return false }
+        onFilesDropped?(urls)
+        return true
+    }
+
+    private func applyFocusRing() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.borderWidth = isFocused ? FFMainWindowMetrics.focusRingWidth : 0
+        var color = NSColor.clear.cgColor
+        if isFocused {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                color = FFAccent.current.withAlphaComponent(0.8).cgColor
+            }
+        }
+        layer?.borderColor = color
+        CATransaction.commit()
     }
 
     override func updateTrackingAreas() {
@@ -2288,8 +2360,27 @@ private class TagFlowView: NSView {
         // 点击选择（整行可点）
         let click = NSClickGestureRecognizer(target: self, action: #selector(handleRowClick(_:)))
         row.addGestureRecognizer(click)
+        row.onActivate = { [weak self] in self?.onTagSelected?(tag, false) }
+        row.onFilesDropped = { [weak self] urls in self?.applyDroppedFiles(urls, to: tag) }
 
         return row
+    }
+
+    /// B2：拖文件到标签 = 给这些路径追加 Finder 标签（后台写 xattr，完成后广播刷新）。
+    private func applyDroppedFiles(_ urls: [URL], to tag: Tag) {
+        guard !urls.isEmpty else { return }
+        let paths = urls.map(\.path)
+        DispatchQueue.global(qos: .userInitiated).async {
+            var changed: [String] = []
+            for path in paths where TagBridge.shared.addTag(tag, path: path) {
+                changed.append(path)
+            }
+            guard !changed.isEmpty else { return }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .ffTagCacheWarmed, object: nil,
+                                                userInfo: ["paths": changed])
+            }
+        }
     }
 
     @objc private func handleDeleteTag(_ sender: NSMenuItem) {

@@ -41,6 +41,8 @@ enum FFChromeIcon {
         .wandSparkles: "wand.and.sparkles",
         .server: "server.rack",
         .hardDrive: "internaldrive",
+        .network: "network",
+        FFIconName("externaldrive"): "externaldrive",
         .monitor: "display",
         .pencil: "pencil",
         .check: "checkmark",
