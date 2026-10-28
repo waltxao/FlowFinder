@@ -1110,7 +1110,10 @@ extension MainWindowController: NSMenuItemValidation {
     }
 
     @objc func menuSettings(_ sender: Any?) {
-        SettingsWindowController.shared.showWindow()
+        // B1：优先作为工具标签打开；失败再回退旧设置窗口。
+        if !openToolTab(.settings) {
+            SettingsWindowController.shared.showWindow()
+        }
     }
 
     /// 需求 #3：手动复查文件访问权限（拒绝后可在系统设置里勾选，再回来点这个）

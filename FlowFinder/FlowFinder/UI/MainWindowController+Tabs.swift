@@ -56,7 +56,10 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 按激活标签的内容类型切换文件 UI / 工具页（B1）。
     func applyActiveTabContent(side: PaneSide) {
         guard let store = tabsStore(for: side), let host = contentHost(for: side) else { return }
-        if store.active.toolID != nil {
+        if let tool = store.active.toolID {
+            if tool == .settings {
+                FFSettingsToolPage.shared.attach(to: host)
+            }
             host.showTool()
         } else {
             host.showFiles()
@@ -111,6 +114,7 @@ extension MainWindowController: PaneTabStripDelegate {
         }
         guard store.close(at: index) else { return }
         loadActiveTab(side: side)
+        syncSettingsPageAttachment()
     }
 
     func moveTab(side: PaneSide, from: Int, to: Int) {
@@ -348,10 +352,14 @@ extension MainWindowController: PaneTabStripDelegate {
     }
 
     /// 把标签快照载入面板（切换标签的唯一入口）
-    private func loadActiveTab(side: PaneSide) {
+    /// 把标签快照载入面板（切换标签的唯一入口）
+    func loadActiveTab(side: PaneSide) {
         guard let store = tabsStore(for: side) else { return }
         let vm = viewModel(for: side)
-        vm.restoreSession(store.active.state)
+        // 工具标签不恢复文件会话，避免打开设置时触发无关目录加载。
+        if store.active.toolID == nil {
+            vm.restoreSession(store.active.state)
+        }
         applyActiveTabContent(side: side)
         refreshTabStrip(side: side)
     }

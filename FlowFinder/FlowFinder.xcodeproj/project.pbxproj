@@ -95,6 +95,9 @@
 		FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A4000000000000000002; };
 		FFB1A2000000000000000001 /* FFChromeIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A2000000000000000002; };
 		FFB1A4000000000000000001 /* FFPaneContentHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A4000000000000000002; };
+		FFB1A5000000000000000001 /* FFSettingsToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A5000000000000000002; };
+		FFB1A5000000000000000003 /* MainWindowController+ToolTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A5000000000000000004; };
+		FFB1A5000000000000000005 /* FFSettingsToolTabTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A5000000000000000006; };
 		FFB1A4000000000000000003 /* FFPaneContentHostViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A4000000000000000004; };
 		FFB1A2000000000000000003 /* FFChromeIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A2000000000000000004; };
 		FFB1A1000000000000000001 /* FFDeploymentTargetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A1000000000000000002; };
@@ -283,6 +286,9 @@
 		FFB0A4000000000000000002 /* FFDirectoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDirectoryService.swift; sourceTree = "<group>"; };
 		FFB1A2000000000000000002 /* FFChromeIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeIcon.swift; sourceTree = "<group>"; };
 		FFB1A4000000000000000002 /* FFPaneContentHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneContentHostView.swift; sourceTree = "<group>"; };
+		FFB1A5000000000000000002 /* FFSettingsToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSettingsToolPage.swift; sourceTree = "<group>"; };
+		FFB1A5000000000000000004 /* MainWindowController+ToolTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+ToolTabs.swift"; sourceTree = "<group>"; };
+		FFB1A5000000000000000006 /* FFSettingsToolTabTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSettingsToolTabTests.swift; sourceTree = "<group>"; };
 		FFB1A4000000000000000004 /* FFPaneContentHostViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneContentHostViewTests.swift; sourceTree = "<group>"; };
 		FFB1A2000000000000000004 /* FFChromeIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeIconTests.swift; sourceTree = "<group>"; };
 		FFB1A1000000000000000002 /* FFDeploymentTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDeploymentTargetTests.swift; sourceTree = "<group>"; };
@@ -534,6 +540,8 @@
 				FFB0A1000000000000000004 /* FFWindowGeometry.swift */,
 				FFB1A2000000000000000002 /* FFChromeIcon.swift */,
 				FFB1A4000000000000000002 /* FFPaneContentHostView.swift */,
+				FFB1A5000000000000000002 /* FFSettingsToolPage.swift */,
+				FFB1A5000000000000000004 /* MainWindowController+ToolTabs.swift */,
 				FFB000010000000000000001 /* FFTagRemovalSheet.swift */,
 				FFP900000000000000000004 /* FFOrganizeSheetController.swift */,
 		);
@@ -687,6 +695,7 @@
 				FFB1A1000000000000000002 /* FFDeploymentTargetTests.swift */,
 				FFB1A2000000000000000004 /* FFChromeIconTests.swift */,
 				FFB1A4000000000000000004 /* FFPaneContentHostViewTests.swift */,
+				FFB1A5000000000000000006 /* FFSettingsToolTabTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
 			sourceTree = "<group>";
@@ -954,6 +963,8 @@
 				FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */,
 				FFB1A2000000000000000001 /* FFChromeIcon.swift in Sources */,
 				FFB1A4000000000000000001 /* FFPaneContentHostView.swift in Sources */,
+				FFB1A5000000000000000001 /* FFSettingsToolPage.swift in Sources */,
+				FFB1A5000000000000000003 /* MainWindowController+ToolTabs.swift in Sources */,
 				FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */,
 				FFB1A3000000000000000001 /* FFTabContent.swift in Sources */,
 				FFB1A3000000000000000003 /* FFToolTabPlacementPolicy.swift in Sources */,
@@ -1021,6 +1032,7 @@
 				FFB1A1000000000000000001 /* FFDeploymentTargetTests.swift in Sources */,
 				FFB1A2000000000000000003 /* FFChromeIconTests.swift in Sources */,
 				FFB1A4000000000000000003 /* FFPaneContentHostViewTests.swift in Sources */,
+				FFB1A5000000000000000005 /* FFSettingsToolTabTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

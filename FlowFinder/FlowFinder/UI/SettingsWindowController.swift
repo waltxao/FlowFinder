@@ -1005,6 +1005,9 @@ public class SettingsWindowController: NSWindowController {
     // MARK: - Public API
 
     public func showWindow() {
+        // B1：已有设置工具标签时激活标签，不再弹独立窗口。
+        if MainWindowController.activateExistingSettingsTabAcrossWindows() { return }
+        FFSettingsToolPage.shared.detach()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
