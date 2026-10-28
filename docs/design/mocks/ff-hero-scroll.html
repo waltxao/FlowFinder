@@ -1,0 +1,161 @@
+<style>
+  #vct2{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vct2 *{box-sizing:border-box}
+  #vct2 h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vct2 .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vct2 .locked b{color:var(--ink)}
+  #vct2 .switch{display:flex;gap:6px;margin:12px 0 6px;flex-wrap:wrap}
+  #vct2 .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vct2 .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vct2 .sub{display:flex;gap:6px;margin:0 0 8px}
+  #vct2 .sub button{font:inherit;font-size:11px;height:24px;padding:0 10px;border:1px solid #e0e0e3;background:#fafafa;border-radius:6px;cursor:pointer;color:#4a4a4f}
+  #vct2 .sub button[aria-pressed="true"]{background:#e9e9ec;border-color:#d6d6da;color:#1d1d1f}
+  #vct2 .cost{font-size:11.5px;color:var(--ink2);line-height:1.5;min-height:34px}
+  #vct2 .cost b{color:var(--ink)}
+  #vct2 .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+
+  #vct2 .stage{width:804px;height:360px;border-radius:12px;overflow:hidden;position:relative;background:linear-gradient(155deg,#e9f1ff 0%,#f3ecff 42%,#e9fbf4 100%);box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16)}
+  #vct2 .side{position:absolute;left:0;top:0;bottom:0;width:220px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,.32));-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border-right:1px solid rgba(255,255,255,.55);padding:12px 10px;z-index:2}
+  #vct2 .brand{font-size:14px;font-weight:600;padding:6px 8px 10px}
+  #vct2 .sect{font-size:10.5px;font-weight:600;color:#8a8a8f;padding:10px 8px 4px}
+  #vct2 .item{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:8px;font-size:12.5px;color:#3f3f46}
+  #vct2 .item.on{background:rgba(255,255,255,.55);font-weight:600}
+  #vct2 .dot{width:16px;height:16px;border-radius:50%;background:rgba(120,130,150,.14);flex:0 0 16px}
+  #vct2 .content{position:absolute;left:220px;right:0;top:0;bottom:0;z-index:1;display:flex;flex-direction:column}
+  #vct2 .topbar{height:44px;display:flex;align-items:center;gap:6px;padding:0 12px;background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,.25));-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%)}
+  #vct2 .gtab{height:27px;padding:0 10px;border-radius:14px;background:rgba(255,255,255,.5);font-size:11.5px;display:inline-flex;align-items:center;gap:6px;color:#3f3f46}
+  #vct2 .gtab.on{background:#1d1d1f;color:#fff}
+  #vct2 .tc{width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,.5);display:grid;place-items:center;color:#5f5f66;font-size:12px}
+  #vct2 .panel{flex:1;background:#fff;border-radius:12px 0 0 0;overflow:hidden;position:relative}
+  #vct2 .hero{display:flex;align-items:center;gap:10px;padding:0 14px;overflow:hidden}
+  #vct2 .hero h3{margin:0;font-weight:650;letter-spacing:-.3px;white-space:nowrap}
+  #vct2 .hero .n{font-size:10px;color:#9a9aa0;white-space:nowrap}
+  #vct2 .hero .path{display:none;font-size:10px;color:#8a8a8f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #vct2 .hero .path b{color:#1d1d1f;font-weight:500}
+  #vct2 .hero .chev{margin-left:auto;width:24px;height:24px;border-radius:12px;border:1px solid #eee;display:grid;place-items:center;color:#8a8a8f;font-size:11px}
+  #vct2 .colhead{height:22px;display:grid;grid-template-columns:1.6fr 72px 118px;align-items:center;gap:8px;padding:0 14px;font-size:10px;color:#8a8a8f;border-bottom:1px solid #f1f1f2}
+  #vct2 .row{height:40px;display:grid;grid-template-columns:1.6fr 72px 118px;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid #f5f5f6;font-size:12px;color:#3a3a3f}
+  #vct2 .rn{display:flex;align-items:center;gap:8px;min-width:0}
+  #vct2 .rn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f}
+  #vct2 .ic{width:17px;height:17px;border-radius:4px;flex:0 0 17px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+  #vct2 .scrollhint{position:absolute;right:10px;bottom:8px;font-size:9.5px;color:#a0a0a5;background:#fafafa;border:1px solid #eee;border-radius:5px;padding:1px 6px}
+
+  #vct2[data-v="a"] .hero{height:56px;transition:height .2s}
+  #vct2[data-v="a"][data-scroll="1"] .hero{height:32px}
+  #vct2[data-v="a"] .hero h3{font-size:21px}
+  #vct2[data-v="a"][data-scroll="1"] .hero h3{display:none}
+  #vct2[data-v="a"][data-scroll="1"] .hero .n{display:none}
+  #vct2[data-v="a"][data-scroll="1"] .hero .path{display:block}
+  #vct2[data-v="b"] .hero{height:56px}
+  #vct2[data-v="b"] .hero h3{font-size:21px}
+  #vct2[data-v="c"] .hero{height:56px}
+  #vct2[data-v="c"] .hero h3{font-size:21px}
+  #vct2[data-v="c"] .hero .chev{display:grid}
+  #vct2[data-v="c"][data-collapsed="1"] .hero{height:32px}
+  #vct2[data-v="c"][data-collapsed="1"] .hero h3,
+  #vct2[data-v="c"][data-collapsed="1"] .hero .n{display:none}
+  #vct2[data-v="c"][data-collapsed="1"] .hero .path{display:block}
+  #vct2[data-v="c"][data-collapsed="1"] .chev{transform:rotate(180deg)}
+  #vct2[data-v="a"] .hero .chev,#vct2[data-v="b"] .hero .chev{display:none}
+
+  #vct2 .legend{margin-top:12px}
+  #vct2 .legend .li{padding:6px 8px;font-size:11.5px;color:var(--ink2);line-height:1.5}
+  #vct2 .legend b{color:var(--ink);font-weight:600}
+  #vct2 .legend .why{color:var(--ink3);font-size:10.5px}
+  #vct2 .note{font-size:10.5px;color:var(--ink3);margin-top:8px;line-height:1.5}
+</style>
+
+<div id="vct2">
+  <div style="margin-bottom:12px">
+    <h2>本轮只定：大标题滚动行为</h2>
+    <div class="locked">
+      <b>已锁定：</b>C · 全导航层玻璃 · 药丸拉手 + 向上卡片 · 列数自适应 · 密度三档 · 240 大预览优先。
+      <b>本轮冻结：</b>标题字号 21 · 内容行高 40 · 路径格式。
+    </div>
+    <div class="switch" id="tsw2">
+      <button type="button" data-v="a" aria-pressed="true">A 滚动自动收起（推荐）</button>
+      <button type="button" data-v="b" aria-pressed="false">B 大标题常驻</button>
+      <button type="button" data-v="c" aria-pressed="false">C 手动收起</button>
+    </div>
+    <div class="sub" id="tsub2">
+      <button type="button" data-scroll="0" aria-pressed="true">滚动 0</button>
+      <button type="button" data-scroll="1" aria-pressed="false">滚动 200pt</button>
+    </div>
+    <div class="cost" id="tcost2"></div>
+    <div class="scale">1:1 · 584 × 360（内容区）</div>
+  </div>
+
+  <div class="stage">
+    <aside class="side">
+      <div class="brand">FlowFinder</div>
+      <div class="sect">个人收藏</div>
+      <div class="item on"><span class="dot"></span><span>桌面</span></div>
+      <div class="item"><span class="dot"></span><span>文档</span></div>
+      <div class="item"><span class="dot"></span><span>下载</span></div>
+      <div class="sect">位置</div>
+      <div class="item"><span class="dot"></span><span>Macintosh HD</span></div>
+    </aside>
+    <div class="content">
+      <div class="topbar"><span class="gtab on">● 桌面</span><span class="gtab">AI 生图</span><span class="tc">+</span><span style="margin-left:auto"></span><span class="tc">⌕</span><span class="tc">工具</span></div>
+      <div class="panel">
+        <div class="hero"><h3>桌面</h3><span class="n">13 项 · 36.6 MB</span><span class="path"><b>Iris</b> › Users › waltxao › <b>Desktop</b></span><span class="chev" id="chev">⌃</span></div>
+        <div class="colhead"><span>名称</span><span>大小</span><span>修改日期</span></div>
+        <div id="trows"></div>
+        <div class="scrollhint" id="hint"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend" id="tlegend2"></div>
+  <div class="note">A：滚动后大标题收缩为 32pt 路径头，内容多出 24pt；B：始终 56pt；C：默认 56pt，点右侧箭头才收起。</div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vct2');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const files=[
+    ['FlowFinder.app','--','10月26日 12:48'],
+    ['5303c407fcba8563b4f7ecaa393e08a0.png','305 KB','10月1日 14:56'],
+    ['截屏2026-10-01 下午2.54.21 (2).png','6.9 MB','10月1日 14:54'],
+    ['截屏2026-10-01 下午2.54.21.png','7.2 MB','10月1日 14:54'],
+    ['截屏2026-10-01 下午3.34.10 (2).png','4.8 MB','10月1日 15:34'],
+    ['截屏2026-10-01 下午3.34.10.png','3.5 MB','10月1日 15:34'],
+    ['生育福利管理办法（第三版）.docx','43 KB','10月1日 13:08'],
+    ['生育福利管理办法附件.docx','44 KB','10月1日 13:08'],
+    ['FlowFinder-v080-布局对比.png','1.1 MB','10月17日 20:46'],
+    ['FlowFinder-v080-侧栏细节.png','106 KB','10月17日 22:22']
+  ];
+  function render(){
+    const scrolled=root.dataset.scroll==='1';
+    const start=scrolled?3:0;
+    document.getElementById('trows').innerHTML=files.slice(start,start+8).map(f=>'<div class="row"><div class="rn"><span class="ic"></span><span>'+f[0]+'</span></div><div>'+f[1]+'</div><div>'+f[2]+'</div></div>').join('');
+    document.getElementById('hint').textContent=scrolled?'滚动位置 200pt':'滚动位置 0';
+  }
+  const copy={
+    a:'<b>A 滚动自动收起：</b>滚过大标题后收缩成 32pt 路径头，内容多出 24pt；回到顶部恢复。<b>代价：</b>标题要平滑过渡，路径头必须始终可读。',
+    b:'<b>B 大标题常驻：</b>始终 56pt，位置稳定。<b>代价：</b>长列表始终少约 1 行，滚动时标题占着空间。',
+    c:'<b>C 手动收起：</b>默认 56pt，点右侧箭头收起。<b>代价：</b>多一步，且箭头要能被发现。'
+  };
+  const legends={
+    a:['32pt 路径头','滚动后内容多 24pt'],
+    b:['56pt 常驻','位置稳定但占空间'],
+    c:['手动箭头','可控但多一步']
+  };
+  const sw=document.getElementById('tsw2'),sub=document.getElementById('tsub2'),cost=document.getElementById('tcost2'),legend=document.getElementById('tlegend2');
+  function paint(){
+    sw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===root.dataset.v)));
+    sub.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scroll===root.dataset.scroll)));
+    cost.innerHTML=copy[root.dataset.v];
+    legend.innerHTML='<div class="li"><b>'+legends[root.dataset.v][0]+'</b> <span class="why">'+legends[root.dataset.v][1]+'</span></div>';
+    render();
+  }
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b){root.dataset.v=b.dataset.v;paint();}});
+  sub.addEventListener('click',e=>{const b=e.target.closest('button[data-scroll]');if(b){root.dataset.scroll=b.dataset.scroll;paint();}});
+  document.getElementById('chev').addEventListener('click',()=>{
+    if(root.dataset.v!=='c') return;
+    root.dataset.collapsed = root.dataset.collapsed==='1' ? '0' : '1';
+  });
+  root.dataset.v='a';root.dataset.scroll='0';root.dataset.collapsed='0';paint();
+})();
+</script>

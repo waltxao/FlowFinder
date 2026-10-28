@@ -1,0 +1,178 @@
+<style>
+  #vcc{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vcc *{box-sizing:border-box}
+  #vcc h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vcc .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vcc .locked b{color:var(--ink)}
+  #vcc .switch{display:flex;gap:6px;margin:12px 0 6px;flex-wrap:wrap}
+  #vcc .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vcc .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vcc .sub{display:flex;gap:6px;margin:0 0 8px}
+  #vcc .sub button{font:inherit;font-size:11px;height:24px;padding:0 10px;border:1px solid #e0e0e3;background:#fafafa;border-radius:6px;cursor:pointer;color:#4a4a4f}
+  #vcc .sub button[aria-pressed="true"]{background:#e9e9ec;border-color:#d6d6da;color:#1d1d1f}
+  #vcc .cost{font-size:11.5px;color:var(--ink2);line-height:1.5;min-height:34px}
+  #vcc .cost b{color:var(--ink)}
+  #vcc .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+
+  #vcc .frame{background:#fff;border:1px solid #e6e7ea;border-radius:12px;overflow:hidden;box-shadow:0 10px 26px rgba(0,0,0,.08);position:relative}
+  #vcc .head{height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #f2f2f3;font-size:11px;color:#8a8a8f}
+  #vcc .head b{font-size:12px;color:#1d1d1f;font-weight:600}
+  #vcc .head .hide{margin-left:auto;font-size:10px;color:#a0a0a5}
+  #vcc .colhead{height:22px;display:grid;align-items:center;gap:8px;padding:0 12px;font-size:10px;color:#8a8a8f;background:#fafafa;border-bottom:1px solid #eef0f2}
+  #vcc .row{display:grid;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #f5f5f6;font-size:12.5px;color:#3a3a3f}
+  #vcc .row.sel{background:#dce9fb}
+  #vcc .nm{display:flex;align-items:center;gap:8px;min-width:0}
+  #vcc .nm .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f}
+  #vcc .ic{width:18px;height:18px;border-radius:4px;flex:0 0 18px;position:relative;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+  #vcc .ic.doc{background:#fff;border:1px solid #d9d9dc}
+  #vcc .ic.doc::after{content:"";position:absolute;left:3px;top:6px;right:3px;height:1px;background:#3d8bfd;box-shadow:0 3px 0 #9ec5f5,0 6px 0 #9ec5f5}
+  #vcc .chip{height:15px;padding:0 5px;border-radius:7px;background:#ffe9e7;color:#c33a30;font-size:9.5px;display:inline-flex;align-items:center;flex:0 0 auto}
+  #vcc .meta{font-size:10.5px;color:#8a8a8f;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #vcc .sort{color:#8a8a8f}
+  #vcc .status{height:26px;display:flex;align-items:center;padding:0 12px;font-size:10px;color:#a0a0a5;border-top:1px solid #f2f2f3}
+
+  #vcc[data-w="584"] .frame{width:584px}
+  #vcc[data-w="426"] .frame{width:426px;border-radius:10px}
+  #vcc[data-w="426"] .row{height:34px;font-size:12px}
+  #vcc[data-w="584"] .row{height:40px}
+  #vcc[data-w="426"] .nm .ic{width:16px;height:16px;flex-basis:16px}
+  #vcc[data-w="426"] .chip{display:none}
+  #vcc[data-w="426"] .meta{font-size:9.5px}
+
+  #vcc[data-cols="2"] .colhead,#vcc[data-cols="2"] .row{grid-template-columns:1fr 168px}
+  #vcc[data-w="426"][data-cols="2"] .colhead,#vcc[data-w="426"][data-cols="2"] .row{grid-template-columns:1fr 138px}
+  #vcc[data-cols="3"] .colhead,#vcc[data-cols="3"] .row{grid-template-columns:1.6fr 72px 118px}
+  #vcc[data-w="426"][data-cols="3"] .colhead,#vcc[data-w="426"][data-cols="3"] .row{grid-template-columns:1.5fr 60px 96px}
+  #vcc[data-cols="4"] .colhead,#vcc[data-cols="4"] .row{grid-template-columns:1.45fr 78px 70px 104px}
+  #vcc[data-w="426"][data-cols="4"] .colhead,#vcc[data-w="426"][data-cols="4"] .row{grid-template-columns:1.3fr 62px 58px 88px}
+
+  #vcc .colhead{cursor:context-menu}
+  #vcc .colmenu{position:absolute;top:50px;right:8px;width:210px;background:rgba(255,255,255,.92);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border:1px solid #e3e4e8;border-radius:9px;box-shadow:0 14px 34px rgba(0,0,0,.18);padding:6px;z-index:10;display:none}
+  #vcc .colmenu.open{display:block}
+  #vcc .colmenu .mi{height:24px;display:flex;align-items:center;gap:7px;padding:0 8px;border-radius:5px;font-size:11px;color:#3a3a3f;cursor:pointer}
+  #vcc .colmenu .mi:hover{background:#f3f3f5}
+  #vcc .colmenu .mi .ck{width:13px;color:#0a84ff;font-size:11px}
+  #vcc .colmenu .mi.dis{color:#a0a0a5;cursor:default}
+  #vcc .colmenu .sep{height:1px;background:#eee;margin:4px 6px}
+  #vcc .colmenu .lock{height:26px;display:flex;align-items:center;padding:0 8px;font-size:10.5px;color:#0a84ff;cursor:pointer;border-radius:5px}
+  #vcc .colmenu .lock:hover{background:#f3f3f5}
+
+  #vcc .legend{margin-top:12px}
+  #vcc .legend .li{padding:6px 8px;font-size:11.5px;color:var(--ink2);line-height:1.5}
+  #vcc .legend b{color:var(--ink);font-weight:600}
+  #vcc .legend .why{color:var(--ink3);font-size:10.5px}
+  #vcc .note{font-size:10.5px;color:var(--ink3);margin-top:8px;line-height:1.5}
+</style>
+
+<div id="vcc">
+  <div style="margin-bottom:12px">
+    <h2>本轮只定：列表列数</h2>
+    <div class="locked">
+      <b>已锁定：</b>C · 每栏独立标签 · 双→单 MRU 合并 · 药丸拉手 + 向上卡片 · 全导航层玻璃。
+      <b>本轮冻结：</b>行高（单栏 40 / 双栏 34）· 字体 · 圆角 · 排序入口走列头。
+    </div>
+    <div class="switch" id="csw">
+      <button type="button" data-cols="2" aria-pressed="false">A 两列：名称 + 元信息</button>
+      <button type="button" data-cols="3" aria-pressed="false">B 三列：名称 / 大小 / 日期</button>
+      <button type="button" data-cols="4" aria-pressed="false">C 四列：+ 类型（现状）</button>
+      <button type="button" data-cols="auto" aria-pressed="true">D 自适应（推荐）</button>
+    </div>
+    <div class="sub" id="csub">
+      <button type="button" data-w="584" aria-pressed="true">单栏 584</button>
+      <button type="button" data-w="426" aria-pressed="false">双栏焦点栏 426</button>
+    </div>
+    <div class="cost" id="ccost"></div>
+    <div class="scale">1:1 · 列宽按真实可用宽度计算</div>
+  </div>
+
+  <div class="frame">
+    <div class="head"><b>桌面</b><span>13 项</span><span class="hide" id="colTrigger">显示设置 · 列</span></div>
+    <div class="colhead" id="colhead"></div>
+    <div id="rows"></div>
+    <div class="status">13 项 · 已选 1 项 · 305 KB</div>
+    <div class="colmenu" id="colmenu">
+      <div class="mi dis"><span class="ck">✓</span>名称</div>
+      <div class="mi" data-col="type"><span class="ck"></span>类型</div>
+      <div class="mi" data-col="size"><span class="ck">✓</span>大小</div>
+      <div class="mi" data-col="date"><span class="ck">✓</span>修改日期</div>
+      <div class="mi" data-col="created"><span class="ck"></span>创建日期</div>
+      <div class="mi" data-col="tags"><span class="ck"></span>标签</div>
+      <div class="mi" data-col="desc"><span class="ck"></span>说明</div>
+      <div class="sep"></div>
+      <div class="lock" id="lockCols">锁定为当前列…</div>
+    </div>
+  </div>
+
+  <div class="legend" id="clegend"></div>
+  <div class="note">两列的「元信息」列定宽 168（双栏 138），内容为「305 KB · 10月1日 14:56」；列头可点排序，更多列由「显示设置 · 列」开启。双栏 426 下，三列开始截断名称，四列会把类型/日期压到不可读。</div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vcc');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const files=[
+    ['FlowFinder.app','文件夹','--','2026年10月26日 12:48','app',''],
+    ['5303c407fcba8563b4f7ecaa393e08a0.png','PNG 图像','305 KB','2026年10月1日 14:56','img','工作'],
+    ['截屏2026-10-01 下午2.54.21 (2).png','PNG 图像','6.9 MB','2026年10月1日 14:54','img',''],
+    ['截屏2026-10-01 下午2.54.21.png','PNG 图像','7.2 MB','2026年10月1日 14:54','img',''],
+    ['生育福利管理办法（第三版）.docx','Word 文档','43 KB','2026年10月1日 13:08','doc',''],
+    ['FlowFinder-v080-布局对比.png','PNG 图像','1.1 MB','2026年10月17日 20:46','img','个人'],
+    ['FlowFinder-v080-详情栏与侧栏.png','PNG 图像','896 KB','2026年10月17日 22:22','img','']
+  ];
+  const heads={
+    '2':['名称 <span class="sort">⇅</span>','大小 · 修改日期 <span class="sort">⇅</span>'],
+    '3':['名称 <span class="sort">⇅</span>','大小 <span class="sort">⇅</span>','修改日期 <span class="sort">⇅</span>'],
+    '4':['名称 <span class="sort">⇅</span>','类型','大小 <span class="sort">⇅</span>','修改日期 <span class="sort">⇅</span>']
+  };
+  function render(){
+    const cols=root.dataset.cols, w=root.dataset.w;
+    document.getElementById('colhead').innerHTML=heads[cols].map(h=>'<span>'+h+'</span>').join('');
+    document.getElementById('rows').innerHTML=files.map((f,i)=>{
+      const chip=f[5]?'<span class="chip">'+f[5]+'</span>':'';
+      const nm='<div class="nm"><span class="ic '+(f[4]==='doc'?'doc':'')+'"></span><span class="t">'+f[0]+'</span>'+chip+'</div>';
+      if(cols==='2'){ const short=f[2]+' · '+f[3].replace('2026年','').replace('月','/').replace('日',''); return '<div class="row'+(i===1?' sel':'')+'">'+nm+'<div class="meta">'+short+'</div></div>'; }
+      if(cols==='3'){ return '<div class="row'+(i===1?' sel':'')+'">'+nm+'<div>'+f[2]+'</div><div>'+f[3]+'</div></div>'; }
+      return '<div class="row'+(i===1?' sel':'')+'">'+nm+'<div>'+f[1]+'</div><div>'+f[2]+'</div><div>'+f[3]+'</div></div>';
+    }).join('');
+  }
+  const copy={
+    '2':'<b>A 两列：</b>名称 + 元信息（大小 · 日期）；单栏/双栏都稳，最符合 C 的留白。<b>代价：</b>不能单独按大小/日期排序，排序走列头菜单。',
+    '3':'<b>B 三列：</b>名称 / 大小 / 日期，都能点列头排序。<b>代价：</b>双栏 426 下名称明显截断，类型信息消失。',
+    '4':'<b>C 四列：</b>加类型，信息最全。<b>代价：</b>双栏 426 下类型/日期被压到不可读，与 C 的留白冲突。',
+    auto:'<b>D 自适应：</b>单栏 584 自动 3 列（名称/大小/日期），双栏 426 自动 2 列（名称 + 大小·日期）；列头右键可增删列，显示设置可锁定为固定列数。<b>代价：</b>窗口变宽/变窄时列会变化，锁定入口要能被找到。'
+  };
+  const sw=document.getElementById('csw'),sub=document.getElementById('csub'),cost=document.getElementById('ccost');
+  const menu=document.getElementById('colmenu');
+  let mode='auto', fixedCols='3';
+  function eff(c,w){ if(c!=='auto') return c; return w==='584'?'3':'2'; }
+  function paint(){
+    sw.querySelectorAll('button[data-cols]').forEach(b=>{
+      const on = mode==='auto' ? b.dataset.cols==='auto' : b.dataset.cols===fixedCols;
+      b.setAttribute('aria-pressed',String(on));
+    });
+    sub.querySelectorAll('button[data-w]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.w===root.dataset.w)));
+    cost.innerHTML = mode==='auto' ? copy.auto : copy[root.dataset.cols];
+    render();
+  }
+  function setCols(c){
+    if(c==='auto'){ mode='auto'; }
+    else { mode='fixed'; fixedCols=c; }
+    root.dataset.cols=eff(c,root.dataset.w);
+    paint();
+  }
+  function setW(w){ root.dataset.w=w; if(mode==='auto') root.dataset.cols=eff('auto',w); paint(); }
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-cols]');if(b)setCols(b.dataset.cols);});
+  sub.addEventListener('click',e=>{const b=e.target.closest('button[data-w]');if(b)setW(b.dataset.w);});
+  document.getElementById('colTrigger').addEventListener('click',e=>{e.stopPropagation();menu.classList.toggle('open');});
+  document.getElementById('colhead').addEventListener('click',e=>{e.stopPropagation();menu.classList.toggle('open');});
+  menu.addEventListener('click',e=>{
+    e.stopPropagation();
+    const mi=e.target.closest('.mi[data-col]');
+    if(mi){ const ck=mi.querySelector('.ck'); ck.textContent=ck.textContent? '':'✓'; return; }
+    if(e.target.closest('#lockCols')){ mode='fixed'; fixedCols=root.dataset.cols; menu.classList.remove('open'); paint(); }
+  });
+  document.addEventListener('click',()=>menu.classList.remove('open'));
+  root.dataset.w='584'; root.dataset.cols='3'; paint();
+})();
+</script>

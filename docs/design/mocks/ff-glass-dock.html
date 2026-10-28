@@ -1,0 +1,218 @@
+<style>
+  #vcg{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:880px}
+  #vcg *{box-sizing:border-box}
+  #vcg h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vcg .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vcg .locked b{color:var(--ink)}
+  #vcg .switch{display:flex;gap:6px;margin:12px 0 6px;flex-wrap:wrap}
+  #vcg .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vcg .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vcg .sub{display:flex;gap:6px;margin:0 0 8px}
+  #vcg .sub button{font:inherit;font-size:11px;height:24px;padding:0 10px;border:1px solid #e0e0e3;background:#fafafa;border-radius:6px;cursor:pointer;color:#4a4a4f}
+  #vcg .sub button[aria-pressed="true"]{background:#e9e9ec;border-color:#d6d6da;color:#1d1d1f}
+  #vcg .cost{font-size:11.5px;color:var(--ink2);line-height:1.5;min-height:34px}
+  #vcg .cost b{color:var(--ink)}
+  #vcg .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+
+  #vcg .stage{width:804px;height:420px;border-radius:12px;overflow:hidden;position:relative;box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16);background:#fff}
+  #vcg .bg{position:absolute;inset:0;padding-top:6px}
+  #vcg .brow{height:40px;display:grid;grid-template-columns:1.9fr .6fr .95fr;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid #f5f5f6;font-size:12.5px;color:#3a3a3f}
+  #vcg .bn{display:flex;align-items:center;gap:8px;min-width:0}
+  #vcg .bn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f}
+  #vcg .bi{width:18px;height:18px;border-radius:4px;flex:0 0 18px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+  #vcg .bi.p{background:linear-gradient(140deg,#ffb3c7,#ff5c8a 60%,#c02b5e)}
+  #vcg .bi.g{background:linear-gradient(140deg,#b9f6c8,#34c759 60%,#0f8a3c)}
+  #vcg .bi.y{background:linear-gradient(140deg,#ffe9a8,#ffb020 60%,#c47a00)}
+  #vcg .selrow{background:#dce9fb}
+
+  #vcg .glass{
+    background:linear-gradient(180deg,rgba(255,255,255,.78),rgba(255,255,255,.56));
+    -webkit-backdrop-filter:blur(26px) saturate(190%);
+    backdrop-filter:blur(26px) saturate(190%);
+    border:1px solid rgba(255,255,255,.75);
+    box-shadow:0 12px 32px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.35);
+    position:absolute;overflow:hidden;
+  }
+  #vcg .glass::before{
+    content:"";position:absolute;left:-20%;top:-80%;width:140%;height:120%;
+    background:radial-gradient(ellipse at 20% 10%,rgba(255,255,255,.9),rgba(255,255,255,0) 55%);
+    pointer-events:none;
+  }
+  #vcg .thumb{border-radius:10px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative;flex:0 0 auto}
+  #vcg .thumb::after{content:"";position:absolute;left:12%;top:12%;width:14%;height:14%;border-radius:50%;background:#ffe27a}
+  #vcg .nm{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #vcg .sub2{font-size:10.5px;color:#8a8a8f;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #vcg .meta2{display:grid;grid-template-columns:1fr 1fr;gap:2px 14px;font-size:10.5px;color:#6e6e73;margin-top:6px}
+  #vcg .meta2 b{font-weight:500;color:#1d1d1f}
+  #vcg .tagline2{display:flex;gap:5px;align-items:center;margin-top:6px}
+  #vcg .pill2{height:18px;padding:0 7px;border-radius:9px;background:rgba(255,59,48,.14);color:#b8342a;font-size:10px;display:inline-flex;align-items:center}
+  #vcg .ghost2{height:18px;padding:0 7px;border-radius:9px;border:1px dashed rgba(0,0,0,.16);color:#8a8a8f;font-size:10px;display:inline-flex;align-items:center}
+  #vcg .acts{display:flex;gap:8px;align-items:center;position:relative}
+  #vcg .acts .glass,#vcg .morepill.glass{position:relative}
+  #vcg .circ{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#3f3f46;font-size:15px;flex:0 0 auto}
+  #vcg .circ.sm{width:38px;height:38px;font-size:14px}
+  #vcg .morepill{height:38px;padding:0 13px;border-radius:19px;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#3f3f46;flex:0 0 auto}
+  #vcg .lay{position:absolute;inset:0;display:none}
+  #vcg[data-combo="one"] .lay[data-l="one"],
+  #vcg[data-combo="two"] .lay[data-l="two"],
+  #vcg[data-combo="three"] .lay[data-l="three"]{display:block}
+
+  /* 54 / 132 */
+  #vcg[data-mode="54"] .only132{display:none!important}
+  #vcg[data-mode="132"] .only54{display:none!important}
+  #vcg[data-mode="54"] .anno{display:none!important}
+
+  #vcg .anno{position:absolute;width:17px;height:17px;border-radius:50%;background:var(--accent);color:#fff;font-size:9.5px;font-weight:600;display:grid;place-items:center;box-shadow:0 0 0 2px #fff;transition:transform .12s;z-index:30}
+  #vcg .anno.hot{transform:scale(1.35);box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(10,132,255,.35)}
+  #vcg .legend{margin-top:12px}
+  #vcg .legend .li{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-radius:6px;font-size:11.5px;color:var(--ink2);cursor:pointer;background:transparent;border:0;text-align:left;width:100%}
+  #vcg .legend .li:hover{background:#f5f5f6}
+  #vcg .legend .n{width:17px;height:17px;border-radius:50%;background:var(--accent);color:#fff;font-size:9.5px;font-weight:600;display:grid;place-items:center;flex:0 0 17px}
+  #vcg .legend b{color:var(--ink);font-weight:600}
+  #vcg .legend .why{display:block;color:var(--ink3);font-size:10.5px;margin-top:1px}
+  #vcg .note{font-size:10.5px;color:var(--ink3);margin-top:8px;line-height:1.5}
+</style>
+
+<div id="vcg">
+  <div style="margin-bottom:12px">
+    <h2>本轮只定：药丸与工具条怎么组合（Liquid Glass）</h2>
+    <div class="locked">
+      <b>已锁定：</b>C · 每栏独立标签 · 双→单 MRU 合并 · 底部单坞（详情与动作合并）· 玻璃只用于控件层，列表保持不透明。
+      <b>玻璃实现：</b>NSGlassEffectView / glassEffect + GlassEffectContainer；折叠/展开用 glassEffectID 形变；预览 34 → 86（132）→ 120（240）。
+    </div>
+    <div class="switch" id="gsw">
+      <button type="button" data-combo="two" aria-pressed="true">1 双玻璃组件（药丸 + 圆钮）</button>
+      <button type="button" data-combo="one" aria-pressed="false">2 一体玻璃胶囊</button>
+      <button type="button" data-combo="three" aria-pressed="false">3 药丸拉手 + 向上卡片</button>
+    </div>
+    <div class="sub" id="gsub">
+      <button type="button" data-mode="54" aria-pressed="false">折叠 54</button>
+      <button type="button" data-mode="132" aria-pressed="true">展开 132</button>
+    </div>
+    <div class="cost" id="gcost"></div>
+    <div class="scale">1:1 · 804 × 420 pt（窗口底部裁切）</div>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="bg" data-bg></div>
+
+    <!-- 1 双玻璃组件 -->
+    <div class="lay" data-l="two">
+      <div class="glass" style="left:16px;bottom:16px;width:470px;height:132px;border-radius:20px;padding:16px;display:flex;gap:14px" data-132>
+        <div class="thumb" style="width:86px;height:86px"></div>
+        <div style="min-width:0;flex:1">
+          <div class="nm">5303c407fcba8563b4f7ecaa393e08a0.png</div>
+          <div class="sub2">PNG 图像 · 305 KB</div>
+          <div class="meta2"><div>尺寸 <b>2750 × 1536</b></div><div>修改 <b>10月1日 14:56</b></div></div>
+          <div class="tagline2"><span class="pill2">工作</span><span class="ghost2">+ 编辑标签</span></div>
+        </div>
+      </div>
+      <div class="glass only54" style="left:16px;bottom:16px;width:360px;height:54px;border-radius:27px;padding:0 12px;display:flex;align-items:center;gap:10px">
+        <div class="thumb" style="width:34px;height:34px;border-radius:8px"></div>
+        <div style="min-width:0"><div class="nm">5303c407…png</div><div class="sub2">305 KB · PNG</div></div>
+        <span style="margin-left:auto;color:#9a9aa0;font-size:12px">⌃</span>
+      </div>
+      <div class="acts" style="position:absolute;right:16px;bottom:22px">
+        <span class="circ glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+        <span class="circ glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="7" height="9" rx="1"/><path d="M6 6h7v7H6z"/></svg></span>
+        <span class="circ glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2v8M5 7l3 3 3-3"/><path d="M3 13h10"/></svg></span>
+        <span class="morepill glass">更多 ⌄</span>
+      </div>
+      <span class="anno" data-anno="1" style="left:300px;top:300px">1</span>
+      <span class="anno" data-anno="2" style="left:640px;top:330px">2</span>
+      <span class="anno" data-anno="3" style="left:60px;top:320px">3</span>
+    </div>
+
+    <!-- 2 一体胶囊 -->
+    <div class="lay" data-l="one">
+      <div class="glass" style="left:16px;right:16px;bottom:16px;height:132px;border-radius:22px;padding:14px 16px;display:flex;align-items:center;gap:14px">
+        <div class="thumb" style="width:86px;height:86px"></div>
+        <div style="min-width:0;flex:1">
+          <div class="nm">5303c407fcba8563b4f7ecaa393e08a0.png</div>
+          <div class="sub2">PNG 图像 · 305 KB · 2750 × 1536 · 修改于 10月1日 14:56</div>
+          <div class="tagline2"><span class="pill2">工作</span><span class="ghost2">+ 编辑标签</span></div>
+        </div>
+        <div class="acts">
+          <span class="circ glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+          <span class="circ glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="7" height="9" rx="1"/><path d="M6 6h7v7H6z"/></svg></span>
+          <span class="morepill glass">更多 ⌄</span>
+        </div>
+      </div>
+      <div class="glass only54" style="left:16px;right:16px;bottom:16px;height:54px;border-radius:27px;padding:0 12px;display:flex;align-items:center;gap:10px">
+        <div class="thumb" style="width:34px;height:34px;border-radius:8px"></div>
+        <div style="min-width:0"><div class="nm">5303c407…png</div><div class="sub2">305 KB · PNG</div></div>
+        <div class="acts" style="margin-left:auto">
+          <span class="circ sm glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+          <span class="circ sm glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="7" height="9" rx="1"/><path d="M6 6h7v7H6z"/></svg></span>
+          <span class="morepill glass" style="height:32px">更多</span>
+        </div>
+      </div>
+      <span class="anno" data-anno="1" style="left:200px;top:300px">1</span>
+      <span class="anno" data-anno="2" style="left:690px;top:320px">2</span>
+      <span class="anno" data-anno="3" style="left:60px;top:320px">3</span>
+    </div>
+
+    <!-- 3 药丸拉手 + 向上卡片 -->
+    <div class="lay" data-l="three">
+      <div class="glass only132" style="left:16px;bottom:82px;width:470px;height:132px;border-radius:20px;padding:16px;display:flex;gap:14px">
+        <div class="thumb" style="width:86px;height:86px"></div>
+        <div style="min-width:0;flex:1">
+          <div class="nm">5303c407fcba8563b4f7ecaa393e08a0.png</div>
+          <div class="sub2">PNG 图像 · 305 KB</div>
+          <div class="meta2"><div>尺寸 <b>2750 × 1536</b></div><div>修改 <b>10月1日 14:56</b></div></div>
+          <div class="tagline2"><span class="pill2">工作</span><span class="ghost2">+ 编辑标签</span></div>
+        </div>
+      </div>
+      <div class="glass" style="left:16px;bottom:16px;width:360px;height:54px;border-radius:27px;padding:0 12px;display:flex;align-items:center;gap:10px">
+        <div class="thumb" style="width:34px;height:34px;border-radius:8px"></div>
+        <div style="min-width:0"><div class="nm">5303c407…png</div><div class="sub2">305 KB · PNG</div></div>
+        <span style="margin-left:auto;color:#9a9aa0;font-size:12px">⌃</span>
+      </div>
+      <div class="acts" style="position:absolute;right:16px;bottom:22px">
+        <span class="circ glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+        <span class="circ glass"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="7" height="9" rx="1"/><path d="M6 6h7v7H6z"/></svg></span>
+        <span class="morepill glass">更多 ⌄</span>
+      </div>
+      <span class="anno" data-anno="1" style="left:200px;top:360px">1</span>
+      <span class="anno" data-anno="2" style="left:60px;top:220px">2</span>
+      <span class="anno" data-anno="3" style="left:660px;top:330px">3</span>
+    </div>
+  </div>
+
+  <div class="legend" id="glegend"></div>
+  <div class="note">注：玻璃只覆盖控件层；列表、缩略图、文本保持不透明。展开时药丸变卡片，圆钮簇位置不动——这依赖同一 GlassEffectContainer 与 glassEffectID 的形变。编号标注只在展开 132 态显示。</div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vcg');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const files=[
+    ['截屏2026-10-09 晚上9.08.49.png','8.6 MB','2026年10月9日 21:08',''],
+    ['生育福利管理办法（第三版）.docx','43 KB','2026年10月1日 13:08',''],
+    ['FlowFinder-v080-布局对比.png','1.1 MB','2026年10月17日 20:46','p'],
+    ['FlowFinder-v080-侧栏细节.png','106 KB','2026年10月17日 22:22','g'],
+    ['FlowFinder-v080-详情栏与侧栏.png','896 KB','2026年10月17日 22:22','y'],
+    ['5303c407fcba8563b4f7ecaa393e08a0.png','305 KB','2026年10月1日 14:56','p']
+  ];
+  root.querySelector('[data-bg]').innerHTML=files.map((f,i)=>'<div class="brow'+(i===5?' selrow':'')+'"><div class="bn"><span class="bi '+f[3]+'"></span><span>'+f[0]+'</span></div><div>'+f[1]+'</div><div>'+f[2]+'</div></div>').join('');
+
+  const copy={
+    one:'<b>2 一体玻璃胶囊：</b>详情与动作在同一条胶囊里，展开成一张宽卡片。<b>代价：</b>长文件名/多动作拥挤，动作与详情耦合。',
+    two:'<b>1 双玻璃组件（推荐）：</b>左侧药丸卡片 + 右侧圆钮簇，同处一个 GlassEffectContainer，靠近时融合；展开时卡片变高、圆钮不动。<b>代价：</b>左侧卡片与右侧圆钮的视觉重量需要平衡。',
+    three:'<b>3 药丸拉手 + 向上卡片：</b>54pt 药丸永远保留作拉手，展开的卡片长在它上方。<b>代价：</b>卡片是浮层，遮住更多列表；底部多一层。'
+  };
+  const legends={
+    one:[['一条胶囊', '详情 + 动作同一容器'],['动作在右', '圆钮/更多胶囊贴右'],['预览 86', '从 34 长到 86，可到 120']],
+    two:[['药丸卡片', '54 → 132，圆角 27 → 20'],['圆钮簇', '位置不动，玻璃融合'],['预览 86', '折叠 34，展开 86 / 120']],
+    three:[['药丸拉手', '永远 54，保留当前手感'],['向上卡片', '132 浮层长在药丸上方'],['圆钮簇', '动作区独立']]
+  };
+  const sw=document.getElementById('gsw'), sub=document.getElementById('gsub'), cost=document.getElementById('gcost'), legend=document.getElementById('glegend');
+  function render(){ const c=root.dataset.combo; cost.innerHTML=copy[c]; legend.innerHTML=legends[c].map((x,i)=>'<button type="button" class="li" data-anno="'+(i+1)+'"><span class="n">'+(i+1)+'</span><span><b>'+x[0]+'</b><span class="why">'+x[1]+'</span></span></button>').join(''); }
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-combo]');if(!b)return;root.dataset.combo=b.dataset.combo;sw.querySelectorAll('button[data-combo]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));render();});
+  sub.addEventListener('click',e=>{const b=e.target.closest('button[data-mode]');if(!b)return;root.dataset.mode=b.dataset.mode;sub.querySelectorAll('button[data-mode]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
+  legend.addEventListener('click',e=>{const li=e.target.closest('button[data-anno]');if(!li)return;const lay=root.querySelector('.lay[data-l="'+root.dataset.combo+'"]');const n=li.dataset.anno;const act=lay.querySelectorAll('.anno[data-anno="'+n+'"]');const hot=act.length&&act[0].classList.contains('hot');lay.querySelectorAll('.anno').forEach(a=>a.classList.remove('hot'));if(!hot)act.forEach(a=>a.classList.add('hot'));});
+  root.dataset.combo='two'; root.dataset.mode='132';
+  render();
+})();
+</script>

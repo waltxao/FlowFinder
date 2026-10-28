@@ -1,0 +1,607 @@
+<style>
+  #vcf {
+    --ink: #1d1d1f;
+    --ink2: #6e6e73;
+    --ink3: #9a9aa0;
+    --line: #e6e6e8;
+    --canvas: #f5f5f5;
+    --side: #ededee;
+    --pane: #ffffff;
+    --accent: #0a84ff;
+    --sel: #dce9fb;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    max-width: 880px;
+  }
+  #vcf * { box-sizing: border-box; }
+  #vcf .head { margin-bottom: 14px; }
+  #vcf .head h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  #vcf .frozen { font-size: 11px; color: var(--ink2); line-height: 1.5; }
+  #vcf .frozen b { color: var(--ink); font-weight: 600; }
+  #vcf .switch { display: flex; gap: 6px; margin: 12px 0 8px; flex-wrap: wrap; }
+  #vcf .switch button {
+    font: inherit; font-size: 12px; height: 28px; padding: 0 12px;
+    border: 1px solid #d9d9dc; background: #fff; color: var(--ink);
+    border-radius: 7px; cursor: pointer;
+  }
+  #vcf .switch button[aria-pressed="true"] {
+    background: #1d1d1f; color: #fff; border-color: #1d1d1f;
+  }
+  #vcf .switch button[data-view="current"] { color: var(--ink2); }
+  #vcf .cost { font-size: 11.5px; color: var(--ink2); line-height: 1.5; min-height: 34px; }
+  #vcf .cost b { color: var(--ink); }
+  #vcf .scale { font-size: 10px; color: var(--ink3); text-align: right; margin-bottom: 4px; }
+
+  #vcf .window {
+    width: 804px; height: 900px; border-radius: 12px; background: var(--canvas);
+    box-shadow: 0 0 0 1px rgba(0,0,0,.10), 0 18px 40px rgba(0,0,0,.16);
+    overflow: hidden; position: relative;
+  }
+  #vcf .titlebar { height: 30px; display: flex; align-items: center; padding: 0 12px; gap: 8px; }
+  #vcf .lights { display: flex; gap: 8px; }
+  #vcf .lights i { width: 11px; height: 11px; border-radius: 50%; background: #d9d9dc; display: block; }
+  #vcf .titlebar .sp { flex: 1; }
+  #vcf .tb-btn {
+    width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center;
+    color: #8a8a8f;
+  }
+  #vcf .tb-btn svg { width: 14px; height: 14px; }
+
+  #vcf .view { display: none; height: 870px; }
+  #vcf[data-view="current"] .view[data-v="current"],
+  #vcf[data-view="a"] .view[data-v="a"],
+  #vcf[data-view="b"] .view[data-v="b"],
+  #vcf[data-view="c"] .view[data-v="c"] { display: flex; flex-direction: column; }
+
+  #vcf .body { flex: 1; display: flex; min-height: 0; }
+  #vcf .sidebar {
+    width: 208px; flex: 0 0 208px; background: var(--side);
+    border-right: 1px solid #e0e0e2; padding: 10px 10px 14px; display: flex; flex-direction: column; gap: 2px;
+  }
+  #vcf .brand { padding: 4px 8px 10px; }
+  #vcf .brand .name { font-size: 14px; font-weight: 600; letter-spacing: -.1px; }
+  #vcf .brand .ver { font-size: 9px; color: var(--ink3); margin-top: 2px; }
+  #vcf .sect { font-size: 11px; font-weight: 600; color: #8a8a8f; padding: 12px 8px 5px; }
+  #vcf .sitem {
+    height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 8px;
+    border-radius: 6px; font-size: 13px; color: var(--ink); white-space: nowrap;
+  }
+  #vcf .sitem svg { width: 16px; height: 16px; flex: 0 0 16px; color: #5f5f66; }
+  #vcf .sitem .count { margin-left: auto; font-size: 10px; color: var(--ink3); }
+  #vcf .sitem.on { background: #dededf; }
+  #vcf .sicon {
+    width: 16px; height: 16px; border-radius: 4px; background: #3d8bfd; flex: 0 0 16px;
+    display: grid; place-items: center; color: #fff;
+  }
+  #vcf .sicon.plain { background: transparent; color: #5f5f66; border-radius: 0; }
+  #vcf .sicon.plain svg { width: 16px; height: 16px; }
+  #vcf .sicon.mint { background: #34c759; }
+  #vcf .sicon.violet { background: #7d5cf6; }
+  #vcf .sicon.orange { background: #ff9f0a; }
+  #vcf .sicon.teal { background: #30b0c7; }
+  #vcf .sicon svg { width: 10px; height: 10px; color: #fff; }
+  #vcf .tagrow { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 8px; font-size: 13px; }
+  #vcf .tdot { width: 7px; height: 7px; border-radius: 50%; background: #ff3b30; flex: 0 0 7px; }
+  #vcf .tagrow .count { margin-left: auto; font-size: 10px; color: var(--ink3); }
+  #vcf .addtag { margin-left: auto; color: var(--ink3); font-size: 13px; }
+
+  #vcf .pane { flex: 1; min-width: 0; background: var(--pane); display: flex; flex-direction: column; position: relative; }
+  #vcf .tabstrip { height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid #f0f0f1; }
+  #vcf .tab {
+    height: 27px; display: flex; align-items: center; gap: 7px; padding: 0 10px;
+    border-radius: 7px; background: #f3f3f4; font-size: 12px; color: #4a4a4f; border: 1px solid transparent;
+  }
+  #vcf .tab.active { background: #fff; border-color: #e3e3e5; color: var(--ink); }
+  #vcf .tab .x { color: #a0a0a5; font-size: 13px; line-height: 1; }
+  #vcf .plus { width: 24px; height: 24px; display: grid; place-items: center; color: #8a8a8f; font-size: 17px; }
+
+  #vcf .pathrow { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; font-size: 12px; color: var(--ink2); }
+  #vcf .nav { color: #6d6d73; font-size: 13px; width: 18px; text-align: center; }
+  #vcf .crumb b { color: var(--ink); font-weight: 500; }
+  #vcf .crumb span { color: #b0b0b5; margin: 0 4px; }
+
+  #vcf .controlrow { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px 2px; }
+  #vcf .ctl {
+    height: 24px; padding: 0 8px; border: 1px solid #e3e3e5; border-radius: 6px; background: #fff;
+    font-size: 11px; color: #4a4a4f; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  #vcf .ctl.search { flex: 1; min-width: 90px; color: #a0a0a5; justify-content: flex-start; }
+  #vcf .ctl.icon { width: 26px; padding: 0; justify-content: center; }
+  #vcf .ctl.on { background: #ececee; border-color: #dedee1; }
+
+  #vcf .colhead {
+    height: 22px; display: grid; align-items: center; background: #fafafa;
+    border-top: 1px solid #f0f0f1; border-bottom: 1px solid #ececee;
+    font-size: 11px; color: var(--ink2); padding: 0 10px; gap: 8px;
+  }
+  #vcf .cols { grid-template-columns: 1.7fr .72fr .58fr .95fr; }
+  #vcf .rowlist { flex: 1; overflow: hidden; }
+  #vcf .row {
+    display: grid; align-items: center; gap: 8px; padding: 0 10px;
+    border-bottom: 1px solid #f4f4f5; font-size: 12.5px; color: #3a3a3f;
+  }
+  #vcf .row.selected { background: var(--sel); }
+  #vcf .name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  #vcf .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+  #vcf .fico { width: 16px; height: 16px; border-radius: 3px; flex: 0 0 16px; position: relative; }
+  #vcf .fico.app { background: linear-gradient(140deg,#7d5cf6,#3d8bfd 55%,#30d0d7); border-radius: 5px; }
+  #vcf .fico.img { background: linear-gradient(140deg,#7fc7ff,#3d8bfd 60%,#2b5bd7); border: 1px solid #d8e6f8; }
+  #vcf .fico.img::after {
+    content: ""; position: absolute; left: 3px; top: 3px; width: 5px; height: 5px;
+    border-radius: 50%; background: #ffe27a;
+  }
+  #vcf .fico.doc { background: #fff; border: 1px solid #d9d9dc; }
+  #vcf .fico.doc::after {
+    content: ""; position: absolute; left: 3px; top: 5px; right: 3px; height: 1px;
+    background: #3d8bfd; box-shadow: 0 3px 0 #9ec5f5, 0 6px 0 #9ec5f5;
+  }
+  #vcf .dot { width: 6px; height: 6px; border-radius: 50%; background: #ff3b30; flex: 0 0 6px; }
+  #vcf .chip {
+    height: 15px; padding: 0 5px; border-radius: 7px; background: #ffe9e7; color: #c33a30;
+    font-size: 9.5px; display: inline-flex; align-items: center; flex: 0 0 auto;
+  }
+
+  #vcf .footer { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 54px; display: flex; align-items: center; }
+  #vcf .detail-chip {
+    height: 54px; border-radius: 27px; background: #f8f8f9; border: 1px solid #ececee;
+    display: flex; align-items: center; gap: 9px; padding: 0 14px; box-shadow: 0 3px 10px rgba(0,0,0,.05);
+  }
+  #vcf .detail-chip.compact { width: 54px; padding: 0; justify-content: center; }
+  #vcf .detail-chip .txt { font-size: 12px; color: var(--ink); white-space: nowrap; }
+  #vcf .detail-chip .sub { font-size: 10.5px; color: var(--ink3); }
+  #vcf .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  #vcf .circle {
+    width: 34px; height: 34px; border-radius: 50%; background: #f7f7f8; border: 1px solid #e3e3e5;
+    display: grid; place-items: center; color: #5f5f66; box-shadow: 0 2px 8px rgba(0,0,0,.06);
+  }
+  #vcf .circle svg { width: 15px; height: 15px; }
+
+  /* A */
+  #vcf[data-view="a"] .toolbar1 { height: 38px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid #f0f0f1; }
+  #vcf[data-view="a"] .toolbar1 .grow { flex: 1; }
+  #vcf[data-view="a"] .pill {
+    height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid #e3e3e5; background: #fff;
+    font-size: 11px; color: #4a4a4f; display: inline-flex; align-items: center; gap: 5px;
+  }
+  #vcf[data-view="a"] .pill.sq { width: 26px; padding: 0; justify-content: center; }
+  #vcf[data-view="a"] .seg { display: flex; border: 1px solid #e3e3e5; border-radius: 6px; overflow: hidden; }
+  #vcf[data-view="a"] .seg i { width: 26px; height: 24px; display: grid; place-items: center; background: #fff; color: #6e6e73; }
+  #vcf[data-view="a"] .seg i.on { background: #ececee; color: var(--ink); }
+  #vcf[data-view="a"] .colhead { height: 24px; grid-template-columns: 1.7fr .72fr .58fr .95fr; }
+  #vcf[data-view="a"] .colhead .sortable { color: #3a3a3f; font-weight: 500; }
+  #vcf[data-view="a"] .row { height: 33px; grid-template-columns: 1.7fr .72fr .58fr .95fr; }
+  #vcf[data-view="a"] .statusbar {
+    position: absolute; left: 8px; right: 8px; bottom: 8px; height: 32px; border-radius: 8px;
+    background: #f8f8f9; border: 1px solid #ececee; display: flex; align-items: center; gap: 10px; padding: 0 10px;
+    font-size: 11px; color: #6e6e73;
+  }
+  #vcf[data-view="a"] .statusbar b { color: var(--ink); font-weight: 500; }
+  #vcf[data-view="a"] .statusbar .toolbtn {
+    margin-left: auto; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid #e3e3e5;
+    background: #fff; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #4a4a4f;
+  }
+
+  /* B */
+  #vcf[data-view="b"] .globalbar {
+    height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+    background: #f0f0f1; border-bottom: 1px solid #e2e2e4;
+  }
+  #vcf[data-view="b"] .cmd {
+    flex: 1; max-width: 300px; height: 24px; border-radius: 6px; background: #fff; border: 1px solid #e3e3e5;
+    display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 11px; color: #9a9aa0;
+  }
+  #vcf[data-view="b"] .kbd { margin-left: auto; font-size: 10px; color: #8a8a8f; border: 1px solid #e3e3e5; border-radius: 4px; padding: 0 4px; }
+  #vcf[data-view="b"] .globalbar .gbtn { height: 24px; padding: 0 9px; border-radius: 6px; font-size: 11px; color: #4a4a4f; display: inline-flex; align-items: center; gap: 5px; }
+  #vcf[data-view="b"] .body { height: 834px; }
+  #vcf[data-view="b"] .panehead { border-bottom: 1px solid #f0f0f1; }
+  #vcf[data-view="b"] .tabrow { height: 30px; display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+  #vcf[data-view="b"] .tabrow .tab { height: 24px; font-size: 11.5px; }
+  #vcf[data-view="b"] .pathrow { height: 26px; }
+  #vcf[data-view="b"] .colhead { height: 24px; grid-template-columns: 1.7fr .72fr .58fr .95fr; }
+  #vcf[data-view="b"] .row { height: 28px; grid-template-columns: 1.7fr .72fr .58fr .95fr; font-size: 12px; }
+  #vcf[data-view="b"] .dock {
+    position: absolute; left: 8px; right: 8px; bottom: 8px; height: 60px; border-radius: 10px;
+    background: #f8f8f9; border: 1px solid #e9e9ec; display: flex; align-items: center; gap: 12px; padding: 0 12px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.06);
+  }
+  #vcf[data-view="b"] .dock .mini { width: 34px; height: 34px; border-radius: 7px; background: linear-gradient(140deg,#7fc7ff,#3d8bfd 60%,#2b5bd7); }
+  #vcf[data-view="b"] .dock .meta { font-size: 11.5px; }
+  #vcf[data-view="b"] .dock .meta i { display: block; font-size: 10px; color: var(--ink3); font-style: normal; margin-top: 2px; }
+  #vcf[data-view="b"] .dock .task { margin-left: auto; font-size: 11px; color: #6e6e73; display: flex; align-items: center; gap: 6px; }
+  #vcf[data-view="b"] .dock .act {
+    height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid #e3e3e5; background: #fff;
+    font-size: 11px; color: #4a4a4f; display: inline-flex; align-items: center; gap: 5px;
+  }
+
+  /* C */
+  #vcf[data-view="c"] .sidebar { width: 220px; flex-basis: 220px; background: #f4f4f5; border-right-color: #ebebed; }
+  #vcf[data-view="c"] .sitem { height: 30px; font-size: 13.5px; }
+  #vcf[data-view="c"] .sicon { border-radius: 50%; background: #eef1f6; color: #4a4a4f; }
+  #vcf[data-view="c"] .sicon svg { width: 13px; height: 13px; }
+  #vcf[data-view="c"] .tagchip { height: 18px; padding: 0 7px; border-radius: 9px; background: #ffe9e7; color: #b8342a; font-size: 10px; display: inline-flex; align-items: center; }
+  #vcf[data-view="c"] .globtabs { height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-bottom: 1px solid #f0f0f1; }
+  #vcf[data-view="c"] .gtab { height: 28px; padding: 0 11px; border-radius: 14px; background: #f3f3f4; font-size: 12px; display: flex; align-items: center; gap: 7px; color: #4a4a4f; }
+  #vcf[data-view="c"] .gtab.on { background: #1d1d1f; color: #fff; }
+  #vcf[data-view="c"] .hero { height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  #vcf[data-view="c"] .hero h3 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.3px; }
+  #vcf[data-view="c"] .hero .n { font-size: 11.5px; color: var(--ink3); }
+  #vcf[data-view="c"] .hero .sfield { margin-left: auto; width: 170px; height: 28px; border-radius: 14px; background: #f5f5f6; display: flex; align-items: center; padding: 0 10px; gap: 6px; font-size: 11px; color: #9a9aa0; }
+  #vcf[data-view="c"] .colhead { height: 24px; grid-template-columns: 1.9fr .8fr .6fr .9fr; background: #fff; }
+  #vcf[data-view="c"] .row { height: 40px; grid-template-columns: 1.9fr .8fr .6fr .9fr; font-size: 13px; }
+  #vcf[data-view="c"] .fico { width: 20px; height: 20px; flex-basis: 20px; }
+  #vcf[data-view="c"] .actionbar {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 44px;
+    height: 44px; border-radius: 22px; background: rgba(29,29,31,.94); color: #fff;
+    display: flex; align-items: center; gap: 4px; padding: 0 8px; box-shadow: 0 8px 24px rgba(0,0,0,.2);
+  }
+  #vcf[data-view="c"] .actionbar span { font-size: 11px; color: #c8c8cc; padding: 0 8px; }
+  #vcf[data-view="c"] .actionbar b { font-weight: 500; color: #fff; font-size: 11.5px; padding: 0 9px; height: 30px; display: inline-flex; align-items: center; border-radius: 15px; }
+  #vcf[data-view="c"] .actionbar b:first-of-type { background: #fff; color: #1d1d1f; }
+  #vcf[data-view="c"] .status { position: absolute; left: 0; right: 0; bottom: 0; height: 24px; display: flex; align-items: center; padding: 0 16px; font-size: 10.5px; color: var(--ink3); border-top: 1px solid #f2f2f3; }
+
+  #vcf .anno {
+    position: absolute; width: 18px; height: 18px; border-radius: 50%; background: var(--accent);
+    color: #fff; font-size: 10px; font-weight: 600; display: grid; place-items: center;
+    box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,.2); cursor: default; transition: transform .12s;
+  }
+  #vcf .anno.hot { transform: scale(1.35); box-shadow: 0 0 0 3px #fff, 0 0 0 6px rgba(10,132,255,.35); }
+  #vcf .legend { margin-top: 12px; }
+  #vcf .legend .li {
+    display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 6px;
+    font-size: 11.5px; color: var(--ink2); cursor: pointer; background: transparent; border: 0; text-align: left; width: 100%;
+  }
+  #vcf .legend .li:hover { background: #f5f5f6; }
+  #vcf .legend .li .n {
+    width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #fff;
+    font-size: 10px; font-weight: 600; display: grid; place-items: center; flex: 0 0 18px;
+  }
+  #vcf .legend .li b { color: var(--ink); font-weight: 600; }
+  #vcf .legend .li .why { display: block; color: var(--ink3); font-size: 10.5px; margin-top: 1px; }
+</style>
+
+<div id="vcf">
+  <div class="head">
+    <h2>本轮只定：主界面骨架方向</h2>
+    <div class="frozen">
+      冻结：<b>双栏结构与跨栏拖拽</b> · 文件数据（Desktop 13 项，选中第 2 项）· 窗口 <b>804×900</b> · 标题栏三键 · 1:1 比例。
+      只改：工具栏、侧栏、底部操作区、标签表达、控件层级。
+    </div>
+    <div class="switch" id="sw">
+      <button type="button" data-view="current" aria-pressed="true">现状 0.8.0</button>
+      <button type="button" data-view="a" aria-pressed="false">A 访达增强</button>
+      <button type="button" data-view="b" aria-pressed="false">B 双栏工作台</button>
+      <button type="button" data-view="c" aria-pressed="false">C 现代文件空间</button>
+    </div>
+    <div class="cost" id="cost"></div>
+    <div class="scale">1:1 · 804 × 900 pt</div>
+  </div>
+
+  <div class="window">
+    <div class="titlebar">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="sp"></div>
+      <div class="tb-btn" title="开关边栏"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 3.5v9"/></svg></div>
+      <div class="tb-btn" title="切换主题"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg></div>
+      <div class="tb-btn" title="切换双栏"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M8 3.5v9"/></svg></div>
+    </div>
+
+    <!-- 现状 -->
+    <div class="view" data-v="current">
+      <div class="body">
+        <aside class="sidebar" data-sidebar="current"></aside>
+        <main class="pane">
+          <div class="tabstrip"><span class="tab active">Desktop <span class="x">×</span></span><span class="plus">+</span></div>
+          <div class="pathrow">
+            <span class="nav">‹</span><span class="nav">›</span><span class="nav">↑</span><span class="nav">⟳</span>
+            <span class="crumb"><b>Iris</b><span>›</span>Users<span>›</span>waltxao<span>›</span><b>Desktop</b></span>
+          </div>
+          <div class="controlrow">
+            <span class="ctl search">⌕ 搜索</span>
+            <span class="ctl">本栏 ⌄</span>
+            <span class="ctl">名称 ⌄</span>
+            <span class="ctl">无分组 ⌄</span>
+            <span class="ctl icon">▤</span>
+            <span class="ctl icon on">▦</span>
+            <span class="ctl icon">◉</span>
+          </div>
+          <div class="colhead cols"><span>名称</span><span>类型</span><span>大小</span><span>修改日期</span></div>
+          <div class="rowlist cols" data-rows="current"></div>
+          <div class="footer">
+            <div class="detail-chip compact"><span class="fico img"></span></div>
+            <div class="tools">
+              <span class="circle"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></svg></span>
+              <span class="circle"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4h10M3 8h10M3 12h6"/></svg></span>
+              <span class="circle"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="4.2"/><path d="M8 5.5V8l1.8 1"/></svg></span>
+              <span class="circle"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 4l8 8M12 4l-8 8"/></svg></span>
+            </div>
+          </div>
+          <span class="anno" data-anno="1" style="left:520px; top:92px;">1</span>
+          <span class="anno" data-anno="2" style="left:560px; top:806px;">2</span>
+          <span class="anno" data-anno="3" style="left:26px; top:826px;">3</span>
+        </main>
+      </div>
+      <span class="anno" data-anno="4" style="left:40px; top:432px;">4</span>
+    </div>
+
+    <!-- A -->
+    <div class="view" data-v="a">
+      <div class="body">
+        <aside class="sidebar" data-sidebar="a"></aside>
+        <main class="pane">
+          <div class="tabstrip"><span class="tab active">Desktop <span class="x">×</span></span><span class="plus">+</span></div>
+          <div class="toolbar1">
+            <span class="nav">‹</span><span class="nav">›</span><span class="nav">↑</span><span class="nav">⟳</span>
+            <span class="crumb"><b>Iris</b><span>›</span>Users<span>›</span>waltxao<span>›</span><b>Desktop</b></span>
+            <span class="grow"></span>
+            <span class="pill sq">⌕</span>
+            <span class="seg"><i>▤</i><i class="on">▦</i></span>
+            <span class="pill">···</span>
+          </div>
+          <div class="colhead cols"><span class="sortable">名称 ⇅</span><span>类型</span><span>大小</span><span>修改日期</span></div>
+          <div class="rowlist cols" data-rows="a"></div>
+          <div class="statusbar">
+            <span><b>13 项</b> · 已选 1 项 · 305 KB</span>
+            <span class="toolbtn">工具 ▾</span>
+          </div>
+          <span class="anno" data-anno="1" style="left:560px; top:88px;">1</span>
+          <span class="anno" data-anno="2" style="left:62px; top:86px;">2</span>
+          <span class="anno" data-anno="3" style="left:566px; top:818px;">3</span>
+        </main>
+      </div>
+      <span class="anno" data-anno="4" style="left:40px; top:432px;">4</span>
+    </div>
+
+    <!-- B -->
+    <div class="view" data-v="b">
+      <div class="globalbar">
+        <span class="cmd">⌕ 搜索或输入命令 <span class="kbd">⌘K</span></span>
+        <span class="gbtn">任务 0</span>
+        <span class="gbtn">工具 ▾</span>
+      </div>
+      <div class="body">
+        <aside class="sidebar" data-sidebar="b"></aside>
+        <main class="pane">
+          <div class="panehead">
+            <div class="tabrow"><span class="tab active">Desktop <span class="x">×</span></span><span class="plus">+</span></div>
+            <div class="pathrow"><span class="nav">‹</span><span class="nav">›</span><span class="nav">↑</span><span class="nav">⟳</span><span class="crumb"><b>Iris</b><span>›</span>Users<span>›</span>waltxao<span>›</span><b>Desktop</b></span></div>
+          </div>
+          <div class="colhead cols"><span>名称</span><span>类型</span><span>大小</span><span>修改日期</span></div>
+          <div class="rowlist cols" data-rows="b"></div>
+          <div class="dock">
+            <span class="mini"></span>
+            <span class="meta">5303c407…png<i>PNG 图像 · 305 KB · 工作</i></span>
+            <span class="task">任务 0</span>
+            <span class="act">查重</span>
+            <span class="act">整理</span>
+            <span class="act">更多</span>
+          </div>
+          <span class="anno" data-anno="1" style="left:200px; top:-30px;">1</span>
+          <span class="anno" data-anno="2" style="left:566px; top:48px;">2</span>
+          <span class="anno" data-anno="3" style="left:330px; top:812px;">3</span>
+        </main>
+      </div>
+      <span class="anno" data-anno="4" style="left:40px; top:432px;">4</span>
+    </div>
+
+    <!-- C -->
+    <div class="view" data-v="c">
+      <div class="body">
+        <aside class="sidebar" data-sidebar="c"></aside>
+        <main class="pane">
+          <div class="globtabs"><span class="gtab on">● Desktop</span><span class="gtab">AI 生图</span><span class="plus">+</span></div>
+          <div class="hero"><h3>桌面</h3><span class="n">13 项 · 36.6 MB</span><span class="sfield">⌕ 搜索</span></div>
+          <div class="colhead cols"><span>名称</span><span>类型</span><span>大小</span><span>修改日期</span></div>
+          <div class="rowlist cols" data-rows="c"></div>
+          <div class="actionbar"><span>已选 1 项</span><b>打开</b><b>复制</b><b>移动</b><b>更多</b></div>
+          <div class="status">13 项 · 已选 1 项 · 305 KB</div>
+          <span class="anno" data-anno="1" style="left:60px; top:18px;">1</span>
+          <span class="anno" data-anno="2" style="left:130px; top:46px;">2</span>
+          <span class="anno" data-anno="3" style="left:440px; top:786px;">3</span>
+        </main>
+      </div>
+      <span class="anno" data-anno="4" style="left:90px; top:432px;">4</span>
+    </div>
+  </div>
+
+  <div class="legend" id="legend"></div>
+</div>
+
+<script>
+(function () {
+  const root = document.getElementById('vcf');
+  if (!root || root.dataset.ready) return;
+  root.dataset.ready = '1';
+
+  const svg = (paths, vb) => '<svg viewBox="' + (vb || '0 0 16 16') + '" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+  const I = {
+    folder: svg('<path d="M2 5.2h4l1.2 1.4H14v6.2H2z"/>'),
+    doc: svg('<path d="M4.5 2h4.2L12 5.3V14H4.5z"/><path d="M8.7 2v3.3H12"/>'),
+    down: svg('<path d="M8 2.4v6.4"/><path d="M5.3 6.6L8 9.3l2.7-2.7"/><path d="M3.2 13.2h9.6"/>'),
+    apps: svg('<rect x="2.6" y="2.6" width="4.2" height="4.2" rx="1"/><rect x="9.2" y="2.6" width="4.2" height="4.2" rx="1"/><rect x="2.6" y="9.2" width="4.2" height="4.2" rx="1"/><rect x="9.2" y="9.2" width="4.2" height="4.2" rx="1"/>'),
+    spark: svg('<path d="M8 2l1.3 3.7L13 7l-3.7 1.3L8 12 6.7 8.3 3 7l3.7-1.3z"/>'),
+    term: svg('<path d="M3.2 4.4l2.8 2.8-2.8 2.8"/><path d="M8.4 10.4h4.2"/>'),
+    drive: svg('<rect x="2.2" y="4" width="11.6" height="7" rx="1.6"/><path d="M2.6 8.4h10.8"/><circle cx="11.6" cy="9.8" r=".6" fill="currentColor" stroke="none"/>'),
+    tag: svg('<path d="M2.8 3.2h4.6l5.4 5.4-4.6 4.6-5.4-5.4z"/><circle cx="5.5" cy="5.9" r=".9" fill="currentColor" stroke="none"/>'),
+    doc2: svg('<path d="M4.5 2h4.2L12 5.3V14H4.5z"/>'),
+    img: svg('<rect x="2.4" y="3.2" width="11.2" height="9.6" rx="1.6"/><path d="M2.8 10.6l3-3 2.4 2.4 2.2-2.2 2.9 2.9"/><circle cx="5.6" cy="6" r=".9" fill="currentColor" stroke="none"/>')
+  };
+
+  const sections = {
+    current: [
+      { t: '个人收藏', items: [
+        { n: '桌面', k: 'folder', on: true, c: '' }, { n: '文档', k: 'doc', c: '' }, { n: '下载', k: 'down', c: '' },
+        { n: '应用程序', k: 'apps', c: '' }, { n: 'AI 生图', k: 'img', c: '' }, { n: 'Cline', k: 'term', c: '' }
+      ]},
+      { t: '位置', items: [
+        { n: 'Macintosh HD', k: 'drive', c: '' }, { n: 'Iris-Data', k: 'drive', c: '' }, { n: 'Parallels Desktop', k: 'drive', c: '' }
+      ]},
+      { t: '标签', tags: [{ n: '个人', c: '#ff3b30' }, { n: '是', c: '#ff3b30' }] }
+    ],
+    a: [
+      { t: '个人收藏', items: [
+        { n: '桌面', k: 'folder', on: true, c: 'blue' }, { n: '文档', k: 'doc', c: 'teal' }, { n: '下载', k: 'down', c: 'mint' },
+        { n: '应用程序', k: 'apps', c: 'violet' }, { n: 'AI 生图', k: 'img', c: 'orange' }, { n: 'Cline', k: 'term', c: 'teal' }
+      ]},
+      { t: '位置', items: [
+        { n: 'Macintosh HD', k: 'drive', c: '' }, { n: 'Iris-Data', k: 'drive', c: '' }, { n: 'Parallels Desktop', k: 'drive', c: '' }
+      ]},
+      { t: '标签', tags: [{ n: '个人', c: '#ff3b30', count: '1' }, { n: '是', c: '#ff3b30', count: '1' }] }
+    ],
+    b: [
+      { t: '个人收藏', items: [
+        { n: '桌面', k: 'folder', on: true, c: 'blue' }, { n: '文档', k: 'doc', c: 'teal' }, { n: '下载', k: 'down', c: 'mint' },
+        { n: '应用程序', k: 'apps', c: 'violet' }, { n: 'AI 生图', k: 'img', c: 'orange' }, { n: 'Cline', k: 'term', c: 'teal' }
+      ]},
+      { t: '位置', items: [
+        { n: 'Macintosh HD', k: 'drive', c: '' }, { n: 'Iris-Data', k: 'drive', c: '' }, { n: 'Parallels Desktop', k: 'drive', c: '' }
+      ]},
+      { t: '标签', tags: [{ n: '个人', c: '#ff3b30', count: '1' }, { n: '是', c: '#ff3b30', count: '1' }] }
+    ],
+    c: [
+      { t: '个人收藏', items: [
+        { n: '桌面', k: 'folder', on: true, c: '' }, { n: '文档', k: 'doc', c: '' }, { n: '下载', k: 'down', c: '' },
+        { n: '应用程序', k: 'apps', c: '' }, { n: 'AI 生图', k: 'img', c: '' }, { n: 'Cline', k: 'term', c: '' }
+      ]},
+      { t: '位置', items: [
+        { n: 'Macintosh HD', k: 'drive', c: '' }, { n: 'Iris-Data', k: 'drive', c: '' }, { n: 'Parallels Desktop', k: 'drive', c: '' }
+      ]},
+      { t: '标签', tags: [{ n: '个人', c: '#ff3b30' }, { n: '是', c: '#ff3b30' }] }
+    ]
+  };
+
+  function sidebar(el, v) {
+    let html = '<div class="brand"><div class="name">FlowFinder</div>' +
+      (v === 'current' ? '<div class="ver">0.8.0-26102601 Beta</div>' : '') + '</div>';
+    sections[v].forEach(sec => {
+      html += '<div class="sect">' + sec.t + '</div>';
+      if (sec.items) {
+        sec.items.forEach(it => {
+          const icon = '<span class="sicon ' + (v === 'a' || v === 'b' ? 'plain' : (it.c || '')) + '">' + I[it.k] + '</span>';
+          html += '<div class="sitem ' + (it.on ? 'on' : '') + '">' + icon + '<span>' + it.n + '</span></div>';
+        });
+      }
+      if (sec.tags) {
+        sec.tags.forEach(t => {
+          if (v === 'current') {
+            html += '<div class="tagrow"><span class="tdot" style="background:' + t.c + '"></span><span>' + t.n + '</span>' +
+              (t.count ? '<span class="count">' + t.count + '</span>' : '') +
+              (t.n === '个人' ? '<span class="addtag">+</span>' : '') + '</div>';
+          } else if (v === 'c') {
+            html += '<div class="tagrow"><span class="tagchip" style="background:#ffe9e7;color:#b8342a">' + t.n + '</span></div>';
+          } else {
+            html += '<div class="tagrow"><span class="tdot" style="background:' + t.c + '"></span><span>' + t.n + '</span>' +
+              (t.count ? '<span class="count">' + t.count + '</span>' : '') + '</div>';
+          }
+        });
+      }
+    });
+    el.innerHTML = html;
+  }
+
+  const files = [
+    ['FlowFinder.app', '文件夹', '--', '2026年10月26日 12:48', 'app', null],
+    ['5303c407fcba8563b4f7ecaa393e08a0.png', 'PNG 图像', '305 KB', '2026年10月1日 14:56', 'img', '工作'],
+    ['截屏2026-10-01 下午2.54.21 (2).png', 'PNG 图像', '6.9 MB', '2026年10月1日 14:54', 'img', null],
+    ['截屏2026-10-01 下午2.54.21.png', 'PNG 图像', '7.2 MB', '2026年10月1日 14:54', 'img', null],
+    ['截屏2026-10-01 下午3.34.10 (2).png', 'PNG 图像', '4.8 MB', '2026年10月1日 15:34', 'img', null],
+    ['截屏2026-10-01 下午3.34.10.png', 'PNG 图像', '3.5 MB', '2026年10月1日 15:34', 'img', null],
+    ['截屏2026-10-09 晚上9.08.49 (2).png', 'PNG 图像', '3.1 MB', '2026年10月9日 21:08', 'img', null],
+    ['截屏2026-10-09 晚上9.08.49.png', 'PNG 图像', '8.6 MB', '2026年10月9日 21:08', 'img', null],
+    ['生育福利管理办法（第三版）.docx', 'Word 文档', '43 KB', '2026年10月1日 13:08', 'doc', null],
+    ['生育福利管理办法附件.docx', 'Word 文档', '44 KB', '2026年10月1日 13:08', 'doc', null],
+    ['FlowFinder-v080-布局对比.png', 'PNG 图像', '1.1 MB', '2026年10月17日 20:46', 'img', '个人'],
+    ['FlowFinder-v080-侧栏细节.png', 'PNG 图像', '106 KB', '2026年10月17日 22:22', 'img', null],
+    ['FlowFinder-v080-详情栏与侧栏.png', 'PNG 图像', '896 KB', '2026年10月17日 22:22', 'img', null]
+  ];
+
+  function rows(el, v) {
+    let html = '';
+    files.forEach((f, i) => {
+      const sel = i === 1 ? ' selected' : '';
+      let badge = '';
+      if (f[5]) {
+        badge = (v === 'current') ? '<span class="dot"></span>' : '<span class="chip">' + f[5] + '</span>';
+      }
+      html += '<div class="row' + sel + '">' +
+        '<div class="cell name"><span class="fico ' + f[4] + '"></span><span class="fname">' + f[0] + '</span>' + badge + '</div>' +
+        '<div class="cell">' + f[1] + '</div>' +
+        '<div class="cell">' + f[2] + '</div>' +
+        '<div class="cell">' + f[3] + '</div>' +
+        '</div>';
+    });
+    el.innerHTML = html;
+  }
+
+  root.querySelectorAll('[data-sidebar]').forEach(el => sidebar(el, el.dataset.sidebar));
+  root.querySelectorAll('[data-rows]').forEach(el => rows(el, el.dataset.rows));
+
+  const copy = {
+    current: '<b>现状 0.8.0-26102601：</b>两行控件 7 个入口、工具簇 4 个无文字圆钮、详情块被压成图标、侧栏图标同质。用于对照，不作为方案。',
+    a: '<b>A 访达增强：</b>一行工具栏 + 列头点击排序；底部统一状态栏与「工具」文字入口；侧栏语义图标、标签可点。<b>代价：</b>专业功能藏进「更多」，双栏差异化变弱。',
+    b: '<b>B 双栏工作台：</b>全局 ⌘K 命令栏、每栏紧凑路径头、底部任务坞与文字动作、28pt 高密度行。<b>代价：</b>首次使用门槛最高，需要教学。',
+    c: '<b>C 现代文件空间：</b>全局标签条、大标题 + 计数、选中后浮出操作条、标签 chips、40pt 行。<b>代价：</b>偏离 macOS 习惯最多，开发与迁移成本最高。'
+  };
+  const legends = {
+    current: [
+      ['7 个控件挤两行', '搜索 / 范围 / 排序 / 分组 / 两视图 / 显示设置，双栏时翻倍'],
+      ['工具簇无文字', '4 个圆钮只靠悬停解释，且浮在内容上'],
+      ['选中信息被压成图标', '工具一开，底栏只剩图标，文件名消失'],
+      ['侧栏图标同质', '收藏项全是蓝方块；标签是文本 + 红点，不可点']
+    ],
+    a: [
+      ['一行工具栏', '导航 + 面包屑 + 搜索 + 视图 + 更多'],
+      ['列头即排序', '分组进列头右键菜单，不再与搜索抢一行'],
+      ['统一底栏 + 文字入口', '选中信息常驻，工具变成可读按钮'],
+      ['语义图标 + 可点标签', '文件夹/文档/下载/应用各用其形']
+    ],
+    b: [
+      ['全局 ⌘K 命令栏', '搜索、跳转、动作统一入口'],
+      ['紧凑路径头', '每栏标签 + 路径压到 56pt'],
+      ['任务坞', '详情 / 任务 / 动作三段并列'],
+      ['高密度行', '28pt 行，同屏多 2–3 行']
+    ],
+    c: [
+      ['全局标签条', '不再每栏一套标签'],
+      ['大标题 + 计数', '当前目录一眼可读'],
+      ['选中后浮出操作条', '动作与选中绑定，默认不占位'],
+      ['标签 chips', '标签从圆点升级为可读文字']
+    ]
+  };
+
+  const sw = document.getElementById('sw');
+  const cost = document.getElementById('cost');
+  const legend = document.getElementById('legend');
+
+  function setView(v) {
+    root.dataset.view = v;
+    sw.querySelectorAll('button[data-view]').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.view === v));
+    });
+    cost.innerHTML = copy[v];
+    legend.innerHTML = legends[v].map((x, i) =>
+      '<button type="button" class="li" data-anno="' + (i + 1) + '">' +
+      '<span class="n">' + (i + 1) + '</span><span><b>' + x[0] + '</b>' +
+      '<span class="why">' + x[1] + '</span></span></button>'
+    ).join('');
+  }
+
+  sw.addEventListener('click', e => {
+    const b = e.target.closest('button[data-view]');
+    if (b) setView(b.dataset.view);
+  });
+
+  legend.addEventListener('click', e => {
+    const li = e.target.closest('button[data-anno]');
+    if (!li) return;
+    const n = li.dataset.anno;
+    const view = root.querySelector('.view[data-v="' + root.dataset.view + '"]');
+    const active = view.querySelectorAll('.anno[data-anno="' + n + '"]');
+    const isHot = active.length && active[0].classList.contains('hot');
+    view.querySelectorAll('.anno').forEach(a => a.classList.remove('hot'));
+    if (!isHot) active.forEach(a => a.classList.add('hot'));
+  });
+
+  setView('current');
+})();
+</script>

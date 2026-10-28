@@ -1,0 +1,123 @@
+<style>
+  #vcgeo{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vcgeo *{box-sizing:border-box}
+  #vcgeo h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vcgeo .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vcgeo .locked b{color:var(--ink)}
+  #vcgeo .switch{display:flex;gap:6px;margin:12px 0 8px}
+  #vcgeo .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vcgeo .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vcgeo .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+  #vcgeo .stage{width:804px;height:360px;border-radius:12px;overflow:hidden;position:relative;background:linear-gradient(155deg,#e9f1ff 0%,#f3ecff 42%,#e9fbf4 100%);box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16)}
+  #vcgeo .rows{position:absolute;left:236px;right:0;top:0;bottom:0;padding-top:8px}
+  #vcgeo .row{height:40px;display:grid;grid-template-columns:1.6fr 72px 118px;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid #f5f5f6;font-size:12px;color:#3a3a3f}
+  #vcgeo .rn{display:flex;align-items:center;gap:8px;min-width:0}
+  #vcgeo .rn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f}
+  #vcgeo .ic{width:17px;height:17px;border-radius:4px;flex:0 0 17px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+  #vcgeo .glass{background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(255,255,255,.6));-webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);border:1px solid rgba(255,255,255,.8);box-shadow:0 12px 32px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.95);position:absolute}
+
+  #vcgeo .pill{left:236px;bottom:16px;width:300px;height:54px;border-radius:27px;display:flex;align-items:center;gap:10px;padding:0 12px}
+  #vcgeo .thumb{width:36px;height:36px;border-radius:9px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative;flex:0 0 36px}
+  #vcgeo .thumb::after{content:"";position:absolute;left:15%;top:15%;width:14%;height:14%;border-radius:50%;background:#ffe27a}
+  #vcgeo .pn{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+  #vcgeo .ps{font-size:9.5px;color:#8a8a8f}
+  #vcgeo .chev{margin-left:auto;color:#9a9aa0;font-size:12px}
+
+  #vcgeo .circles{position:absolute;right:16px;bottom:16px;display:flex;gap:6px}
+  #vcgeo .cir{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;color:#3f3f46;font-size:16px;position:relative}
+
+  #vcgeo .card{left:236px;bottom:16px;width:552px;height:132px;border-radius:20px;overflow:hidden}
+  #vcgeo .body{height:78px;padding:8px 12px;display:flex;align-items:center;gap:12px;border-bottom:1px solid rgba(0,0,0,.05)}
+  #vcgeo .big{width:60px;height:60px;border-radius:9px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative;flex:0 0 60px}
+  #vcgeo .big::after{content:"";position:absolute;left:10%;top:10%;width:14%;height:14%;border-radius:50%;background:#ffe27a}
+  #vcgeo .info{flex:1;min-width:0}
+  #vcgeo .meta{display:grid;grid-template-columns:1fr 1fr;gap:1px 10px;font-size:9.5px;color:#6e6e73;line-height:1.45}
+  #vcgeo .meta b{display:inline;font-weight:400;color:#a0a0a5;font-size:9px;margin-right:3px}
+  #vcgeo .meta span{color:#1d1d1f;font-size:9.5px}
+  #vcgeo .tag2{height:16px;padding:0 6px;border-radius:8px;background:rgba(255,59,48,.14);color:#b8342a;font-size:9px;display:inline-flex;align-items:center;margin-top:4px}
+  #vcgeo .acts{display:flex;gap:6px;flex:0 0 auto}
+  #vcgeo .act{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:#3f3f46;font-size:12px;background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.8);box-shadow:0 3px 10px rgba(0,0,0,.08),inset 0 1px 0 #fff}
+  #vcgeo .handle{height:54px;display:flex;align-items:center;gap:9px;padding:0 14px}
+  #vcgeo .hn{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+  #vcgeo .hs{font-size:9.5px;color:#8a8a8f}
+
+  #vcgeo .m{position:absolute;font-size:9px;font-weight:600;color:#0a84ff;background:#fff;border:1px solid rgba(10,132,255,.35);border-radius:5px;padding:0 5px;height:16px;display:grid;place-items:center;z-index:10}
+  #vcgeo .dim{position:absolute;background:rgba(10,132,255,.55);z-index:9}
+  #vcgeo[data-s="collapse"] .card{display:none}
+  #vcgeo[data-s="expand"] .pill,#vcgeo[data-s="expand"] .circles{display:none}
+  #vcgeo[data-s="expand"] .m-collapse{display:none}
+  #vcgeo[data-s="collapse"] .m-expand{display:none}
+
+  #vcgeo table{width:100%;border-collapse:collapse;font-size:11px;margin-top:12px}
+  #vcgeo th,#vcgeo td{border-top:1px solid #eee;padding:6px 8px;text-align:left;color:#6e6e73}
+  #vcgeo th{font-weight:600;color:#1d1d1f;background:#fafafa}
+  #vcgeo td b{color:#1d1d1f;font-weight:500}
+  #vcgeo .note{font-size:10.5px;color:var(--ink3);margin-top:8px;line-height:1.5}
+</style>
+
+<div id="vcgeo">
+  <div style="margin-bottom:12px">
+    <h2>校正：药丸 / 圆钮 / 手柄的等高关系</h2>
+    <div class="locked">
+      <b>规则：</b>折叠态圆钮直径 = 药丸高度；展开态手柄高度 = 折叠药丸高度；展开只保留一个大预览，药丸行不再放小缩略图；动作缩到 36 / 30 并移入卡片。
+    </div>
+    <div class="switch" id="gsw2">
+      <button type="button" data-s="collapse" aria-pressed="true">折叠 54</button>
+      <button type="button" data-s="expand" aria-pressed="false">展开 132</button>
+    </div>
+    <div class="scale">1:1 · 单栏内容宽 584（药丸 300 + 4×54 圆钮）</div>
+  </div>
+
+  <div class="stage" id="gstage">
+    <div class="rows" data-rows></div>
+
+    <div class="glass pill">
+      <span class="thumb"></span>
+      <div style="min-width:0"><div class="pn">5303c407fcba…png</div><div class="ps">305 KB · PNG</div></div>
+      <span class="chev">⌃</span>
+    </div>
+    <div class="circles">
+      <span class="cir glass">→</span><span class="cir glass">⧉</span><span class="cir glass">↓</span><span class="cir glass">…</span>
+    </div>
+    <span class="m m-collapse" style="left:236px;bottom:4px">54</span>
+    <span class="m m-collapse" style="left:560px;bottom:4px">4 × 54</span>
+
+    <div class="glass card">
+      <div class="body">
+        <div class="big"></div>
+        <div class="info">
+          <div class="meta"><div><b>种类</b><span>PNG 图像</span></div><div><b>大小</b><span>305 KB</span></div><div><b>尺寸</b><span>2750 × 1536</span></div><div><b>修改</b><span>10月1日 14:56</span></div></div>
+          <span class="tag2">工作</span>
+        </div>
+        <div class="acts"><span class="act">→</span><span class="act">⧉</span><span class="act">↓</span><span class="act">…</span></div>
+      </div>
+      <div class="handle"><div style="min-width:0;flex:1"><div class="hn">5303c407fcba8563b4f7ecaa393e08a0.png</div><div class="hs">305 KB · PNG 图像</div></div><span class="chev">⌄</span></div>
+    </div>
+    <span class="m m-expand" style="left:236px;bottom:4px">手柄 54</span>
+    <span class="m m-expand" style="left:700px;bottom:4px">动作 36</span>
+    <span class="m m-expand" style="left:300px;bottom:144px">预览 60 · 只此一个</span>
+  </div>
+
+  <table>
+    <tr><th>常量</th><th>单栏</th><th>双栏焦点栏</th></tr>
+    <tr><td>折叠药丸</td><td><b>300 × 54</b></td><td><b>180 × 44</b></td></tr>
+    <tr><td>工具 / 动作圆钮</td><td><b>54</b>（= 药丸高度）</td><td><b>44</b>（= 药丸高度）</td></tr>
+    <tr><td>展开卡片</td><td>552 × 132</td><td>402 × 132</td></tr>
+    <tr><td>手柄高度</td><td><b>54</b>（= 折叠药丸）</td><td><b>44</b>（= 折叠药丸）</td></tr>
+    <tr><td>展开预览</td><td>60（132）/ 110（240）</td><td>50（132）/ 90（240）</td></tr>
+    <tr><td>展开动作</td><td>36</td><td>30</td></tr>
+  </table>
+  <div class="note">展开态药丸行只保留文件名 + 大小 + 收起箭头，不再出现第二个缩略图。</div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vcgeo');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const rows=[['截屏2026-10-09 晚上9.08.49.png','8.6 MB','10月9日 21:08'],['生育福利管理办法（第三版）.docx','43 KB','10月1日 13:08'],['FlowFinder-v080-布局对比.png','1.1 MB','10月17日 20:46'],['5303c407fcba8563b4f7ecaa393e08a0.png','305 KB','10月1日 14:56']];
+  root.querySelector('[data-rows]').innerHTML=rows.map(f=>'<div class="row"><div class="rn"><span class="ic"></span><span>'+f[0]+'</span></div><div>'+f[1]+'</div><div>'+f[2]+'</div></div>').join('');
+  const sw=document.getElementById('gsw2');
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-s]');if(!b)return;root.dataset.s=b.dataset.s;sw.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
+  root.dataset.s='collapse';
+})();
+</script>

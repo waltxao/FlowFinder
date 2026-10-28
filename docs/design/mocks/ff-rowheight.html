@@ -1,0 +1,143 @@
+<style>
+  #vch{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vch *{box-sizing:border-box}
+  #vch h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vch .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vch .locked b{color:var(--ink)}
+  #vch .switch{display:flex;gap:6px;margin:12px 0 6px;flex-wrap:wrap}
+  #vch .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vch .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vch .sub{display:flex;gap:6px;margin:0 0 8px}
+  #vch .sub button{font:inherit;font-size:11px;height:24px;padding:0 10px;border:1px solid #e0e0e3;background:#fafafa;border-radius:6px;cursor:pointer;color:#4a4a4f}
+  #vch .sub button[aria-pressed="true"]{background:#e9e9ec;border-color:#d6d6da;color:#1d1d1f}
+  #vch .cost{font-size:11.5px;color:var(--ink2);line-height:1.5;min-height:34px}
+  #vch .cost b{color:var(--ink)}
+  #vch .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+
+  #vch .frame{background:#fff;border:1px solid #e6e7ea;border-radius:12px;overflow:hidden;box-shadow:0 10px 26px rgba(0,0,0,.08);position:relative}
+  #vch[data-w="584"] .frame{width:584px;height:420px}
+  #vch[data-w="426"] .frame{width:426px;height:400px;border-radius:10px}
+  #vch[data-w="584"] .rowlist{height:342px;overflow:hidden}
+  #vch[data-w="426"] .rowlist{height:322px;overflow:hidden}
+  #vch .head{height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #f2f2f3;font-size:11px;color:#8a8a8f}
+  #vch .head b{font-size:12px;color:#1d1d1f;font-weight:600}
+  #vch .head .hide{margin-left:auto;font-size:10px;color:#a0a0a5}
+  #vch .colhead{height:22px;display:grid;align-items:center;gap:8px;padding:0 12px;font-size:10px;color:#8a8a8f;background:#fafafa;border-bottom:1px solid #eef0f2}
+  #vch .rowlist{overflow:hidden}
+  #vch .row{display:grid;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #f5f5f6;font-size:12.5px;color:#3a3a3f}
+  #vch .row.sel{background:#dce9fb}
+  #vch .nm{display:flex;align-items:center;gap:8px;min-width:0}
+  #vch .nm .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f}
+  #vch .ic{width:18px;height:18px;border-radius:4px;flex:0 0 18px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+  #vch .ic.doc{background:#fff;border:1px solid #d9d9dc}
+  #vch .chip{height:15px;padding:0 5px;border-radius:7px;background:#ffe9e7;color:#c33a30;font-size:9.5px;display:inline-flex;align-items:center;flex:0 0 auto}
+  #vch .status{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;padding:0 12px;font-size:10px;color:#a0a0a5;border-top:1px solid #f2f2f3;background:#fff}
+  #vch .count{position:absolute;right:10px;bottom:30px;font-size:9.5px;color:#a0a0a5;background:#fafafa;border:1px solid #eee;border-radius:5px;padding:1px 6px}
+
+  #vch[data-w="584"] .colhead,#vch[data-w="584"] .row{grid-template-columns:1.6fr 72px 118px}
+  #vch[data-w="426"] .colhead,#vch[data-w="426"] .row{grid-template-columns:1fr 138px}
+  #vch[data-w="426"] .chip{display:none}
+
+  #vch[data-h="tight"] .row{height:36px}
+  #vch[data-w="426"][data-h="tight"] .row{height:30px}
+  #vch[data-h="std"] .row{height:40px}
+  #vch[data-w="426"][data-h="std"] .row{height:34px}
+  #vch[data-h="loose"] .row{height:44px}
+  #vch[data-w="426"][data-h="loose"] .row{height:38px}
+
+  #vch .legend{margin-top:12px}
+  #vch .legend .li{padding:6px 8px;font-size:11.5px;color:var(--ink2);line-height:1.5}
+  #vch .legend b{color:var(--ink);font-weight:600}
+  #vch .legend .why{color:var(--ink3);font-size:10.5px}
+  #vch .note{font-size:10.5px;color:var(--ink3);margin-top:8px;line-height:1.5}
+</style>
+
+<div id="vch">
+  <div style="margin-bottom:12px">
+    <h2>本轮只定：行高</h2>
+    <div class="locked">
+      <b>已锁定：</b>C · 每栏独立标签 · MRU 合并 · 药丸拉手 + 向上卡片 · 全导航层玻璃 · 列数自适应（584→3 列，426→2 列）。
+      <b>本轮冻结：</b>列策略 · 字体 · 圆角 · 图标大小（18）。
+    </div>
+    <div class="switch" id="hsw">
+      <button type="button" data-h="tight" aria-pressed="false">A 紧凑：单 36 / 双 30</button>
+      <button type="button" data-h="std" aria-pressed="true">B 标准：单 40 / 双 34（推荐）</button>
+      <button type="button" data-h="loose" aria-pressed="false">C 宽松：单 44 / 双 38</button>
+    </div>
+    <div class="sub" id="hsub">
+      <button type="button" data-w="584" aria-pressed="true">单栏 584 × 360</button>
+      <button type="button" data-w="426" aria-pressed="false">双栏焦点栏 426 × 340</button>
+    </div>
+    <div class="cost" id="hcost"></div>
+    <div class="scale">1:1 · 固定面板高度 420 / 400，比较同屏行数</div>
+  </div>
+
+  <div class="frame">
+    <div class="head"><b>桌面</b><span>13 项</span><span class="hide">显示设置</span></div>
+    <div class="colhead" id="hcolhead"></div>
+    <div class="rowlist" id="hrows"></div>
+    <div class="count" id="hcount" style="display:none"></div>
+    <div class="status" id="hstatus">13 项 · 已选 1 项 · 305 KB</div>
+  </div>
+
+  <div class="legend" id="hlegend"></div>
+  <div class="note">面板高度固定：单栏 420、双栏 400。行高越大，同屏行数越少；紧凑档在双栏仍可保持 10 行。</div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vch');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const files=[
+    ['FlowFinder.app','文件夹','--','2026年10月26日 12:48','app',''],
+    ['5303c407fcba8563b4f7ecaa393e08a0.png','PNG 图像','305 KB','2026年10月1日 14:56','img','工作'],
+    ['截屏2026-10-01 下午2.54.21 (2).png','PNG 图像','6.9 MB','2026年10月1日 14:54','img',''],
+    ['截屏2026-10-01 下午2.54.21.png','PNG 图像','7.2 MB','2026年10月1日 14:54','img',''],
+    ['截屏2026-10-01 下午3.34.10 (2).png','PNG 图像','4.8 MB','2026年10月1日 15:34','img',''],
+    ['截屏2026-10-01 下午3.34.10.png','PNG 图像','3.5 MB','2026年10月1日 15:34','img',''],
+    ['生育福利管理办法（第三版）.docx','Word 文档','43 KB','2026年10月1日 13:08','doc',''],
+    ['生育福利管理办法附件.docx','Word 文档','44 KB','2026年10月1日 13:08','doc',''],
+    ['FlowFinder-v080-布局对比.png','PNG 图像','1.1 MB','2026年10月17日 20:46','img','个人'],
+    ['FlowFinder-v080-侧栏细节.png','PNG 图像','106 KB','2026年10月17日 22:22','img',''],
+    ['FlowFinder-v080-详情栏与侧栏.png','PNG 图像','896 KB','2026年10月17日 22:22','img','']
+  ];
+  const heights={tight:{584:36,426:30},std:{584:40,426:34},loose:{584:44,426:38}};
+  function render(){
+    const w=root.dataset.w, h=root.dataset.h, rowH=heights[h][w];
+    document.getElementById('hcolhead').innerHTML = w==='584'
+      ? '<span>名称 ⇅</span><span>大小 ⇅</span><span>修改日期 ⇅</span>'
+      : '<span>名称 ⇅</span><span>大小 · 修改日期 ⇅</span>';
+    document.getElementById('hrows').innerHTML=files.map((f,i)=>{
+      const chip=f[5]&&w==='584'?'<span class="chip">'+f[5]+'</span>':'';
+      const nm='<div class="nm"><span class="ic '+(f[4]==='doc'?'doc':'')+'"></span><span class="t">'+f[0]+'</span>'+chip+'</div>';
+      if(w==='584') return '<div class="row'+(i===1?' sel':'')+'" style="height:'+rowH+'px">'+nm+'<div>'+f[2]+'</div><div>'+f[3].replace('2026年','')+'</div></div>';
+      const meta=f[2]+' · '+f[3].replace('2026年','').replace('月','/').replace('日','');
+      return '<div class="row'+(i===1?' sel':'')+'" style="height:'+rowH+'px">'+nm+'<div style="font-size:10px;color:#8a8a8f;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+meta+'</div></div>';
+    }).join('');
+    const frameH = w==='584'?420:400;
+    const visible=Math.max(0,Math.floor((frameH-30-22-26)/rowH));
+    document.getElementById('hstatus').textContent='13 项 · 已选 1 项 · 305 KB · 同屏 '+visible+' 行 · 行高 '+rowH;
+  }
+  const copy={
+    tight:'<b>A 紧凑：</b>单栏 36 / 双栏 30，同屏行数最多。<b>代价：</b>大标题与留白被削弱，行与行接近，误点风险上升。',
+    std:'<b>B 标准：</b>单栏 40 / 双栏 34，在留白与密度之间平衡。<b>代价：</b>13 寸屏同屏约 12 行，长目录仍需滚动。',
+    loose:'<b>C 宽松：</b>单栏 44 / 双栏 38，图标与文字更舒展。<b>代价：</b>同屏少 2 行，长目录滚动更多。'
+  };
+  const legends={
+    tight:['同屏最多行','适合大目录快速扫'],
+    std:['平衡','C 的留白与密度兼顾'],
+    loose:['舒展','更适合网格感与触控']
+  };
+  const sw=document.getElementById('hsw'),sub=document.getElementById('hsub'),cost=document.getElementById('hcost'),legend=document.getElementById('hlegend');
+  function paint(){
+    sw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.h===root.dataset.h)));
+    sub.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.w===root.dataset.w)));
+    cost.innerHTML=copy[root.dataset.h];
+    legend.innerHTML='<div class="li"><b>'+legends[root.dataset.h][0]+'</b> <span class="why">'+legends[root.dataset.h][1]+'</span></div>';
+    render();
+  }
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-h]');if(b){root.dataset.h=b.dataset.h;paint();}});
+  sub.addEventListener('click',e=>{const b=e.target.closest('button[data-w]');if(b){root.dataset.w=b.dataset.w;paint();}});
+  root.dataset.h='std';root.dataset.w='584';paint();
+})();
+</script>

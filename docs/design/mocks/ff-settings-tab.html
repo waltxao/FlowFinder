@@ -1,0 +1,168 @@
+<style>
+  #vcs2{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vcs2 *{box-sizing:border-box}
+  #vcs2 h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vcs2 .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vcs2 .locked b{color:var(--ink)}
+  #vcs2 .switch{display:flex;gap:6px;margin:12px 0 6px}
+  #vcs2 .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vcs2 .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vcs2 .sub{display:flex;gap:6px;margin:0 0 8px}
+  #vcs2 .sub button{font:inherit;font-size:11px;height:24px;padding:0 10px;border:1px solid #e0e0e3;background:#fafafa;border-radius:6px;cursor:pointer;color:#4a4a4f}
+  #vcs2 .sub button[aria-pressed="true"]{background:#e9e9ec;border-color:#d6d6da}
+  #vcs2 .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+  #vcs2 .stage{width:840px;height:600px;border-radius:12px;position:relative;background:linear-gradient(155deg,#e9f1ff,#f3ecff 45%,#e9fbf4);box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16);overflow:hidden}
+  #vcs2 .pane{position:absolute;left:20px;top:20px;height:560px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,.1),0 14px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;transition:width .18s}
+  #vcs2[data-w="narrow"] .pane{width:416px}
+  #vcs2[data-w="wide"] .pane{width:800px}
+  #vcs2 .tabs{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:5px;padding:0 10px;border-bottom:1px solid #f0f0f2;background:linear-gradient(180deg,rgba(255,255,255,.7),rgba(255,255,255,.4));-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+  #vcs2 .tab{height:26px;padding:0 10px;border-radius:8px;background:#eef4ff;color:#1c64d9;font-size:11.5px;display:inline-flex;align-items:center;gap:6px;border:1px solid #d6e6ff}
+  #vcs2 .plus{width:20px;height:20px;display:grid;place-items:center;color:#8a8a8f}
+  #vcs2 .content{flex:1;min-height:0;overflow:hidden}
+
+  #vcs2 .narrow{display:flex;flex-direction:column;height:100%}
+  #vcs2 .nhead{height:52px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid #f4f4f6}
+  #vcs2 .nhead h3{margin:0;font-size:20px;font-weight:650;letter-spacing:-.3px}
+  #vcs2 .nlist{padding:6px 10px}
+  #vcs2 .nrow{height:46px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:9px;font-size:13px}
+  #vcs2 .nrow:hover{background:#f7f7f8}
+  #vcs2 .nrow .ic{width:24px;height:24px;border-radius:6px;background:#f2f3f5;display:grid;place-items:center;color:#5f5f66;font-size:12px;flex:0 0 24px}
+  #vcs2 .nrow b{font-weight:500}
+  #vcs2 .nrow .sub2{font-size:10px;color:#9a9aa0;margin-top:1px}
+  #vcs2 .nrow .chev{margin-left:auto;color:#c0c0c5;font-size:12px}
+  #vcs2 .ndetail{padding:0 0 10px}
+  #vcs2 .back{height:44px;display:flex;align-items:center;gap:6px;padding:0 14px;color:#0a84ff;font-size:12px;border-bottom:1px solid #f4f4f6}
+  #vcs2 .ndetail h3{margin:12px 16px 6px;font-size:18px;font-weight:650}
+  #vcs2 .srow{min-height:44px;display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:1px solid #f6f6f7;font-size:11.5px}
+  #vcs2 .srow b{font-weight:500;margin-right:auto;color:#1d1d1f}
+  #vcs2 .srow .hint{font-size:9.5px;color:#a0a0a5;margin-top:2px;display:block;font-weight:400}
+
+  #vcs2 .wide{display:flex;height:100%}
+  #vcs2 .nav{width:180px;flex:0 0 180px;background:#fafafb;border-right:1px solid #f0f0f2;padding:12px 8px}
+  #vcs2 .nav .nh{font-size:10.5px;font-weight:600;color:#8a8a8f;padding:2px 8px 8px}
+  #vcs2 .nav div.it{height:30px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:7px;font-size:12px;color:#3f3f46}
+  #vcs2 .nav div.it.on{background:#eef4ff;color:#1c64d9;font-weight:600}
+  #vcs2 .nav .ic{width:16px;height:16px;display:grid;place-items:center;font-size:11px;flex:0 0 16px}
+  #vcs2 .pbody{flex:1;padding:16px 20px;overflow:auto;min-width:0}
+  #vcs2 .pbody h3{margin:0 0 12px;font-size:20px;font-weight:650;letter-spacing:-.3px}
+  #vcs2 .group{font-size:10px;font-weight:600;color:#8a8a8f;margin:14px 0 6px}
+  #vcs2 .row{min-height:42px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #f5f5f6;font-size:12px}
+  #vcs2 .row b{font-weight:500;margin-right:auto}
+  #vcs2 .row .desc{font-size:9.5px;color:#a0a0a5;display:block;margin-top:2px}
+  #vcs2 .ctl{height:24px;padding:0 9px;border-radius:6px;border:1px solid #e3e3e5;background:#fff;font-size:10.5px;color:#4a4a4f;display:inline-flex;align-items:center;gap:5px}
+  #vcs2 .seg{display:flex;border:1px solid #e3e3e5;border-radius:6px;overflow:hidden}
+  #vcs2 .seg i{height:24px;padding:0 8px;display:grid;place-items:center;font-style:normal;font-size:10px;color:#5f5f66;background:#fff}
+  #vcs2 .seg i.on{background:#ececee;color:#1d1d1f}
+  #vcs2 .toggle{width:32px;height:18px;border-radius:9px;background:#d9d9dc;position:relative;flex:0 0 32px}
+  #vcs2 .toggle.on{background:#0a84ff}
+  #vcs2 .toggle::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+  #vcs2 .toggle.on::after{left:16px}
+  #vcs2 .checks{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:340px}
+  #vcs2 .chk{height:22px;padding:0 8px;border-radius:11px;border:1px solid #e3e3e5;background:#fff;font-size:9.5px;color:#5f5f66;display:inline-flex;align-items:center;gap:4px}
+  #vcs2 .chk.on{background:#eef4ff;border-color:#d6e6ff;color:#1c64d9}
+  #vcs2 .onlyN{display:none}
+  #vcs2[data-w="narrow"] .onlyW{display:none}
+  #vcs2[data-w="narrow"] .onlyN{display:flex}
+</style>
+
+<div id="vcs2">
+  <div style="margin-bottom:12px">
+    <h2>L4 · 设置标签页：窄栏钻取 / 宽栏双列</h2>
+    <div class="locked">
+      <b>已锁定：</b>设置是主窗口里的一个标签；工具页窄栏用「列表 → 详情」钻取，宽栏用左侧导航 + 右侧内容；同内容复用两套布局。
+      <b>玻璃：</b>标签条玻璃，内容保持不透明。
+    </div>
+    <div class="switch" id="wsw">
+      <button type="button" data-w="narrow" aria-pressed="true">窄栏 416</button>
+      <button type="button" data-w="wide" aria-pressed="false">宽栏 800</button>
+    </div>
+    <div class="sub" id="wsub">
+      <button type="button" data-page="list" aria-pressed="true">设置列表</button>
+      <button type="button" data-page="detail" aria-pressed="false">外观详情</button>
+    </div>
+    <div class="scale">1:1 · 标签页 416 / 800 × 560</div>
+  </div>
+
+  <div class="stage">
+    <div class="pane">
+      <div class="tabs"><span class="tab">⚙ 设置</span><span class="plus">+</span></div>
+      <div class="content">
+        <!-- narrow -->
+        <div class="narrow onlyN" id="narrowWrap">
+          <div id="nList">
+            <div class="nhead"><h3>设置</h3></div>
+            <div class="nlist">
+              <div class="nrow"><span class="ic">◐</span><div><b>外观</b><div class="sub2">主题、密度、列与图标</div></div><span class="chev">›</span></div>
+              <div class="nrow"><span class="ic">⇥</span><div><b>行为</b><div class="sub2">启动位置、拖拽、确认</div></div><span class="chev">›</span></div>
+              <div class="nrow"><span class="ic">◍</span><div><b>标签</b><div class="sub2">标签库、规则、侧栏显示</div></div><span class="chev">›</span></div>
+              <div class="nrow"><span class="ic">⚒</span><div><b>工具</b><div class="sub2">查重、压缩、SMB</div></div><span class="chev">›</span></div>
+              <div class="nrow"><span class="ic">⌘</span><div><b>快捷键</b><div class="sub2">全部可录制</div></div><span class="chev">›</span></div>
+              <div class="nrow"><span class="ic">ⓘ</span><div><b>关于</b><div class="sub2">版本、更新、诊断</div></div><span class="chev">›</span></div>
+            </div>
+          </div>
+          <div id="nDetail" style="display:none">
+            <div class="ndetail">
+              <div class="back">‹ 设置</div>
+              <h3>外观</h3>
+              <div class="srow"><b>主题<span class="hint">跟随系统 / 浅色 / 深色</span></b><span class="ctl">跟随系统 ⌄</span></div>
+              <div class="srow"><b>列表密度</b><div class="seg"><i>宽松</i><i class="on">标准</i><i>紧凑</i></div></div>
+              <div class="srow"><b>默认列数</b><span class="ctl">自动 ⌄</span></div>
+              <div class="srow"><b>强调色</b><span class="ctl">系统</span></div>
+              <div class="srow"><b>网格图标大小</b><span class="ctl">80 − +</span></div>
+              <div class="srow"><b>显示列</b><div class="checks"><span class="chk on">名称</span><span class="chk on">大小</span><span class="chk on">修改日期</span></div></div>
+              <div class="srow"><b>第二行显示</b><div class="checks"><span class="chk on">搜索</span><span class="chk on">排序</span><span class="chk on">分组</span><span class="chk on">视图</span></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- wide -->
+        <div class="wide onlyW">
+          <div class="nav">
+            <div class="nh">设置</div>
+            <div class="it on"><span class="ic">◐</span>外观</div>
+            <div class="it"><span class="ic">⇥</span>行为</div>
+            <div class="it"><span class="ic">◍</span>标签</div>
+            <div class="it"><span class="ic">⚒</span>工具</div>
+            <div class="it"><span class="ic">⌘</span>快捷键</div>
+            <div class="it"><span class="ic">ⓘ</span>关于</div>
+          </div>
+          <div class="pbody">
+            <h3>外观</h3>
+            <div class="group">主题与密度</div>
+            <div class="row"><b>主题<span class="desc">跟随系统 / 浅色 / 深色</span></b><span class="ctl">跟随系统 ⌄</span></div>
+            <div class="row"><b>列表密度<span class="desc">宽松 44/38 · 标准 40/34 · 紧凑 36/30</span></b><div class="seg"><i>宽松</i><i class="on">标准</i><i>紧凑</i></div></div>
+            <div class="row"><b>强调色</b><span class="ctl">系统</span></div>
+            <div class="group">列表与网格</div>
+            <div class="row"><b>默认列数<span class="desc">自动：≥520 三列，&lt;520 两列</span></b><span class="ctl">自动 ⌄</span></div>
+            <div class="row"><b>显示列</b><div class="checks"><span class="chk on">名称</span><span class="chk on">大小</span><span class="chk on">修改日期</span><span class="chk">类型</span><span class="chk">创建日期</span><span class="chk">标签</span><span class="chk">说明</span></div></div>
+            <div class="row"><b>网格图标大小</b><span class="ctl">80 − +</span></div>
+            <div class="group">第二行</div>
+            <div class="row"><b>显示搜索</b><span class="toggle on"></span></div>
+            <div class="row"><b>显示排序</b><span class="toggle on"></span></div>
+            <div class="row"><b>显示分组</b><span class="toggle on"></span></div>
+            <div class="row"><b>显示视图切换</b><span class="toggle on"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vcs2');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const wsw=document.getElementById('wsw'), wsub=document.getElementById('wsub');
+  function paint(){
+    wsw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.w===root.dataset.w)));
+    wsub.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===root.dataset.page)));
+    const narrow=root.dataset.w==='narrow';
+    document.getElementById('nList').style.display = (narrow && root.dataset.page==='list') ? 'block':'none';
+    document.getElementById('nDetail').style.display = (narrow && root.dataset.page==='detail') ? 'block':'none';
+    wsub.style.display = narrow ? 'flex' : 'none';
+  }
+  wsw.addEventListener('click',e=>{const b=e.target.closest('button[data-w]');if(b){root.dataset.w=b.dataset.w;paint();}});
+  wsub.addEventListener('click',e=>{const b=e.target.closest('button[data-page]');if(b){root.dataset.page=b.dataset.page;paint();}});
+  root.dataset.w='narrow';root.dataset.page='list';paint();
+})();
+</script>

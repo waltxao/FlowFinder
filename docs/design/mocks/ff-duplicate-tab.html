@@ -1,0 +1,188 @@
+<style>
+  #vcdp{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;--danger:#ff3b30;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vcdp *{box-sizing:border-box}
+  #vcdp h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vcdp .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vcdp .locked b{color:var(--ink)}
+  #vcdp .switch{display:flex;gap:6px;margin:12px 0 6px}
+  #vcdp .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vcdp .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vcdp .sub{display:flex;gap:6px;margin:0 0 8px;flex-wrap:wrap}
+  #vcdp .sub button{font:inherit;font-size:11px;height:24px;padding:0 10px;border:1px solid #e0e0e3;background:#fafafa;border-radius:6px;cursor:pointer;color:#4a4a4f}
+  #vcdp .sub button[aria-pressed="true"]{background:#e9e9ec;border-color:#d6d6da}
+  #vcdp .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+  #vcdp .stage{width:840px;height:620px;border-radius:12px;position:relative;background:linear-gradient(155deg,#e9f1ff,#f3ecff 45%,#e9fbf4);box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16);overflow:hidden}
+  #vcdp .pane{position:absolute;left:20px;top:20px;height:580px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,.1),0 14px 32px rgba(0,0,0,.16);display:flex;flex-direction:column;transition:width .18s}
+  #vcdp[data-w="narrow"] .pane{width:416px}
+  #vcdp[data-w="wide"] .pane{width:800px}
+  #vcdp .tabs{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:5px;padding:0 10px;border-bottom:1px solid #f0f0f2;background:linear-gradient(180deg,rgba(255,255,255,.7),rgba(255,255,255,.4));-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+  #vcdp .tab{height:26px;padding:0 10px;border-radius:8px;background:#eef4ff;color:#1c64d9;font-size:11.5px;display:inline-flex;align-items:center;gap:6px;border:1px solid #d6e6ff}
+  #vcdp .plus{width:20px;height:20px;display:grid;place-items:center;color:#8a8a8f}
+  #vcdp .content{flex:1;min-height:0;display:flex;flex-direction:column}
+  #vcdp .head{height:46px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid #f4f4f6}
+  #vcdp .head h3{margin:0;font-size:18px;font-weight:650;letter-spacing:-.3px}
+  #vcdp .path{margin-left:auto;height:24px;padding:0 8px;border-radius:6px;border:1px solid #e3e3e5;display:flex;align-items:center;gap:6px;font-size:9.5px;color:#6e6e73;max-width:230px;overflow:hidden}
+  #vcdp .path span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #vcdp .scan{height:30px;padding:0 10px;border-radius:6px;background:#0a84ff;color:#fff;font-size:10.5px;display:inline-flex;align-items:center;gap:4px;margin-left:8px}
+  #vcdp .filters{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid #f6f6f7;font-size:10px;color:#8a8a8f}
+  #vcdp .seg{display:flex;border:1px solid #e3e3e5;border-radius:6px;overflow:hidden}
+  #vcdp .seg i{height:22px;padding:0 7px;display:grid;place-items:center;font-style:normal;font-size:9.5px;color:#5f5f66;background:#fff}
+  #vcdp .seg i.on{background:#ececee;color:#1d1d1f}
+  #vcdp .pop{height:22px;padding:0 7px;border:1px solid #e3e3e5;border-radius:6px;background:#fff;font-size:9.5px;color:#4a4a4f;display:inline-flex;align-items:center;gap:4px}
+  #vcdp .body{flex:1;min-height:0;display:flex}
+  #vcdp .groups{width:270px;flex:0 0 270px;border-right:1px solid #f0f0f2;overflow:auto;background:#fafafb}
+  #vcdp .g{height:64px;display:flex;align-items:center;gap:9px;padding:0 10px;border-bottom:1px solid #f2f2f3;font-size:10.5px}
+  #vcdp .g.on{background:#eef4ff}
+  #vcdp .stack{width:44px;height:44px;position:relative;flex:0 0 44px}
+  #vcdp .stack i{position:absolute;width:36px;height:36px;border-radius:6px;border:1.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.15);background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+  #vcdp .stack i:nth-child(1){left:0;top:0}
+  #vcdp .stack i:nth-child(2){left:4px;top:4px;filter:brightness(1.1)}
+  #vcdp .stack i:nth-child(3){left:8px;top:8px;filter:brightness(1.2)}
+  #vcdp .ginfo{min-width:0;flex:1}
+  #vcdp .ginfo b{display:block;font-weight:500;color:#1d1d1f}
+  #vcdp .ginfo span{display:block;color:#8a8a8f;font-size:9.5px;margin-top:2px}
+  #vcdp .gbadge{color:#1c7a35;font-size:9.5px;background:#e8f7ea;border-radius:5px;padding:1px 5px}
+  #vcdp .compare{flex:1;min-width:0;overflow:auto;padding:12px 14px}
+  #vcdp .ctitle{display:flex;align-items:center;gap:8px;font-size:11px;color:#8a8a8f;margin-bottom:8px}
+  #vcdp .cards{display:flex;gap:10px}
+  #vcdp .card{flex:1;min-width:0;border:1px solid #eceef1;border-radius:10px;padding:8px;background:#fff}
+  #vcdp .card.del{border-color:#f3d3cf;background:#fff9f8}
+  #vcdp .thumb{height:96px;border-radius:7px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative;margin-bottom:6px}
+  #vcdp .thumb::after{content:"";position:absolute;left:10px;top:10px;width:10px;height:10px;border-radius:50%;background:#ffe27a}
+  #vcdp .fname{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #vcdp .fmeta{font-size:9px;color:#8a8a8f;line-height:1.5;margin-top:2px;word-break:break-all}
+  #vcdp .keep{display:flex;align-items:center;gap:5px;margin-top:6px;font-size:9.5px;color:#5f5f66}
+  #vcdp .radio{width:12px;height:12px;border-radius:50%;border:1px solid #c9c9ce;display:inline-block}
+  #vcdp .radio.on{border:4px solid #0a84ff}
+  #vcdp .radio.del.on{border:4px solid #ff3b30}
+  #vcdp .xdel{margin-left:auto;width:18px;height:18px;border-radius:50%;background:#f2f2f4;color:#8a8a8f;display:grid;place-items:center;font-size:10px}
+  #vcdp .foot{height:46px;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid #f0f0f2;font-size:10px;color:#6e6e73}
+  #vcdp .foot b{color:#1d1d1f}
+  #vcdp .foot .ok{color:#1c7a35}
+  #vcdp .btn{height:26px;padding:0 10px;border-radius:7px;border:1px solid #e3e3e5;background:#fff;font-size:10px;color:#4a4a4f;display:inline-flex;align-items:center;gap:4px}
+  #vcdp .btn.danger{background:#ff3b30;border-color:#ff3b30;color:#fff;margin-left:auto}
+  #vcdp .btn.ghost{background:#f7f7f8}
+  #vcdp .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#8a8a8f;font-size:11px;text-align:center;padding:20px}
+  #vcdp .empty .ic{width:54px;height:54px;border-radius:14px;background:#f2f4f7;display:grid;place-items:center;font-size:24px;color:#a0a0a5}
+  #vcdp .empty b{font-size:14px;color:#1d1d1f}
+  #vcdp .empty .btn{margin-top:4px}
+  #vcdp .scanning{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px}
+  #vcdp .bar{width:260px;height:6px;border-radius:3px;background:#eef0f2;overflow:hidden}
+  #vcdp .bar i{display:block;height:100%;width:62%;background:#0a84ff;border-radius:3px}
+  #vcdp .scanning .p{font-size:10px;color:#8a8a8f}
+  #vcdp .scanning b{font-size:13px}
+  #vcdp .onlyN{display:none}
+  #vcdp[data-w="narrow"] .onlyW{display:none}
+  #vcdp[data-w="narrow"] .onlyN{display:block}
+  #vcdp[data-w="narrow"] .groups{width:100%;flex-basis:auto;border-right:0}
+  #vcdp[data-w="narrow"] .body{flex-direction:column}
+  #vcdp[data-w="narrow"] .compare{display:none}
+  #vcdp[data-w="narrow"][data-page="group"] .groups{display:none}
+  #vcdp[data-w="narrow"][data-page="group"] .compare{display:block}
+  #vcdp[data-w="narrow"] .cards{flex-direction:column}
+  #vcdp[data-w="narrow"] .thumb{height:80px}
+  #vcdp[data-w="narrow"] .path{display:none}
+  #vcdp[data-w="narrow"] .head h3{font-size:17px;white-space:nowrap}
+  #vcdp[data-w="wide"] .compare{display:block}
+  #vcdp[data-w="narrow"] .foot{flex-wrap:wrap;height:auto;padding:8px 14px;gap:6px}
+  #vcdp[data-w="narrow"] .foot .btn.ghost{display:none}
+  #vcdp .back{height:34px;display:flex;align-items:center;gap:6px;color:#0a84ff;font-size:11px;margin-bottom:4px}
+  #vcdp[data-w="wide"] .back{display:none}
+  #vcdp[data-state="result"] .st-scan,#vcdp[data-state="result"] .st-empty{display:none!important}
+  #vcdp[data-state="scan"] .st-result,#vcdp[data-state="scan"] .st-empty{display:none!important}
+  #vcdp[data-state="empty"] .st-result,#vcdp[data-state="empty"] .st-scan{display:none!important}
+</style>
+
+<div id="vcdp">
+  <div style="margin-bottom:12px">
+    <h2>L4 · 查重标签页</h2>
+    <div class="locked">
+      <b>已锁定：</b>查重是标签页，不是独立窗口；默认删除到废纸篓；初始/扫描中/空结果三种状态文案分开；参考 Czkawka 分组 + dupeGuru 保留规则。
+    </div>
+    <div class="switch" id="dw">
+      <button type="button" data-w="wide" aria-pressed="true">宽栏 800</button>
+      <button type="button" data-w="narrow" aria-pressed="false">窄栏 416</button>
+    </div>
+    <div class="sub" id="ds">
+      <button type="button" data-state="result" aria-pressed="true">有结果</button>
+      <button type="button" data-state="scan" aria-pressed="false">扫描中</button>
+      <button type="button" data-state="empty" aria-pressed="false">空结果</button>
+    </div>
+    <div class="sub" id="dp2" style="display:none">
+      <button type="button" data-page="list" aria-pressed="true">组列表</button>
+      <button type="button" data-page="group" aria-pressed="false">组对比</button>
+    </div>
+    <div class="scale">1:1 · 标签页 800 / 416 × 580</div>
+  </div>
+
+  <div class="stage">
+    <div class="pane">
+      <div class="tabs"><span class="tab">◫ 重复文件扫描</span><span class="plus">+</span></div>
+      <div class="content">
+        <div class="head"><h3>重复文件扫描</h3><div class="path">⌕ <span>/Volumes/Iris-Data/Download/AI/AI 生图</span></div><span class="scan">开始扫描</span></div>
+        <div class="filters">扫描方式 <div class="seg"><i class="on">按内容</i><i>按名称</i></div> 类型 <span class="pop">全部 ⌄</span> 最小 <span class="pop">任意 ⌄</span></div>
+
+        <div class="st-result" style="flex:1;display:flex;flex-direction:column;min-height:0">
+          <div class="body">
+            <div class="groups">
+              <div class="g on"><div class="stack"><i></i><i></i><i></i></div><div class="ginfo"><b>Gemini_Generated_Image_5ih…</b><span>3 个文件</span></div><span class="gbadge">4.4 MB</span></div>
+              <div class="g"><div class="stack"><i></i><i></i></div><div class="ginfo"><b>截屏2026-10-01 下午2.54…</b><span>2 个文件</span></div><span class="gbadge">6.9 MB</span></div>
+              <div class="g"><div class="stack"><i></i><i></i></div><div class="ginfo"><b>FlowFinder-v080-布局对比…</b><span>2 个文件</span></div><span class="gbadge">1.1 MB</span></div>
+            </div>
+            <div class="compare">
+              <div class="back">‹ 重复组</div>
+              <div class="ctitle">第 1 组 · 3 个文件 · 可释放 8.8 MB <span style="margin-left:auto;color:#0a84ff">按内容匹配</span></div>
+              <div class="cards">
+                <div class="card">
+                  <div class="thumb"></div>
+                  <div class="fname">…5ihoh35ihoh35iho.png</div>
+                  <div class="fmeta">4.4 MB · 2026年3月19日 19:40<br>…/AI 生图/…5ihoh35ihoh35iho.png</div>
+                  <div class="keep"><span class="radio on"></span>保留</div>
+                </div>
+                <div class="card del">
+                  <div class="thumb" style="filter:saturate(.6)"></div>
+                  <div class="fname">…5ihoh35ihoh35iho (1).png</div>
+                  <div class="fmeta">4.4 MB · 2026年3月19日 19:44<br>…/AI 生图/…5ihoh35ihoh35iho (1).png</div>
+                  <div class="keep" style="color:#c33a30"><span class="radio del on"></span>删除</div>
+                </div>
+                <div class="card del">
+                  <div class="thumb" style="filter:saturate(.6)"></div>
+                  <div class="fname">…5ihoh35ihoh35iho (2).png</div>
+                  <div class="fmeta">4.4 MB · 2026年3月19日 19:45<br>…/AI 生图/…5ihoh35ihoh35iho (2).png</div>
+                  <div class="keep" style="color:#c33a30"><span class="radio del on"></span>删除</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="foot"><span><b>3 组</b> · 7 个文件</span><span>已选 2 个待删除</span><span class="ok">可释放 8.8 MB</span><span class="btn ghost">全选重复项</span><span class="btn danger">移到废纸篓</span></div>
+        </div>
+
+        <div class="st-scan" style="flex:1;display:flex;flex-direction:column">
+          <div class="scanning"><b>正在按内容扫描…</b><div class="bar"><i></i></div><div class="p">已扫描 1,284 个文件 · 找到 3 组重复 · 可随时停止</div><span class="btn">停止扫描</span></div>
+        </div>
+
+        <div class="st-empty" style="flex:1;display:flex;flex-direction:column">
+          <div class="empty"><div class="ic">◫</div><b>没有发现重复文件</b><span>已按「内容 + 全部类型 + 任意大小」扫描完当前文件夹。</span><span class="btn">换个文件夹再扫</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vcdp');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const dw=document.getElementById('dw'), ds=document.getElementById('ds'), dp2=document.getElementById('dp2');
+  function paint(){
+    dw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.w===root.dataset.w)));
+    ds.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.state===root.dataset.state)));
+    dp2.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===root.dataset.page)));
+    dp2.style.display = (root.dataset.w==='narrow' && root.dataset.state==='result') ? 'flex':'none';
+  }
+  dw.addEventListener('click',e=>{const b=e.target.closest('button[data-w]');if(b){root.dataset.w=b.dataset.w;paint();}});
+  ds.addEventListener('click',e=>{const b=e.target.closest('button[data-state]');if(b){root.dataset.state=b.dataset.state;paint();}});
+  dp2.addEventListener('click',e=>{const b=e.target.closest('button[data-page]');if(b){root.dataset.page=b.dataset.page;paint();}});
+  root.dataset.w='wide';root.dataset.state='result';root.dataset.page='list';paint();
+})();
+</script>

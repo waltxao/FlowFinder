@@ -1,0 +1,232 @@
+<style>
+  #vcp{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;--danger:#ff3b30;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vcp *{box-sizing:border-box}
+  #vcp h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vcp .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vcp .locked b{color:var(--ink)}
+  #vcp .switch{display:flex;gap:5px;margin:12px 0 8px;flex-wrap:wrap}
+  #vcp .switch button{font:inherit;font-size:11px;height:26px;padding:0 9px;border:1px solid #d9d9dc;background:#fff;border-radius:6px;cursor:pointer}
+  #vcp .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vcp .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+  #vcp .stage{width:840px;height:620px;border-radius:12px;position:relative;background:linear-gradient(155deg,#e9f1ff,#f3ecff 45%,#e9fbf4);box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16);overflow:hidden}
+  #vcp .page{display:none;position:absolute;inset:0}
+  #vcp .page.on{display:block}
+  #vcp .pane{position:absolute;left:20px;top:20px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,.1),0 14px 32px rgba(0,0,0,.16);display:flex;flex-direction:column}
+  #vcp .pane.w800{width:800px;height:580px}
+  #vcp .pane.w584{width:584px;height:580px}
+  #vcp .tabs{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:5px;padding:0 10px;border-bottom:1px solid #f0f0f2;background:linear-gradient(180deg,rgba(255,255,255,.7),rgba(255,255,255,.4));-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+  #vcp .tab{height:26px;padding:0 10px;border-radius:8px;background:#eef4ff;color:#1c64d9;font-size:11.5px;display:inline-flex;align-items:center;gap:6px;border:1px solid #d6e6ff}
+  #vcp .plus{width:20px;height:20px;display:grid;place-items:center;color:#8a8a8f}
+  #vcp .head{height:50px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid #f4f4f6;flex:0 0 50px}
+  #vcp .head h3{margin:0;font-size:20px;font-weight:650;letter-spacing:-.3px}
+  #vcp .head .sp{flex:1}
+  #vcp .seg{display:flex;border:1px solid #e3e3e5;border-radius:6px;overflow:hidden}
+  #vcp .seg i{height:22px;padding:0 8px;display:grid;place-items:center;font-style:normal;font-size:9.5px;color:#5f5f66;background:#fff}
+  #vcp .seg i.on{background:#ececee;color:#1d1d1f}
+  #vcp .body{flex:1;overflow:auto;min-height:0}
+
+  /* task */
+  #vcp .task{height:62px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid #f5f5f6;font-size:11px}
+  #vcp .tic{width:30px;height:30px;border-radius:8px;background:#f2f4f7;display:grid;place-items:center;font-size:13px;color:#5f5f66;flex:0 0 30px}
+  #vcp .tinfo{flex:1;min-width:0}
+  #vcp .tinfo b{font-size:11.5px;display:block}
+  #vcp .tinfo span{color:#8a8a8f;font-size:9.5px;display:block;margin-top:2px}
+  #vcp .pbar{width:150px;height:5px;border-radius:3px;background:#eef0f2;overflow:hidden}
+  #vcp .pbar i{display:block;height:100%;background:#0a84ff;border-radius:3px}
+  #vcp .tact{height:24px;padding:0 9px;border-radius:6px;border:1px solid #e3e3e5;background:#fff;font-size:9.5px;color:#4a4a4f;display:inline-flex;align-items:center}
+  #vcp .tdone{color:#1c7a35;font-size:9.5px;background:#e8f7ea;border-radius:5px;padding:2px 6px}
+
+  /* welcome */
+  #vcp .welcome{padding:26px 28px;display:flex;flex-direction:column;height:100%}
+  #vcp .welcome h3{margin:0;font-size:24px;font-weight:650;letter-spacing:-.4px}
+  #vcp .welcome .sub{color:#8a8a8f;font-size:11px;margin-top:4px}
+  #vcp .dots{display:flex;gap:6px;margin:16px 0 12px}
+  #vcp .dots i{width:22px;height:4px;border-radius:2px;background:#e3e5e9}
+  #vcp .dots i.on{background:#0a84ff}
+  #vcp .perm{display:flex;align-items:center;gap:10px;height:44px;border-bottom:1px solid #f4f4f6;font-size:11.5px}
+  #vcp .perm .pi{width:26px;height:26px;border-radius:7px;background:#f2f4f7;display:grid;place-items:center;font-size:12px;color:#5f5f66}
+  #vcp .perm b{font-weight:500;margin-right:auto}
+  #vcp .grant{height:24px;padding:0 9px;border-radius:6px;background:#0a84ff;color:#fff;font-size:9.5px;display:inline-flex;align-items:center}
+  #vcp .granted{color:#1c7a35;font-size:9.5px;background:#e8f7ea;border-radius:5px;padding:2px 7px}
+  #vcp .wfoot{margin-top:auto;display:flex;align-items:center;gap:10px}
+  #vcp .wfoot .note{font-size:9.5px;color:#9a9aa0;flex:1;line-height:1.5}
+  #vcp .primary{height:30px;padding:0 14px;border-radius:15px;background:#0a84ff;color:#fff;font-size:11px;display:inline-flex;align-items:center}
+
+  /* preview */
+  #vcp .pv{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+  #vcp .pvimg{height:300px;border-radius:10px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative}
+  #vcp .pvimg::after{content:"";position:absolute;left:24px;top:24px;width:22px;height:22px;border-radius:50%;background:#ffe27a}
+  #vcp .pvbar{display:flex;align-items:center;gap:8px;font-size:10px;color:#6e6e73}
+  #vcp .pvbar b{color:#1d1d1f;font-size:11.5px;margin-right:auto}
+
+  /* sheet */
+  #vcp .dim{position:absolute;inset:0;background:rgba(0,0,0,.28)}
+  #vcp .sheet{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.3);overflow:hidden;display:flex;flex-direction:column}
+  #vcp .sheet.h480{width:560px;height:480px}
+  #vcp .sheet.h280{width:420px;height:280px}
+  #vcp .shead{height:44px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid #f2f2f3;font-size:13px;font-weight:600}
+  #vcp .sbody{flex:1;padding:14px 16px;overflow:auto;font-size:11px}
+  #vcp .srow{display:flex;align-items:center;gap:8px;height:38px;border-bottom:1px solid #f6f6f7;font-size:11px}
+  #vcp .srow b{font-weight:500;margin-right:auto}
+  #vcp .inp{height:24px;padding:0 8px;border:1px solid #e3e3e5;border-radius:6px;background:#fff;font-size:10px;color:#5f5f66;display:inline-flex;align-items:center}
+  #vcp .prev{background:#fafafc;border:1px solid #eef0f2;border-radius:8px;padding:8px;font-size:10px;color:#5f5f66;line-height:1.8;margin-top:8px}
+  #vcp .prev del{color:#c33a30;text-decoration:line-through}
+  #vcp .prev ins{color:#1c7a35;text-decoration:none}
+  #vcp .sfoot{height:50px;display:flex;align-items:center;gap:8px;padding:0 16px;border-top:1px solid #f2f2f3;justify-content:flex-end}
+  #vcp .btn{height:26px;padding:0 11px;border-radius:7px;border:1px solid #e3e3e5;background:#fff;font-size:10.5px;color:#4a4a4f;display:inline-flex;align-items:center}
+  #vcp .btn.blue{background:#0a84ff;border-color:#0a84ff;color:#fff}
+  #vcp .btn.danger{background:#ff3b30;border-color:#ff3b30;color:#fff}
+  #vcp .opts{display:flex;gap:8px;margin:10px 0}
+  #vcp .opt{flex:1;border:1px solid #e3e3e5;border-radius:8px;padding:10px;font-size:10.5px;text-align:center;color:#5f5f66}
+  #vcp .opt.on{border-color:#0a84ff;background:#f5f9ff;color:#1c64d9;font-weight:600}
+  #vcp .chkrow{display:flex;align-items:center;gap:6px;font-size:10px;color:#5f5f66;margin-top:8px}
+
+  /* states */
+  #vcp .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px}
+  #vcp .state{border:1px solid #eceef1;border-radius:10px;padding:12px;min-height:150px;display:flex;flex-direction:column;gap:6px}
+  #vcp .state .si{width:34px;height:34px;border-radius:9px;background:#f2f4f7;display:grid;place-items:center;font-size:16px;color:#7a7a80}
+  #vcp .state b{font-size:12px}
+  #vcp .state p{margin:0;font-size:10px;color:#8a8a8f;line-height:1.5}
+  #vcp .state .sa{margin-top:auto;font-size:10px;color:#0a84ff}
+</style>
+
+<div id="vcp">
+  <div style="margin-bottom:8px">
+    <h2>L4 · 任务中心 / 欢迎 / 预览 / Sheets / 状态</h2>
+    <div class="locked">
+      <b>按已锁定规则：</b>浏览型工具页 = 标签；操作型 = sheet；欢迎页作为首次运行的标签（占当前单栏，不自动分栏）；错误/空/权限/只读/断线各有独立文案与下一步。
+    </div>
+    <div class="switch" id="psw">
+      <button type="button" data-page="task" aria-pressed="true">任务中心</button>
+      <button type="button" data-page="welcome" aria-pressed="false">欢迎</button>
+      <button type="button" data-page="preview" aria-pressed="false">文件预览</button>
+      <button type="button" data-page="batch" aria-pressed="false">批量重命名 sheet</button>
+      <button type="button" data-page="conflict" aria-pressed="false">冲突 sheet</button>
+      <button type="button" data-page="states" aria-pressed="false">五种状态</button>
+    </div>
+    <div class="scale">1:1 · 标签页 800 / 584，sheet 560×480 / 420×280</div>
+  </div>
+
+  <div class="stage">
+    <!-- task -->
+    <div class="page" data-p="task">
+      <div class="pane w800">
+        <div class="tabs"><span class="tab">☑ 任务中心</span><span class="plus">+</span></div>
+        <div class="head"><h3>任务中心</h3><span class="sp"></span><div class="seg"><i class="on">进行中</i><i>全部</i></div></div>
+        <div class="body">
+          <div class="task"><span class="tic">◫</span><div class="tinfo"><b>重复文件扫描</b><span>/Volumes/Iris-Data/Download/AI/AI 生图 · 按内容</span></div><div class="pbar"><i style="width:62%"></i></div><span class="tact">停止</span></div>
+          <div class="task"><span class="tic">Σ</span><div class="tinfo"><b>计算文件夹大小</b><span>3 个文件夹 · 已算 1 个</span></div><div class="pbar"><i style="width:34%"></i></div><span class="tact">停止</span></div>
+          <div class="task"><span class="tic">◍</span><div class="tinfo"><b>标签规则</b><span>12 个文件命中 · 已写入 Finder 标签</span></div><span class="tdone">完成</span><span class="tact">撤销</span></div>
+          <div class="task"><span class="tic">⇥</span><div class="tinfo"><b>复制到「备份」</b><span>3 项 · 2.4 GB · 0 个失败</span></div><span class="tdone">完成</span><span class="tact">查看</span></div>
+          <div class="task"><span class="tic">⇩</span><div class="tinfo"><b>解压 archive.zip</b><span>已解压 24 个文件 · 目标「下载」</span></div><span class="tdone">完成</span><span class="tact">打开</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- welcome -->
+    <div class="page" data-p="welcome">
+      <div class="pane w584">
+        <div class="tabs"><span class="tab">✳ 欢迎</span><span class="plus">+</span></div>
+        <div class="body">
+          <div class="welcome">
+            <h3>欢迎使用 FlowFinder</h3>
+            <div class="sub">先给三个常用文件夹授权，之后随时可在系统设置里调整。</div>
+            <div class="dots"><i class="on"></i><i></i><i></i></div>
+            <div class="perm"><span class="pi">▣</span><b>桌面</b><span class="grant">授权</span></div>
+            <div class="perm"><span class="pi">▤</span><b>文档</b><span class="granted">已授权</span></div>
+            <div class="perm"><span class="pi">⇩</span><b>下载</b><span class="grant">授权</span></div>
+            <div class="wfoot"><div class="note">欢迎页占当前单栏，不自动分栏；关闭后不再自动出现，可从帮助菜单重开。</div><span class="btn">上一步</span><span class="primary">继续</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- preview -->
+    <div class="page" data-p="preview">
+      <div class="pane w584">
+        <div class="tabs"><span class="tab">▣ 002.png</span><span class="plus">+</span></div>
+        <div class="head"><h3>002.png</h3><span class="sp"></span><span class="btn">打开</span><span class="btn">打开方式 ▾</span><span class="btn">…</span></div>
+        <div class="body"><div class="pv"><div class="pvimg"></div>
+          <div class="pvbar"><b>PNG 图像 · 8.4 MB</b><span>2750 × 1536</span><span>2026年3月27日 20:16</span></div>
+          <div class="pvbar" style="color:#9a9aa0">空格关闭预览 · ⌘O 打开 · ⌥⌘I 简介</div>
+        </div></div>
+      </div>
+    </div>
+
+    <!-- batch sheet -->
+    <div class="page" data-p="batch">
+      <div class="pane w800">
+        <div class="tabs"><span class="tab">桌面</span><span class="plus">+</span></div>
+        <div class="head"><h3>桌面</h3></div>
+        <div class="body" style="padding:14px 16px;color:#c0c0c5;font-size:11px">（文件列表背景）</div>
+      </div>
+      <div class="dim"></div>
+      <div class="sheet h480">
+        <div class="shead">批量重命名 · 3 项</div>
+        <div class="sbody">
+          <div class="srow"><b>规则</b><span class="inp">查找与替换 ⌄</span></div>
+          <div class="srow"><b>查找</b><span class="inp">截屏2026-10-01</span><span class="inp">→</span><span class="inp">项目截图</span></div>
+          <div class="srow"><b>编号</b><span class="inp">从 1 开始 · 两位</span></div>
+          <div class="srow"><b>后缀</b><span class="inp">保留原后缀</span></div>
+          <div class="srow"><b>冲突</b><div class="seg"><i class="on">跳过</i><i>替换</i><i>保留两者</i></div></div>
+          <div class="prev">
+            <div><del>截屏2026-10-01 下午2.54.21 (2).png</del> → <ins>项目截图 01.png</ins></div>
+            <div><del>截屏2026-10-01 下午2.54.21.png</del> → <ins>项目截图 02.png</ins></div>
+            <div><del>截屏2026-10-01 下午3.34.10 (2).png</del> → <ins>项目截图 03.png</ins></div>
+          </div>
+        </div>
+        <div class="sfoot"><span class="btn">取消</span><span class="btn blue">重命名 3 项</span></div>
+      </div>
+    </div>
+
+    <!-- conflict sheet -->
+    <div class="page" data-p="conflict">
+      <div class="pane w800">
+        <div class="tabs"><span class="tab">桌面</span><span class="plus">+</span></div>
+        <div class="head"><h3>桌面</h3></div>
+        <div class="body" style="padding:14px 16px;color:#c0c0c5;font-size:11px">（文件列表背景）</div>
+      </div>
+      <div class="dim"></div>
+      <div class="sheet h280">
+        <div class="shead">「报表.pdf」已存在</div>
+        <div class="sbody">
+          <p style="margin:0 0 6px;color:#6e6e73;font-size:10.5px;line-height:1.6">目标位置已有同名文件。选择如何处理这一次复制。</p>
+          <div class="opts"><div class="opt on">替换</div><div class="opt">保留两者</div><div class="opt">跳过</div></div>
+          <label class="chkrow"><input type="checkbox"> 应用到所有冲突</label>
+        </div>
+        <div class="sfoot"><span class="btn">取消</span><span class="btn blue">继续</span></div>
+      </div>
+    </div>
+
+    <!-- states -->
+    <div class="page" data-p="states">
+      <div class="pane w800">
+        <div class="tabs"><span class="tab">桌面</span><span class="plus">+</span></div>
+        <div class="head"><h3>状态页</h3><span class="sp"></span><span style="font-size:10px;color:#9a9aa0">每种状态 = 图标 + 一句事实 + 一个下一步</span></div>
+        <div class="body"><div class="grid">
+          <div class="state"><div class="si">▢</div><b>这个文件夹是空的</b><p>把文件拖进来，或按 ⇧⌘N 新建文件夹。</p><span class="sa">新建文件夹</span></div>
+          <div class="state"><div class="si">⌕</div><b>没有匹配「报表」的文件</b><p>已在本栏搜索。试试清除筛选，或改为「含子目录」。</p><span class="sa">清除筛选</span></div>
+          <div class="state"><div class="si">⚿</div><b>没有权限读取这个文件夹</b><p>去「系统设置 › 隐私与安全性 › 文件和文件夹」允许 FlowFinder 访问。</p><span class="sa">打开系统设置</span></div>
+          <div class="state"><div class="si">◌</div><b>这个卷是只读的</b><p>可以浏览和复制，但新建、移动、删除会被禁用。</p><span class="sa">了解详情</span></div>
+          <div class="state"><div class="si">⌁</div><b>网络卷已断开</b><p>连接「Backup」失败。检查网络后重试，或切换到本机目录。</p><span class="sa">重试连接</span></div>
+          <div class="state"><div class="si">⚠</div><b>操作部分失败</b><p>3 项成功，1 项失败：目标已存在。可查看失败项后重试。</p><span class="sa">查看失败项</span></div>
+        </div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vcp');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const sw=document.getElementById('psw');
+  function paint(){
+    const p=root.dataset.page;
+    sw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===p)));
+    root.querySelectorAll('.page').forEach(el=>el.classList.toggle('on',el.dataset.p===p));
+  }
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-page]');if(b){root.dataset.page=b.dataset.page;paint();}});
+  root.dataset.page='task';paint();
+})();
+</script>

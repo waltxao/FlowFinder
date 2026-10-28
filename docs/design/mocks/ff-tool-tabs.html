@@ -1,0 +1,196 @@
+<style>
+  #vctb{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:1100px}
+  #vctb *{box-sizing:border-box}
+  #vctb h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vctb .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vctb .locked b{color:var(--ink)}
+  #vctb .steps{display:flex;gap:6px;margin:12px 0 6px}
+  #vctb .steps button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vctb .steps button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vctb .cost{font-size:11.5px;color:var(--ink2);line-height:1.5;min-height:34px}
+  #vctb .cost b{color:var(--ink)}
+  #vctb .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+  #vctb .stage{width:1080px;height:760px;border-radius:12px;position:relative;background:linear-gradient(155deg,#e9f1ff,#f3ecff 42%,#e9fbf4);box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16);overflow:hidden}
+  #vctb .win{position:absolute;left:20px;top:20px;height:700px;border-radius:12px;overflow:hidden;background:#f5f5f5;box-shadow:0 0 0 1px rgba(0,0,0,.12),0 18px 40px rgba(0,0,0,.18);display:flex;flex-direction:column;transition:width .2s}
+  #vctb[data-step="1"] .win{width:804px}
+  #vctb[data-step="2"] .win,#vctb[data-step="3"] .win{width:1040px}
+  #vctb .titlebar{height:28px;display:flex;align-items:center;gap:8px;padding:0 12px;flex:0 0 28px}
+  #vctb .lights{display:flex;gap:8px}
+  #vctb .lights i{width:11px;height:11px;border-radius:50%;background:#d9d9dc}
+  #vctb .titlebar .sp{flex:1}
+  #vctb .tb{width:20px;height:20px;display:grid;place-items:center;color:#8a8a8f;font-size:12px}
+  #vctb .body{flex:1;display:flex;min-height:0}
+  #vctb .side{width:208px;flex:0 0 208px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,.32));-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border-right:1px solid rgba(255,255,255,.55);padding:10px 10px;font-size:12.5px}
+  #vctb .brand{font-size:14px;font-weight:600;padding:4px 8px 10px}
+  #vctb .sect{font-size:10px;font-weight:600;color:#8a8a8f;padding:10px 8px 4px}
+  #vctb .item{height:26px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:7px;color:#3f3f46}
+  #vctb .item.on{background:rgba(255,255,255,.6);font-weight:600}
+  #vctb .dot{width:15px;height:15px;border-radius:50%;background:rgba(120,130,150,.15);flex:0 0 15px}
+  #vctb .panes{flex:1;display:flex;min-width:0}
+  #vctb .pane{flex:1;min-width:0;background:#fff;display:flex;flex-direction:column;position:relative}
+  #vctb .pane+.pane{border-left:1px solid #ececee}
+  #vctb .pane.focus{box-shadow:inset 0 0 0 1.5px #0a84ff}
+  #vctb .tabs{height:34px;display:flex;align-items:center;gap:5px;padding:0 8px;border-bottom:1px solid #f2f2f3;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,.2))}
+  #vctb .tab{height:25px;padding:0 10px;border-radius:8px;background:#f3f3f5;font-size:11.5px;display:inline-flex;align-items:center;gap:6px;color:#4a4a4f;white-space:nowrap}
+  #vctb .tab.on{background:#fff;border:1px solid #e3e3e5;color:#1d1d1f}
+  #vctb .tab.tool{background:#eef4ff;color:#1c64d9}
+  #vctb .tab.tool.on{background:#fff;border-color:#d6e6ff;color:#1c64d9}
+  #vctb .plus{width:20px;height:20px;display:grid;place-items:center;color:#8a8a8f;font-size:14px}
+  #vctb .hero{height:48px;display:flex;align-items:center;gap:10px;padding:0 14px}
+  #vctb .hero h3{margin:0;font-size:20px;font-weight:650;letter-spacing:-.3px}
+  #vctb .hero .n{font-size:10px;color:#9a9aa0}
+  #vctb .colhead{height:22px;display:grid;grid-template-columns:1.6fr 72px 110px;align-items:center;gap:8px;padding:0 14px;font-size:9.5px;color:#8a8a8f;border-bottom:1px solid #f1f1f2}
+  #vctb .row{height:38px;display:grid;grid-template-columns:1.6fr 72px 110px;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid #f5f5f6;font-size:11.5px;color:#3a3a3f}
+  #vctb .rn{display:flex;align-items:center;gap:7px;min-width:0}
+  #vctb .rn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f}
+  #vctb .ic{width:16px;height:16px;border-radius:4px;flex:0 0 16px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+
+  #vctb .settings{display:flex;height:100%;font-size:11px}
+  #vctb .setnav{width:118px;flex:0 0 118px;border-right:1px solid #f0f0f2;background:#fafafb;padding:10px 6px}
+  #vctb .setnav div{height:26px;display:flex;align-items:center;padding:0 8px;border-radius:6px;color:#5f5f66}
+  #vctb .setnav div.on{background:#eef4ff;color:#1c64d9;font-weight:600}
+  #vctb .setbody{flex:1;padding:12px 14px;min-width:0}
+  #vctb .setbody h4{margin:0 0 10px;font-size:14px}
+  #vctb .setrow{display:flex;align-items:center;gap:8px;height:34px;border-bottom:1px solid #f5f5f6;font-size:10.5px;color:#5f5f66}
+  #vctb .setrow b{margin-right:auto;color:#1d1d1f;font-weight:500}
+  #vctb .pill{height:20px;padding:0 8px;border-radius:10px;background:#f2f2f4;color:#4a4a4f;display:inline-flex;align-items:center;font-size:10px}
+  #vctb .tagpanel{padding:14px}
+  #vctb .tagpanel h4{margin:0 0 10px;font-size:14px}
+  #vctb .tagline{height:30px;display:flex;align-items:center;gap:8px;font-size:11px;border-bottom:1px solid #f6f6f7}
+  #vctb .tagchip{height:19px;padding:0 8px;border-radius:10px;background:#ffe9e7;color:#c33a30;display:inline-flex;align-items:center;font-size:10px}
+  #vctb .tagline .cnt{margin-left:auto;color:#a0a0a5;font-size:9.5px}
+
+  #vctb .menu{position:absolute;left:24px;top:28px;width:210px;background:rgba(255,255,255,.95);border:1px solid #e3e4e8;border-radius:8px;box-shadow:0 12px 30px rgba(0,0,0,.18);padding:5px;z-index:5;font-size:11px}
+  #vctb .menu div{height:24px;display:flex;align-items:center;padding:0 8px;border-radius:5px;color:#3a3a3f}
+  #vctb .menu div.hl{background:#0a84ff;color:#fff}
+  #vctb .menu .sep{height:1px;background:#eee;margin:4px 6px;padding:0}
+  #vctb .anno{position:absolute;width:17px;height:17px;border-radius:50%;background:#0a84ff;color:#fff;font-size:9.5px;font-weight:600;display:grid;place-items:center;box-shadow:0 0 0 2px #fff;z-index:20}
+  #vctb .legend{margin-top:12px}
+  #vctb .legend .li{padding:6px 8px;font-size:11.5px;color:var(--ink2);line-height:1.5}
+  #vctb .legend b{color:var(--ink);font-weight:600}
+  #vctb .legend .why{color:var(--ink3);font-size:10.5px}
+  #vctb .note{font-size:10.5px;color:var(--ink3);margin-top:8px;line-height:1.5}
+  #vctb .only2{display:none}
+  #vctb[data-step="2"] .only2,#vctb[data-step="3"] .only2{display:flex}
+  #vctb[data-step="1"] .onlyDual{display:none}
+</style>
+
+<div id="vctb">
+  <div style="margin-bottom:12px">
+    <h2>工具页作为「非焦点栏的新标签」· 三步</h2>
+    <div class="locked">
+      <b>规则：</b>打开设置/标签/查重等工具页 → 在<b>非焦点栏新建一个标签</b>并激活，焦点留在原栏；单栏时<b>自动切成双栏</b>。文件标签不会被关闭。
+    </div>
+    <div class="steps" id="bsteps">
+      <button type="button" data-step="1" aria-pressed="true">① 单栏，点设置</button>
+      <button type="button" data-step="2" aria-pressed="false">② 自动双栏</button>
+      <button type="button" data-step="3" aria-pressed="false">③ 再开标签管理</button>
+    </div>
+    <div class="cost" id="bcost"></div>
+    <div class="scale">1:1 · 窗口 804 / 1040 × 700（高度裁切）</div>
+  </div>
+
+  <div class="stage" id="bstage">
+    <div class="win">
+      <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="sp"></div><div class="tb">◫</div><div class="tb">◐</div><div class="tb">▣</div></div>
+      <div class="body">
+        <aside class="side">
+          <div class="brand">FlowFinder</div>
+          <div class="sect">个人收藏</div>
+          <div class="item on"><span class="dot"></span><span>桌面</span></div>
+          <div class="item"><span class="dot"></span><span>文档</span></div>
+          <div class="item"><span class="dot"></span><span>下载</span></div>
+          <div class="sect">位置</div>
+          <div class="item"><span class="dot"></span><span>Macintosh HD</span></div>
+          <div class="item"><span class="dot"></span><span>Iris-Data</span></div>
+        </aside>
+        <div class="panes">
+          <main class="pane focus">
+            <div class="tabs"><span class="tab on">桌面</span><span class="only2 tab tool" id="leftTool" style="display:none">标签管理</span><span class="plus">+</span></div>
+            <div id="leftContent">
+              <div class="hero"><h3>桌面</h3><span class="n">13 项 · 36.6 MB</span></div>
+              <div class="colhead"><span>名称</span><span>大小</span><span>修改日期</span></div>
+              <div data-rows></div>
+            </div>
+            <div id="leftTags" style="display:none" class="tagpanel">
+              <h4>标签管理</h4>
+              <div class="tagline"><span class="tagchip">工作</span><span class="cnt">12 个文件</span></div>
+              <div class="tagline"><span class="tagchip" style="background:#e6f0ff;color:#1c64d9">个人</span><span class="cnt">8 个文件</span></div>
+              <div class="tagline"><span class="tagchip" style="background:#fff1e0;color:#b35a00">重要</span><span class="cnt">5 个文件</span></div>
+              <div class="tagline"><span class="tagchip" style="background:#e8f7ea;color:#1c7a35">待办</span><span class="cnt">3 个文件</span></div>
+            </div>
+            <span class="anno only2" data-anno="3" style="left:10px;top:38px">3</span>
+          </main>
+          <main class="pane onlyDual" id="rightPane">
+            <div class="tabs"><span class="tab tool on" id="rightTool">⚙ 设置</span><span class="plus">+</span></div>
+            <div class="settings">
+              <div class="setnav"><div class="on">外观</div><div>行为</div><div>标签</div><div>工具</div><div>快捷键</div><div>关于</div></div>
+              <div class="setbody"><h4>外观</h4>
+                <div class="setrow"><b>主题</b><span class="pill">跟随系统</span></div>
+                <div class="setrow"><b>列表密度</b><span class="pill">标准</span></div>
+                <div class="setrow"><b>列数</b><span class="pill">自动</span></div>
+                <div class="setrow"><b>强调色</b><span class="pill">系统</span></div>
+                <div class="setrow"><b>网格图标</b><span class="pill">80</span></div>
+              </div>
+            </div>
+            <span class="anno only2" data-anno="2" style="left:8px;top:8px">2</span>
+          </main>
+        </div>
+      </div>
+      <div class="menu" id="bmenu">
+        <div>文件</div><div>编辑</div><div class="sep"></div>
+        <div class="hl">设置…　⌘,</div><div>快捷键…</div><div class="sep"></div><div>关于 FlowFinder</div>
+      </div>
+      <span class="anno" data-anno="1" id="anno1" style="left:210px;top:96px">1</span>
+    </div>
+  </div>
+
+  <div class="legend" id="blegend"></div>
+  <div class="note">注意第 ③ 步：焦点在设置页时再开标签管理，按「非焦点栏」规则会开到左栏——文件标签仍保留，但工具已经出现在两侧。这是这条规则的固有行为。</div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vctb');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const files=[['截屏2026-10-09 晚上9.08.49.png','8.6 MB','10月9日 21:08'],['生育福利管理办法（第三版）.docx','43 KB','10月1日 13:08'],['FlowFinder-v080-布局对比.png','1.1 MB','10月17日 20:46'],['5303c407fcba8563b4f7ecaa393e08a0.png','305 KB','10月1日 14:56'],['FlowFinder-v080-侧栏细节.png','106 KB','10月17日 22:22']];
+  root.querySelector('[data-rows]').innerHTML=files.map(f=>'<div class="row"><div class="rn"><span class="ic"></span><span>'+f[0]+'</span></div><div>'+f[1]+'</div><div>'+f[2]+'</div></div>').join('');
+  const copy={
+    '1':'<b>① 单栏：</b>焦点在桌面；从菜单点「设置…」。<b>下一步：</b>自动切成双栏，设置作为新标签出现在非焦点栏。',
+    '2':'<b>② 自动双栏：</b>左栏仍是桌面（保持焦点），右栏新建设置标签。文件标签没有被替换。<b>下一步：</b>焦点在设置页时再开标签管理，看它开在哪。',
+    '3':'<b>③ 再开标签管理：</b>当前非焦点栏是左栏，于是标签管理开在左栏；桌面标签保留但不再激活。焦点仍在设置页。<b>结论：</b>规则可预测，但工具会交替出现在两侧。'
+  };
+  const legends={
+    '1':['工具入口','菜单/快捷键打开设置'],
+    '2':['非焦点栏新标签','左栏文件保持焦点'],
+    '3':['交替到另一侧','文件标签保留，但工具占据两侧']
+  };
+  const steps=document.getElementById('bsteps'),cost=document.getElementById('bcost'),legend=document.getElementById('blegend');
+  function paint(){
+    const s=root.dataset.step;
+    steps.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.step===s)));
+    cost.innerHTML=copy[s];
+    legend.innerHTML='<div class="li"><b>'+legends[s][0]+'</b> <span class="why">'+legends[s][1]+'</span></div>';
+    document.getElementById('bmenu').style.display = s==='1' ? 'block' : 'none';
+    document.getElementById('anno1').style.display = s==='1' ? 'grid' : 'none';
+    document.getElementById('rightPane').style.display = s==='1' ? 'none' : 'flex';
+    const leftPane=document.querySelector('.pane'), rightPane=document.getElementById('rightPane');
+    leftPane.classList.toggle('focus', s!=='3');
+    rightPane.classList.toggle('focus', s==='3');
+    const leftTool=document.getElementById('leftTool');
+    leftTool.style.display = s==='3' ? 'inline-flex' : 'none';
+    const leftContent=document.getElementById('leftContent'), leftTags=document.getElementById('leftTags');
+    leftContent.style.display = s==='3' ? 'none' : 'block';
+    leftTags.style.display = s==='3' ? 'block' : 'none';
+    if(s==='3'){
+      leftTool.classList.add('on');
+      document.querySelector('#rightTool').classList.remove('on');
+    } else {
+      leftTool.classList.remove('on');
+      document.querySelector('#rightTool').classList.add('on');
+    }
+  }
+  steps.addEventListener('click',e=>{const b=e.target.closest('button[data-step]');if(!b)return;root.dataset.step=b.dataset.step;paint();});
+  root.dataset.step='1';paint();
+})();
+</script>

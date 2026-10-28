@@ -1,0 +1,140 @@
+<style>
+  #vc2{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:900px}
+  #vc2 *{box-sizing:border-box}
+  #vc2 h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vc2 .locked{font-size:11px;line-height:1.6;color:var(--ink2);background:#f6f7f9;border:1px solid #e9eaee;border-radius:8px;padding:8px 10px;margin:10px 0}
+  #vc2 .locked b{color:var(--ink)}
+  #vc2 .switch{display:flex;gap:6px;margin:12px 0 8px;flex-wrap:wrap}
+  #vc2 .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vc2 .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vc2 .cost{font-size:11.5px;color:var(--ink2);line-height:1.5;min-height:34px}
+  #vc2 .cost b{color:var(--ink)}
+  #vc2 .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+
+  #vc2 .stage{width:804px;height:360px;border-radius:12px;overflow:hidden;position:relative;background:linear-gradient(155deg,#e9f1ff 0%,#f3ecff 42%,#e9fbf4 100%);box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16)}
+  #vc2 .rows{position:absolute;left:236px;right:0;top:0;bottom:0;padding-top:8px}
+  #vc2 .row{height:40px;display:grid;grid-template-columns:1.6fr 72px 118px;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid #f5f5f6;font-size:12px;color:#3a3a3f}
+  #vc2 .row .n{display:flex;align-items:center;gap:8px;min-width:0}
+  #vc2 .row .n span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f}
+  #vc2 .ic{width:17px;height:17px;border-radius:4px;flex:0 0 17px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 60%,#2b5bd7)}
+
+  #vc2 .glass{background:linear-gradient(180deg,rgba(255,255,255,.8),rgba(255,255,255,.58));-webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);border:1px solid rgba(255,255,255,.8);box-shadow:0 14px 36px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.95);position:absolute;border-radius:20px;overflow:hidden}
+  #vc2 .card{left:236px;bottom:16px;width:552px;height:240px}
+  #vc2 .actrow{height:40px;display:flex;align-items:center;gap:7px;justify-content:flex-end;padding:0 12px}
+  #vc2 .circ{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#3f3f46;font-size:13px;background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.8);box-shadow:0 4px 12px rgba(0,0,0,.08),inset 0 1px 0 #fff}
+  #vc2 .content{height:146px;display:flex;gap:14px;padding:0 14px 10px}
+  #vc2 .prev{border-radius:10px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative;flex:0 0 auto}
+  #vc2 .prev::after{content:"";position:absolute;left:10%;top:10%;width:13%;height:13%;border-radius:50%;background:#ffe27a}
+  #vc2 .info{flex:1;min-width:0}
+  #vc2 .meta{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:3px 10px;font-size:9.5px;color:#8a8a8f;line-height:1.5}
+  #vc2 .meta b{display:block;font-weight:400;color:#a0a0a5;font-size:8.5px}
+  #vc2 .meta span{color:#1d1d1f;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+  #vc2 .tags{display:flex;gap:6px;align-items:center;margin-top:7px}
+  #vc2 .pill{height:18px;padding:0 7px;border-radius:9px;background:rgba(255,59,48,.14);color:#b8342a;font-size:9.5px;display:inline-flex;align-items:center}
+  #vc2 .ghost{height:18px;padding:0 7px;border-radius:9px;border:1px dashed rgba(0,0,0,.16);color:#8a8a8f;font-size:9.5px;display:inline-flex;align-items:center}
+  #vc2 .desc{margin-top:6px;border:1px solid rgba(0,0,0,.07);border-radius:7px;background:rgba(255,255,255,.55);padding:5px 7px;font-size:9.5px;color:#9a9aa0;line-height:1.45;overflow:hidden}
+  #vc2 .tools{display:flex;gap:6px;margin-top:6px}
+  #vc2 .tool{height:20px;padding:0 8px;border-radius:10px;background:rgba(255,255,255,.65);border:1px solid rgba(0,0,0,.06);font-size:9.5px;color:#4a4a4f;display:inline-flex;align-items:center}
+  #vc2 .handle .ht{display:none}
+  #vc2 .handle{height:54px;display:flex;align-items:center;gap:9px;padding:0 14px;border-top:1px solid rgba(0,0,0,.05)}
+  #vc2 .ht{width:32px;height:32px;border-radius:8px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative;flex:0 0 32px}
+  #vc2 .ht::after{content:"";position:absolute;left:15%;top:15%;width:16%;height:16%;border-radius:50%;background:#ffe27a}
+  #vc2 .hn{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px}
+  #vc2 .hs{font-size:9.5px;color:#8a8a8f}
+  #vc2 .chev{margin-left:auto;color:#9a9aa0;font-size:12px}
+  #vc2 .ann{position:absolute;width:17px;height:17px;border-radius:50%;background:var(--accent);color:#fff;font-size:9.5px;font-weight:600;display:grid;place-items:center;box-shadow:0 0 0 2px #fff;z-index:10}
+  #vc2 .legend{margin-top:12px}
+  #vc2 .legend .li{padding:6px 8px;font-size:11.5px;color:var(--ink2);line-height:1.5}
+  #vc2 .legend b{color:var(--ink);font-weight:600}
+  #vc2 .legend .why{color:var(--ink3);font-size:10.5px}
+  #vc2 .note{font-size:10.5px;color:var(--ink3);margin-top:8px;line-height:1.5}
+
+  #vc2[data-v="a"] .prev{width:110px;height:110px}
+  #vc2[data-v="a"] .meta{grid-template-columns:1fr 1fr}
+  #vc2[data-v="a"] .desc{height:40px}
+  #vc2[data-v="b"] .prev,#vc2[data-v="c"] .prev{width:60px;height:60px}
+  #vc2[data-v="b"] .desc{height:34px}
+  #vc2[data-v="c"] .desc{height:40px}
+  #vc2[data-v="a"] .onlybc{display:none}
+  #vc2[data-v="a"] .onlyb,#vc2[data-v="c"] .onlyb{display:none}
+  #vc2[data-v="b"] .onlyc,#vc2[data-v="c"] .onlyb{display:none}
+  #vc2[data-v="b"] .onlya,#vc2[data-v="c"] .onlya{display:none}
+</style>
+
+<div id="vc2">
+  <div style="margin-bottom:12px">
+    <h2>本轮只定：240 档卡片放什么</h2>
+    <div class="locked">
+      <b>已锁定：</b>C · 全导航层玻璃 · 药丸拉手 + 向上卡片（展开占满内容宽、动作在顶行）· 列数自适应 · 密度三档。
+      <b>本轮冻结：</b>132 档内容 · 药丸 54 行 · 玻璃材质。
+    </div>
+    <div class="switch" id="vsw">
+      <button type="button" data-v="a" aria-pressed="true">A 大预览优先（推荐）</button>
+      <button type="button" data-v="b" aria-pressed="false">B 信息优先</button>
+      <button type="button" data-v="c" aria-pressed="false">C 编辑优先</button>
+    </div>
+    <div class="cost" id="vcost"></div>
+    <div class="scale">1:1 · 卡片 552 × 240（单栏内容宽）</div>
+  </div>
+
+  <div class="stage">
+    <div class="rows" data-rows></div>
+    <div class="glass card">
+      <div class="actrow"><span class="circ">→</span><span class="circ">⧉</span><span class="circ">↓</span><span class="circ">…</span></div>
+      <div class="content">
+        <div class="prev"></div>
+        <div class="info">
+          <div class="meta">
+            <div><b>种类</b><span>PNG 图像</span></div><div><b>大小</b><span>305 KB</span></div>
+            <div><b>尺寸</b><span>2750 × 1536</span></div><div><b>修改</b><span>10月1日 14:56</span></div>
+            <div class="onlyb"><b>创建</b><span>10月1日 13:08</span></div><div class="onlyb"><b>位置</b><span>桌面</span></div>
+            <div class="onlyb"><b>标签</b><span>工作</span></div><div class="onlyb"><b>工具</b><span>查重 · 整理 · 任务</span></div>
+          </div>
+          <div class="tags"><span class="pill">工作</span><span class="ghost" id="tagAction">+ 编辑标签</span></div>
+          <div class="desc" id="desc">双击添加说明</div>
+          <div class="tools onlybc"><span class="tool">查重</span><span class="tool">批量整理</span><span class="tool">任务</span></div>
+        </div>
+      </div>
+      <div class="handle">
+        <span class="ht"></span>
+        <div style="min-width:0;flex:1"><div class="hn">5303c407fcba8563b4f7ecaa393e08a0.png</div><div class="hs">305 KB · PNG 图像</div></div>
+        <span class="chev">⌄</span>
+      </div>
+    </div>
+    <span class="ann" data-anno="1" style="left:360px; top:118px">1</span>
+    <span class="ann" data-anno="2" style="left:600px; top:118px">2</span>
+    <span class="ann" data-anno="3" style="left:360px; top:250px">3</span>
+  </div>
+
+  <div class="legend" id="vlegend"></div>
+  <div class="note">三种都保留 240 的高度、顶行动作与 54 药丸底栏；差异只在正文区：预览大小、字段数量、说明/工具/标签管理。展开态的药丸行不再放小缩略图，避免与大预览重复。</div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vc2');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const rows=[['截屏2026-10-09 晚上9.08.49.png','8.6 MB','2026年10月9日 21:08'],['生育福利管理办法（第三版）.docx','43 KB','2026年10月1日 13:08'],['FlowFinder-v080-布局对比.png','1.1 MB','2026年10月17日 20:46'],['5303c407fcba8563b4f7ecaa393e08a0.png','305 KB','2026年10月1日 14:56']];
+  root.querySelector('[data-rows]').innerHTML=rows.map((f,i)=>'<div class="row"><div class="n"><span class="ic"></span><span>'+f[0]+'</span></div><div>'+f[1]+'</div><div>'+f[2].replace('2026年','')+'</div></div>').join('');
+  const copy={
+    a:'<b>A 大预览优先：</b>预览 60 → 110，4 个核心字段 + 标签 + 2 行说明；工具留在顶栏。<b>代价：</b>说明只能读两行，编辑需再展开或进简介。',
+    b:'<b>B 信息优先：</b>预览 60，8 字段 + 标签 + 说明 + 工具行。<b>代价：</b>240 的空间被文字占满，图标没有真正变大。',
+    c:'<b>C 编辑优先：</b>预览 60，4 字段 + 标签管理 + 说明编辑 + 工具行。<b>代价：</b>字段少，预览小，信息密度最低。'
+  };
+  const legends={
+    a:['大预览 110','图标真正变大，240 的核心价值'],
+    b:['8 字段 + 工具','信息与动作最全'],
+    c:['说明编辑 + 标签管理','整理工作流最顺']
+  };
+  const sw=document.getElementById('vsw'),cost=document.getElementById('vcost'),legend=document.getElementById('vlegend');
+  function paint(){
+    sw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===root.dataset.v)));
+    cost.innerHTML=copy[root.dataset.v];
+    legend.innerHTML='<div class="li"><b>'+legends[root.dataset.v][0]+'</b> <span class="why">'+legends[root.dataset.v][1]+'</span></div>';
+    document.getElementById('desc').textContent = root.dataset.v==='c' ? '文件说明：双击编辑，可写多行' : '双击添加说明';
+    document.getElementById('tagAction').textContent = root.dataset.v==='c' ? '管理标签…' : '+ 编辑标签';
+  }
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b){root.dataset.v=b.dataset.v;paint();}});
+  root.dataset.v='a';paint();
+})();
+</script>

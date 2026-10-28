@@ -1,0 +1,247 @@
+<style>
+  #vcd{--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--accent:#0a84ff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;max-width:880px}
+  #vcd *{box-sizing:border-box}
+  #vcd h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  #vcd .frozen{font-size:11px;color:var(--ink2);line-height:1.6}
+  #vcd .frozen b{color:var(--ink)}
+  #vcd .switch{display:flex;gap:6px;margin:12px 0 8px;flex-wrap:wrap}
+  #vcd .switch button{font:inherit;font-size:12px;height:28px;padding:0 12px;border:1px solid #d9d9dc;background:#fff;border-radius:7px;cursor:pointer}
+  #vcd .switch button[aria-pressed="true"]{background:#1d1d1f;color:#fff;border-color:#1d1d1f}
+  #vcd .cost{font-size:11.5px;color:var(--ink2);line-height:1.5;min-height:34px}
+  #vcd .cost b{color:var(--ink)}
+  #vcd .scale{font-size:10px;color:var(--ink3);text-align:right;margin:4px 0}
+  #vcd .window{width:804px;height:620px;border-radius:12px;background:#f5f5f5;box-shadow:0 0 0 1px rgba(0,0,0,.1),0 16px 36px rgba(0,0,0,.16);overflow:hidden;position:relative}
+  #vcd .titlebar{height:30px;display:flex;align-items:center;padding:0 12px;gap:8px}
+  #vcd .lights{display:flex;gap:8px}
+  #vcd .lights i{width:11px;height:11px;border-radius:50%;background:#d9d9dc}
+  #vcd .titlebar .sp{flex:1}
+  #vcd .tb{width:22px;height:22px;display:grid;place-items:center;color:#8a8a8f}
+  #vcd .tb svg{width:14px;height:14px}
+  #vcd .view{display:none;height:590px;background:#fff;position:relative}
+  #vcd[data-v="insp"] .view[data-m="insp"],#vcd[data-v="dock"] .view[data-m="dock"],#vcd[data-v="pop"] .view[data-m="pop"]{display:block}
+
+  #vcd .globtabs{height:44px;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid #f0f0f1}
+  #vcd .gtab{height:28px;padding:0 11px;border-radius:14px;background:#f3f3f4;font-size:12px;display:inline-flex;align-items:center;gap:7px;color:#4a4a4f}
+  #vcd .gtab.on{background:#1d1d1f;color:#fff}
+  #vcd .plus{width:22px;height:22px;display:grid;place-items:center;color:#8a8a8f;font-size:15px}
+  #vcd .toolbtn{margin-left:auto;height:24px;padding:0 9px;border:1px solid #e3e3e5;border-radius:6px;background:#fff;font-size:11px;color:#4a4a4f;display:inline-flex;align-items:center;gap:5px}
+
+  #vcd .main{height:546px;display:flex;min-height:0}
+  #vcd .listcol{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+  #vcd .hero{height:56px;display:flex;align-items:center;gap:12px;padding:0 14px}
+  #vcd .hero h3{margin:0;font-size:21px;font-weight:650;letter-spacing:-.3px}
+  #vcd .hero .n{font-size:11px;color:var(--ink3)}
+  #vcd .hero .sf{margin-left:auto;width:160px;height:27px;border-radius:14px;background:#f5f5f6;display:flex;align-items:center;padding:0 10px;gap:6px;font-size:11px;color:#9a9aa0}
+  #vcd .colhead{height:22px;display:grid;grid-template-columns:1.9fr .6fr .95fr;align-items:center;gap:8px;padding:0 10px;font-size:10.5px;color:var(--ink2);border-bottom:1px solid #f1f1f2}
+  #vcd .rows{flex:1;overflow:hidden}
+  #vcd .row{height:40px;display:grid;grid-template-columns:1.9fr .6fr .95fr;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid #f5f5f6;font-size:12.5px;color:#3a3a3f}
+  #vcd .row.sel{background:#dce9fb}
+  #vcd .nm{display:flex;align-items:center;gap:8px;min-width:0}
+  #vcd .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+  #vcd .ic{width:18px;height:18px;border-radius:4px;flex:0 0 18px;position:relative}
+  #vcd .ic.app{background:linear-gradient(140deg,#7d5cf6,#3d8bfd 55%,#30d0d7);border-radius:5px}
+  #vcd .ic.img{background:linear-gradient(140deg,#7fc7ff,#3d8bfd 60%,#2b5bd7);border:1px solid #d8e6f8}
+  #vcd .ic.img::after{content:"";position:absolute;left:3px;top:3px;width:5px;height:5px;border-radius:50%;background:#ffe27a}
+  #vcd .ic.doc{background:#fff;border:1px solid #d9d9dc}
+  #vcd .ic.doc::after{content:"";position:absolute;left:3px;top:6px;right:3px;height:1px;background:#3d8bfd;box-shadow:0 3px 0 #9ec5f5,0 6px 0 #9ec5f5}
+  #vcd .chip{height:15px;padding:0 5px;border-radius:7px;background:#ffe9e7;color:#c33a30;font-size:9.5px;display:inline-flex;align-items:center}
+
+  #vcd .status{height:24px;display:flex;align-items:center;padding:0 14px;font-size:10.5px;color:var(--ink3);border-top:1px solid #f2f2f3}
+  #vcd[data-v="dock"] .actbar{bottom:170px}
+  #vcd .actbar{position:absolute;left:50%;transform:translateX(-50%);bottom:34px;height:42px;border-radius:21px;background:rgba(29,29,31,.94);color:#fff;display:flex;align-items:center;gap:3px;padding:0 7px;box-shadow:0 8px 22px rgba(0,0,0,.22);white-space:nowrap}
+  #vcd .actbar span{font-size:10.5px;color:#c8c8cc;padding:0 7px}
+  #vcd .actbar b{font-weight:500;color:#fff;font-size:11px;padding:0 8px;height:28px;display:inline-flex;align-items:center;border-radius:14px}
+  #vcd .actbar b:first-of-type{background:#fff;color:#1d1d1f}
+
+  /* inspector */
+  #vcd .insp{width:280px;flex:0 0 280px;border-left:1px solid #ececee;display:flex;flex-direction:column;padding:12px;gap:10px;position:relative}
+  #vcd .preview{height:150px;border-radius:9px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative}
+  #vcd .preview::after{content:"";position:absolute;left:14px;top:14px;width:16px;height:16px;border-radius:50%;background:#ffe27a}
+  #vcd .fname{font-size:14px;font-weight:600;word-break:break-all}
+  #vcd .meta{font-size:10.5px;color:var(--ink2);line-height:1.9}
+  #vcd .meta b{color:var(--ink);font-weight:500}
+  #vcd .sec{font-size:10.5px;font-weight:600;color:#8a8a8f;margin-top:2px}
+  #vcd .tagrow{display:flex;gap:6px;align-items:center}
+  #vcd .tagpill{height:20px;padding:0 8px;border-radius:10px;background:#ffe9e7;color:#b8342a;font-size:10px;display:inline-flex;align-items:center}
+  #vcd .ghost{height:20px;padding:0 8px;border-radius:10px;border:1px dashed #d9d9dc;color:#9a9aa0;font-size:10px;display:inline-flex;align-items:center}
+  #vcd .desc{height:54px;border:1px solid #efeff1;border-radius:7px;padding:7px 8px;font-size:10.5px;color:#a0a0a5;background:#fbfbfc}
+
+  /* dock */
+  #vcd .dock{position:absolute;left:8px;right:8px;bottom:30px;height:132px;border-radius:12px;background:#fafafb;border:1px solid #ececee;padding:12px;display:flex;gap:12px;box-shadow:0 -4px 18px rgba(0,0,0,.05)}
+  #vcd .dock .thumb{width:104px;height:104px;border-radius:9px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);position:relative;flex:0 0 104px}
+  #vcd .dock .thumb::after{content:"";position:absolute;left:12px;top:12px;width:14px;height:14px;border-radius:50%;background:#ffe27a}
+  #vcd .dock .info{flex:1;min-width:0;font-size:10.5px;color:var(--ink2);line-height:1.8}
+  #vcd .dock .info b{font-size:13.5px;color:var(--ink);font-weight:600;display:block;margin-bottom:2px;word-break:break-all}
+  #vcd .dock .side{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+  #vcd .dock .side .toolbtn{margin:0}
+
+  /* popup */
+  #vcd .pop{position:absolute;right:44px;top:100px;width:420px;height:320px;background:#fff;border-radius:12px;box-shadow:0 0 0 1px rgba(0,0,0,.12),0 22px 48px rgba(0,0,0,.24);padding:12px;display:flex;gap:12px}
+  #vcd .pop .preview{width:170px;height:170px;flex:0 0 170px}
+  #vcd .pop .info{flex:1;min-width:0}
+  #vcd .pop .title{display:flex;align-items:center;gap:8px;height:22px}
+  #vcd .pop .title b{font-size:12.5px}
+  #vcd .pop .x{margin-left:auto;color:#a0a0a5;font-size:14px}
+
+  #vcd .anno{position:absolute;width:18px;height:18px;border-radius:50%;background:var(--accent);color:#fff;font-size:10px;font-weight:600;display:grid;place-items:center;box-shadow:0 0 0 2px #fff,0 2px 6px rgba(0,0,0,.2);transition:transform .12s}
+  #vcd .anno.hot{transform:scale(1.35);box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(10,132,255,.35)}
+  #vcd .legend{margin-top:12px}
+  #vcd .legend .li{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-radius:6px;font-size:11.5px;color:var(--ink2);cursor:pointer;background:transparent;border:0;text-align:left;width:100%}
+  #vcd .legend .li:hover{background:#f5f5f6}
+  #vcd .legend .n{width:18px;height:18px;border-radius:50%;background:var(--accent);color:#fff;font-size:10px;font-weight:600;display:grid;place-items:center;flex:0 0 18px}
+  #vcd .legend b{color:var(--ink);font-weight:600}
+  #vcd .legend .why{display:block;color:var(--ink3);font-size:10.5px;margin-top:1px}
+</style>
+
+<div id="vcd">
+  <div style="margin-bottom:14px">
+    <h2>本轮只定：详情与工具落在哪里</h2>
+    <div class="frozen">
+      冻结：C 现代文件空间 · 全局标签条（MRU）· 行高 40pt · 3 列（名称 / 大小 / 日期）· 选中 002.png · 单栏 804×620。
+      三种方案都不再出现「详情块随工具开关变形」。
+    </div>
+    <div class="switch" id="dsw">
+      <button type="button" data-v="insp" aria-pressed="true">1 右侧检查器</button>
+      <button type="button" data-v="dock" aria-pressed="false">2 底部详情坞</button>
+      <button type="button" data-v="pop" aria-pressed="false">3 简介浮窗</button>
+    </div>
+    <div class="cost" id="dcost"></div>
+    <div class="scale">1:1 · 804 × 620 pt（窗口上半 + 底部）</div>
+  </div>
+
+  <div class="window">
+    <div class="titlebar">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="sp"></div>
+      <div class="tb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 3.5v9"/></svg></div>
+      <div class="tb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6"/></svg></div>
+      <div class="tb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M8 3.5v9"/></svg></div>
+    </div>
+
+    <!-- 1 inspector -->
+    <div class="view" data-m="insp">
+      <div class="globtabs"><span class="gtab on">● 桌面</span><span class="gtab">AI 生图</span><span class="plus">+</span><span class="toolbtn">工具 ▾</span></div>
+      <div class="main">
+        <div class="listcol">
+          <div class="hero"><h3>桌面</h3><span class="n">13 项 · 36.6 MB</span><span class="sf">⌕ 搜索</span></div>
+          <div class="colhead"><span>名称</span><span>大小</span><span>修改日期</span></div>
+          <div class="rows" data-rows="a"></div>
+          <div class="status">13 项 · 已选 1 项 · 305 KB</div>
+          <div class="actbar"><span>已选 1 项</span><b>打开</b><b>复制</b><b>移动</b><b>更多</b></div>
+          <span class="anno" data-anno="2" style="left:24px; top:512px;">2</span>
+        </div>
+        <aside class="insp">
+          <div class="preview"></div>
+          <div class="fname">5303c407fcba8563b4f7ecaa393e08a0.png</div>
+          <div class="meta"><b>PNG 图像</b> · 305 KB<br>2750 × 1536 像素<br>修改于 2026年10月1日 14:56</div>
+          <div class="sec">标签</div>
+          <div class="tagrow"><span class="tagpill">工作</span><span class="ghost">+ 编辑</span></div>
+          <div class="sec">说明</div>
+          <div class="desc">双击添加说明</div>
+          <span class="anno" data-anno="1" style="left:12px; top:8px;">1</span>
+        </aside>
+      </div>
+      <span class="anno" data-anno="3" style="left:700px; top:8px;">3</span>
+    </div>
+
+    <!-- 2 dock -->
+    <div class="view" data-m="dock">
+      <div class="globtabs"><span class="gtab on">● 桌面</span><span class="gtab">AI 生图</span><span class="plus">+</span><span class="toolbtn">工具 ▾</span></div>
+      <div class="main">
+        <div class="listcol">
+          <div class="hero"><h3>桌面</h3><span class="n">13 项 · 36.6 MB</span><span class="sf">⌕ 搜索</span></div>
+          <div class="colhead"><span>名称</span><span>大小</span><span>修改日期</span></div>
+          <div class="rows" data-rows="b"></div>
+          <div class="status">13 项 · 已选 1 项 · 305 KB</div>
+          <div class="actbar"><span>已选 1 项</span><b>打开</b><b>复制</b><b>移动</b><b>更多</b></div>
+          <div class="dock">
+            <div class="thumb"></div>
+            <div class="info"><b>5303c407…png</b>PNG 图像 · 305 KB · 2750 × 1536<br><span class="tagpill">工作</span> · 修改于 2026年10月1日 14:56<br>双击添加说明</div>
+            <div class="side"><span class="toolbtn">工具 ▾</span><span class="toolbtn">收起</span></div>
+          </div>
+          <span class="anno" data-anno="1" style="left:250px; top:392px;">1</span>
+          <span class="anno" data-anno="2" style="left:250px; top:338px;">2</span>
+          <span class="anno" data-anno="3" style="left:700px; top:400px;">3</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3 popup -->
+    <div class="view" data-m="pop">
+      <div class="globtabs"><span class="gtab on">● 桌面</span><span class="gtab">AI 生图</span><span class="plus">+</span><span class="toolbtn">工具 ▾</span></div>
+      <div class="main">
+        <div class="listcol">
+          <div class="hero"><h3>桌面</h3><span class="n">13 项 · 36.6 MB</span><span class="sf">⌕ 搜索</span></div>
+          <div class="colhead"><span>名称</span><span>大小</span><span>修改日期</span></div>
+          <div class="rows" data-rows="c"></div>
+          <div class="status">13 项 · 已选 1 项 · 305 KB</div>
+          <div class="actbar"><span>已选 1 项</span><b>打开</b><b>复制</b><b>移动</b><b>更多</b></div>
+          <div class="pop">
+            <div class="preview"></div>
+            <div class="info">
+              <div class="title"><b>简介 · 002.png</b><span class="x">×</span></div>
+              <div class="meta" style="margin-top:6px"><b>PNG 图像</b> · 305 KB<br>2750 × 1536 像素<br>修改于 2026年10月1日 14:56<br>位置：桌面</div>
+              <div class="sec">标签</div>
+              <div class="tagrow"><span class="tagpill">工作</span><span class="ghost">+ 编辑</span></div>
+              <div class="sec">说明</div>
+              <div class="desc" style="height:70px">双击添加说明</div>
+            </div>
+            <span class="anno" data-anno="1" style="left:12px; top:8px;">1</span>
+            <span class="anno" data-anno="3" style="left:200px; top:128px;">3</span>
+          </div>
+          <span class="anno" data-anno="2" style="left:200px; top:12px;">2</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend" id="dlegend"></div>
+</div>
+
+<script>
+(function(){
+  const root=document.getElementById('vcd');
+  if(!root||root.dataset.ready) return; root.dataset.ready='1';
+  const files=[
+    ['FlowFinder.app','--','2026年10月26日 12:48','app',null],
+    ['5303c407fcba8563b4f7ecaa393e08a0.png','305 KB','2026年10月1日 14:56','img','工作'],
+    ['截屏2026-10-01 下午2.54.21 (2).png','6.9 MB','2026年10月1日 14:54','img',null],
+    ['截屏2026-10-01 下午2.54.21.png','7.2 MB','2026年10月1日 14:54','img',null],
+    ['截屏2026-10-01 下午3.34.10 (2).png','4.8 MB','2026年10月1日 15:34','img',null],
+    ['截屏2026-10-01 下午3.34.10.png','3.5 MB','2026年10月1日 15:34','img',null],
+    ['截屏2026-10-09 晚上9.08.49 (2).png','3.1 MB','2026年10月9日 21:08','img',null],
+    ['截屏2026-10-09 晚上9.08.49.png','8.6 MB','2026年10月9日 21:08','img',null],
+    ['生育福利管理办法（第三版）.docx','43 KB','2026年10月1日 13:08','doc',null],
+    ['生育福利管理办法附件.docx','44 KB','2026年10月1日 13:08','doc',null],
+    ['FlowFinder-v080-布局对比.png','1.1 MB','2026年10月17日 20:46','img','个人'],
+    ['FlowFinder-v080-侧栏细节.png','106 KB','2026年10月17日 22:22','img',null],
+    ['FlowFinder-v080-详情栏与侧栏.png','896 KB','2026年10月17日 22:22','img',null]
+  ];
+  function rows(list){return list.map((f,i)=>{
+    const s=i===1?' sel':'';
+    return '<div class="row'+s+'"><div class="nm"><span class="ic '+f[3]+'"></span><span>'+f[0]+'</span>'+(f[4]?'<span class="chip">'+f[4]+'</span>':'')+'</div><div>'+f[1]+'</div><div>'+f[2]+'</div></div>';
+  }).join('');}
+  root.querySelectorAll('[data-rows]').forEach(el=>el.innerHTML=rows(files.slice(0, el.dataset.rows==='c'?11:11)));
+
+  const copy={
+    insp:'<b>1 右侧检查器（280pt）：</b>元数据、标签、说明常驻在右栏；底部只留状态 + 浮动动作条；工具进顶栏。<b>代价：</b>双栏时再挤 280pt 宽度。',
+    dock:'<b>2 底部详情坞（132pt）：</b>缩略图 + 元数据 + 工具同一块；不再随工具开关变形。<b>代价：</b>底部同时有动作条 + 详情坞 + 状态栏三层。',
+    pop:'<b>3 简介浮窗：</b>主窗口零常驻面板，⌘I 或点「更多」开简介浮窗。<b>代价：</b>每次看详情多一步，标签编辑不易发现。'
+  };
+  const legends={
+    insp:[['详情常驻', '右侧 280pt，稳定不变形'],['底部只留动作', '状态 24pt + 浮动动作条'],['工具进顶栏', '查重/整理/任务在「工具 ▾」']],
+    dock:[['详情坞 132pt', '缩略图 + 元数据 + 标签'],['动作条与坞分层', '底部同时两层，纵向成本最高'],['工具同块', '不再藏成圆钮']],
+    pop:[['简介浮窗', '⌘I / 更多打开，420×320'],['主窗口零常驻', '列表最大可视面积'],['标签在浮窗', '编辑需先开浮窗']]
+  };
+  const sw=document.getElementById('dsw'),cost=document.getElementById('dcost'),legend=document.getElementById('dlegend');
+  function setV(v){
+    root.dataset.v=v;
+    sw.querySelectorAll('button[data-v]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));
+    cost.innerHTML=copy[v];
+    legend.innerHTML=legends[v].map((x,i)=>'<button type="button" class="li" data-anno="'+(i+1)+'"><span class="n">'+(i+1)+'</span><span><b>'+x[0]+'</b><span class="why">'+x[1]+'</span></span></button>').join('');
+  }
+  sw.addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b)setV(b.dataset.v);});
+  legend.addEventListener('click',e=>{const li=e.target.closest('button[data-anno]');if(!li)return;const view=root.querySelector('.view[data-m="'+root.dataset.v+'"]');const n=li.dataset.anno;const act=view.querySelectorAll('.anno[data-anno="'+n+'"]');const hot=act.length&&act[0].classList.contains('hot');view.querySelectorAll('.anno').forEach(a=>a.classList.remove('hot'));if(!hot)act.forEach(a=>a.classList.add('hot'));});
+  setV('insp');
+})();
+</script>

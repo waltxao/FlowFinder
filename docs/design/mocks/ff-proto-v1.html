@@ -1,0 +1,435 @@
+<style>
+:root{--bg:#eef1f5;--ink:#1d1d1f;--ink2:#6e6e73;--ink3:#9a9aa0;--line:rgba(0,0,0,.08);--card:#fff;--accent:#0a84ff;--sel:rgba(10,132,255,.12);--glass:rgba(255,255,255,.62);--glass2:rgba(255,255,255,.38);--shadow:0 10px 30px rgba(20,30,60,.12);--tag-red:#ff3b30;--tag-blue:#0a84ff;--tag-green:#34c759;}
+*{box-sizing:border-box}
+html,body{margin:0;background:#0f1216;color:#e8edf4;font:13px/1.45 -apple-system,"SF Pro Text","PingFang SC",sans-serif}
+.page{padding:18px 14px 40px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.hud{width:min(1320px,100%);background:#171c22;border:1px solid #2a323c;border-radius:12px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:14px 22px;align-items:center;font-size:12px;color:#c8d2de}
+.hud b{color:#8ea0b5;font-weight:600;margin-right:6px}
+.seg{display:inline-flex;background:#0f1216;border:1px solid #2a323c;border-radius:8px;overflow:hidden}
+.seg button{appearance:none;border:0;background:transparent;color:#9aa6b4;font:12px/1 inherit;padding:7px 10px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:#4c9aff;color:#fff}
+.readout{color:#8ea0b5;font-family:ui-monospace,monospace;font-size:11px}
+#frame{position:relative;border-radius:14px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.5);background:linear-gradient(155deg,#e9f1ff 0%,#f3ecff 42%,#e9fbf4 100%);transition:width .28s ease,height .28s ease;width:900px;height:720px;display:flex;flex-direction:column;color:var(--ink)}
+#app[data-mode="dual"] #frame{width:1280px;height:800px}
+#app[data-theme="dark"] #frame{background:linear-gradient(155deg,#1a1a2e 0%,#16213e 40%,#0f3460 70%,#1a1a3e 100%);color:#f2f4f8;--ink:#f2f4f8;--ink2:#a8b0bc;--ink3:#7f8794;--line:rgba(255,255,255,.12);--card:#1e1e1e;--sel:rgba(10,132,255,.22);--glass:rgba(30,32,38,.62);--glass2:rgba(30,32,38,.38);--shadow:0 10px 30px rgba(0,0,0,.4);}
+.topbar{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,.25));backdrop-filter:blur(20px) saturate(160%);border-bottom:1px solid rgba(255,255,255,.5)}
+#app[data-theme="dark"] .topbar{background:linear-gradient(180deg,rgba(40,44,52,.55),rgba(40,44,52,.3));border-bottom-color:rgba(255,255,255,.08)}
+.iconbtn{width:28px;height:28px;border-radius:8px;border:0;background:transparent;color:var(--ink2);display:grid;place-items:center;cursor:pointer}
+.iconbtn:hover{background:rgba(0,0,0,.06)}
+#app[data-theme="dark"] .iconbtn:hover{background:rgba(255,255,255,.08)}
+.spacer{flex:1}
+.body{flex:1;min-height:0;display:flex}
+.sidebar{width:220px;flex:0 0 220px;padding:10px 10px 8px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,.32));backdrop-filter:blur(20px) saturate(160%);border-right:1px solid rgba(255,255,255,.55);overflow:auto}
+#app[data-theme="dark"] .sidebar{background:linear-gradient(180deg,rgba(40,44,52,.5),rgba(40,44,52,.28));border-right-color:rgba(255,255,255,.08)}
+#app[data-sidebar="hidden"] .sidebar{display:none}
+.brand{font-size:17px;font-weight:700;letter-spacing:.2px;padding:4px 8px 12px;background:linear-gradient(90deg,#4c9aff,#a06bff 60%,#ff5f7e);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sect{font-size:10.5px;font-weight:700;color:var(--ink3);padding:10px 8px 4px}
+.sitem{height:30px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:8px;font-size:12.5px;color:var(--ink);cursor:pointer;white-space:nowrap}
+.sitem:hover{background:rgba(0,0,0,.05)}
+.sitem.on{background:var(--sel);font-weight:600}
+#app[data-theme="dark"] .sitem:hover{background:rgba(255,255,255,.06)}
+.sic{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font-size:12px;color:#4c9aff}
+.dev{padding:5px 8px 6px;border-radius:8px}
+.dev .row1{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.dev .cap{font-size:9.5px;color:var(--ink3);margin:2px 0 4px 26px}
+.bar{height:2px;border-radius:1px;background:rgba(120,130,150,.22);margin-left:26px;overflow:hidden}
+.bar i{display:block;height:100%;background:#4c9aff;border-radius:1px}
+.bar i.warn{background:#ff9f0a}
+.tags{display:flex;flex-wrap:wrap;gap:4px;padding:2px 6px}
+.tchip{height:18px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:9px;font-size:11px;cursor:pointer;user-select:none}
+.tchip.off{opacity:.45}
+.workspace{flex:1;min-width:0;display:flex;gap:8px;padding:8px;overflow:hidden}
+.pane{position:relative;flex:1;min-width:0;background:var(--card);border-radius:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+#app[data-mode="single"] .pane[data-pane="right"]{display:none}
+#app[data-focus="right"] .pane[data-pane="left"]{outline:none}
+.pane.active{box-shadow:0 0 0 1.5px rgba(10,132,255,.55),var(--shadow)}
+.tabstrip{height:34px;flex:0 0 34px;display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--line)}
+.tab{height:24px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:7px;font-size:11.5px;color:var(--ink2);cursor:pointer;max-width:160px}
+.tab.on{background:rgba(0,0,0,.06);color:var(--ink);font-weight:600}
+#app[data-theme="dark"] .tab.on{background:rgba(255,255,255,.1)}
+.tab .x{opacity:.5;font-size:12px}
+.tabadd{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--ink2);cursor:pointer}
+.tabadd:hover{background:rgba(0,0,0,.06)}
+.toolbar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid var(--line);overflow:hidden;white-space:nowrap}
+#app[data-toolbar="full"] .toolbar{height:70px;flex-basis:70px;flex-wrap:wrap;align-content:center}
+.nav{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--ink2);cursor:pointer}
+.nav:hover{background:rgba(0,0,0,.06)}
+.crumbs{display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--ink2);padding:0 4px}
+.crumbs b{color:var(--ink)}
+.search{height:26px;display:flex;align-items:center;gap:5px;padding:0 9px;border-radius:7px;background:rgba(0,0,0,.05);color:var(--ink3);font-size:11.5px;min-width:150px}
+#app[data-toolbar="full"] .search{height:30px}
+.tools{margin-left:auto;display:flex;gap:4px;align-items:center}
+.pillbtn{height:26px;padding:0 9px;border-radius:7px;background:rgba(0,0,0,.05);color:var(--ink2);font-size:11px;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+#app[data-toolbar="full"] .pillbtn{height:30px}
+.hero{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 16px}
+#app[data-mode="dual"] .hero{display:none}
+.hero h2{font-size:21px;margin:0;font-weight:700}
+.hero .n{font-size:11px;color:var(--ink3);margin-top:5px}
+.listwrap{flex:1;min-height:0;overflow:auto;position:relative}
+.thead,.lrow{display:grid;grid-template-columns:minmax(0,1.9fr) 70px 130px;gap:8px;align-items:center;padding:0 12px}
+#app[data-mode="dual"] .thead,#app[data-mode="dual"] .lrow{grid-template-columns:minmax(0,1.55fr) minmax(84px,.9fr)}
+.thead{height:26px;position:sticky;top:0;background:rgba(0,0,0,.035);font-size:10.5px;color:var(--ink3);border-bottom:1px solid var(--line);z-index:2}
+#app[data-theme="dark"] .thead{background:rgba(255,255,255,.05)}
+.lrow{height:40px;font-size:12px;border-bottom:1px solid rgba(0,0,0,.03);cursor:default}
+#app[data-mode="dual"] .lrow{height:34px}
+.lrow:hover{background:rgba(0,0,0,.03)}
+.lrow.sel{background:var(--sel)}
+#app[data-theme="dark"] .lrow:hover{background:rgba(255,255,255,.04)}
+.lname{display:flex;align-items:center;gap:8px;min-width:0}
+.fic{width:17px;height:17px;border-radius:4px;flex:0 0 17px;display:grid;place-items:center;font-size:10px;color:#fff}
+.lname span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{width:6px;height:6px;border-radius:3px;flex:0 0 6px}
+.muted{color:var(--ink3)}
+.colmeta{display:none;color:var(--ink3)}
+#app[data-mode="dual"] .colsize,#app[data-mode="dual"] .coldate{display:none}
+#app[data-mode="dual"] .colmeta{display:block;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.size{color:var(--ink3);text-align:right}
+.date{color:var(--ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status{height:24px;flex:0 0 24px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:10.5px;color:var(--ink3);background:rgba(255,255,255,.35);border-top:1px solid rgba(255,255,255,.45)}
+#app[data-theme="dark"] .status{background:rgba(30,32,38,.4);border-top-color:rgba(255,255,255,.06)}
+.progress{width:180px;height:3px;border-radius:2px;background:rgba(120,130,150,.2);overflow:hidden;display:none}
+.progress i{display:block;height:100%;width:45%;background:#4c9aff}
+#app[data-progress="on"] .progress{display:block}
+/* dock */
+.dock{position:absolute;bottom:8px;left:8px;z-index:5;transition:width .3s cubic-bezier(.34,1.56,.64,1),height .3s cubic-bezier(.34,1.56,.64,1),border-radius .3s;background:linear-gradient(180deg,rgba(255,255,255,.78),rgba(255,255,255,.55));backdrop-filter:blur(24px) saturate(180%);border:1px solid rgba(255,255,255,.72);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;cursor:pointer;user-select:none}
+#app[data-theme="dark"] .dock{background:linear-gradient(180deg,rgba(50,54,62,.8),rgba(50,54,62,.6));border-color:rgba(255,255,255,.14)}
+#app[data-geometry="confirmed"]{--pill-single:340px;--pill-dual:180px;--card-single:568px;--card-dual:402px;--card-large:552px;--prev132-single:60px;--prev132-dual:50px;--prev240-single:110px;--prev240-dual:90px}
+#app[data-geometry="current"]{--pill-single:300px;--pill-dual:180px;--card-single:552px;--card-dual:402px;--card-large:552px;--prev132-single:66px;--prev132-dual:50px;--prev240-single:110px;--prev240-dual:90px}
+#app[data-mode="single"] .dock{width:var(--pill-single);height:54px;border-radius:27px}
+#app[data-mode="dual"] .dock{width:var(--pill-dual);height:44px;border-radius:22px}
+#app[data-tier="standard"] .dock{width:var(--card-single);height:132px;border-radius:12px}
+#app[data-tier="large"] .dock{width:var(--card-large);height:240px;border-radius:12px}
+#app[data-mode="dual"][data-tier="standard"] .dock,#app[data-mode="dual"][data-tier="large"] .dock{width:var(--card-dual);height:132px}
+#app[data-mode="dual"][data-tier="large"] .dock{height:240px}
+.dock .pillrow{flex:0 0 54px;height:54px;display:flex;align-items:center;gap:10px;padding:0 12px}
+#app[data-mode="dual"] .dock .pillrow{flex-basis:44px;height:44px}
+.dock .thumb{width:32px;height:32px;border-radius:8px;flex:0 0 32px;display:grid;place-items:center;font-size:14px;color:#fff}
+#app[data-mode="dual"] .dock .thumb{width:28px;height:28px;flex-basis:28px}
+.dock .nm{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dock .sb{font-size:10px;color:var(--ink3)}
+.dock .chev{margin-left:auto;color:var(--ink3);font-size:12px;transition:transform .3s}
+#app[data-tier="standard"] .dock .chev,#app[data-tier="large"] .dock .chev{transform:rotate(180deg)}
+.dock .circ{width:54px;height:54px;border-radius:27px;display:grid;place-items:center;position:absolute;right:-62px;bottom:0;background:linear-gradient(180deg,rgba(255,255,255,.8),rgba(255,255,255,.55));border:1px solid rgba(255,255,255,.75);box-shadow:var(--shadow);color:var(--ink2);font-size:15px}
+#app[data-mode="dual"] .dock .circ{width:44px;height:44px;border-radius:22px;right:-52px}
+.cardbody{display:none;flex:1;min-height:0;padding:10px 12px;gap:12px}
+#app[data-tier="standard"] .cardbody,#app[data-tier="large"] .cardbody{display:flex}
+#app[data-tier="large"] .cardbody{flex-direction:column;gap:8px}
+.topacts{display:flex;gap:8px;margin-left:auto;align-self:flex-start}
+.a{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(180deg,rgba(255,255,255,.85),rgba(255,255,255,.6));border:1px solid rgba(255,255,255,.8);box-shadow:0 6px 18px rgba(0,0,0,.12);color:#3f3f46;font-size:13px;cursor:pointer}
+#app[data-theme="dark"] .a{background:linear-gradient(180deg,rgba(70,74,82,.9),rgba(70,74,82,.7));border-color:rgba(255,255,255,.16);color:#e8edf4}
+.prev{width:var(--prev132-single);height:var(--prev132-single);border-radius:10px;flex:0 0 auto;display:grid;place-items:center;font-size:30px;color:#fff}
+#app[data-mode="dual"] .prev{width:var(--prev132-dual);height:var(--prev132-dual)}
+#app[data-tier="large"] .prev{width:var(--prev240-single);height:var(--prev240-single);border-radius:12px}
+#app[data-mode="dual"][data-tier="large"] .prev{width:var(--prev240-dual);height:var(--prev240-dual)}
+.bodyrow{display:flex;gap:12px;min-width:0;flex:1}
+.meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px 12px;align-content:start;min-width:0}
+#app[data-mode="dual"] .meta{grid-template-columns:1fr 1fr}
+#app[data-tier="large"] .meta{grid-template-columns:1fr 1fr;gap:6px 16px}
+.cell{min-width:0}
+.cell b{display:block;font-size:9.5px;color:var(--ink3);font-weight:500}
+.cell span{display:block;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app[data-tier="large"] .cell b{font-size:10px}#app[data-tier="large"] .cell span{font-size:12px}
+.extras{display:none}
+#app[data-tier="large"] .extras{display:block}
+.tagrow{display:flex;gap:6px;align-items:center;font-size:10.5px;margin-top:2px}
+.tagpill{height:18px;padding:0 8px;border-radius:9px;background:rgba(255,59,48,.14);color:#b8342a;display:inline-flex;align-items:center}
+.ghost{height:18px;padding:0 7px;border-radius:9px;border:1px dashed rgba(0,0,0,.16);color:var(--ink3);display:inline-flex;align-items:center;font-size:10px}
+.desc{height:24px;border-radius:7px;background:rgba(255,255,255,.55);border:1px solid rgba(0,0,0,.08);color:var(--ink3);font-size:10.5px;display:flex;align-items:center;padding:0 8px;margin-top:6px}
+#app[data-theme="dark"] .desc{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12)}
+.handle{display:none;flex:0 0 54px;height:54px;align-items:center;gap:9px;padding:0 12px;border-top:1px solid rgba(0,0,0,.06)}
+#app[data-tier="standard"] .handle,#app[data-tier="large"] .handle{display:flex}
+.handle .ht{width:32px;height:32px;border-radius:8px;flex:0 0 32px;display:grid;place-items:center;font-size:14px;color:#fff}
+#app[data-tier="large"] .handle .ht{display:none}
+.handle .hn{font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.handle .hs{font-size:9.5px;color:var(--ink3)}
+/* settings tool page */
+.settings{display:none;flex:1;min-height:0;background:var(--card)}
+.pane[data-tool="settings"] .settings{display:flex}
+.pane[data-tool="settings"] .toolbar,.pane[data-tool="settings"] .hero,.pane[data-tool="settings"] .listwrap,.pane[data-tool="settings"] .dock{display:none}
+.setnav{width:180px;flex:0 0 180px;border-right:1px solid var(--line);padding:10px 8px;overflow:auto}
+.setitem{height:30px;display:flex;align-items:center;padding:0 9px;border-radius:7px;font-size:12px;color:var(--ink2);cursor:pointer}
+.setitem.on{background:var(--sel);color:var(--ink);font-weight:600}
+.setbody{flex:1;padding:20px 24px;overflow:auto}
+.setbody h3{margin:0 0 6px;font-size:16px}
+.setbody p{margin:0 0 16px;color:var(--ink2);font-size:12px}
+.setrow{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line);font-size:12.5px}
+.switch{width:36px;height:20px;border-radius:10px;background:rgba(120,130,150,.35);position:relative}
+.switch::after{content:"";position:absolute;width:16px;height:16px;border-radius:8px;background:#fff;top:2px;left:2px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.switch.on{background:#34c759}.switch.on::after{left:18px}
+/* toast */
+.toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%) translateY(20px);background:rgba(30,30,32,.92);color:#fff;padding:8px 14px;border-radius:9px;font-size:12px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+<div id="app" data-geometry="confirmed" data-mode="single" data-tier="collapsed" data-toolbar="compact" data-theme="light" data-sidebar="shown" data-progress="off">
+<div class="page">
+  <div class="hud">
+    <span><b>几何</b><span class="seg" data-axis="geometry"><button data-v="confirmed" aria-pressed="true">确认稿 340/568/552</button><button data-v="current" aria-pressed="false">当前 300/552</button></span></span>
+    <span><b>模式</b><span class="seg" data-axis="mode"><button data-v="single" aria-pressed="true">单栏</button><button data-v="dual" aria-pressed="false">双栏</button></span></span>
+    <span><b>档位</b><span class="seg" data-axis="tier"><button data-v="collapsed" aria-pressed="true">54</button><button data-v="standard" aria-pressed="false">132</button><button data-v="large" aria-pressed="false">240</button></span></span>
+    <span><b>工具栏</b><span class="seg" data-axis="toolbar"><button data-v="compact" aria-pressed="true">紧凑单行</button><button data-v="full" aria-pressed="false">两行 30pt</button></span></span>
+    <span><b>主题</b><span class="seg" data-axis="theme"><button data-v="light" aria-pressed="true">浅色</button><button data-v="dark" aria-pressed="false">深色</button></span></span>
+    <span><b>演示</b><span class="seg"><button id="btnSettings">打开设置标签</button><button id="btnProgress">模拟复制进度</button></span></span>
+    <span class="readout" id="readout"></span>
+  </div>
+  <div id="frame">
+    <header class="topbar">
+      <button class="iconbtn" id="btnSidebar" title="隐藏侧边栏">▤</button>
+      <span class="spacer"></span>
+      <button class="iconbtn" title="切换主题">◐</button>
+      <button class="iconbtn" title="切换单/双栏" id="btnMode">▥</button>
+      <button class="iconbtn" title="工具">⚙</button>
+    </header>
+    <div class="body">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand">FlowFinder</div>
+        <div class="sect">个人收藏</div>
+        <div class="sitem on"><span class="sic">▦</span>桌面</div>
+        <div class="sitem"><span class="sic">▤</span>文档</div>
+        <div class="sitem"><span class="sic">⬇</span>下载</div>
+        <div class="sitem"><span class="sic">▧</span>应用程序</div>
+        <div class="sect">位置</div>
+        <div class="dev"><div class="row1"><span class="sic">▣</span>Macintosh HD</div><div class="cap">15.8 GB 可用，共 245 GB</div><div class="bar"><i class="warn" style="width:94%"></i></div></div>
+        <div class="dev"><div class="row1"><span class="sic">▣</span>Iris-Data</div><div class="cap">586 GB 可用，共 1 TB</div><div class="bar"><i style="width:42%"></i></div></div>
+        <div class="dev"><div class="row1"><span class="sic">▣</span>Parallels Desktop</div><div class="cap">168 MB 可用，共 669 MB</div><div class="bar"><i style="width:75%"></i></div></div>
+        <div class="sect">标签</div>
+        <div class="tags" id="taglist">
+          <span class="tchip" style="background:rgba(255,59,48,.14);color:#b8342a" data-tag="重要">重要</span>
+          <span class="tchip" style="background:rgba(10,132,255,.14);color:#0a63c4" data-tag="工作">工作</span>
+          <span class="tchip" style="background:rgba(52,199,89,.14);color:#1d8a3c" data-tag="个人">个人 <b>1</b></span>
+        </div>
+      </aside>
+      <main class="workspace">
+        <section class="pane active" data-pane="left">
+          <div class="tabstrip" data-tabs="left"></div>
+          <div class="toolbar">
+            <span class="nav">‹</span><span class="nav">›</span><span class="nav">↑</span><span class="nav">⟳</span>
+            <span class="crumbs">Iris › Users › waltxao › <b>Desktop</b></span>
+            <span class="search">⌕ 搜索</span>
+            <span class="tools"><span class="pillbtn">名称 ⌄</span><span class="pillbtn">无分组 ⌄</span><span class="pillbtn">☰</span><span class="pillbtn">▦</span></span>
+          </div>
+          <div class="hero"><h2>桌面</h2><span class="n">13 项 · 36.6 MB</span></div>
+          <div class="listwrap"><div class="thead"><span>名称</span><span class="size">大小</span><span class="date">修改日期</span><span class="colmeta">大小 · 日期</span></div><div id="rows-left"></div></div>
+          <div class="dock" id="dock">
+            <div class="pillrow"><span class="thumb" id="dthumb">▦</span><div style="min-width:0"><div class="nm" id="dname">未选择文件</div><div class="sb" id="dsub"></div></div><span class="chev">⌄</span></div>
+            <div class="cardbody">
+              <span class="topacts"><span class="a" data-act="open">↗</span><span class="a" data-act="copy">⧉</span><span class="a" data-act="move">→</span><span class="a" data-act="more">···</span></span>
+              <div class="bodyrow">
+                <span class="prev" id="dprev">▦</span>
+                <div class="meta" id="dmeta">
+                  <div class="cell"><b>种类</b><span id="mtype">—</span></div><div class="cell"><b>大小</b><span id="msize">—</span></div><div class="cell"><b>尺寸</b><span id="mextra">—</span></div>
+                  <div class="cell"><b>修改</b><span id="mdate">—</span></div><div class="cell"><b>标签</b><span id="mtags">无标签</span></div><div class="cell"><b>位置</b><span id="mloc">桌面</span></div>
+                </div>
+              </div>
+              <div class="extras"><div class="tagrow"><span class="tagpill" id="etag">工作</span><span class="ghost">+ 编辑标签</span></div><div class="desc">双击添加说明</div></div>
+            </div>
+            <div class="handle"><span class="ht" id="hthumb">▦</span><div style="min-width:0;flex:1"><div class="hn" id="hname">未选择文件</div><div class="hs" id="hsub"></div></div><span class="chev">⌄</span></div>
+            <span class="circ" id="toolcircle">⚒</span>
+          </div>
+        </section>
+        <section class="pane" data-pane="right">
+          <div class="tabstrip" data-tabs="right"></div>
+          <div class="toolbar">
+            <span class="nav">‹</span><span class="nav">›</span><span class="nav">↑</span><span class="nav">⟳</span>
+            <span class="crumbs">Iris › Users › waltxao › <b>文稿</b></span>
+            <span class="search">⌕ 搜索</span>
+            <span class="tools"><span class="pillbtn">日期 ⌄</span><span class="pillbtn">类型 ⌄</span><span class="pillbtn">☰</span><span class="pillbtn">▦</span></span>
+          </div>
+          <div class="hero"><h2>文稿</h2><span class="n">6 项</span></div>
+          <div class="listwrap"><div class="thead"><span>名称</span><span class="size">大小</span><span class="date">修改日期</span><span class="colmeta">大小 · 日期</span></div><div id="rows-right"></div></div>
+          <div class="dock" data-dock="right" style="display:none"></div>
+          <div class="settings">
+            <div class="setnav">
+              <div class="setitem on">通用</div><div class="setitem">外观</div><div class="setitem">文件与标签</div><div class="setitem">AI 提供方</div><div class="setitem">快捷键</div><div class="setitem">关于</div>
+            </div>
+            <div class="setbody"><h3>通用</h3><p>设置是主窗口里的标签：窄栏列表→详情钻取，宽栏左侧导航 + 右侧内容。</p>
+              <div class="setrow"><span>启动时恢复上次标签</span><span class="switch on"></span></div>
+              <div class="setrow"><span>显示隐藏文件</span><span class="switch"></span></div>
+              <div class="setrow"><span>列表密度</span><span class="muted">标准（单 40 / 双 34）</span></div>
+              <div class="setrow"><span>默认列表列</span><span class="muted">名称 · 大小 · 修改日期</span></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <footer class="status"><span id="statusText">13 项 · 未选择</span><span class="progress"><i></i></span><span id="progressText"></span><span style="margin-left:auto">FlowFinder 0.9 demo</span></footer>
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+</div>
+<script>
+const files = [
+ {n:'FlowFinder.app',k:'文件夹',s:'—',d:'2026年10月20日 00:39',ic:'▦',c:'#8fd0ff',tags:[]},
+ {n:'5303c407fcba8563b4f7ecaa393e08a0.png',k:'PNG 图像',s:'305 KB',d:'2026年10月1日 14:56',ic:'▧',c:'#4c9aff',tags:['工作'],extra:'2800 × 1800 像素'},
+ {n:'截屏2026-10-01 下午2.54.21 (2).png',k:'PNG 图像',s:'6.9 MB',d:'2026年10月1日 14:54',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'截屏2026-10-01 下午2.54.21.png',k:'PNG 图像',s:'7.2 MB',d:'2026年10月1日 14:54',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'截屏2026-10-01 下午3.34.10 (2).png',k:'PNG 图像',s:'4.8 MB',d:'2026年10月1日 15:34',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'截屏2026-10-01 下午3.34.10.png',k:'PNG 图像',s:'3.5 MB',d:'2026年10月1日 15:34',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'截屏2026-10-09 晚上9.08.49 (2).png',k:'PNG 图像',s:'3.1 MB',d:'2026年10月9日 21:08',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'截屏2026-10-09 晚上9.08.49.png',k:'PNG 图像',s:'8.6 MB',d:'2026年10月9日 21:08',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'生育福利管理办法（第三版）.docx',k:'Word 文档',s:'43 KB',d:'2026年10月1日 13:08',ic:'▤',c:'#3d8bfd',tags:[]},
+ {n:'FlowFinder-v080-布局对比.png',k:'PNG 图像',s:'1.1 MB',d:'2026年10月17日 20:46',ic:'▧',c:'#4c9aff',tags:['个人']},
+ {n:'FlowFinder-v080-侧栏细节.png',k:'PNG 图像',s:'106 KB',d:'2026年10月17日 22:22',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'FlowFinder-v080-详情栏与侧栏.png',k:'PNG 图像',s:'896 KB',d:'2026年10月17日 22:22',ic:'▧',c:'#4c9aff',tags:[]},
+ {n:'cover+10%.mp3',k:'MP3 音频',s:'180 KB',d:'2026年10月28日 10:09',ic:'♪',c:'#a06bff',tags:[]}
+];
+const rightFiles = [
+ {n:'项目报告.docx',k:'Word 文档',s:'1.8 MB',d:'2026年10月27日 08:45',ic:'▤',c:'#3d8bfd',tags:['工作']},
+ {n:'数据统计.xlsx',k:'Excel 表格',s:'3.4 MB',d:'2026年10月26日 16:20',ic:'▦',c:'#34c759',tags:[]},
+ {n:'演示文稿.pptx',k:'PowerPoint',s:'12 MB',d:'2026年10月25日 11:10',ic:'▤',c:'#ff9f0a',tags:[]}
+];
+const app = document.getElementById('app');
+const state = {sel:null, side:'left', tags:new Set(), tabs:{left:['桌面','AI 生图'],right:['文稿']}, activeTab:{left:0,right:0}, tool:{left:null,right:null}};
+const $ = s => document.querySelector(s);
+function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('on');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('on'),1500);}
+function fmtMeta(f){return f ? f.s+' · '+f.d.replace(/^2026年/,'') : ''}
+function renderRows(){
+  for (const side of ['left','right']){
+    const wrap = document.getElementById('rows-'+side);
+    const data = side==='left'?files:rightFiles;
+    wrap.innerHTML='';
+    data.forEach((f,i)=>{
+      const row=document.createElement('div'); row.className='lrow'; row.dataset.idx=i; row.dataset.side=side;
+      const dot=f.tags.length?`<span class="dot" style="background:${f.tags[0]==='工作'?'#0a84ff':'#34c759'}"></span>`:'';
+      row.innerHTML=`<span class="lname"><span class="fic" style="background:${f.c}">${f.ic}</span><span>${f.n}</span>${dot}</span><span class="size">${f.s}</span><span class="date">${f.d}</span><span class="colmeta">${f.s} · ${f.d.replace(/^2026年/,'')}</span>`;
+      row.addEventListener('click',()=>selectFile(side,i));
+      wrap.appendChild(row);
+    });
+  }
+}
+function visibleFiles(side){
+  const data=side==='left'?files:rightFiles;
+  if(!state.tags.size) return data;
+  return data.filter(f=>[...state.tags].every(t=>f.tags.includes(t)));
+}
+function refreshFilter(){
+  for(const side of ['left','right']){
+    const rows=[...document.getElementById('rows-'+side).children];
+    const data=side==='left'?files:rightFiles;
+    rows.forEach((row,i)=>{row.style.display = (!state.tags.size || [...state.tags].every(t=>data[i].tags.includes(t))) ? '' : 'none';});
+  }
+  document.querySelectorAll('#taglist .tchip').forEach(ch=>ch.classList.toggle('off', state.tags.size>0 && !state.tags.has(ch.dataset.tag)));
+  renderDock();
+}
+function selectFile(side, idx){
+  state.side=side; state.sel={side, idx};
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('active', p.dataset.pane===side));
+  document.querySelectorAll('.lrow').forEach(r=>r.classList.remove('sel'));
+  const row=document.querySelector(`#rows-${side} [data-idx="${idx}"]`); if(row) row.classList.add('sel');
+  if(app.dataset.tier==='collapsed'){ /* stay */ } else { app.dataset.tier = 'standard'; }
+  renderDock();
+}
+function currentFile(){ if(!state.sel) return null; return (state.sel.side==='left'?files:rightFiles)[state.sel.idx]; }
+function renderDock(){
+  const f=currentFile();
+  const name=f?f.n:'未选择文件';
+  $('#dname').textContent=name; $('#hname').textContent=name;
+  $('#dsub').textContent=f?`${f.s} · ${f.k}`:''; $('#hsub').textContent=f?`${f.s} · ${f.k}`:'';
+  $('#dthumb').textContent=f?f.ic:'▦'; $('#hthumb').textContent=f?f.ic:'▦';
+  $('#dthumb').style.background=f?f.c:'transparent'; $('#hthumb').style.background=f?f.c:'transparent';
+  $('#dprev').textContent=f?f.ic:'▦'; $('#dprev').style.background=f?f.c:'#c7c7cc';
+  $('#mtype').textContent=f?f.k:'—'; $('#msize').textContent=f?f.s:'—';
+  $('#mextra').textContent=f?(f.extra||'—'):'—'; $('#mdate').textContent=f?f.d.replace(/^2026年/,''):'—';
+  $('#mtags').textContent=f?(f.tags.length?f.tags.join('、'):'无标签'):'—';
+  $('#mloc').textContent='Desktop';
+  $('#etag').textContent=f&&f.tags.length?f.tags[0]:'工作';
+  const total=visibleFiles('left').length;
+  const statusSel=f?` · 已选 1 项 · ${f.s}`:'';
+  $('#statusText').textContent=`${total} 项${statusSel}`;
+  updateReadout();
+}
+function updateReadout(){
+  const cs=getComputedStyle(document.getElementById('dock'));
+  const pv=getComputedStyle($('#dprev'));
+  const rowH=getComputedStyle(document.querySelector('#rows-left .lrow'));
+  const mode=app.dataset.mode, tier=app.dataset.tier;
+  const pill= mode==='single'?'340/300':'180';
+  $('#readout').textContent=`dock ${Math.round(parseFloat(cs.width))}×${Math.round(parseFloat(cs.height))} · 预览 ${Math.round(parseFloat(pv.width))} · 行高 ${rowH.height} · ${mode}/${tier} · 几何 ${app.dataset.geometry}`;
+}
+function setSeg(axis, value){
+  const seg=document.querySelector(`.seg[data-axis="${axis}"]`);
+  if(seg) seg.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.v===value)));
+  if(axis==='mode'){ app.dataset.mode=value; updateDockMode(); }
+  else app.dataset[axis]=value;
+  renderDock();
+}
+function updateDockMode(){
+  // In dual, each pane keeps its own dock; the demo uses the left dock only.
+  const dock=document.getElementById('dock');
+  dock.style.display = (app.dataset.mode==='single' || state.side==='left') ? '' : 'none';
+}
+document.addEventListener('click', e=>{
+  const segBtn=e.target.closest('.seg button[data-v]');
+  if(segBtn){
+    const axis=segBtn.closest('.seg').dataset.axis;
+    if(axis==='tier'){ if(!currentFile() && segBtn.dataset.v!=='collapsed'){toast('请先选择一个文件');return;} }
+    setSeg(axis, segBtn.dataset.v);
+    if(axis==='tier') renderDock();
+    return;
+  }
+  const chip=e.target.closest('#taglist .tchip');
+  if(chip){ const t=chip.dataset.tag; state.tags.has(t)?state.tags.delete(t):state.tags.add(t); refreshFilter(); return; }
+  const act=e.target.closest('.a[data-act]');
+  if(act){ toast('演示：'+({open:'打开',copy:'复制',move:'移动到另一栏',more:'更多'}[act.dataset.act])+'（无实际功能）'); return; }
+  if(e.target.closest('#toolcircle')){ toast('演示：打开工具簇'); return; }
+  if(e.target.closest('#dock')){ cycleTier(); return; }
+  if(e.target.closest('#btnSidebar')){ app.dataset.sidebar = app.dataset.sidebar==='hidden'?'shown':'hidden'; return; }
+  if(e.target.closest('#btnMode')){ setSeg('mode', app.dataset.mode==='single'?'dual':'single'); return; }
+  if(e.target.closest('#btnSettings')){ openSettingsTab(); return; }
+  if(e.target.closest('#btnProgress')){ app.dataset.progress = app.dataset.progress==='on'?'off':'on'; $('#progressText').textContent = app.dataset.progress==='on'?'正在复制 3 个文件 · 45%':''; return; }
+  const tab=e.target.closest('.tab');
+  if(tab){ const side=tab.closest('.pane').dataset.pane; state.activeTab[side]=Number(tab.dataset.i); renderTabs(side); return; }
+  if(e.target.closest('.tabadd')){ const side=e.target.closest('.pane').dataset.pane; state.tabs[side].push('新标签'); state.activeTab[side]=state.tabs[side].length-1; renderTabs(side); return; }
+});
+function cycleTier(){
+  if(!currentFile()){ toast('请先选择一个文件'); return; }
+  const order=['collapsed','standard','large'];
+  const i=order.indexOf(app.dataset.tier); const next=order[(i+1)%3];
+  setSeg('tier', next); renderDock();
+}
+function renderTabs(side){
+  const el=document.querySelector(`.tabstrip[data-tabs="${side}"]`);
+  const tabs=state.tabs[side];
+  el.innerHTML=tabs.map((t,i)=>`<span class="tab ${i===state.activeTab[side]?'on':''}" data-i="${i}">${t}${i===state.activeTab[side]?'<span class="x">×</span>':''}</span>`).join('')+'<span class="tabadd">+</span>';
+}
+function openSettingsTab(){
+  const target=state.side==='right'?'left':'right';
+  if(app.dataset.mode==='single'){ setSeg('mode','dual'); }
+  const side=app.dataset.mode==='single'?'left':'right';
+  state.tabs[side].push('设置'); state.activeTab[side]=state.tabs[side].length-1;
+  const pane=document.querySelector(`.pane[data-pane="${side}"]`);
+  pane.dataset.tool='settings';
+  renderTabs(side);
+  toast('演示：设置已作为工具标签打开在'+(side==='left'?'左':'右')+'栏');
+}
+// click tool tab to switch back? settings tab stays; demo only one tool page.
+document.querySelectorAll('.pane').forEach(p=>p.addEventListener('click', e=>{
+  if(e.target.closest('.tab')){ const side=p.dataset.pane; if(state.tabs[side][state.activeTab[side]]!=='设置'){ delete p.dataset.tool; } }
+}));
+function init(){
+  renderRows(); renderTabs('left'); renderTabs('right'); renderDock(); updateReadout();
+}
+init();
+window.__selfTest = function(){
+  const log={}; const clickSeg=(axis,v)=>{const b=document.querySelector(`.seg[data-axis="${axis}"] button[data-v="${v}"]`); b.click();};
+  clickSeg('mode','dual');
+  log.dual={mode:app.dataset.mode, frame:document.getElementById('frame').getBoundingClientRect().width, rowH:getComputedStyle(document.querySelector('#rows-left .lrow')).height, rightVisible:getComputedStyle(document.querySelector('.pane[data-pane="right"]')).display!=='none'};
+  clickSeg('mode','single');
+  log.single={mode:app.dataset.mode, frame:document.getElementById('frame').getBoundingClientRect().width, rowH:getComputedStyle(document.querySelector('#rows-left .lrow')).height};
+  document.querySelector('#rows-left [data-idx="1"]').click();
+  log.selected={name:document.getElementById('dname').textContent, tier:app.dataset.tier};
+  document.getElementById('dock').click();
+  log.t132={tier:app.dataset.tier, size:[getComputedStyle(document.getElementById('dock')).width,getComputedStyle(document.getElementById('dock')).height], prev:getComputedStyle(document.getElementById('dprev')).width, actions:getComputedStyle(document.querySelector('.topacts')).display};
+  document.getElementById('dock').click();
+  log.t240={tier:app.dataset.tier, size:[getComputedStyle(document.getElementById('dock')).width,getComputedStyle(document.getElementById('dock')).height], prev:getComputedStyle(document.getElementById('dprev')).width, extras:getComputedStyle(document.querySelector('.extras')).display};
+  document.getElementById('dock').click();
+  log.t54={tier:app.dataset.tier, size:[getComputedStyle(document.getElementById('dock')).width,getComputedStyle(document.getElementById('dock')).height]};
+  clickSeg('geometry','current');
+  clickSeg('tier','standard');
+  log.currentGeom={size:[getComputedStyle(document.getElementById('dock')).width,getComputedStyle(document.getElementById('dock')).height], prev:getComputedStyle(document.getElementById('dprev')).width};
+  clickSeg('geometry','confirmed');
+  const overflow=[]; document.querySelectorAll('.pane,.dock,.meta,.cardbody').forEach(el=>{ if(el.scrollWidth>el.clientWidth+1 && el.clientHeight>0) overflow.push(el.className); });
+  log.overflow=overflow;
+  log.controls=[...document.querySelectorAll('.seg button')].every(b=>b.getBoundingClientRect().height>0);
+  return JSON.stringify(log);
+};
+</script>
