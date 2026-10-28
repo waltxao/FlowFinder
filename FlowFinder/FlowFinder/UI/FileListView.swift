@@ -1217,10 +1217,14 @@ public class FileListView: NSView, FFRegionAware {
         for col in tableView.tableColumns {
             tableView.removeTableColumn(col)
         }
-        for column in FFListColumnsState.visibleColumns()
-        where !fittedOutColumns.contains(column.rawValue) {
+        let columns = adaptiveColumns ?? FFListColumnsState.visibleColumns()
+        for column in columns where !fittedOutColumns.contains(column.rawValue) {
             let col = column.makeColumn(width: FFListColumnsState.width(for: column,
                                                                        default: column.defaultWidth))
+            if column == .modified && combinesSizeAndDate {
+                col.title = "大小 · 日期"
+                col.headerCell.stringValue = "大小 · 日期"
+            }
             tableView.addTableColumn(col)
         }
         // 列头右键菜单：三个入口共用同一份菜单
@@ -1270,6 +1274,9 @@ public class FileListView: NSView, FFRegionAware {
 
     /// 因面板太窄被**临时**收起的列（不写进用户设置，窗口变宽会自动回来）
     private var fittedOutColumns: [String] = []
+    /// B2 自适应列结果；nil = 用用户可见列（锁定/初次）
+    private var adaptiveColumns: [FFListColumn]?
+    private var combinesSizeAndDate = false
     private var isApplyingColumnFit = false
     /// 上次触发列宽重算时的可用宽度。宽度没变就不重算，避免拖动/布局抖动级联到列重建。
     private var lastColumnFitWidth: CGFloat = -1
@@ -1281,11 +1288,26 @@ public class FileListView: NSView, FFRegionAware {
     /// 现在先把各列压到 `minWidth`，只有压到最小仍放不下才收起。
     private func applyColumnFit() {
         guard tableView.numberOfColumns > 0 else { return }
+        // B2：先按可用宽度定自适应列（≥520 三列；<520 名称 + 合并大小·日期）。
+        let rawWidth = scrollView.contentSize.width - 2
+        let layout = FFColumnAdaptivePolicy.layout(
+            availableWidth: rawWidth,
+            isLocked: FFListColumnsState.isLocked,
+            userVisible: FFListColumnsState.visibleColumns())
+        if adaptiveColumns != layout.columns || combinesSizeAndDate != layout.combinesSizeAndDate {
+            adaptiveColumns = layout.columns
+            combinesSizeAndDate = layout.combinesSizeAndDate
+            fittedOutColumns = []
+            FFListColumnsState.setFittedOut([], for: effectiveSide)
+            rebuildColumns()
+            DispatchQueue.main.async { [weak self] in self?.applyColumnFit() }
+            return
+        }
+
         // NSTableView 每列之间有 intercellSpacing（默认 3pt），算可用宽度时必须扣掉，
         // 否则最后一列会超出边界、列头被裁（表现是「修改日期」显示成「修改日」）
         let spacing = tableView.intercellSpacing.width
-        let available = scrollView.contentSize.width - 2
-            - spacing * CGFloat(FFListColumnsState.visibleColumns().count + 1)
+        let available = rawWidth - spacing * CGFloat(layout.columns.count + 1)
         let nameFloor = FFColumnFitPolicy.nameFloor(available: available)
         guard available > nameFloor else { return }
 
@@ -1293,7 +1315,7 @@ public class FileListView: NSView, FFRegionAware {
             FFListColumnsState.width(for: c, default: c.defaultWidth)
         }
 
-        var columns = FFListColumnsState.visibleColumns()
+        var columns = layout.columns
         var widths: [FFListColumn: CGFloat] = [:]
         for c in columns { widths[c] = preferred(c) }
 
@@ -1313,14 +1335,15 @@ public class FileListView: NSView, FFRegionAware {
         }
 
         // ② 仍放不下 → 按 fitPriority 整列收起（说明 → 标签 → 创建日期 → 类型 → 大小 → 修改日期）
-        while othersTotal() + nameFloor > available,
+        while !FFListColumnsState.isLocked,
+              othersTotal() + nameFloor > available,
               let drop = columns.filter({ !$0.isRequired })
                 .max(by: { $0.fitPriority < $1.fitPriority }) {
             columns.removeAll { $0 == drop }
             widths[drop] = nil
         }
 
-        let droppedIDs = FFListColumnsState.visibleColumns()
+        let droppedIDs = layout.columns
             .filter { !columns.contains($0) }.map { $0.rawValue }
         if droppedIDs != fittedOutColumns {
             fittedOutColumns = droppedIDs
@@ -1364,6 +1387,7 @@ public class FileListView: NSView, FFRegionAware {
             guard !self.actionsController.isRenaming else { return }
             // 可见列变了：即使宽度没变也要重新 fit 一次。
             self.lastColumnFitWidth = -1
+            self.adaptiveColumns = nil
             self.rebuildColumns()
             self.tableView.reloadData()
             self.needsLayout = true
@@ -1664,17 +1688,7 @@ public class FileListView: NSView, FFRegionAware {
     }
 
     /// 需求 #11：名称后最多 4 个 6pt 色点（不再用药丸，也不撑高行）
-    private func makeTagPill(tag: Tag) -> NSView? {
-        let dot = NSView()
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color) ?? .systemBlue).cgColor
-        dot.layer?.cornerRadius = 3
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.widthAnchor.constraint(equalToConstant: 6).isActive = true
-        dot.heightAnchor.constraint(equalToConstant: 6).isActive = true
-        dot.toolTip = tag.name
-        return dot
-    }
+    private func makeTagPill(tag: Tag) -> NSView? { FFTagChipView(tag: tag) }
 
     /// 超出 4 个时右侧的 "+N"（11pt secondary，不占行高）
     private func makeCountPill(count: Int) -> NSView? {
@@ -1985,6 +1999,8 @@ extension FileListView: NSTableViewDelegate {
             let showExtensions = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.showFileExtensions) as? Bool ?? true
             let displayName = showExtensions ? entry.name : entry.displayName
             cellView.textField?.stringValue = displayName
+            cellView.textField?.toolTip = entry.name
+            cellView.toolTip = entry.name
             // T13: 无障碍标签：文件名 + 类型 + 大小（VoiceOver 可读）
             cellView.setAccessibilityLabel(FileEntryAccessibility.label(for: entry))
             // v0.7.4 决定性诊断：打印实际渲染到 cell 的文件名（仅 row 0 和包含改名关键词时）
@@ -2122,7 +2138,10 @@ extension FileListView: NSTableViewDelegate {
                               color: metaColor(entry))
 
         case "modified":
-            configureTextCell(cellView, text: entry.formattedModificationDate, alignment: .left,
+            let text = combinesSizeAndDate
+                ? "\(entry.formattedSize) · \(entry.formattedModificationDate)"
+                : entry.formattedModificationDate
+            configureTextCell(cellView, text: text, alignment: .left,
                               color: metaColor(entry))
 
         case "created":

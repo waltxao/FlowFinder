@@ -70,11 +70,11 @@ enum FFListColumn: String, CaseIterable {
     /// 名称是唯一必选列
     var isRequired: Bool { self == .name }
 
-    /// 默认可见的四列：名称、类型、大小、修改日期
+    /// B2 默认三列：名称、大小、修改日期（类型列默认隐藏，可由用户解锁后勾选）
     var defaultVisible: Bool {
         switch self {
-        case .name, .kind, .size, .modified: return true
-        case .created, .tags, .comment: return false
+        case .name, .size, .modified: return true
+        case .kind, .created, .tags, .comment: return false
         }
     }
 
@@ -125,6 +125,31 @@ enum FFListColumn: String, CaseIterable {
     }
 }
 
+/// B2 自适应列：≥520 → 名称/大小/修改日期；<520 → 名称 + 合并的「大小·日期」。
+/// 锁定后完全使用用户当前可见列，不再自适应。
+struct FFColumnLayout: Equatable {
+    let columns: [FFListColumn]
+    let combinesSizeAndDate: Bool
+}
+
+enum FFColumnAdaptivePolicy {
+    static let wideThreshold: CGFloat = 520
+
+    static func layout(availableWidth: CGFloat,
+                       isLocked: Bool,
+                       userVisible: [FFListColumn]) -> FFColumnLayout {
+        if isLocked {
+            var columns = userVisible
+            if !columns.contains(.name) { columns.insert(.name, at: 0) }
+            return FFColumnLayout(columns: columns, combinesSizeAndDate: false)
+        }
+        if availableWidth >= wideThreshold {
+            return FFColumnLayout(columns: [.name, .size, .modified], combinesSizeAndDate: false)
+        }
+        return FFColumnLayout(columns: [.name, .modified], combinesSizeAndDate: true)
+    }
+}
+
 /// 列可见性与列宽的持久化（2026-10-20 #3）。
 enum FFListColumnsState {
 
@@ -132,6 +157,17 @@ enum FFListColumnsState {
 
     private static let visibleKey = "list_visible_columns"
     private static let widthsKey = "list_column_widths"
+    private static let lockedKey = "list_columns_locked"
+
+    /// B2：锁定为当前列后不再自适应 3/2 列。
+    static var isLocked: Bool {
+        get { UserDefaults.standard.bool(forKey: lockedKey) }
+        set {
+            guard UserDefaults.standard.bool(forKey: lockedKey) != newValue else { return }
+            UserDefaults.standard.set(newValue, forKey: lockedKey)
+            NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        }
+    }
 
     /// 当前可见列（按 `allCases` 的固定顺序返回，与用户勾选顺序无关）
     static func visibleColumns() -> [FFListColumn] {
@@ -246,14 +282,29 @@ enum FFListColumnMenu {
             item.isEnabled = !column.isRequired
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        let lock = NSMenuItem(title: "锁定为当前列",
+                              action: action, keyEquivalent: "")
+        lock.target = target
+        lock.representedObject = FFListColumnMenu.lockToken
+        lock.state = FFListColumnsState.isLocked ? .on : .off
+        menu.addItem(lock)
         return menu
     }
 
+    static let lockToken = "__list_columns_lock__"
+
     /// 处理一次菜单点击（三个入口共用）
     static func handleSelection(_ item: NSMenuItem) {
-        guard let raw = item.representedObject as? String,
-              let column = FFListColumn(rawValue: raw) else { return }
+        guard let raw = item.representedObject as? String else { return }
+        if raw == lockToken {
+            FFListColumnsState.isLocked.toggle()
+            return
+        }
+        guard let column = FFListColumn(rawValue: raw) else { return }
         FFListColumnsState.toggle(column)
+        // 用户手动改列 = 自定义布局，自动锁定，避免被自适应立即覆盖。
+        FFListColumnsState.isLocked = true
     }
 }
 
@@ -266,8 +317,12 @@ final class FFListColumnMenuDelegate: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         for item in menu.items {
-            guard let raw = item.representedObject as? String,
-                  let column = FFListColumn(rawValue: raw) else { continue }
+            guard let raw = item.representedObject as? String else { continue }
+            if raw == FFListColumnMenu.lockToken {
+                item.state = FFListColumnsState.isLocked ? .on : .off
+                continue
+            }
+            guard let column = FFListColumn(rawValue: raw) else { continue }
             item.state = FFListColumnsState.isVisible(column) ? .on : .off
             item.title = FFListColumnsState.title(forDisplay: column)
         }

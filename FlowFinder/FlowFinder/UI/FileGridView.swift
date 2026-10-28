@@ -88,6 +88,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
             // v0.6.9: 根据 showFileExtensions 设置决定是否显示文件后缀
             let showExtensions = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.showFileExtensions) as? Bool ?? true
             nameLabel.stringValue = showExtensions ? entry.name : entry.displayName
+            nameLabel.toolTip = entry.name
             pathLabel.stringValue = entry.path
             // T13: 网格 item 无障碍标签（文件名 + 类型 + 大小）
             view.setAccessibilityLabel(FileEntryAccessibility.label(for: entry))
@@ -268,7 +269,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         thumbnailImageView.translatesAutoresizingMaskIntoConstraints = false
 
         nameLabel = NSTextField(labelWithString: "")
-        nameLabel.font = NSFont.systemFont(ofSize: 11)
+        nameLabel.font = FFDesign.Text.base
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.alignment = .center
         nameLabel.maximumNumberOfLines = 2
@@ -483,44 +484,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
     }
 
     /// 创建单个标签药丸（与 FileListView 样式一致）
-    private func makeTagPill(tag: Tag) -> NSView? {
-        let pill = SquircleMaskedView()
-        pill.wantsLayer = true
-        let tagColor = NSColor(hex: tag.color) ?? .systemBlue
-        pill.layer?.backgroundColor = tagColor.withAlphaComponent(0.15).cgColor
-        pill.squircleRadius = 9
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-
-        let dot = NSView()
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color) ?? .systemBlue).cgColor
-        dot.layer?.cornerRadius = 4
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        pill.addSubview(dot)
-
-        let label = NSTextField(labelWithString: tag.name)
-        label.font = NSFont.systemFont(ofSize: 11)
-        label.lineBreakMode = .byTruncatingTail
-        label.cell?.wraps = false
-        label.cell?.truncatesLastVisibleLine = true
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        pill.addSubview(label)
-
-        NSLayoutConstraint.activate([
-            pill.heightAnchor.constraint(equalToConstant: 18),
-            dot.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
-            dot.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 8),
-            dot.heightAnchor.constraint(equalToConstant: 8),
-            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
-            label.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-        ])
-        return pill
-    }
+    private func makeTagPill(tag: Tag) -> NSView? { FFTagChipView(tag: tag) }
 
     /// 创建 "+N" 计数药丸（无圆点，仅文字）
     private func makeCountPill(count: Int) -> NSView? {
@@ -1027,9 +991,9 @@ public class FileGridView: NSView, FFRegionAware {
         let layout = NSCollectionViewFlowLayout()
         // Wave4 Task 4: itemSize 由图标大小状态驱动（2026-10-19 #8：默认 1112×132，范围 80–200）
         // 修复 Bug 2：高度统一为 gridIconSize + 20（与 applyGridIconSize 一致）
-        layout.itemSize = NSSize(width: gridIconSize, height: gridIconSize + 20)
-        layout.minimumInteritemSpacing = 8
-        layout.minimumLineSpacing = 8
+        layout.itemSize = NSSize(width: gridIconSize, height: gridIconSize + 12)
+        layout.minimumInteritemSpacing = FFMainWindowMetrics.Grid.spacing
+        layout.minimumLineSpacing = FFMainWindowMetrics.Grid.spacing
         layout.sectionInset = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         // 分组标题高度（仿访达网格视图分组标题）
         layout.headerReferenceSize = NSSize(width: 0, height: 24)
@@ -1409,7 +1373,7 @@ public class FileGridView: NSView, FFRegionAware {
             UserDefaults.standard.set(Double(clamped), forKey: FFUserDefaultsKeys.gridIconSize)
         }
         if let layout = collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout {
-            layout.itemSize = NSSize(width: clamped, height: clamped + 20)
+            layout.itemSize = NSSize(width: clamped, height: clamped + 12)
             layout.invalidateLayout()
         }
         // 可见 item 按新最长边重建缩略图约束（prepareForReuse 取消逻辑不受影响）

@@ -233,7 +233,15 @@ final class FFActivePaneBorderView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        // 顶部不画强调线：活动面板只由左/右/下三边微光提示，标签区保持干净。
+        // B2 §3.5：活动面板 1.5pt 强调色描边（外扩 8pt 留白内），与微光叠加。
+        let card = bounds.insetBy(dx: Self.edgeOutset, dy: Self.edgeOutset)
+        guard card.width > 4, card.height > 4 else { return }
+        let path = NSBezierPath(roundedRect: card,
+                                xRadius: Self.cornerRadius,
+                                yRadius: Self.cornerRadius)
+        FFAccent.current.withAlphaComponent(0.65).setStroke()
+        path.lineWidth = FFMainWindowMetrics.focusRingWidth
+        path.stroke()
     }
 }
 
