@@ -11,11 +11,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Wave2 P0-4（多窗口）：注册新窗口控制器（强引用，防释放）
     func registerWindowController(_ controller: MainWindowController) {
         extraWindowControllers.append(controller)
+        AppCoordinator.shared.register(controller)
     }
 
     /// Wave2 P0-4（多窗口）：窗口关闭后移除对应控制器引用
     func unregisterWindowController(_ controller: MainWindowController) {
         extraWindowControllers.removeAll { $0 === controller }
+        AppCoordinator.shared.unregister(controller)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -83,6 +85,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let controller = MainWindowController()
             controller.showWindow(nil)
             self.mainWindowController = controller
+            AppCoordinator.shared.register(controller)
 
             // Wave2 P0-4（多窗口）：FSEvents watcher 是 CoreBridge 进程级单例（重复 start
             // 会先 stop 旧 watcher 再启动新的），不能挂在单个 MainWindowController 上——
