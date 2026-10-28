@@ -343,6 +343,13 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private var selectedCount: Int = 0
     /// v0.7.4 修订: 完整选中数组（多选时用于汇总显示）
     private var selectedFiles: [FileEntry] = []
+    /// B2：选中动作（打开/复制/移动到另一栏/更多）
+    var onDockOpen: (() -> Void)?
+    var onDockCopy: (() -> Void)?
+    var onDockMove: (() -> Void)?
+    var onDockMore: (() -> Void)?
+    private let dockActionRow = NSStackView()
+    private var dockActionButtons: [NSButton] = []
     /// 三档状态机（D-02 / D-02a / D-08）
     private var tierState: FFDetailsBarTierState
     /// 顶部小白条（点击切换 / 拖动调高）
@@ -1093,6 +1100,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         fileTypeInfoContainer.translatesAutoresizingMaskIntoConstraints = false
 
         expandedStack.addArrangedSubview(modules)
+        setupDockActionRow()
+        expandedStack.addArrangedSubview(dockActionRow)
         // fileTypeInfoContainer 常年空置——专属信息行在 mainColumn1；从堆栈摘除避免与 modules 等高约束打架。
         // 属性与 clearFileTypeSpecificInfo 保持不动
 
@@ -1766,6 +1775,45 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         }
     }
 
+    private func setupDockActionRow() {
+        dockActionRow.orientation = .horizontal
+        dockActionRow.spacing = 8
+        dockActionRow.alignment = .centerY
+        dockActionRow.translatesAutoresizingMaskIntoConstraints = false
+        dockActionRow.isHidden = true
+
+        let specs: [(String, String, Selector)] = [
+            ("arrow.up.forward.app", "打开", #selector(dockOpenTapped)),
+            ("doc.on.doc", "复制", #selector(dockCopyTapped)),
+            ("arrow.right.to.line", "移动到另一栏", #selector(dockMoveTapped)),
+            ("ellipsis", "更多", #selector(dockMoreTapped)),
+        ]
+        for (symbol, label, action) in specs {
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular))
+            image?.isTemplate = true
+            let button = NSButton(image: image ?? NSImage(), target: self, action: action)
+            button.bezelStyle = .accessoryBarAction
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.widthAnchor.constraint(equalToConstant: 36).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            button.setAccessibilityLabel(label)
+            button.toolTip = label
+            dockActionButtons.append(button)
+            dockActionRow.addArrangedSubview(button)
+        }
+    }
+
+    @objc private func dockOpenTapped() { onDockOpen?() }
+    @objc private func dockCopyTapped() { onDockCopy?() }
+    @objc private func dockMoveTapped() { onDockMove?() }
+    @objc private func dockMoreTapped() { onDockMore?() }
+
+    var dockActionRowForTesting: NSStackView { dockActionRow }
+    var dockActionButtonsForTesting: [NSButton] { dockActionButtons }
+
     /// B2 §3.6：双栏底坞 44pt，单栏 54pt；只改收起态高度，展开档位不变。
     func setCompactDock(_ compact: Bool) {
         let target = compact ? FFMainWindowMetrics.Dock.dualPillHeight
@@ -1855,6 +1903,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     // MARK: - Refresh
 
     private func refresh() {
+        dockActionRow.isHidden = selectedFiles.isEmpty
         // 文件变化时取消上一次的缩略图请求
         if let oldPath = thumbnailLoadPath, oldPath != entry?.path {
             ThumbnailManager.shared.cancelGeneration(for: oldPath)

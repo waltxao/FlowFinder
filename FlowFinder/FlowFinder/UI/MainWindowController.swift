@@ -1288,6 +1288,14 @@ public class MainWindowController: NSWindowController {
         let detailsBar = ExpandableDetailsBar()
         detailsBar.translatesAutoresizingMaskIntoConstraints = false
         detailsBar.metadataProvider = FFMetadataService()
+        // B2 底坞选中动作
+        detailsBar.onDockOpen = { [weak self] in self?.dockOpen(side) }
+        detailsBar.onDockCopy = { [weak self] in self?.dockCopy(side) }
+        detailsBar.onDockMove = { [weak self] in self?.dockMove(side) }
+        detailsBar.onDockMore = { [weak self, weak detailsBar] in
+            guard let self, let detailsBar else { return }
+            self.dockMore(side, anchor: detailsBar)
+        }
 
         // 2026-10-21 C2：标签条提升到窗口级全局顶栏，由 setupUI 统一创建。
 
@@ -2993,6 +3001,42 @@ public class MainWindowController: NSWindowController {
     }
 
     /// B2 §3.6：双栏时底坞只在焦点栏显示；工具标签不显示文件底坞。
+    // MARK: - 底坞动作
+
+    func dockOpen(_ side: PaneSide) {
+        activatePane(side)
+        guard let entry = viewModel(for: side).selectedFiles.first else { return }
+        if entry.isDirectory {
+            viewModel(for: side).navigate(to: entry.path)
+        } else {
+            NSWorkspace.shared.openFile(entry.path)
+        }
+    }
+
+    func dockCopy(_ side: PaneSide) {
+        activatePane(side)
+        menuCopy(nil)
+    }
+
+    func dockMove(_ side: PaneSide) {
+        activatePane(side)
+        menuMoveToOther(nil)
+    }
+
+    func dockMore(_ side: PaneSide, anchor: NSView) {
+        activatePane(side)
+        let menu = NSMenu()
+        let trash = NSMenuItem(title: "移到废纸篓", action: #selector(menuMoveToTrash(_:)), keyEquivalent: "")
+        trash.target = self
+        menu.addItem(trash)
+        let copyPaths = NSMenuItem(title: "拷贝路径", action: #selector(menuCopyPaths(_:)), keyEquivalent: "")
+        copyPaths.target = self
+        menu.addItem(copyPaths)
+        menu.popUp(positioning: nil,
+                   at: NSPoint(x: 0, y: anchor.bounds.maxY + 4),
+                   in: anchor)
+    }
+
     /// B2 §3.6：双栏底坞收起高度 44，单栏 54。
     func applyDockCompactMode() {
         leftDetailsBar?.setCompactDock(!isSinglePaneMode)
