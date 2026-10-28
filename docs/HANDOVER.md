@@ -1,13 +1,13 @@
 # FlowFinder 交接文档（大改前基线）
 
-> **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）· **2026-10-27 增补**（B0 可靠性批次 + 真机验收，见 §1.36）
-> **当前版本：** **0.8.0-26102701 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-27 由 `make build` 自动部署为 **26102701**，旧 26102601 备份在 `/tmp/ff-desktop-backup/`；重签后首次访问外部卷会弹系统权限提示，需用户授权）；**当前分支：`feat/v0.9-overhaul`（B0 已于 2026-10-28 本地 ff 合入，HEAD `a3986e6`；`feat/v1-b0` 已删除；未 push）**
+> **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）· **2026-10-27 增补**（B0 可靠性批次 + 真机验收，见 §1.36）· **2026-10-28 增补**（B1 壳与标签系统，见 §1.37）
+> **当前版本：** **0.8.0-26102801 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-28 由 `make build` 部署为 **26102801**，旧 26102701 备份在 `/tmp/ff-desktop-backup/`）；**当前分支：`feat/v1-b1`（B1 T1–T7 本地提交，未 push）**
 > **最新 Release：** https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2（0.8.0 Beta · 构建 0.8.0-26102601）
 > **本地路径：** `/Volumes/Iris-Data/文件管理系统/flowfinder-native`
 > **代码规模：** Swift 118 文件 / 46,900+ 行（2026-10-24 工具模块后，未逐个文件复核）；Rust 24 文件 / 13,529 行（不变）
 > **AI 资源快照：** `resources/ai-tools/`（2026-10-22 起；**2026-10-23 增补 `skills-2026-10-23/` 19 个 FlowFinder/macOS 工具链 Skill；2026-10-25 更新 `flowfinder-docs-sync` 与 `flowfinder-xctest-batch-verification`**），清单与运行时来源对照见 `resources/ai-tools/MCP-AND-SKILLS.md`——接手 Agent 的工具链从这里恢复
-> **验证基线（2026-10-28）：** Rust **206 项全绿**（`cargo test`，Task 7 后）；全量 Swift **592 条 0 失败**（`feat/v1-b0` 分支内原位跑，51.4s，`** TEST SUCCEEDED **`，EXIT 0，日志 `/tmp/ff-b0-full-review-fix4.log`；含收尾评审新增 5 条）；`make build` 产物 **0.8.0-26102701**；B0 五项真机证据见 §1.36。历史基线：Swift **587 条 0 失败**（2026-10-27 验收时，`/tmp/ff-b0-full-inrepo.log`）；Rust 200 / Swift 542（2026-10-24；跳过 2 条既有环境测试：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` **单独复跑 16.656s 通过**、`FFBatch2IntegrationTests.testHardcodedTokenBudget` 外部卷阻塞 **0 条执行/150s 超时**）。**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 在 26102406 复跑；26102407–26102601 未重跑自检）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
-> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push；2026-10-28 本地 ff 合入 `feat/v0.9-overhaul`（HEAD `a3986e6`）并删除 `feat/v1-b0`，仍未 push。**
+> **验证基线（2026-10-28）：** Rust **206 项全绿**；全量 Swift **625 条 0 失败**（`feat/v1-b1` 分支内原位跑，69.1s，`** TEST SUCCEEDED **`，EXIT 0，日志 `/tmp/ff-b1-t6-full.log`）；`make build` 产物 **0.8.0-26102801**；B0 五项真机证据见 §1.36，B1 真机验收见 §1.37。历史基线：Swift 608（2026-10-28 T4b）、592（B0 评审后）、542（2026-10-24；跳过 2 条既有环境测试：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` **单独复跑 16.656s 通过**、`FFBatch2IntegrationTests.testHardcodedTokenBudget` 外部卷阻塞 **0 条执行/150s 超时**）。**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 在 26102406 复跑；26102407–26102601 未重跑自检）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
+> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push；2026-10-28 本地 ff 合入 `feat/v0.9-overhaul`（HEAD `a3986e6`）并删除 `feat/v1-b0`，仍未 push。B1 在 `feat/v1-b1` 上按 T1–T7 本地提交，未 push。**
 
 本文档是大改前的**唯一交接入口**。产品定义看 `PRODUCT.md`，视觉看 `DESIGN-SPEC.md`，
 验收看 `ACCEPTANCE.md`，功能清单看 `REQUIREMENTS.md`。
@@ -1185,6 +1185,32 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
   a) **目录撤销凭证**：目录自身 size/mtime/identifier 在子文件被编辑时不变（实测 `size=-1`、mtime 与 id 全不变），原凭证会把含编辑的整个文件夹移入废纸篓。`FFCopyReceipt` 现在记录 `isDirectory` + `capturedAt`，目录撤销递归核对后代 mtime，读取/枚举失败 fail closed；新增 4 条目录用例（未改目录可撤销、子文件修改/新增、嵌套子文件修改均跳过）。
   b) **首次双→单重复标签**：窗口初始标签原先未标记 `isAutoCreatedDefault`，首次收拢会留下两个同路径默认标签。`installTabStrips` 现在把两侧初始标签都标为自动默认（导航后由 `updateActiveState` 清除）；新增 1 条首次收起集成回归。
   验证：全量 Swift **592 条 0 失败**（51.4s，EXIT 0，`/tmp/ff-b0-full-review-fix4.log`）。一次 `testTextEditingCopyDoesNotTouchFileClipboard` 失败已取证为 UURemote 外部剪贴板文件 URL 污染（`~/Library/Application Support/com.netease.uuremote.server/Clipboard/...`），清理后单跑与全量均通过，非代码问题。
+
+## 1.37 2026-10-28 B1 壳与标签系统（`feat/v1-b1`，接手必读）
+
+- **分支/版本**：`feat/v1-b1`，T1–T7 本地提交（未 push）；`make build` → **0.8.0-26102801**，桌面副本已自动覆盖并重启（旧 26102701 备份在 `/tmp/ff-desktop-backup/`）。
+- **范围（本轮用户裁定）**：部署目标抬到 macOS 26；工具页只做框架 + 设置样板（其余 B5）；图标只换导航层；规格勘误已记录（`FFVisualTokens.Fixed` 不存在、令牌双源合并留 B2）。
+- **代码**：
+
+| 任务 | 文件 | 行为 |
+|---|---|---|
+| T1 部署目标 | `Makefile`、6 个 pbxproj configuration | 12.0 → 26.0；`FFDeploymentTargetTests` 读 `LSMinimumSystemVersion` + 实例化 `NSGlassEffectContainerView` |
+| T2 导航图标 | `UI/FFChromeIcon.swift` + 6 个 UI 文件 | 导航动作走 SF Symbols（15 个调用点）；彩色收藏/文件类型图标保留 |
+| T3 标签模型 | `Model/FFTabContent.swift`、`Model/FFToolTabPlacementPolicy.swift`、`PaneTabs.swift` | 6 类工具标签；落栏规则：已有标签 > 非焦点栏 > 单栏分栏；欢迎页不 split |
+| T4a 内容宿主 | `UI/FFPaneContentHostView.swift`、`MainWindowController+Tabs.swift` | 每侧文件 UI ↔ 工具页切换，记住原 hidden 状态 |
+| T4b 设置工具标签 | `UI/FFSettingsToolPage.swift`、`MainWindowController+ToolTabs.swift` | ⌘, 打开/复用设置标签；单栏自动分栏；关闭归还内容给设置窗口；旧入口激活已有标签 |
+| T5 玻璃壳/chrome | `Model/FFChromeVisibility.swift`、`UI/FFGlassShell.swift` | 底坞/详情栏进 `NSGlassEffectContainerView`（26+，旧系统回退）；工具标签隐藏文件工具栏/详情栏/底坞；壳 hitTest 放行 |
+| T6 Coordinator | `Core/Coordinator/{App,Window,Feature}Coordinator.swift` | 弱引用窗口注册、活动窗口、App→Feature→Window 路由；AppDelegate 注册/注销；未迁逻辑 |
+| 测试隔离 | `MainWindowController` + `FlowFinderTests.xcscheme` | 测试宿主固定 `/tmp` 启动并跳过权限门；避免重签后 TCC 阻塞枚举楔死 4 槽队列 |
+
+- **验证**：全量 Swift **625/625 0 失败**（69.1s，EXIT 0）；Rust **206/206**；`make build` 成功。
+- **真机（26102801）**：导航层 SF 图标生效；⌘, 在双栏右栏打开设置标签、文件工具栏/底坞隐藏、侧栏保留、设置可交互；单栏关闭设置后再 ⌘, 自动切双栏并把设置放到另一侧；玻璃壳下文件行可正常点选；窗口 AX 移到 x=945 后单→双切换被钳制到 **x=520 / 1400×900 / 右缘 1920**。截图为 `/tmp/ff-b1-t7-launch.png` / `/tmp/ff-b1-t7-final.png`。
+- **已知限制/未验**：
+  a) 设置页是借用旧 `SettingsWindowController` 内容视图的适配器；B5 重做为真正设置标签页。
+  b) 侧栏/顶栏当前无独立玻璃层（依赖窗口级背景玻璃），全导航层容器随 B2 主窗口收口。
+  c) 工具标签参与双→单合并/拖拽只靠 `PaneTabSession.content` 透传，未单独做工具标签的拖拽/合并真机用例（B5 前补）。
+  d) 测试宿主依赖 `FF_SKIP_PERMISSION_GATE` + `/tmp` 启动路径；若以后改启动解析需同步 scheme。
+- **提交**：T1–T6 共 9 个本地提交（`805411c`…`878e858`），未 push。
 
 ## 2. 产品定位
 
