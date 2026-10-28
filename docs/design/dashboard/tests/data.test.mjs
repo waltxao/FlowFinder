@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { loadData, validateData } from '../scripts/validate-data.mjs';
 
@@ -100,7 +103,7 @@ test('every module has the complete field set and usable content', () => {
     if (module.demo.type === 'live') {
       assert.match(module.demo.src, /^assets\/demos\/.+\.html$/, `${module.id} live demo src`);
     } else {
-      assert.match(module.demo.src, /^assets\/frames\/.+\.png$/, `${module.id} static frame src`);
+      assert.match(module.demo.src, /^assets\/frames\/.+\.jpg$/, `${module.id} static frame src`);
     }
     assert.equal(module.demo.frame.length, 2);
 
@@ -275,7 +278,7 @@ test('validator rejects thin glossaries, archives and empty definitions', () => 
   assert.ok(errors.some((error) => error.includes('at least 4 archive')));
 });
 
-test('validator checks demo schema but not demo or evidence file existence', () => {
+test('validator checks demo schema but not demo file existence', () => {
   const badType = clone();
   badType.modules[0].demo = { type: 'video', src: 'assets/demos/main-window.html' };
   assert.ok(validateData(badType).some((error) => error.includes('demo.type')));
@@ -288,15 +291,45 @@ test('validator checks demo schema but not demo or evidence file existence', () 
   delete missingEvidence.modules[5].evidence;
   assert.ok(validateData(missingEvidence).some((error) => error.includes('evidence')));
 
-  const missingFiles = clone();
-  missingFiles.modules[0].demo.src = 'assets/demos/never-created.html';
-  missingFiles.modules[0].evidence = [
-    {
-      label: '尚未采集的截图',
-      path: 'assets/evidence/never-created/shot.png',
-      version: '26102804',
-      date: '2026-10-28'
-    }
-  ];
-  assert.deepEqual(validateData(missingFiles), []);
+  const missingDemoFile = clone();
+  missingDemoFile.modules[0].demo.src = 'assets/demos/never-created.html';
+  assert.deepEqual(validateData(missingDemoFile), []);
+});
+
+test('validator allows empty evidence and requires listed evidence files to exist', () => {
+  const emptyEvidence = clone();
+  assert.deepEqual(emptyEvidence.modules[0].evidence, []);
+  assert.deepEqual(validateData(emptyEvidence), []);
+
+  const missingEvidence = (path) => ({
+    label: '尚未采集的截图',
+    path,
+    version: '26102804',
+    date: '2026-10-28'
+  });
+
+  const missing = clone();
+  missing.modules[0].evidence = [missingEvidence('assets/evidence/never-created/shot.png')];
+  const missingErrors = validateData(missing);
+  assert.ok(
+    missingErrors.some((error) => error.includes('main-window evidence[0] file not found')),
+    missingErrors.join('\n')
+  );
+
+  const evidenceRoot = mkdtempSync(join(tmpdir(), 'dashboard-evidence-'));
+  try {
+    writeFileSync(join(evidenceRoot, 'shot.png'), 'fixture');
+
+    const existing = clone();
+    existing.modules[0].evidence = [missingEvidence('shot.png')];
+    assert.deepEqual(validateData(existing, { baseDir: evidenceRoot }), []);
+
+    assert.ok(
+      validateData(missing, { baseDir: evidenceRoot }).some((error) =>
+        error.includes('file not found')
+      )
+    );
+  } finally {
+    rmSync(evidenceRoot, { recursive: true, force: true });
+  }
 });

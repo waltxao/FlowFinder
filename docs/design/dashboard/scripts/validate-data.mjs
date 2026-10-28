@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_DATA_URL = new URL('../assets/data.js', import.meta.url);
+const DASHBOARD_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 const DESIGN_STATUSES = ['locked', 'pending', 'archived'];
 const IMPL_STATUSES = ['not_started', 'in_progress', 'implemented', 'accepted'];
@@ -91,10 +93,12 @@ export function loadData(dataUrl = DEFAULT_DATA_URL) {
  * Validate the dashboard data contract. Returns a list of human-readable
  * errors; an empty array means the data is valid.
  *
- * Evidence and demo files are intentionally NOT checked on disk: this task
- * defines the schema before the demos, frames and screenshots exist.
+ * Evidence entries must point at files that exist on disk (resolved against
+ * the dashboard root unless `baseDir` is given); an empty evidence array is
+ * allowed. Demo files are intentionally NOT checked on disk: this task
+ * defines the schema before the live demos and frames are captured.
  */
-export function validateData(data) {
+export function validateData(data, { baseDir = DASHBOARD_ROOT } = {}) {
   const errors = [];
 
   if (!isRecord(data)) {
@@ -206,7 +210,7 @@ export function validateData(data) {
       }
 
       if (!Array.isArray(module.evidence)) {
-        errors.push(`${label} evidence must be an array (files are not checked)`);
+        errors.push(`${label} evidence must be an array`);
       } else {
         module.evidence.forEach((entry, entryIndex) => {
           if (
@@ -217,6 +221,10 @@ export function validateData(data) {
             !isNonEmptyString(entry.date)
           ) {
             errors.push(`${label} evidence[${entryIndex}] must contain label, path, version and date`);
+            return;
+          }
+          if (!existsSync(resolve(baseDir, entry.path))) {
+            errors.push(`${label} evidence[${entryIndex}] file not found: ${entry.path}`);
           }
         });
       }

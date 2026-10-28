@@ -226,7 +226,7 @@ window.DASHBOARD_DATA = {
       batches: ["B2"],
       sourceMocks: [],
       sourceNote: "缺独立确认稿：112×124/16/13 仅存在于 B2 实现，须以决策卡确认。",
-      demo: { type: "static", src: "assets/frames/grid.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/grid.jpg", frame: [900, 720] },
       responsibility: "文件网格视图、格子尺寸、间距与缩略图。",
       mustMatch: [
         "格子 112×124（待确认）",
@@ -299,7 +299,7 @@ window.DASHBOARD_DATA = {
       batches: ["B5"],
       sourceMocks: ["ff-settings-tab"],
       sourceNote: "无（ff-settings-tab 为独立确认稿）。",
-      demo: { type: "static", src: "assets/frames/settings.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/settings.jpg", frame: [900, 720] },
       responsibility: "设置页：外观、通用、快捷键与高级分类。",
       mustMatch: [
         "设置页 416（窄）/ 800（宽）",
@@ -335,7 +335,7 @@ window.DASHBOARD_DATA = {
       batches: ["B3"],
       sourceMocks: ["ff-tag-manager-tab"],
       sourceNote: "无（ff-tag-manager-tab 为独立确认稿）。",
-      demo: { type: "static", src: "assets/frames/tag-manager.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/tag-manager.jpg", frame: [900, 720] },
       responsibility: "标签管理页：标签列表、详情、新建、合并与删除。",
       mustMatch: [
         "标签行 46pt",
@@ -367,7 +367,7 @@ window.DASHBOARD_DATA = {
       batches: ["B4"],
       sourceMocks: ["ff-duplicate-tab"],
       sourceNote: "无（ff-duplicate-tab 为独立确认稿）。",
-      demo: { type: "static", src: "assets/frames/duplicate.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/duplicate.jpg", frame: [900, 720] },
       responsibility: "查重页：重复文件分组、保留规则与废纸篓删除。",
       mustMatch: [
         "分组列表 270pt",
@@ -399,7 +399,7 @@ window.DASHBOARD_DATA = {
       batches: ["B4"],
       sourceMocks: ["ff-pages-rest"],
       sourceNote: "来源 ff-pages-rest 内 task 面板。",
-      demo: { type: "static", src: "assets/frames/tasks.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/tasks.jpg", frame: [900, 720] },
       responsibility: "任务中心：后台任务的进度、完成状态与撤销。",
       mustMatch: [
         "任务行 62pt",
@@ -430,7 +430,7 @@ window.DASHBOARD_DATA = {
       batches: ["B5"],
       sourceMocks: ["ff-pages-rest"],
       sourceNote: "来源 ff-pages-rest 内 welcome / preview 面板。",
-      demo: { type: "static", src: "assets/frames/welcome-preview.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/welcome-preview.jpg", frame: [900, 720] },
       responsibility: "首次运行欢迎页与文件预览。",
       mustMatch: [
         "欢迎 pane 584pt",
@@ -467,7 +467,7 @@ window.DASHBOARD_DATA = {
       batches: ["B5"],
       sourceMocks: ["ff-pages-rest"],
       sourceNote: "来源 ff-pages-rest 内 batch / conflict sheet。",
-      demo: { type: "static", src: "assets/frames/sheets.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/sheets.jpg", frame: [900, 720] },
       responsibility: "批量重命名与冲突处理的 sheet。",
       mustMatch: [
         "批量重命名 sheet 560×480",
@@ -534,7 +534,7 @@ window.DASHBOARD_DATA = {
       batches: ["B2", "B5"],
       sourceMocks: ["ff-icons"],
       sourceNote: "无（ff-icons 为独立确认稿）。",
-      demo: { type: "static", src: "assets/frames/icons.png", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/icons.jpg", frame: [900, 720] },
       responsibility: "SF Symbols 单一图标体系与动作到符号的映射。",
       mustMatch: [
         "58 个动作符号实机存在",
