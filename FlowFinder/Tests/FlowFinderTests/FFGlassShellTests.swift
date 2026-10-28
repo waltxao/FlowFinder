@@ -36,7 +36,9 @@ final class FFGlassShellTests: XCTestCase {
         XCTAssertTrue(shell.content.isDescendant(of: shell.view))
     }
 
-    func testPanePutsDockAndDetailsInsideGlassShell() {
+    /// 回归：GlassEffectContainer 会把玻璃面合成到内容之上，详情栏必须留在容器外的
+    /// 穿透宿主里；工具圆钮继续留在容器内保证相邻玻璃合并。
+    func testPaneKeepsToolsInGlassShellAndDetailsOutsideAboveIt() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
                                               runsSelfTests: false)
@@ -48,7 +50,19 @@ final class FFGlassShellTests: XCTestCase {
         XCTAssertTrue(shell?.usesGlassContainer ?? false)
         let details = controller.leftDetailsBarForTesting
         let button = controller.leftToolsModuleForTesting?.button
-        XCTAssertTrue(details?.isDescendant(of: shell!.content) ?? false)
-        XCTAssertTrue(button?.isDescendant(of: shell!.content) ?? false)
+        XCTAssertFalse(details?.isDescendant(of: shell!.content) ?? true,
+                       "详情栏不得放进 GlassEffectContainer")
+        XCTAssertTrue(button?.isDescendant(of: shell!.content) ?? false,
+                      "工具圆钮仍在玻璃容器内合并")
+        guard let host = details?.superview, let pane = host.superview else {
+            return XCTFail("详情栏缺少独立宿主")
+        }
+        XCTAssertTrue(host is FFDockDetailsHostView)
+        let siblings = pane.subviews
+        guard let hostIndex = siblings.firstIndex(where: { $0 === host }),
+              let shellIndex = siblings.firstIndex(where: { $0 === shell!.view }) else {
+            return XCTFail("详情宿主与玻璃壳不在同一操作区容器")
+        }
+        XCTAssertGreaterThan(hostIndex, shellIndex, "详情宿主必须在玻璃壳之上")
     }
 }

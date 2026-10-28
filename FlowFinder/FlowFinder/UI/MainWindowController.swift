@@ -1302,11 +1302,20 @@ public class MainWindowController: NSWindowController {
         // B1：底坞/详情栏的玻璃容器（相邻玻璃合并；侧栏/顶栏随 B2 主窗口收口）。
         let glassShell = FFGlassShell()
         container.addSubview(glassShell.view)
+        // 详情栏不能放进 GlassEffectContainer：容器会把自身玻璃面合成到内容之上，
+        // 展开卡片只显示空白底。详情栏放到容器之上的穿透宿主；工具圆钮仍在容器内合并。
+        let dockDetailsHost = FFDockDetailsHostView()
+        dockDetailsHost.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(dockDetailsHost)
         NSLayoutConstraint.activate([
             glassShell.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             glassShell.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             glassShell.view.topAnchor.constraint(equalTo: container.topAnchor),
             glassShell.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            dockDetailsHost.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            dockDetailsHost.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            dockDetailsHost.topAnchor.constraint(equalTo: container.topAnchor),
+            dockDetailsHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
 
         // B2：滚动驱动标题区收起/恢复。
@@ -1324,6 +1333,8 @@ public class MainWindowController: NSWindowController {
         container.addSubview(contentClip)
         // B2 fix: 玻璃壳（详情栏/工具簇）必须在内容裁切层之上，否则展开卡片会被文件列表盖住。
         container.addSubview(glassShell.view, positioned: .above, relativeTo: contentClip)
+        // 详情栏宿主同样要在内容裁切层之上，否则整张卡片被列表盖住（不是空白，是不可见）。
+        container.addSubview(dockDetailsHost, positioned: .above, relativeTo: glassShell.view)
 
         // B2 标题区（每栏独立）：单栏大标题 + 搜索胶囊；双栏高度归零。
         let titleHeader = FFPaneTitleHeaderView()
@@ -1344,7 +1355,7 @@ public class MainWindowController: NSWindowController {
         contentClip.addSubview(listView)
         contentClip.addSubview(gridView)
         // v0.6.9: detailsBar 最后添加到容器（视觉最上层），作为浮层覆盖；不参与卡片裁切
-        glassShell.content.addSubview(detailsBar)
+        dockDetailsHost.addSubview(detailsBar)
         // 2026-10-21：统一状态栏上线；常驻详情浮层退役（Task 5 改 ⌘I 按需浮层）。
         detailsBar.isHidden = false
 
@@ -1374,7 +1385,7 @@ public class MainWindowController: NSWindowController {
 
             // v0.6.9: 详情栏浮层定位——底部留 8pt。
             // 2026-10-24：右侧让位（8 + 54 工具圆钮 + 8）与展开时铺满由工具协调器统一管理。
-            detailsBar.leadingAnchor.constraint(equalTo: glassShell.content.leadingAnchor, constant: 8),
+            detailsBar.leadingAnchor.constraint(equalTo: dockDetailsHost.leadingAnchor, constant: 8),
             detailsBar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
             // 高度由 ExpandableDetailsBar 内部 heightConstraint 控制
         ])

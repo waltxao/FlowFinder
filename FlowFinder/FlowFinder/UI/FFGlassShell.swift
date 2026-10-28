@@ -49,6 +49,14 @@ private final class FFGlassShellContainerView: NSGlassEffectContainerView {
     }
 }
 
+/// 详情栏宿主：容器合成会盖住复杂内容，详情栏放到容器之上的穿透层。
+final class FFDockDetailsHostView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+}
+
 private final class FFGlassShellContentView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)

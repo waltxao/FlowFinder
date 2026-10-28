@@ -81,4 +81,33 @@ final class FFPaneContentHostIntegrationTests: XCTestCase {
         XCTAssertNotNil(controller.rightContentHost)
         XCTAssertFalse(controller.leftContentHost === controller.rightContentHost)
     }
+
+    /// 回归：详情坞宿主低于内容裁切层时，整张展开卡片会被文件列表盖住（看起来像空白）。
+    func testDockDetailsHostStaysAboveContentClipAndGlassShell() {
+        let controller = makeController()
+        defer { controller.close() }
+        guard let bar = controller.leftDetailsBarForTesting,
+              let host = bar.superview,
+              let pane = host.superview else {
+            return XCTFail("缺少左栏详情坞宿主")
+        }
+        let siblings = pane.subviews
+        guard let hostIndex = siblings.firstIndex(where: { $0 === host }) else {
+            return XCTFail("详情坞宿主不在操作区容器内")
+        }
+        let clipIndices = siblings.indices.filter { siblings[$0] is FFPaneContentClipView }
+        XCTAssertFalse(clipIndices.isEmpty, "缺少内容裁切层")
+        for index in clipIndices {
+            XCTAssertGreaterThan(hostIndex, index, "详情坞宿主必须在内容裁切层之上")
+        }
+        if let toolButton = controller.leftToolsModuleForTesting?.button {
+            var topmost: NSView? = toolButton
+            while let current = topmost, current.superview !== pane {
+                topmost = current.superview
+            }
+            if let glassView = topmost, let glassIndex = siblings.firstIndex(where: { $0 === glassView }) {
+                XCTAssertGreaterThan(hostIndex, glassIndex, "详情坞宿主必须在玻璃容器之上")
+            }
+        }
+    }
 }
