@@ -725,6 +725,18 @@ public class FileGridView: NSView, FFRegionAware {
     public override var mouseDownCanMoveWindow: Bool { false }
     private var collectionView: NSCollectionView!
     private var scrollView: NSScrollView!
+    /// B2：滚动偏移回调（驱动单栏大标题收起/恢复）。
+    var onVerticalScrollOffset: ((CGFloat) -> Void)?
+
+    private func reportVerticalScrollOffset() {
+        guard let scrollView else { return }
+        let clipHeight = scrollView.contentView.bounds.height
+        let docHeight = scrollView.documentView?.frame.height ?? 0
+        let maxOffset = max(0, docHeight - clipHeight)
+        let value = scrollView.verticalScroller?.doubleValue ?? 0
+        onVerticalScrollOffset?(maxOffset * value)
+    }
+    private var titleScrollObserver: NSObjectProtocol?
     private var cancellables = Set<AnyCancellable>()
 
     /// Wave2 P0-1：keyViewLoop 焦点落点（内部集合视图）。
@@ -999,6 +1011,15 @@ public class FileGridView: NSView, FFRegionAware {
         scrollView.backgroundColor = .clear
         scrollView.contentView.drawsBackground = false
         scrollView.contentView.backgroundColor = .clear
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        titleScrollObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.reportVerticalScrollOffset()
+        }
 
         // 任务 F10-8: 改用 NSCollectionViewFlowLayout 以支持分组 section header（补充视图）。
         // NSCollectionViewGridLayout 不支持补充视图，无法渲染分组标题。
@@ -1370,6 +1391,9 @@ public class FileGridView: NSView, FFRegionAware {
         NotificationCenter.default.removeObserver(self, name: .fileListContentChanged, object: nil)
         // Wave4 Task 4: 移除图标大小变更观察者
         NotificationCenter.default.removeObserver(self, name: .gridIconSizeChanged, object: nil)
+        if let titleScrollObserver {
+            NotificationCenter.default.removeObserver(titleScrollObserver)
+        }
     }
 
     // MARK: - Wave4 Task 4: 网格图标大小缩放

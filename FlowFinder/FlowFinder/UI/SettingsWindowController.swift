@@ -1427,7 +1427,7 @@ class TagManagementRowView: SettingsRowView {
         dot.translatesAutoresizingMaskIntoConstraints = false
 
         let nameLabel = NSTextField(labelWithString: tag.name)
-        nameLabel.font = NSFont.systemFont(ofSize: 13)
+        nameLabel.font = FFDesign.Text.base
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 

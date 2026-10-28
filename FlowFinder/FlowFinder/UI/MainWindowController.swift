@@ -445,6 +445,11 @@ public class MainWindowController: NSWindowController {
     var rightContentHost: FFPaneContentHostView!
     var leftGlassShell: FFGlassShell?
     var rightGlassShell: FFGlassShell?
+    var leftTitleHeader: FFPaneTitleHeaderView!
+    var rightTitleHeader: FFPaneTitleHeaderView!
+    var leftTitleHeaderHeight: NSLayoutConstraint!
+    var rightTitleHeaderHeight: NSLayoutConstraint!
+    var titleScrollOffsets: [PaneSide: CGFloat] = [:]
     /// #3：当前是否单窗口模式（持久化到 single_pane_mode）
     var isSinglePaneMode = false
     /// 批次 1 B1-07：SMB 断线/重连的底部提示
@@ -1291,11 +1296,33 @@ public class MainWindowController: NSWindowController {
             glassShell.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
 
+        // B2：滚动驱动标题区收起/恢复。
+        listView.onVerticalScrollOffset = { [weak self] offset in
+            self?.updateTitleScroll(side: side, offset: offset)
+        }
+        gridView.onVerticalScrollOffset = { [weak self] offset in
+            self?.updateTitleScroll(side: side, offset: offset)
+        }
+
         // 内容裁切层：外层 SquircleView 保留背景与微光阴影，内层裁切工具栏/列表，
         // 让四个顶角都露出卡片的 12pt 连续曲率，而不是被整幅工具栏背景盖成直角。
         let contentClip = FFPaneContentClipView(cornerRadius: FFVisualTokens.Radius.panel)
         contentClip.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(contentClip)
+
+        // B2 标题区（每栏独立）：单栏大标题 + 搜索胶囊；双栏高度归零。
+        let titleHeader = FFPaneTitleHeaderView()
+        contentClip.addSubview(titleHeader)
+        let headerHeight = titleHeader.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            titleHeader.leadingAnchor.constraint(equalTo: contentClip.leadingAnchor),
+            titleHeader.trailingAnchor.constraint(equalTo: contentClip.trailingAnchor),
+            titleHeader.topAnchor.constraint(equalTo: contentClip.topAnchor),
+            headerHeight,
+        ])
+        titleHeader.onSearchQueryChanged = { [weak self] query in
+            self?.applySearchQuery(side: side, query: query)
+        }
 
         // 添加到裁切层
         contentClip.addSubview(toolbar)
@@ -1314,7 +1341,7 @@ public class MainWindowController: NSWindowController {
             contentClip.bottomAnchor.constraint(equalTo: container.bottomAnchor),
 
             // 2026-10-20 #3：标签条已浮到窗口顶，工具栏直接顶到裁切层顶部
-            toolbar.topAnchor.constraint(equalTo: contentClip.topAnchor),
+            toolbar.topAnchor.constraint(equalTo: titleHeader.bottomAnchor),
             toolbar.leadingAnchor.constraint(equalTo: contentClip.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: contentClip.trailingAnchor),
 
@@ -1397,6 +1424,8 @@ public class MainWindowController: NSWindowController {
             leftToolsModule = toolsModule
             leftContentHost = contentHost
             leftGlassShell = glassShell
+            leftTitleHeader = titleHeader
+            leftTitleHeaderHeight = headerHeight
         case .right:
             rightPaneToolbar = toolbar
             rightBreadcrumbBar = breadcrumbBar
@@ -1406,6 +1435,8 @@ public class MainWindowController: NSWindowController {
             rightToolsModule = toolsModule
             rightContentHost = contentHost
             rightGlassShell = glassShell
+            rightTitleHeader = titleHeader
+            rightTitleHeaderHeight = headerHeight
         }
 
         return container
@@ -2351,6 +2382,15 @@ public class MainWindowController: NSWindowController {
             updateViewMode(side: side, mode: state.viewMode)
         }
 
+        // B2：标题区（每栏独立）
+        let title = state.path == "/" ? "Macintosh HD" : {
+            let name = (state.path as NSString).lastPathComponent
+            return name.isEmpty ? state.path : name
+        }()
+        titleHeader(for: side)?.update(title: title, count: state.files.count)
+        titleHeader(for: side)?.setQuery(state.searchQuery)
+        refreshTitleHeaderMode(side: side)
+
         // 问题7修复：刷新状态栏（项目数 + 磁盘可用空间）
         // 磁盘空间走缓存 + 后台读取，不在每次状态发射时同步 statfs。
         let detailsBar = side == .left ? leftDetailsBar : rightDetailsBar
@@ -2887,6 +2927,7 @@ public class MainWindowController: NSWindowController {
         globalTopBar?.setSinglePaneMode(single)
         // 单双栏切换后标签组/工具栏位置重算
         applySidebarHiddenToolbarInset()
+        refreshAllTitleHeaders()
         // 2026-10-20 #3：不再有「单栏单标签 → 拖面板退化成拖窗口」这层状态分支。
         // 拖面板只从标签起手，拖窗口只认区域白名单——行为不再随状态变化。
         updateActivePaneVisual()
@@ -3376,8 +3417,14 @@ extension MainWindowController: PaneToolbarDelegate {
 
     func paneToolbar(_ toolbar: PaneToolbar, didChangeSearchQuery query: String) {
         let side: PaneSide = toolbar === leftPaneToolbar ? .left : .right
+        applySearchQuery(side: side, query: query)
+    }
+
+    /// 工具栏与大标题区共用的搜索入口（含双栏镜像）。
+    func applySearchQuery(side: PaneSide, query: String) {
         let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
         vm.setSearchQuery(query)
+        titleHeader(for: side)?.setQuery(query)
 
         // J2-07 双栏：任一侧输入都镜像到另一侧，两侧各自过滤当前目录。
         guard vm.state.searchScope == .bothPanes else { return }
@@ -3388,6 +3435,7 @@ extension MainWindowController: PaneToolbarDelegate {
         peerToolbar?.setSearchScope(.bothPanes)
         peerVM.setSearchQuery(query)
         peerToolbar?.setSearchQuery(query)
+        titleHeader(for: peerSide)?.setQuery(query)
     }
 
     func paneToolbar(_ toolbar: PaneToolbar, didChangeSearchScope scope: FFSearchScope) {

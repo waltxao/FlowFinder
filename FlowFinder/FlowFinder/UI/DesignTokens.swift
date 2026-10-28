@@ -162,6 +162,8 @@ enum FFDesign {
     // 2026-10-17 收敛：删除并存的 Typography（10/11/11sb/13sb）与 Text 两套令牌。
     // 每档只有一个条目，任何字号都必须指向此处，不得再直接写 systemFont(ofSize:)。
     enum Text {
+        /// 22 semibold：B2 单栏大标题
+        static let largeTitle = NSFont.systemFont(ofSize: 22, weight: .semibold)
         /// 17 semibold：空态主标题、引导页标题
         static let xl = NSFont.systemFont(ofSize: 17, weight: .semibold)
         /// 15 semibold：详情栏文件名、弹窗标题

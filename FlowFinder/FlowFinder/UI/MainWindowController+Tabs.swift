@@ -65,6 +65,7 @@ extension MainWindowController: PaneTabStripDelegate {
             }
             host.showTool()
         }
+        refreshTitleHeaderMode(side: side)
     }
 
     func tabStrip(for side: PaneSide) -> PaneTabStripView? {

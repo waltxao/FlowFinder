@@ -84,6 +84,7 @@ class PaneToolbar: NSView, FFRegionAware {
         FFToolbarRow2Preferences.defaultItems
     var visibleRow2ItemsForTesting: Set<FFToolbarRow2Item> { visibleRow2Items }
     var searchFieldForTesting: NSTextField { searchTextField }
+    var isSearchContainerHiddenForTesting: Bool { searchContainer?.isHidden ?? true }
 
     /// 左边缘缩进。侧栏隐藏后这一栏顶到窗口最左，红绿灯与「显示侧栏」浮动按钮会压在
     /// 导航按钮上，所以窗口会把这里推到它们右侧；侧栏可见时回到常规 8pt。
@@ -645,6 +646,11 @@ class PaneToolbar: NSView, FFRegionAware {
     }
 
     /// J2-07：程序化同步搜索词（双栏镜像用，不触发 delegate）。
+    /// B2：单栏时搜索由大标题区承担，隐藏工具栏搜索框；双栏恢复。
+    func setSearchContainerVisible(_ visible: Bool) {
+        searchContainer?.isHidden = !visible
+    }
+
     func setSearchQuery(_ query: String) {
         guard searchTextField.stringValue != query else { return }
         isProgrammaticSearchUpdate = true

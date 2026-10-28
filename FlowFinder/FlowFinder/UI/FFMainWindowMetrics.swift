@@ -14,6 +14,7 @@ enum FFMainWindowMetrics {
     static let titleLargeFontSize: CGFloat = 22
     static let titleScrolledFontSize: CGFloat = 32
     static let titleCompactHeight: CGFloat = 32
+    static let titleHeroHeight: CGFloat = 104
     static let titleCollapseThreshold: CGFloat = 24
     static let searchCapsuleHeight: CGFloat = 56
 

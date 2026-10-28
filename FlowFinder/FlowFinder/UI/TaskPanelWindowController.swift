@@ -152,7 +152,7 @@ public class TaskPanelWindowController: NSWindowController {
         contentView.addSubview(scrollView)
 
         emptyLabel = NSTextField(labelWithString: "暂无任务")
-        emptyLabel.font = NSFont.systemFont(ofSize: 13)
+        emptyLabel.font = FFDesign.Text.base
         emptyLabel.textColor = FFVisualTokens.hint
         emptyLabel.isHidden = true
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false

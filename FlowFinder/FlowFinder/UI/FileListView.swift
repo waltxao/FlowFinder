@@ -687,6 +687,18 @@ public class FileListView: NSView, FFRegionAware {
     public override var mouseDownCanMoveWindow: Bool { false }
     private var tableView: NSTableView!
     private var scrollView: NSScrollView!
+    /// B2：滚动偏移回调（驱动单栏大标题收起/恢复）。
+    var onVerticalScrollOffset: ((CGFloat) -> Void)?
+
+    /// 用滚动条比例换算距顶部距离：clip 的 origin 会受撑开/inset 影响，顶部不为 0。
+    private func reportVerticalScrollOffset() {
+        guard let scrollView else { return }
+        let clipHeight = scrollView.contentView.bounds.height
+        let docHeight = scrollView.documentView?.frame.height ?? 0
+        let maxOffset = max(0, docHeight - clipHeight)
+        let value = scrollView.verticalScroller?.doubleValue ?? 0
+        onVerticalScrollOffset?(maxOffset * value)
+    }
     private var cancellables = Set<AnyCancellable>()
     private var lastFilesCount: Int = -1
 
@@ -1176,7 +1188,7 @@ public class FileListView: NSView, FFRegionAware {
         ])
         self.stickyHeader = sticky
 
-        // 任务 F11-5: 监听 clipView 滚动，刷新粘性标题
+    // 任务 F11-5: 监听 clipView 滚动，刷新粘性标题
         let clipView = scrollView.contentView
         clipView.postsBoundsChangedNotifications = true
         clipViewObserver = NotificationCenter.default.addObserver(
@@ -1185,6 +1197,7 @@ public class FileListView: NSView, FFRegionAware {
             queue: .main
         ) { [weak self] _ in
             self?.updateStickyHeader()
+            self?.reportVerticalScrollOffset()
         }
 
         // 注册 tableView 为拖拽目标（NSTableViewDataSource 的 validateDrop/acceptDrop
