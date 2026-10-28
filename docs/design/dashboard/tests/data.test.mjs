@@ -1,0 +1,302 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { loadData, validateData } from '../scripts/validate-data.mjs';
+
+const data = loadData();
+const clone = () => structuredClone(data);
+
+const MODULE_FIELDS = [
+  'id',
+  'order',
+  'title',
+  'nav',
+  'group',
+  'designStatus',
+  'implStatus',
+  'batches',
+  'sourceMocks',
+  'demo',
+  'responsibility',
+  'mustMatch',
+  'interactions',
+  'states',
+  'gaps',
+  'codeMap',
+  'ledgerTags',
+  'evidence',
+  'acceptance'
+];
+
+test('data.js loads through a fake window and passes schema validation', () => {
+  assert.equal(typeof data, 'object');
+  assert.ok(Array.isArray(data.modules));
+  assert.deepEqual(validateData(data), []);
+});
+
+test('module inventory matches MODULE-INVENTORY.md', () => {
+  const expected = [
+    { id: 'main-window', order: 1, designStatus: 'pending', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
+    { id: 'sidebar', order: 2, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
+    { id: 'tabs', order: 3, designStatus: 'locked', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
+    { id: 'top-bar', order: 4, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
+    { id: 'list', order: 5, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
+    { id: 'grid', order: 6, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'static' },
+    { id: 'dock', order: 7, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
+    { id: 'settings', order: 8, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
+    { id: 'tag-manager', order: 9, designStatus: 'locked', implStatus: 'not_started', batches: ['B3'], demoType: 'static' },
+    { id: 'duplicate', order: 10, designStatus: 'locked', implStatus: 'not_started', batches: ['B4'], demoType: 'static' },
+    { id: 'tasks', order: 11, designStatus: 'locked', implStatus: 'not_started', batches: ['B4'], demoType: 'static' },
+    { id: 'welcome-preview', order: 12, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
+    { id: 'sheets', order: 13, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
+    { id: 'states', order: 14, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'live' },
+    { id: 'icons', order: 15, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2', 'B5'], demoType: 'static' },
+    { id: 'motion-tokens', order: 16, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2', 'B5'], demoType: 'live' }
+  ];
+
+  assert.equal(data.modules.length, 16);
+  assert.deepEqual(
+    data.modules.map(({ id, order, designStatus, implStatus, batches, demo }) => ({
+      id,
+      order,
+      designStatus,
+      implStatus,
+      batches,
+      demoType: demo.type
+    })),
+    expected
+  );
+});
+
+test('every module has the complete field set and usable content', () => {
+  const ids = new Set();
+  const orders = new Set();
+
+  for (const module of data.modules) {
+    for (const field of MODULE_FIELDS) {
+      assert.ok(Object.hasOwn(module, field), `${module.id} missing ${field}`);
+    }
+
+    assert.match(module.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    assert.ok(!ids.has(module.id), `duplicate module ${module.id}`);
+    ids.add(module.id);
+
+    assert.ok(Number.isInteger(module.order));
+    assert.ok(!orders.has(module.order), `duplicate order ${module.order}`);
+    orders.add(module.order);
+
+    assert.ok(module.title.trim(), `${module.id} title`);
+    assert.ok(module.nav.trim(), `${module.id} nav`);
+    assert.ok(module.responsibility.trim(), `${module.id} responsibility`);
+    assert.ok(module.mustMatch.length > 0, `${module.id} mustMatch`);
+    assert.ok(module.interactions.length > 0, `${module.id} interactions`);
+    assert.ok(module.states.length > 0, `${module.id} states`);
+    assert.ok(module.codeMap.length > 0, `${module.id} codeMap`);
+    assert.ok(module.ledgerTags.length > 0, `${module.id} ledgerTags`);
+    assert.ok(Array.isArray(module.evidence), `${module.id} evidence`);
+    assert.ok(Array.isArray(module.sourceMocks), `${module.id} sourceMocks`);
+
+    assert.ok(['live', 'static'].includes(module.demo.type), `${module.id} demo.type`);
+    if (module.demo.type === 'live') {
+      assert.match(module.demo.src, /^assets\/demos\/.+\.html$/, `${module.id} live demo src`);
+    } else {
+      assert.match(module.demo.src, /^assets\/frames\/.+\.png$/, `${module.id} static frame src`);
+    }
+    assert.equal(module.demo.frame.length, 2);
+
+    assert.ok(module.acceptance.tests.trim(), `${module.id} acceptance.tests`);
+    assert.ok(Number.isInteger(module.acceptance.screenshots));
+    assert.equal(typeof module.acceptance.docs, 'boolean');
+    assert.ok(module.acceptance.desktopVersion.trim(), `${module.id} acceptance.desktopVersion`);
+  }
+
+  assert.equal(ids.size, 16);
+  assert.equal(orders.size, 16);
+});
+
+test('seven batches and all module references agree in both directions', () => {
+  assert.equal(data.batches.length, 7);
+  const batchIds = new Set(data.batches.map((batch) => batch.id));
+  assert.equal(batchIds.size, 7);
+
+  const moduleIds = new Set(data.modules.map((module) => module.id));
+  for (const batch of data.batches) {
+    assert.ok(batch.id.trim());
+    assert.ok(batch.title.trim());
+    assert.ok(['not_started', 'in_progress', 'implemented', 'accepted'].includes(batch.status));
+    assert.ok(batch.acceptance.trim());
+    assert.ok(Array.isArray(batch.moduleIds));
+    for (const moduleId of batch.moduleIds) {
+      assert.ok(moduleIds.has(moduleId), `${batch.id} references unknown module ${moduleId}`);
+    }
+  }
+
+  for (const module of data.modules) {
+    for (const batchId of module.batches) {
+      assert.ok(batchIds.has(batchId), `${module.id} references unknown batch ${batchId}`);
+      const batch = data.batches.find((candidate) => candidate.id === batchId);
+      assert.ok(batch.moduleIds.includes(module.id), `${batchId} omits ${module.id}`);
+    }
+  }
+});
+
+test('all eight decisions have two concrete options and an existing module', () => {
+  const decisionIds = [
+    'D-dock-geometry',
+    'D-topbar-density',
+    'D-tag-colors',
+    'D-meta-columns',
+    'D-grid-geometry',
+    'D-dark-mode',
+    'D-single-pane-chrome',
+    'D-welcome-placement'
+  ];
+
+  assert.equal(data.decisions.length, 8);
+  assert.deepEqual(data.decisions.map((decision) => decision.id), decisionIds);
+
+  for (const decision of data.decisions) {
+    assert.ok(decision.title.trim(), `${decision.id} title`);
+    assert.ok(decision.question.trim(), `${decision.id} question`);
+    assert.ok(decision.source.trim(), `${decision.id} source`);
+    assert.ok(data.modules.some((module) => module.id === decision.moduleId), decision.id);
+    assert.equal(decision.options.length, 2, `${decision.id} options`);
+    assert.equal(new Set(decision.options.map((option) => option.id)).size, 2, `${decision.id} option ids`);
+    for (const option of decision.options) {
+      assert.ok(option.id.trim(), `${decision.id} option id`);
+      assert.ok(option.label.trim(), `${decision.id} option label`);
+      assert.ok(option.values.trim(), `${decision.id} option values`);
+    }
+  }
+});
+
+test('tokens and meta carry the confirmed values', () => {
+  assert.equal(data.meta.lastSyncedCommit, '5199c29');
+  assert.equal(data.meta.desktopVersion, '26102804');
+  assert.deepEqual(data.meta.sourceDocs, ['docs/HANDOVER.md', 'docs/REQUIREMENTS-LEDGER.md']);
+
+  assert.deepEqual(data.tokens.rowHeight, {
+    compact: [36, 30],
+    standard: [40, 34],
+    relaxed: [44, 38]
+  });
+  assert.deepEqual(data.tokens.dock, {
+    pillSingle: 340,
+    pillDual: 180,
+    card132Single: 568,
+    card132Dual: 402,
+    card240Single: 552,
+    card240Dual: 402,
+    preview132: 60,
+    preview240: 110
+  });
+  assert.deepEqual(data.tokens.radius, { panel: 12, pill: 27, tag: 9 });
+  assert.deepEqual(data.tokens.motion, { standard: 0.36, reduce: 0.12, hero: 0.2 });
+});
+
+test('glossary has all twelve terms and archive has at least four entries', () => {
+  const requiredTerms = [
+    '模块页',
+    '设计状态',
+    '实现状态',
+    '决策卡',
+    '冻结',
+    '证据',
+    '数据过期',
+    '规格级一致',
+    '五件套验收',
+    '待记录',
+    '批次',
+    '台账条目'
+  ];
+
+  assert.ok(data.terms.length >= 12);
+  for (const term of requiredTerms) {
+    assert.ok(data.terms.some((entry) => entry.term === term), `missing term ${term}`);
+  }
+  for (const entry of data.terms) {
+    assert.ok(entry.term.trim(), 'term name');
+    assert.ok(entry.definition.trim(), `${entry.term} definition`);
+  }
+
+  assert.ok(data.archive.length >= 4);
+  for (const entry of data.archive) {
+    assert.ok(entry.title.trim());
+    assert.match(entry.date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(entry.source.trim(), `${entry.title} source`);
+    assert.ok(entry.replacedBy.trim(), `${entry.title} replacedBy`);
+    assert.ok(entry.link.trim(), `${entry.title} link`);
+  }
+});
+
+test('validator rejects duplicate ids and wrong module counts', () => {
+  const duplicate = clone();
+  duplicate.modules[1].id = duplicate.modules[0].id;
+  assert.ok(validateData(duplicate).some((error) => error.includes('duplicate module id')));
+
+  const shortened = clone();
+  shortened.modules.pop();
+  assert.ok(validateData(shortened).some((error) => error.includes('exactly 16 modules')));
+});
+
+test('validator rejects illegal enums, batch refs and decision targets', () => {
+  const fixture = clone();
+  fixture.modules[0].designStatus = 'frozen';
+  fixture.modules[0].implStatus = 'partial';
+  fixture.modules[0].group = 'misc';
+  fixture.modules[0].batches.push('B99');
+  fixture.decisions[0].moduleId = 'ghost';
+  fixture.decisions[1].options.pop();
+
+  const errors = validateData(fixture);
+  const expectedFragments = [
+    'designStatus',
+    'implStatus',
+    'group',
+    'B99',
+    'unknown module ghost',
+    'exactly 2 options'
+  ];
+
+  for (const fragment of expectedFragments) {
+    assert.ok(errors.some((error) => error.includes(fragment)), `missing error for ${fragment}`);
+  }
+});
+
+test('validator rejects thin glossaries, archives and empty definitions', () => {
+  const fixture = clone();
+  fixture.terms = fixture.terms.slice(0, 11);
+  fixture.terms[0].definition = '   ';
+  fixture.archive = fixture.archive.slice(0, 3);
+
+  const errors = validateData(fixture);
+  assert.ok(errors.some((error) => error.includes('at least 12 terms')));
+  assert.ok(errors.some((error) => error.includes('definition')));
+  assert.ok(errors.some((error) => error.includes('at least 4 archive')));
+});
+
+test('validator checks demo schema but not demo or evidence file existence', () => {
+  const badType = clone();
+  badType.modules[0].demo = { type: 'video', src: 'assets/demos/main-window.html' };
+  assert.ok(validateData(badType).some((error) => error.includes('demo.type')));
+
+  const badSrc = clone();
+  badSrc.modules[0].demo = { type: 'live', src: 'assets/demos/main-window.png' };
+  assert.ok(validateData(badSrc).some((error) => error.includes('demo.src')));
+
+  const missingEvidence = clone();
+  delete missingEvidence.modules[5].evidence;
+  assert.ok(validateData(missingEvidence).some((error) => error.includes('evidence')));
+
+  const missingFiles = clone();
+  missingFiles.modules[0].demo.src = 'assets/demos/never-created.html';
+  missingFiles.modules[0].evidence = [
+    {
+      label: '尚未采集的截图',
+      path: 'assets/evidence/never-created/shot.png',
+      version: '26102804',
+      date: '2026-10-28'
+    }
+  ];
+  assert.deepEqual(validateData(missingFiles), []);
+});
