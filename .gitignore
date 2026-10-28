@@ -60,3 +60,5 @@ rust-core/*relinked*.dylib
 
 # 调试日志
 docs/*.log
+
+.worktrees/
