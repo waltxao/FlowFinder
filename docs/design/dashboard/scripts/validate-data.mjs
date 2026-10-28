@@ -347,14 +347,27 @@ export function validateData(data, { baseDir = DASHBOARD_ROOT } = {}) {
             !isRecord(option) ||
             !isNonEmptyString(option.id) ||
             !isNonEmptyString(option.label) ||
-            !isNonEmptyString(option.values)
+            !isNonEmptyString(option.values) ||
+            !isNonEmptyString(option.description)
           ) {
-            errors.push(`${label} options[${optionIndex}] must contain id, label and values`);
+            errors.push(`${label} options[${optionIndex}] must contain id, label, values and description`);
             return;
           }
           if (optionIds.has(option.id)) errors.push(`${label} duplicate option id ${option.id}`);
           optionIds.add(option.id);
         });
+
+        // A confirmed decision is read-only in the dashboard; it must name the
+        // option that was confirmed so the card can show the confirmed choice.
+        if (decision.status === 'confirmed') {
+          if (!isNonEmptyString(decision.confirmedOption)) {
+            errors.push(`${label} confirmedOption is required when status is confirmed`);
+          } else if (!optionIds.has(decision.confirmedOption)) {
+            errors.push(`${label} confirmedOption references unknown option ${decision.confirmedOption}`);
+          }
+        } else if (hasOwn(decision, 'confirmedOption') && !isNonEmptyString(decision.confirmedOption)) {
+          errors.push(`${label} confirmedOption must be a non-empty string when present`);
+        }
       }
     });
   }

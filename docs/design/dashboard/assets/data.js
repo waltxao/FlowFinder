@@ -658,8 +658,8 @@ window.DASHBOARD_DATA = {
       question: "药丸/卡片/预览常量按确认稿还是当前实现？",
       source: "2026-10-28 设计总稿 / MODULE-INVENTORY",
       options: [
-        { id: "confirmed", label: "确认稿", values: "340 / 568 / 552 / 60 / 110" },
-        { id: "current", label: "当前实现", values: "300 / 552 / 552 / 66 / 110" }
+        { id: "confirmed", label: "确认稿", values: "340 / 568 / 552 / 60 / 110", description: "保留两份确认稿原值，132 更宽、信息更松" },
+        { id: "current", label: "当前实现", values: "300 / 552 / 552 / 66 / 110", description: "与现有代码一致，但偏离确认稿 340/568" }
       ]
     },
     {
@@ -670,8 +670,8 @@ window.DASHBOARD_DATA = {
       question: "工具栏按 26pt 单行还是 30pt 两行 + 本栏范围选择器？",
       source: "ff-hero-scroll / ff-skeleton-direction",
       options: [
-        { id: "single-row", label: "26pt 单行", values: "26pt · 单行 · 无本栏选择器" },
-        { id: "two-rows", label: "30pt 两行 + 本栏", values: "30pt · 两行 · 含本栏范围选择器" }
+        { id: "single-row", label: "26pt 单行", values: "26pt · 单行 · 无本栏选择器", description: "更紧凑、贴近 hero-scroll" },
+        { id: "two-rows", label: "30pt 两行 + 本栏", values: "30pt · 两行 · 含本栏范围选择器", description: "信息更全但更重" }
       ]
     },
     {
@@ -682,8 +682,8 @@ window.DASHBOARD_DATA = {
       question: "标签颜色用系统固定 7 色，还是 7 色 + 自定义映射？",
       source: "ff-tag-colors",
       options: [
-        { id: "fixed-seven", label: "固定 7 色", values: "红橙黄绿蓝紫灰 + 名称，不允许自定义" },
-        { id: "seven-custom", label: "7 色 + 自定义", values: "系统 7 色 + 自定义取色映射" }
+        { id: "fixed-seven", label: "固定 7 色", values: "红橙黄绿蓝紫灰 + 名称，不允许自定义", description: "完全跟随 Finder" },
+        { id: "seven-custom", label: "7 色 + 自定义", values: "系统 7 色 + 自定义取色映射", description: "表达更丰富，Finder 只能映射基础色" }
       ]
     },
     {
@@ -694,8 +694,8 @@ window.DASHBOARD_DATA = {
       question: "元信息列用定宽 168/138，还是随窗口自适应均分？",
       source: "ff-columns",
       options: [
-        { id: "fixed", label: "定宽", values: "宽栏 168 / 窄栏 138" },
-        { id: "adaptive", label: "自适应均分", values: "剩余宽度按列均分" }
+        { id: "fixed", label: "定宽", values: "宽栏 168 / 窄栏 138", description: "列宽稳定" },
+        { id: "adaptive", label: "自适应均分", values: "剩余宽度按列均分", description: "随窗口伸缩，可能漂" }
       ]
     },
     {
@@ -706,8 +706,8 @@ window.DASHBOARD_DATA = {
       question: "112×124 / 间距 16 / 13 是否作为最终网格规格？",
       source: "B2 实现（缺独立确认稿）",
       options: [
-        { id: "b2-values", label: "沿用 B2 实现", values: "112×124 / 间距 16 / 名称 13pt" },
-        { id: "pending-design", label: "等待设计确认", values: "不使用 B2 实现值，补独立确认稿后再定" }
+        { id: "b2-values", label: "沿用 B2 实现", values: "112×124 / 间距 16 / 名称 13pt", description: "沿用 B2 实现" },
+        { id: "pending-design", label: "等待设计确认", values: "不使用 B2 实现值，补独立确认稿后再定", description: "需先出确认稿" }
       ]
     },
     {
@@ -718,8 +718,8 @@ window.DASHBOARD_DATA = {
       question: "深色是否逐屏与浅色同等确认，还是首版只承诺浅色？",
       source: "2026-10-28 设计总稿",
       options: [
-        { id: "per-page", label: "逐屏确认", values: "16 个模块逐屏确认深色，与浅色同等验收" },
-        { id: "light-only", label: "仅浅色", values: "首版只承诺浅色，深色不纳入验收" }
+        { id: "per-page", label: "逐屏确认", values: "16 个模块逐屏确认深色，与浅色同等验收", description: "一致性好，工作量大" },
+        { id: "light-only", label: "仅浅色", values: "首版只承诺浅色，深色不纳入验收", description: "先收敛范围" }
       ]
     },
     {
@@ -730,8 +730,8 @@ window.DASHBOARD_DATA = {
       question: "单栏采用 hero-scroll 全局标签条，还是当前每栏标签条 + 两行工具栏？",
       source: "ff-hero-scroll / 当前实现",
       options: [
-        { id: "hero-global", label: "全局标签条", values: "hero-scroll 方案：单栏全局标签条 + 单行工具栏" },
-        { id: "per-pane", label: "每栏标签条", values: "当前方案：每栏标签条 + 两行工具栏" }
+        { id: "hero-global", label: "全局标签条", values: "hero-scroll 方案：单栏全局标签条 + 单行工具栏", description: "贴合确认稿，需重构现有 chrome" },
+        { id: "per-pane", label: "每栏标签条", values: "当前方案：每栏标签条 + 两行工具栏", description: "改动小，但与稿不一致" }
       ]
     },
     {
@@ -742,8 +742,8 @@ window.DASHBOARD_DATA = {
       question: "单栏打开欢迎页时占当前栏，还是自动分栏到另一栏？",
       source: "ff-pages-rest / FFToolTabPlacementPolicy",
       options: [
-        { id: "occupy-current", label: "占当前栏", values: "在当前单栏打开，不自动分栏" },
-        { id: "auto-split", label: "自动分栏", values: "无欢迎标签时自动切成双栏放到另一栏" }
+        { id: "occupy-current", label: "占当前栏", values: "在当前单栏打开，不自动分栏", description: "按 pages-rest 稿" },
+        { id: "auto-split", label: "自动分栏", values: "无欢迎标签时自动切成双栏放到另一栏", description: "与工具页规则一致但违背欢迎页例外" }
       ]
     }
   ],

@@ -108,9 +108,23 @@ if (pendingValue !== pendingDecisions.length) {
   fail(`pending-decisions stat expected ${pendingDecisions.length}, got ${pendingValue}`);
 }
 
+if (!dom.includes('"exportDecisions":"function"')) {
+  fail('window.__exportDecisions is not exposed as a function');
+}
+
 const decisionLinks = dom.match(/data-decision-module="/g) || [];
 if (decisionLinks.length !== pendingDecisions.length) {
   fail(`pending decision links expected ${pendingDecisions.length}, got ${decisionLinks.length}`);
+}
+
+// 总览的「查看决策卡」必须直达模块页内的决策卡锚点。
+for (const decision of pendingDecisions) {
+  const module = data.modules.find((candidate) => candidate.id === decision.moduleId);
+  if (!module) fail(`decision ${decision.id} references unknown module ${decision.moduleId}`);
+  const expectedHref = `href="#/module/${module.id}/decision-${decision.id}"`;
+  if (!dom.includes(expectedHref)) {
+    fail(`overview decision link for ${decision.id} does not target its card anchor (${expectedHref})`);
+  }
 }
 
 for (const batch of data.batches) {
@@ -225,6 +239,20 @@ if (!dockDesignHtml.includes('300 / 552 / 552 / 66 / 110')) {
   fail('current option values are not rendered verbatim');
 }
 
+const dockDecision = data.decisions.find((decision) => decision.id === 'D-dock-geometry');
+if (!dockDecision) fail('dock decision missing from data.js');
+if (!dockDesignHtml.includes('id="decision-D-dock-geometry"')) {
+  fail('dock decision card id anchor missing');
+}
+for (const option of dockDecision.options) {
+  if (!dockDesignHtml.includes(`data-option-desc="${option.id}"`)) {
+    fail(`dock option ${option.id} tradeoff line missing`);
+  }
+  if (!dockDesignHtml.includes(option.description)) {
+    fail(`dock option ${option.id} tradeoff text is not rendered verbatim`);
+  }
+}
+
 // 阻塞双口径：designStatus=pending（sidebar 无决策）与 pending 决策（tag-manager 设计已冻结）。
 const sidebarDom = dumpDom(`file://${indexPath}?selftest=1#/module/sidebar`);
 if (!sidebarDom.includes('data-status="blocked"')) {
@@ -238,6 +266,92 @@ if (!tagManagerDom.includes('data-status="blocked"')) {
 }
 if (!tagManagerDom.includes('data-decision-card="D-tag-colors"')) {
   fail('tag-manager decision card missing');
+}
+
+// settings 无 pending 决策且设计已冻结：必须不阻塞。
+const settingsDom = dumpDom(`file://${indexPath}?selftest=1#/module/settings`);
+if (!settingsDom.includes('data-route="module/settings"')) fail('settings route identity missing');
+if (settingsDom.includes('data-status="blocked"') || settingsDom.includes('阻塞（待确认）')) {
+  fail('settings (locked design, no pending decision) must not be blocked');
+}
+
+// 全部 8 张决策卡：卡、A/B 标签、两个选项与各自取舍说明都要逐模块出现。
+const moduleDoms = new Map([
+  ['dock', moduleDom],
+  ['sidebar', sidebarDom],
+  ['tag-manager', tagManagerDom]
+]);
+function moduleDomFor(moduleId) {
+  if (!moduleDoms.has(moduleId)) {
+    moduleDoms.set(moduleId, dumpDom(`file://${indexPath}?selftest=1#/module/${moduleId}`));
+  }
+  return moduleDoms.get(moduleId);
+}
+
+const decisionsByModule = new Map();
+for (const decision of data.decisions) {
+  if (!decisionsByModule.has(decision.moduleId)) decisionsByModule.set(decision.moduleId, []);
+  decisionsByModule.get(decision.moduleId).push(decision);
+}
+
+let renderedCards = 0;
+let renderedOptions = 0;
+for (const [moduleId, decisions] of decisionsByModule) {
+  const moduleText = moduleDomFor(moduleId);
+
+  const aLabels = (moduleText.match(/选项 A/g) || []).length;
+  const bLabels = (moduleText.match(/选项 B/g) || []).length;
+  if (aLabels !== decisions.length || bLabels !== decisions.length) {
+    fail(
+      `${moduleId} expected ${decisions.length} A/B labels each, got A=${aLabels} B=${bLabels}`
+    );
+  }
+
+  for (const decision of decisions) {
+    renderedCards += 1;
+    if (!moduleText.includes(`data-decision-card="${decision.id}"`)) {
+      fail(`decision card ${decision.id} missing on ${moduleId}`);
+    }
+    if (!moduleText.includes(`id="decision-${decision.id}"`)) {
+      fail(`decision card ${decision.id} anchor id missing on ${moduleId}`);
+    }
+    for (const option of decision.options) {
+      renderedOptions += 1;
+      if (!moduleText.includes(`data-option="${option.id}"`)) {
+        fail(`option button ${decision.id}/${option.id} missing on ${moduleId}`);
+      }
+      if (!moduleText.includes(`data-option-desc="${option.id}"`)) {
+        fail(`option tradeoff ${decision.id}/${option.id} missing on ${moduleId}`);
+      }
+      if (!moduleText.includes(option.description)) {
+        fail(`option tradeoff text not rendered verbatim: ${decision.id}/${option.id}`);
+      }
+      if (!moduleText.includes(option.values)) {
+        fail(`option values not rendered verbatim: ${decision.id}/${option.id}`);
+      }
+    }
+  }
+
+  const optionCards = (moduleText.match(/data-option-card="/g) || []).length;
+  if (optionCards !== decisions.length * 2) {
+    fail(`${moduleId} expected ${decisions.length * 2} option cards, got ${optionCards}`);
+  }
+}
+if (renderedCards !== data.decisions.length || renderedCards !== 8) {
+  fail(`expected 8 decision cards across modules, got ${renderedCards}`);
+}
+if (renderedOptions !== data.decisions.length * 2 || renderedOptions !== 16) {
+  fail(`expected 16 decision options across modules, got ${renderedOptions}`);
+}
+
+// 锚点路由：#/module/dock/decision-<id> 仍落在 dock 页并标记锚点。
+const anchoredDom = dumpDom(`file://${indexPath}?selftest=1#/module/dock/decision-D-dock-geometry`);
+if (!anchoredDom.includes('data-route="module/dock"')) fail('anchored route did not land on dock');
+if (!anchoredDom.includes('data-anchor="decision-D-dock-geometry"')) {
+  fail('anchored route did not carry data-anchor');
+}
+if (!anchoredDom.includes('id="decision-D-dock-geometry"')) {
+  fail('anchored route target card missing');
 }
 
 function decodeHtml(text) {
@@ -271,6 +385,12 @@ if (!decisionDom.includes('data-route="module/dock"')) {
 
 if (decisionPayload.chosen !== 'confirmed') {
   fail(`decisiontest chosen expected confirmed, got ${decisionPayload.chosen}`);
+}
+if (decisionPayload.mode !== 'pending') {
+  fail(`decisiontest mode expected pending, got ${decisionPayload.mode}`);
+}
+if (decisionPayload.decisionStatus !== 'pending') {
+  fail(`decisiontest decisionStatus expected pending, got ${decisionPayload.decisionStatus}`);
 }
 if (decisionPayload.stored !== 'confirmed') {
   fail(`localStorage ffdash:decision:D-dock-geometry expected confirmed, got ${decisionPayload.stored}`);
@@ -309,7 +429,81 @@ if (!decisionDom.includes('data-record-chip="pending"')) {
   fail('pending-record chip marker missing');
 }
 if (!decisionDom.includes('待记录')) fail('pending-record chip text missing');
+if (!decisionDom.includes('data-decision-status="pending"')) {
+  fail('selection must not change the decision status away from pending');
+}
 if (!decisionDom.includes('data-status="blocked"')) fail('selected dock page lost blocked badge');
 if (!decisionDom.includes('阻塞（待确认）')) fail('selected dock page lost blocked chip text');
+
+// ---- 已确认决策只读回归 ----
+// ?decisiontest=confirmed 仅在页面内存里把 D-dock-geometry 标为 confirmed 并写入陈旧本地键，
+// 不修改 data.js；用于验证「已确认只读、不显示待记录、不导出」。
+const confirmedDom = dumpDom(`file://${indexPath}?decisiontest=confirmed`);
+const confirmedPayload = decisionTestPayload(confirmedDom);
+if (!confirmedPayload) fail('confirmed decisiontest payload missing');
+if (!confirmedDom.includes('data-route="module/dock"')) {
+  fail('confirmed decisiontest did not land on the dock module page');
+}
+if (confirmedPayload.mode !== 'confirmed') {
+  fail(`confirmed decisiontest mode expected confirmed, got ${confirmedPayload.mode}`);
+}
+if (confirmedPayload.decisionStatus !== 'confirmed') {
+  fail(`confirmed decision status expected confirmed, got ${confirmedPayload.decisionStatus}`);
+}
+if (confirmedPayload.cardState !== 'confirmed') {
+  fail(`confirmed cardState expected confirmed, got ${confirmedPayload.cardState}`);
+}
+if (confirmedPayload.readOnly !== 'true') {
+  fail(`confirmed card must be data-read-only="true", got ${confirmedPayload.readOnly}`);
+}
+if (confirmedPayload.confirmedOption !== 'current') {
+  fail(`confirmed choice expected current, got ${confirmedPayload.confirmedOption}`);
+}
+if (confirmedPayload.recordChip !== false) {
+  fail('confirmed decision card must not show a local record chip');
+}
+if (confirmedPayload.buttonDisabled !== true) {
+  fail('confirmed decision option buttons must be disabled');
+}
+if (confirmedPayload.staleStored !== 'confirmed') {
+  fail(`stale local selection was not present before the read-only click (${confirmedPayload.staleStored})`);
+}
+if (confirmedPayload.stored !== 'confirmed') {
+  fail(`read-only click must not rewrite localStorage, got ${confirmedPayload.stored}`);
+}
+if (!Array.isArray(confirmedPayload.exported) || confirmedPayload.exported.length !== 0) {
+  fail(`confirmed decision must not be exported, got ${JSON.stringify(confirmedPayload.exported)}`);
+}
+
+if (!confirmedDom.includes('data-card-state="confirmed"')) {
+  fail('confirmed decision card state missing from DOM');
+}
+if (!confirmedDom.includes('data-confirmed-option="current"')) {
+  fail('confirmed option attribute missing from DOM');
+}
+if (!confirmedDom.includes('data-confirmed-choice="current"')) {
+  fail('confirmed choice line missing from DOM');
+}
+if (!confirmedDom.includes('data-option-card="current" data-confirmed="true"')) {
+  fail('confirmed option card is not marked');
+}
+if (!confirmedDom.includes('data-option="current" disabled')) {
+  fail('confirmed option button is not disabled');
+}
+if (!confirmedDom.includes('已确认：')) fail('confirmed choice text missing');
+if (!confirmedDom.includes('data-decision-status="confirmed"')) {
+  fail('confirmed decision status chip missing');
+}
+if (confirmedDom.includes('data-card-state="pending-record"') || confirmedDom.includes('data-selected-option=')) {
+  fail('confirmed decision still renders local pending-record selection');
+}
+if (confirmedDom.includes('待记录')) fail('confirmed decision page must not show 待记录');
+
+// confirmed 夹具只在浏览器内存里改状态；data.js 必须仍是 pending。
+const reloadedData = loadData();
+const reloadedDockDecision = reloadedData.decisions.find((decision) => decision.id === 'D-dock-geometry');
+if (!reloadedDockDecision || reloadedDockDecision.status !== 'pending') {
+  fail('confirmed regression must not persist to data.js');
+}
 
 console.log('smoke ok');

@@ -169,7 +169,14 @@ test('all eight decisions have two concrete options and an existing module', () 
       assert.ok(option.id.trim(), `${decision.id} option id`);
       assert.ok(option.label.trim(), `${decision.id} option label`);
       assert.ok(option.values.trim(), `${decision.id} option values`);
+      assert.ok(option.description.trim(), `${decision.id} ${option.id} option description`);
     }
+    // 取舍说明必须是逐选项的真实差异，不能是两个选项共用一句话。
+    assert.equal(
+      new Set(decision.options.map((option) => option.description)).size,
+      2,
+      `${decision.id} option descriptions must differ`
+    );
   }
 });
 
@@ -264,6 +271,33 @@ test('validator rejects illegal enums, batch refs and decision targets', () => {
   for (const fragment of expectedFragments) {
     assert.ok(errors.some((error) => error.includes(fragment)), `missing error for ${fragment}`);
   }
+});
+
+test('validator requires a per-option tradeoff and a confirmed choice', () => {
+  const missingDescription = clone();
+  delete missingDescription.decisions[0].options[0].description;
+  assert.ok(
+    validateData(missingDescription).some((error) =>
+      error.includes('options[0] must contain id, label, values and description')
+    ),
+    validateData(missingDescription).join('\n')
+  );
+
+  const confirmed = clone();
+  confirmed.decisions[0].status = 'confirmed';
+  assert.ok(
+    validateData(confirmed).some((error) => error.includes('confirmedOption is required')),
+    validateData(confirmed).join('\n')
+  );
+
+  confirmed.decisions[0].confirmedOption = 'confirmed';
+  assert.deepEqual(validateData(confirmed), []);
+
+  confirmed.decisions[0].confirmedOption = 'ghost';
+  assert.ok(
+    validateData(confirmed).some((error) => error.includes('confirmedOption references unknown option ghost')),
+    validateData(confirmed).join('\n')
+  );
 });
 
 test('validator rejects thin glossaries, archives and empty definitions', () => {

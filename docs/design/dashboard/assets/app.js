@@ -74,7 +74,7 @@
     "'": '&#39;'
   };
 
-  let currentRoute = { name: 'overview', id: null, path: 'overview' };
+  let currentRoute = { name: 'overview', id: null, anchor: null, path: 'overview' };
 
   // 可选的运行时数据：存在时使用，缺省时保持空态，绝不伪造台账条目。
   const externalData = {
@@ -141,12 +141,17 @@
     return `<span class="status-chip" data-tone="${info.tone}" data-status="${escapeHtml(status)}">${info.label}</span>`;
   }
 
-  function moduleHref(module) {
-    return `#/module/${encodeURIComponent(module.id)}`;
+  function moduleHref(module, anchor) {
+    const base = `#/module/${encodeURIComponent(module.id)}`;
+    return anchor ? `${base}/${anchor}` : base;
+  }
+
+  function decisionAnchor(decision) {
+    return `decision-${decision.id}`;
   }
 
   function parseRoute(hash) {
-    const overviewRoute = { name: 'overview', id: null, path: 'overview' };
+    const overviewRoute = { name: 'overview', id: null, anchor: null, path: 'overview' };
     const raw = String(hash || '')
       .replace(/^#/, '')
       .replace(/^\/+/, '')
@@ -158,11 +163,15 @@
     if (segments.length === 0) return overviewRoute;
 
     if (segments[0] === 'module') {
-      if (segments.length !== 2 || !segments[1]) return overviewRoute;
+      // #/module/<id>/decision-<decisionId> 在打开模块页后滚动到对应决策卡。
+      const hasAnchor = segments.length === 3 && /^decision-[A-Za-z0-9][A-Za-z0-9-]*$/.test(segments[2]);
+      if (segments.length !== 2 && !hasAnchor) return overviewRoute;
 
       let id;
+      let anchor = null;
       try {
         id = decodeURIComponent(segments[1]);
+        anchor = hasAnchor ? decodeURIComponent(segments[2]) : null;
       } catch (error) {
         return overviewRoute;
       }
@@ -170,11 +179,11 @@
       if (!hasData() || !DATA.modules.some((module) => module.id === id)) {
         return overviewRoute;
       }
-      return { name: 'module', id, path: `module/${id}` };
+      return { name: 'module', id, anchor, path: `module/${id}` };
     }
 
     if (segments.length === 1 && Object.prototype.hasOwnProperty.call(ROUTE_LABELS, segments[0])) {
-      return { name: segments[0], id: null, path: segments[0] };
+      return { name: segments[0], id: null, anchor: null, path: segments[0] };
     }
 
     return overviewRoute;
@@ -189,9 +198,10 @@
     }
   }
 
-  // 测试钩子始终落在 dock 模块页，避免调用方必须拼 hash。
+  // 测试钩子始终落在 dock 模块页，避免调用方必须拼 hash；取值 1 或 confirmed。
   function ensureDecisionTestRoute() {
-    if (new URLSearchParams(window.location.search).get('decisiontest') !== '1') return;
+    const mode = new URLSearchParams(window.location.search).get('decisiontest');
+    if (!mode) return;
     if (window.location.hash === '#/module/dock') return;
     try {
       const base = window.location.href.split('#')[0];
@@ -316,11 +326,12 @@
     const rows = pending.map((decision) => {
       const module = moduleById.get(decision.moduleId);
       const moduleTitle = module ? module.title : decision.moduleId;
-      const link = module
-        ? `<a class="text-link" href="${moduleHref(module)}" data-decision-module="${escapeHtml(module.id)}">查看决策卡</a>`
-        : '';
       const selection = readDecisionSelection(decision);
       const selectedOption = selection ? findDecisionOption(decision, selection.option) : null;
+      const anchor = decisionAnchor(decision);
+      const link = module
+        ? `<a class="text-link" href="${moduleHref(module, anchor)}" data-decision-module="${escapeHtml(module.id)}" data-decision-anchor="${escapeHtml(anchor)}">查看决策卡</a>`
+        : '';
       const selectionHTML = selection
         ? `<span class="decision-record-chip" data-record-chip="pending">待记录：${escapeHtml(selectedOption ? selectedOption.label : selection.option)}</span>`
         : '';
@@ -514,7 +525,8 @@
   }
 
   function allDecisions() {
-    return Array.isArray(DATA.decisions) ? DATA.decisions.filter(isRecord) : [];
+    if (!DATA || !Array.isArray(DATA.decisions)) return [];
+    return DATA.decisions.filter(isRecord);
   }
 
   function decisionsForModule(moduleId) {
@@ -534,9 +546,10 @@
     return decision.options.find((option) => isRecord(option) && option.id === optionId) || null;
   }
 
-  // 只认当前 data.js 仍存在的 decision/option；无效本地值视为未选择。
+  // 只认当前 data.js 仍为「待确认」的决策及其仍存在的 option。
+  // 已确认/暂缓/已拒绝的决策只读；其 localStorage 里的陈旧键一律忽略。
   function readDecisionSelection(decision) {
-    if (!decision) return null;
+    if (!decision || decision.status !== 'pending') return null;
     const optionId = storageGet(`${DECISION_STORAGE_PREFIX}${decision.id}`);
     if (!optionId || !findDecisionOption(decision, optionId)) return null;
     const at = storageGet(`${DECISION_STORAGE_PREFIX}${decision.id}${DECISION_STORAGE_AT_SUFFIX}`);
@@ -545,17 +558,19 @@
 
   function recordDecisionSelection(decisionId, optionId) {
     const decision = findDecision(decisionId);
-    if (!decision || !findDecisionOption(decision, optionId)) return false;
+    if (!decision || decision.status !== 'pending') return false;
+    if (!findDecisionOption(decision, optionId)) return false;
     const at = new Date().toISOString();
     storageSet(`${DECISION_STORAGE_PREFIX}${decisionId}`, optionId);
     storageSet(`${DECISION_STORAGE_PREFIX}${decisionId}${DECISION_STORAGE_AT_SUFFIX}`, at);
     return true;
   }
 
-  // 只导出当前本地选择（不含 data.js 中已确认或未选择的决策）。
+  // 只导出待确认决策的本地选择；已确认决策的选择属于 data.js，不导出。
   function exportDecisions() {
     const exported = [];
     for (const decision of allDecisions()) {
+      if (decision.status !== 'pending') continue;
       const selection = readDecisionSelection(decision);
       if (!selection) continue;
       exported.push({ id: decision.id, option: selection.option, at: selection.at });
@@ -587,37 +602,55 @@
     return `<span class="status-chip" data-tone="${info.tone}" data-decision-status="${escapeHtml(status)}">${info.label}</span>`;
   }
 
-  function decisionOptionDescription(decision, option) {
-    return `选择「${option.label}」后仅做本地记录；写入 data.js 前不改变「${decision.title}」的决策状态。`;
+  function decisionOptionTradeoff(option) {
+    return typeof option.description === 'string' && option.description.trim()
+      ? option.description
+      : '缺少取舍说明（data.js 未填写）';
   }
 
-  // A/B 1:1 规格卡：label + 原样 values + 说明；无 demo 文件时不伪造预览。
+  // A/B 1:1 规格卡：label + 原样 values + 每个选项自己的取舍说明。
+  // 已确认决策只读：展示 data.js 的 confirmedOption，不显示「待记录」、不导出。
   function renderDecisionCard(decision) {
+    const isPending = decision.status === 'pending';
     const selection = readDecisionSelection(decision);
     const selectedOption = selection ? selection.option : null;
-    const cardState = selection
-      ? 'pending-record'
-      : (decision.status === 'confirmed' ? 'recorded' : 'unselected');
+    const confirmedOption = decision.status === 'confirmed'
+      ? findDecisionOption(decision, decision.confirmedOption)
+      : null;
+    const cardState = !isPending
+      ? (decision.status === 'confirmed' ? 'confirmed' : 'read-only')
+      : (selection ? 'pending-record' : 'unselected');
     const recordChip = selection
       ? `<span class="decision-record-chip" data-record-chip="pending" title="本地记录于 ${escapeHtml(selection.at || '未知时间')}">待记录</span>`
       : '';
-    const optionsHTML = decision.options.map((option, index) => {
+    const confirmedLine = confirmedOption
+      ? `<p class="decision-card__confirmed" data-confirmed-choice="${escapeHtml(confirmedOption.id)}">已确认：${escapeHtml(confirmedOption.label)} · <code>${escapeHtml(confirmedOption.values)}</code></p>`
+      : '';
+    const options = Array.isArray(decision.options) ? decision.options : [];
+    const optionsHTML = options.map((option, index) => {
       const selected = selectedOption === option.id;
-      return `<article class="decision-option" data-option-card="${escapeHtml(option.id)}"${selected ? ' data-selected="true"' : ''}>
+      const confirmed = Boolean(confirmedOption && confirmedOption.id === option.id);
+      const buttonLabel = !isPending
+        ? (confirmed ? '已确认（只读）' : '只读')
+        : (selected ? '已选（待记录）' : `选择「${option.label}」`);
+      const buttonState = isPending
+        ? ` aria-pressed="${selected ? 'true' : 'false'}"`
+        : ' disabled aria-disabled="true"';
+      return `<article class="decision-option" data-option-card="${escapeHtml(option.id)}"${selected ? ' data-selected="true"' : ''}${confirmed ? ' data-confirmed="true"' : ''}>
         <div class="decision-option__head">
           <span class="decision-option__index">选项 ${String.fromCharCode(65 + index)}</span>
           <span class="decision-option__label">${escapeHtml(option.label)}</span>
         </div>
-        <p class="decision-option__desc">${escapeHtml(decisionOptionDescription(decision, option))}</p>
+        <p class="decision-option__desc" data-option-desc="${escapeHtml(option.id)}"><span class="decision-option__desc-label">取舍</span>${escapeHtml(decisionOptionTradeoff(option))}</p>
         <p class="decision-option__spec">
           <span class="decision-option__spec-label">规格值</span>
           <code class="decision-option__values">${escapeHtml(option.values)}</code>
         </p>
-        <button type="button" class="decision-option__button" data-decision="${escapeHtml(decision.id)}" data-option="${escapeHtml(option.id)}" aria-pressed="${selected ? 'true' : 'false'}">${selected ? '已选（待记录）' : `选择「${escapeHtml(option.label)}」`}</button>
+        <button type="button" class="decision-option__button" data-decision="${escapeHtml(decision.id)}" data-option="${escapeHtml(option.id)}"${buttonState}>${escapeHtml(buttonLabel)}</button>
       </article>`;
     }).join('');
 
-    return `<article class="decision-card" data-decision-card="${escapeHtml(decision.id)}" data-card-state="${cardState}"${selectedOption ? ` data-selected-option="${escapeHtml(selectedOption)}"` : ''}>
+    return `<article class="decision-card" id="${escapeHtml(decisionAnchor(decision))}" data-decision-card="${escapeHtml(decision.id)}" data-card-state="${cardState}"${isPending ? '' : ' data-read-only="true"'}${selectedOption ? ` data-selected-option="${escapeHtml(selectedOption)}"` : ''}${confirmedOption ? ` data-confirmed-option="${escapeHtml(confirmedOption.id)}"` : ''}>
       <div class="decision-card__header">
         <div class="decision-card__heading">
           <h4 class="decision-card__title">${escapeHtml(decision.title)}</h4>
@@ -626,8 +659,9 @@
         <div class="decision-card__badges">${decisionStatusChip(decision.status)}${recordChip}</div>
       </div>
       <p class="decision-card__meta">来源：${escapeHtml(decision.source)} · <span class="mono">${escapeHtml(decision.id)}</span></p>
+      ${confirmedLine}
       <div class="decision-options">${optionsHTML}</div>
-      <p class="decision-card__note">本地选择仅写入浏览器 localStorage（键 <code>${escapeHtml(DECISION_STORAGE_PREFIX)}${escapeHtml(decision.id)}</code>），不修改 data.js 或决策状态；由维护者导出后落库。</p>
+      <p class="decision-card__note">本地选择只写入浏览器 localStorage（键 <code>${escapeHtml(DECISION_STORAGE_PREFIX)}${escapeHtml(decision.id)}</code>），且只对「待确认」决策生效；已确认决策只读，不写本地选择、不导出，由维护者把选择落回 data.js。</p>
     </article>`;
   }
 
@@ -774,9 +808,14 @@
       ? `<ul class="entity-list">${moduleDecisions.map((decision) => {
           const selection = readDecisionSelection(decision);
           const selectedOption = selection ? findDecisionOption(decision, selection.option) : null;
-          const localChip = selection
-            ? `<span class="decision-record-chip" data-record-chip="pending">待记录：${escapeHtml(selectedOption ? selectedOption.label : selection.option)}</span>`
-            : '';
+          const confirmedOption = decision.status === 'confirmed'
+            ? findDecisionOption(decision, decision.confirmedOption)
+            : null;
+          const localChip = confirmedOption
+            ? `<span class="decision-record-chip" data-record-chip="confirmed">已确认：${escapeHtml(confirmedOption.label)}</span>`
+            : selection
+              ? `<span class="decision-record-chip" data-record-chip="pending">待记录：${escapeHtml(selectedOption ? selectedOption.label : selection.option)}</span>`
+              : '';
           return `<li data-related-decision="${escapeHtml(decision.id)}">
           <span class="entity-title">${escapeHtml(decision.title)} ${decisionStatusChip(decision.status)} ${localChip}</span>
           <span class="entity-meta">${escapeHtml(decision.question)}</span>
@@ -1068,7 +1107,8 @@
       route: currentRoute.path,
       modules: modules.length,
       navItems: document.querySelectorAll('.sidebar nav a').length,
-      moduleRoutes: modules.map((module) => moduleHref(module))
+      moduleRoutes: modules.map((module) => moduleHref(module)),
+      exportDecisions: typeof window.__exportDecisions === 'function' ? 'function' : typeof window.__exportDecisions
     };
 
     if (currentRoute.name === 'overview' && hasData()) {
@@ -1098,11 +1138,28 @@
     document.body.appendChild(output);
   }
 
-  // 确定性测试钩子：?decisiontest=1 自动定位 dock 模块页并选择 D-dock-geometry=confirmed，
-  // 再输出 {chosen, exported, cardState, blockedModule} 供烟测断言。
+  // 确定性测试钩子：
+  // ?decisiontest=1 在 dock 选择 D-dock-geometry=confirmed；
+  // ?decisiontest=confirmed 临时把该决策标为已确认并写入陈旧本地键，验证只读。
   let decisionTestRunning = false;
 
+  function applyDecisionTestFixture() {
+    const mode = new URLSearchParams(window.location.search).get('decisiontest');
+    if (mode !== 'confirmed') return;
+
+    const decision = findDecision('D-dock-geometry');
+    if (!decision) return;
+    decision.status = 'confirmed';
+    decision.confirmedOption = 'current';
+    // 模拟旧版仪表盘留下的陈旧本地选择：已确认后必须忽略。
+    storageSet(`${DECISION_STORAGE_PREFIX}${decision.id}`, 'confirmed');
+    storageSet(`${DECISION_STORAGE_PREFIX}${decision.id}${DECISION_STORAGE_AT_SUFFIX}`, '2026-10-01T00:00:00.000Z');
+  }
+
   function decisionTestPayload() {
+    const mode = new URLSearchParams(window.location.search).get('decisiontest');
+    if (mode === 'confirmed') return confirmedDecisionTestPayload();
+
     const button = document.querySelector('[data-decision="D-dock-geometry"][data-option="confirmed"]');
     if (!button) return null;
 
@@ -1112,6 +1169,7 @@
     const main = document.querySelector('main[data-page="module"]');
     const moduleId = main ? main.getAttribute('data-module-id') : null;
     const module = moduleId ? DATA.modules.find((candidate) => candidate.id === moduleId) : null;
+    const decision = findDecision('D-dock-geometry');
     let stored = null;
     try {
       stored = window.localStorage.getItem(`${DECISION_STORAGE_PREFIX}D-dock-geometry`);
@@ -1120,18 +1178,43 @@
     }
 
     return {
+      mode: 'pending',
       chosen: button.getAttribute('data-option'),
       stored,
-      exported: exportDecisions(),
+      exported: window.__exportDecisions(),
       cardState: card ? card.getAttribute('data-card-state') : null,
+      decisionStatus: decision ? decision.status : null,
       blockedModule: module
         ? { id: module.id, blocked: moduleIsBlocked(module), reasons: moduleBlockReasons(module) }
         : null
     };
   }
 
+  function confirmedDecisionTestPayload() {
+    const decision = findDecision('D-dock-geometry');
+    const card = document.querySelector('[data-decision-card="D-dock-geometry"]');
+    const button = document.querySelector('[data-decision="D-dock-geometry"][data-option="current"]');
+    const staleStored = storageGet(`${DECISION_STORAGE_PREFIX}D-dock-geometry`);
+
+    // 只读卡片上的按钮是 disabled；click() 不应产生任何本地记录。
+    if (button) button.click();
+
+    return {
+      mode: 'confirmed',
+      decisionStatus: decision ? decision.status : null,
+      confirmedOption: card ? card.getAttribute('data-confirmed-option') : null,
+      cardState: card ? card.getAttribute('data-card-state') : null,
+      readOnly: card ? card.getAttribute('data-read-only') : null,
+      recordChip: Boolean(card && card.querySelector('[data-record-chip]')),
+      buttonDisabled: button ? button.disabled : null,
+      staleStored,
+      stored: storageGet(`${DECISION_STORAGE_PREFIX}D-dock-geometry`),
+      exported: window.__exportDecisions()
+    };
+  }
+
   function appendDecisionTest() {
-    if (new URLSearchParams(window.location.search).get('decisiontest') !== '1') return;
+    if (!new URLSearchParams(window.location.search).get('decisiontest')) return;
     if (decisionTestRunning) return;
 
     const previous = document.querySelector('pre[data-decisiontest]');
@@ -1191,6 +1274,17 @@
     }
   }
 
+  function scrollToRouteAnchor() {
+    if (!currentRoute.anchor) return;
+    const target = document.getElementById(currentRoute.anchor);
+    if (!target) return;
+    try {
+      target.scrollIntoView({ block: 'start' });
+    } catch (error) {
+      // 忽略：旧环境不支持 scroll options。
+    }
+  }
+
   function renderRoute() {
     currentRoute = parseRoute(window.location.hash);
 
@@ -1207,9 +1301,13 @@
 
     const moduleAttribute =
       currentRoute.name === 'module' ? ` data-module-id="${escapeHtml(currentRoute.id)}"` : '';
-    app.innerHTML = `${sidebarHTML()}<main data-page="${currentRoute.name}" data-route="${escapeHtml(currentRoute.path)}"${moduleAttribute}>${pageHTML()}</main>`;
+    const anchorAttribute = currentRoute.anchor ? ` data-anchor="${escapeHtml(currentRoute.anchor)}"` : '';
+    app.innerHTML = `${sidebarHTML()}<main data-page="${currentRoute.name}" data-route="${escapeHtml(currentRoute.path)}"${moduleAttribute}${anchorAttribute}>${pageHTML()}</main>`;
     document.title = `${pageTitle()} · FlowFinder 设计仪表盘`;
-    if (currentRoute.name === 'module') hydrateDemoAreas();
+    if (currentRoute.name === 'module') {
+      hydrateDemoAreas();
+      scrollToRouteAnchor();
+    }
     appendSelfTest();
     appendDecisionTest();
   }
@@ -1220,6 +1318,7 @@
   function init() {
     normalizeInitialHash();
     ensureDecisionTestRoute();
+    applyDecisionTestFixture();
     window.addEventListener('hashchange', renderRoute);
     document.addEventListener('click', handleDecisionClick);
     renderRoute();
