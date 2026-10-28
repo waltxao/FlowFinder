@@ -972,8 +972,202 @@ main > * {
   font-size: 12px;
 }
 
-/* 仅在 ?selftest=1 时追加，便于 headless 烟测读取 */
-pre[data-selftest] {
+/* 决策卡：A/B 1:1 规格对比 + 本地「待记录」 */
+.decision-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.decision-card {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.decision-card[data-card-state="pending-record"] {
+  border-color: #f0d5a5;
+  background: #fffdf7;
+}
+
+.decision-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.decision-card__heading {
+  min-width: 0;
+}
+
+.decision-card__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.decision-card__question {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.decision-card__badges {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.decision-record-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid #f5d9ac;
+  border-radius: 999px;
+  background: #fff6e8;
+  color: #9a5b06;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.decision-card__meta {
+  margin: 6px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.decision-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.decision-option {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.decision-option[data-selected="true"] {
+  border-color: var(--accent);
+  background: #f7faff;
+  box-shadow: 0 0 0 1px rgba(47, 111, 237, 0.18);
+}
+
+.decision-option__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.decision-option__index {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.decision-option__label {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.decision-option__desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.decision-option__spec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #eef0f4;
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.decision-option__spec-label {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+}
+
+.decision-option__values {
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.decision-option__button {
+  margin-top: auto;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.decision-option__button:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.decision-option__button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.decision-option__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.decision-card__note {
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.decision-card__note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+/* 仅在 ?selftest=1 / ?decisiontest=1 时追加，便于 headless 烟测读取 */
+pre[data-selftest],
+pre[data-decisiontest] {
   margin: 0 0 0 var(--nav-width);
   padding: 0 40px 40px;
   overflow-x: auto;
@@ -1012,6 +1206,10 @@ pre[data-selftest] {
     grid-template-columns: 1fr;
   }
 
+  .decision-options {
+    grid-template-columns: 1fr;
+  }
+
   .overview-columns {
     grid-template-columns: 1fr;
   }
@@ -1021,7 +1219,8 @@ pre[data-selftest] {
     gap: 6px;
   }
 
-  pre[data-selftest] {
+  pre[data-selftest],
+  pre[data-decisiontest] {
     padding: 0 20px 32px;
   }
 }

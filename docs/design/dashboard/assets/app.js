@@ -54,6 +54,10 @@
     rejected: { label: '已拒绝', tone: 'neutral' }
   };
 
+  // 决策选择只落浏览器本地：ffdash:decision:<id> = optionId，附 :at 时间戳。
+  const DECISION_STORAGE_PREFIX = 'ffdash:decision:';
+  const DECISION_STORAGE_AT_SUFFIX = ':at';
+
   // Task 4 起沿用同一权重口径：未开始 0 / 进行中 0.4 / 已实现待验 0.75 / 验收通过 1。
   const IMPL_WEIGHTS = {
     not_started: 0,
@@ -84,6 +88,27 @@
 
   function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  // localStorage 在 file:// 或隐私模式下可能不可用；内存副本保证本次会话仍可记录与导出。
+  const decisionMemory = new Map();
+
+  function storageGet(key) {
+    if (decisionMemory.has(key)) return decisionMemory.get(key);
+    try {
+      return window.localStorage.getItem(key);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function storageSet(key, value) {
+    decisionMemory.set(key, value);
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (error) {
+      // 忽略：本次会话仍可从内存导出。
+    }
   }
 
   function escapeHtml(value) {
@@ -161,6 +186,18 @@
       window.history.replaceState(null, '', '#/overview');
     } catch (error) {
       // 部分 file:// 环境禁止改写历史；无 hash 时仍会渲染总览。
+    }
+  }
+
+  // 测试钩子始终落在 dock 模块页，避免调用方必须拼 hash。
+  function ensureDecisionTestRoute() {
+    if (new URLSearchParams(window.location.search).get('decisiontest') !== '1') return;
+    if (window.location.hash === '#/module/dock') return;
+    try {
+      const base = window.location.href.split('#')[0];
+      window.history.replaceState(null, '', `${base}#/module/dock`);
+    } catch (error) {
+      window.location.hash = '#/module/dock';
     }
   }
 
@@ -280,12 +317,17 @@
       const module = moduleById.get(decision.moduleId);
       const moduleTitle = module ? module.title : decision.moduleId;
       const link = module
-        ? `<a class="text-link" href="${moduleHref(module)}" data-decision-module="${escapeHtml(module.id)}">查看模块</a>`
+        ? `<a class="text-link" href="${moduleHref(module)}" data-decision-module="${escapeHtml(module.id)}">查看决策卡</a>`
+        : '';
+      const selection = readDecisionSelection(decision);
+      const selectedOption = selection ? findDecisionOption(decision, selection.option) : null;
+      const selectionHTML = selection
+        ? `<span class="decision-record-chip" data-record-chip="pending">待记录：${escapeHtml(selectedOption ? selectedOption.label : selection.option)}</span>`
         : '';
       return `<li class="decision-row" data-pending-decision="${escapeHtml(decision.id)}">
         <div class="decision-row__body">
           <p class="decision-row__title">${escapeHtml(decision.title)}</p>
-          <p class="decision-row__meta">${escapeHtml(moduleTitle)} · ${escapeHtml(decision.question)}</p>
+          <p class="decision-row__meta">${escapeHtml(moduleTitle)} · ${escapeHtml(decision.question)} ${selectionHTML}</p>
         </div>
         ${link}
       </li>`;
@@ -471,22 +513,122 @@
     <p class="formula-note">完成度权重：未开始 0 · 进行中 0.4 · 已实现待验 0.75 · 验收通过 1；当前加权 ${weighted.toFixed(2)} / ${TOTAL_MODULES}（分母固定 16）。</p>`;
   }
 
+  function allDecisions() {
+    return Array.isArray(DATA.decisions) ? DATA.decisions.filter(isRecord) : [];
+  }
+
   function decisionsForModule(moduleId) {
-    const decisions = Array.isArray(DATA.decisions) ? DATA.decisions : [];
-    return decisions.filter((decision) => isRecord(decision) && decision.moduleId === moduleId);
+    return allDecisions().filter((decision) => decision.moduleId === moduleId);
   }
 
   function pendingDecisionsForModule(moduleId) {
     return decisionsForModule(moduleId).filter((decision) => decision.status === 'pending');
   }
 
-  function blockedChipHTML() {
-    return '<span class="status-chip" data-tone="blocked" data-status="blocked" data-blocked="true">阻塞（待确认）</span>';
+  function findDecision(decisionId) {
+    return allDecisions().find((decision) => decision.id === decisionId) || null;
+  }
+
+  function findDecisionOption(decision, optionId) {
+    if (!decision || !Array.isArray(decision.options)) return null;
+    return decision.options.find((option) => isRecord(option) && option.id === optionId) || null;
+  }
+
+  // 只认当前 data.js 仍存在的 decision/option；无效本地值视为未选择。
+  function readDecisionSelection(decision) {
+    if (!decision) return null;
+    const optionId = storageGet(`${DECISION_STORAGE_PREFIX}${decision.id}`);
+    if (!optionId || !findDecisionOption(decision, optionId)) return null;
+    const at = storageGet(`${DECISION_STORAGE_PREFIX}${decision.id}${DECISION_STORAGE_AT_SUFFIX}`);
+    return { option: optionId, at: at || null };
+  }
+
+  function recordDecisionSelection(decisionId, optionId) {
+    const decision = findDecision(decisionId);
+    if (!decision || !findDecisionOption(decision, optionId)) return false;
+    const at = new Date().toISOString();
+    storageSet(`${DECISION_STORAGE_PREFIX}${decisionId}`, optionId);
+    storageSet(`${DECISION_STORAGE_PREFIX}${decisionId}${DECISION_STORAGE_AT_SUFFIX}`, at);
+    return true;
+  }
+
+  // 只导出当前本地选择（不含 data.js 中已确认或未选择的决策）。
+  function exportDecisions() {
+    const exported = [];
+    for (const decision of allDecisions()) {
+      const selection = readDecisionSelection(decision);
+      if (!selection) continue;
+      exported.push({ id: decision.id, option: selection.option, at: selection.at });
+    }
+    return exported;
+  }
+
+  function moduleBlockReasons(module) {
+    const reasons = [];
+    if (module.designStatus === 'pending') reasons.push('design-pending');
+    if (decisionsForModule(module.id).some((decision) => decision.status === 'pending')) {
+      reasons.push('decision-pending');
+    }
+    return reasons;
+  }
+
+  function moduleIsBlocked(module) {
+    return moduleBlockReasons(module).length > 0;
+  }
+
+  function blockedChipHTML(reasons) {
+    const list = Array.isArray(reasons) ? reasons : [];
+    const reasonAttribute = list.length > 0 ? ` data-blocked-reason="${escapeHtml(list.join(' '))}"` : '';
+    return `<span class="status-chip" data-tone="blocked" data-status="blocked" data-blocked="true"${reasonAttribute}>阻塞（待确认）</span>`;
   }
 
   function decisionStatusChip(status) {
     const info = DECISION_STATUS[status] || { label: '未知', tone: 'neutral' };
     return `<span class="status-chip" data-tone="${info.tone}" data-decision-status="${escapeHtml(status)}">${info.label}</span>`;
+  }
+
+  function decisionOptionDescription(decision, option) {
+    return `选择「${option.label}」后仅做本地记录；写入 data.js 前不改变「${decision.title}」的决策状态。`;
+  }
+
+  // A/B 1:1 规格卡：label + 原样 values + 说明；无 demo 文件时不伪造预览。
+  function renderDecisionCard(decision) {
+    const selection = readDecisionSelection(decision);
+    const selectedOption = selection ? selection.option : null;
+    const cardState = selection
+      ? 'pending-record'
+      : (decision.status === 'confirmed' ? 'recorded' : 'unselected');
+    const recordChip = selection
+      ? `<span class="decision-record-chip" data-record-chip="pending" title="本地记录于 ${escapeHtml(selection.at || '未知时间')}">待记录</span>`
+      : '';
+    const optionsHTML = decision.options.map((option, index) => {
+      const selected = selectedOption === option.id;
+      return `<article class="decision-option" data-option-card="${escapeHtml(option.id)}"${selected ? ' data-selected="true"' : ''}>
+        <div class="decision-option__head">
+          <span class="decision-option__index">选项 ${String.fromCharCode(65 + index)}</span>
+          <span class="decision-option__label">${escapeHtml(option.label)}</span>
+        </div>
+        <p class="decision-option__desc">${escapeHtml(decisionOptionDescription(decision, option))}</p>
+        <p class="decision-option__spec">
+          <span class="decision-option__spec-label">规格值</span>
+          <code class="decision-option__values">${escapeHtml(option.values)}</code>
+        </p>
+        <button type="button" class="decision-option__button" data-decision="${escapeHtml(decision.id)}" data-option="${escapeHtml(option.id)}" aria-pressed="${selected ? 'true' : 'false'}">${selected ? '已选（待记录）' : `选择「${escapeHtml(option.label)}」`}</button>
+      </article>`;
+    }).join('');
+
+    return `<article class="decision-card" data-decision-card="${escapeHtml(decision.id)}" data-card-state="${cardState}"${selectedOption ? ` data-selected-option="${escapeHtml(selectedOption)}"` : ''}>
+      <div class="decision-card__header">
+        <div class="decision-card__heading">
+          <h4 class="decision-card__title">${escapeHtml(decision.title)}</h4>
+          <p class="decision-card__question">${escapeHtml(decision.question)}</p>
+        </div>
+        <div class="decision-card__badges">${decisionStatusChip(decision.status)}${recordChip}</div>
+      </div>
+      <p class="decision-card__meta">来源：${escapeHtml(decision.source)} · <span class="mono">${escapeHtml(decision.id)}</span></p>
+      <div class="decision-options">${optionsHTML}</div>
+      <p class="decision-card__note">本地选择仅写入浏览器 localStorage（键 <code>${escapeHtml(DECISION_STORAGE_PREFIX)}${escapeHtml(decision.id)}</code>），不修改 data.js 或决策状态；由维护者导出后落库。</p>
+    </article>`;
   }
 
   // Task 8 前台账为空数组：只按 moduleIds 精确过滤，不凭关键词伪造条目。
@@ -601,23 +743,45 @@
 
     const moduleDecisions = decisionsForModule(module.id);
     const pending = pendingDecisionsForModule(module.id);
-    const hasPending = pending.length > 0;
+    const blockedReasons = moduleBlockReasons(module);
+    const isBlocked = blockedReasons.length > 0;
     const groupLabel = GROUP_LABELS[module.group] || module.group;
     const demoLabel = module.demo.type === 'live' ? '可操作演示' : '静态帧';
     const frame = Array.isArray(module.demo.frame) ? module.demo.frame : [];
+    const gaps = Array.isArray(module.gaps) ? module.gaps : [];
+    const designHintParts = [demoLabel];
+    if (frame.length === 2) designHintParts.push(`${frame[0]}×${frame[1]}`);
+    if (moduleDecisions.length > 0) designHintParts.push(`${moduleDecisions.length} 条决策`);
+    const designHint = designHintParts.join(' · ');
+    const gapsHint = isBlocked
+      ? (pending.length > 0 ? `${pending.length} 条待确认决策，确认前阻塞实现` : '设计待确认，确认前阻塞实现')
+      : `${gaps.length} 条差距`;
     const sourceMocks = module.sourceMocks.length > 0
       ? module.sourceMocks.map(escapeHtml).join('、')
       : '无独立确认稿';
-    const gaps = Array.isArray(module.gaps) ? module.gaps : [];
     const evidence = Array.isArray(module.evidence) ? module.evidence : [];
     const ledgerEntries = ledgerForModule(module.id);
     const hasLedger = Array.isArray(externalData.ledger);
 
+    const decisionCardsHTML = moduleDecisions.length > 0
+      ? `<div class="module-block" data-decisions-block>
+          <h3 class="module-block__title">决策卡（${moduleDecisions.length}）</h3>
+          <div class="decision-cards">${moduleDecisions.map(renderDecisionCard).join('')}</div>
+        </div>`
+      : '';
+
     const relatedDecisionsHTML = moduleDecisions.length > 0
-      ? `<ul class="entity-list">${moduleDecisions.map((decision) => `<li data-related-decision="${escapeHtml(decision.id)}">
-          <span class="entity-title">${escapeHtml(decision.title)} ${decisionStatusChip(decision.status)}</span>
+      ? `<ul class="entity-list">${moduleDecisions.map((decision) => {
+          const selection = readDecisionSelection(decision);
+          const selectedOption = selection ? findDecisionOption(decision, selection.option) : null;
+          const localChip = selection
+            ? `<span class="decision-record-chip" data-record-chip="pending">待记录：${escapeHtml(selectedOption ? selectedOption.label : selection.option)}</span>`
+            : '';
+          return `<li data-related-decision="${escapeHtml(decision.id)}">
+          <span class="entity-title">${escapeHtml(decision.title)} ${decisionStatusChip(decision.status)} ${localChip}</span>
           <span class="entity-meta">${escapeHtml(decision.question)}</span>
-        </li>`).join('')}</ul>`
+        </li>`;
+        }).join('')}</ul>`
       : '<p class="empty-note">本模块暂无关联决策。</p>';
 
     const relatedGapsHTML = gaps.length > 0
@@ -644,7 +808,7 @@
         <h1>${escapeHtml(module.title)}</h1>
         <p class="page-lede">${escapeHtml(module.responsibility)}</p>
       </div>
-      <div class="chip-row">${statusChip('design', module.designStatus)}${statusChip('impl', module.implStatus)}${hasPending ? blockedChipHTML() : ''}</div>
+      <div class="chip-row">${statusChip('design', module.designStatus)}${statusChip('impl', module.implStatus)}${isBlocked ? blockedChipHTML(blockedReasons) : ''}</div>
     </header>
     <section class="card module-section" data-section="responsibility" aria-labelledby="module-responsibility-title">
       <div class="card__header">
@@ -662,7 +826,7 @@
     <section class="card module-section" data-section="design" aria-labelledby="module-design-title">
       <div class="card__header">
         <h2 id="module-design-title">设计目标</h2>
-        <span class="card__hint">${demoLabel}${frame.length === 2 ? ` · ${frame[0]}×${frame[1]}` : ''}</span>
+        <span class="card__hint">${designHint}</span>
       </div>
       <div data-slot="design">
         ${demoAreaHTML(module)}
@@ -670,6 +834,7 @@
           <h3 class="module-block__title">必须一致（${module.mustMatch.length} 条）</h3>
           ${moduleListHTML(module.mustMatch, 'data-must-match')}
         </div>
+        ${decisionCardsHTML}
       </div>
     </section>
     <section class="card module-section" data-section="interactions" aria-labelledby="module-interactions-title">
@@ -696,6 +861,7 @@
       <div data-slot="implementation">
         <dl class="facts">
           <div><dt>实现状态</dt><dd>${statusChip('impl', module.implStatus)}</dd></div>
+          <div><dt>实现门禁</dt><dd>${isBlocked ? blockedChipHTML(blockedReasons) : '<span class="status-chip" data-tone="done">可继续</span>'}</dd></div>
           <div><dt>验收测试</dt><dd>${escapeHtml(module.acceptance.tests)}</dd></div>
           <div><dt>真机截图</dt><dd>${module.acceptance.screenshots} 张</dd></div>
           <div><dt>文档同步</dt><dd>${module.acceptance.docs ? '已同步' : '未同步'}</dd></div>
@@ -710,7 +876,7 @@
     <section class="card module-section" data-section="gaps" aria-labelledby="module-gaps-title">
       <div class="card__header">
         <h2 id="module-gaps-title">差距与待办</h2>
-        <span class="card__hint">${hasPending ? '存在待确认决策，确认前阻塞实现' : `${gaps.length} 条差距`}</span>
+        <span class="card__hint">${gapsHint}</span>
       </div>
       <div data-slot="gaps">
         ${gaps.length > 0 ? moduleListHTML(gaps, 'data-gap') : '<p class="empty-note">暂无差距记录。</p>'}
@@ -932,6 +1098,99 @@
     document.body.appendChild(output);
   }
 
+  // 确定性测试钩子：?decisiontest=1 自动定位 dock 模块页并选择 D-dock-geometry=confirmed，
+  // 再输出 {chosen, exported, cardState, blockedModule} 供烟测断言。
+  let decisionTestRunning = false;
+
+  function decisionTestPayload() {
+    const button = document.querySelector('[data-decision="D-dock-geometry"][data-option="confirmed"]');
+    if (!button) return null;
+
+    button.click();
+
+    const card = document.querySelector('[data-decision-card="D-dock-geometry"]');
+    const main = document.querySelector('main[data-page="module"]');
+    const moduleId = main ? main.getAttribute('data-module-id') : null;
+    const module = moduleId ? DATA.modules.find((candidate) => candidate.id === moduleId) : null;
+    let stored = null;
+    try {
+      stored = window.localStorage.getItem(`${DECISION_STORAGE_PREFIX}D-dock-geometry`);
+    } catch (error) {
+      // 记录不可用时保持 null，让烟测能识别。
+    }
+
+    return {
+      chosen: button.getAttribute('data-option'),
+      stored,
+      exported: exportDecisions(),
+      cardState: card ? card.getAttribute('data-card-state') : null,
+      blockedModule: module
+        ? { id: module.id, blocked: moduleIsBlocked(module), reasons: moduleBlockReasons(module) }
+        : null
+    };
+  }
+
+  function appendDecisionTest() {
+    if (new URLSearchParams(window.location.search).get('decisiontest') !== '1') return;
+    if (decisionTestRunning) return;
+
+    const previous = document.querySelector('pre[data-decisiontest]');
+    if (previous) previous.remove();
+
+    decisionTestRunning = true;
+    let payload = null;
+    try {
+      payload = decisionTestPayload();
+    } finally {
+      decisionTestRunning = false;
+    }
+    if (!payload) return;
+
+    const output = document.createElement('pre');
+    output.setAttribute('data-decisiontest', 'ok');
+    output.setAttribute('aria-hidden', 'true');
+    output.textContent = JSON.stringify(payload);
+    document.body.appendChild(output);
+  }
+
+  function handleDecisionClick(event) {
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+
+    const button = target.closest('[data-decision][data-option]');
+    if (!button) return;
+
+    const decisionId = button.getAttribute('data-decision');
+    const optionId = button.getAttribute('data-option');
+    if (!recordDecisionSelection(decisionId, optionId)) return;
+
+    event.preventDefault();
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    renderRoute();
+    try {
+      window.scrollTo(scrollX, scrollY);
+    } catch (error) {
+      // 忽略：滚动位置恢复失败不影响记录。
+    }
+
+    // 重渲染会替换按钮节点；把焦点交还给同一选项，键盘操作不丢位置。
+    const buttons = document.querySelectorAll('[data-decision][data-option]');
+    for (const candidate of buttons) {
+      if (
+        candidate.getAttribute('data-decision') === decisionId &&
+        candidate.getAttribute('data-option') === optionId
+      ) {
+        try {
+          candidate.focus({ preventScroll: true });
+        } catch (error) {
+          // 忽略：旧环境不支持 focus options。
+        }
+        break;
+      }
+    }
+  }
+
   function renderRoute() {
     currentRoute = parseRoute(window.location.hash);
 
@@ -952,13 +1211,17 @@
     document.title = `${pageTitle()} · FlowFinder 设计仪表盘`;
     if (currentRoute.name === 'module') hydrateDemoAreas();
     appendSelfTest();
+    appendDecisionTest();
   }
 
+  window.__exportDecisions = exportDecisions;
   window.__dashboardSelfTest = selfTestResult;
 
   function init() {
     normalizeInitialHash();
+    ensureDecisionTestRoute();
     window.addEventListener('hashchange', renderRoute);
+    document.addEventListener('click', handleDecisionClick);
     renderRoute();
     loadOptionalExternalData();
   }

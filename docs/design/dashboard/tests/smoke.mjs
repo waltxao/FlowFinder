@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { loadData } from '../scripts/validate-data.mjs';
@@ -9,6 +10,16 @@ const dashboardRoot = join(process.cwd(), 'docs/design/dashboard');
 const indexPath = join(dashboardRoot, 'index.html');
 const url = `file://${indexPath}?selftest=1`;
 const data = loadData();
+
+// 每次烟测使用独立 Chrome 配置目录：localStorage 不污染用户配置，且每次从空状态开始。
+const profileDir = mkdtempSync(join(tmpdir(), 'ffdash-smoke-'));
+process.on('exit', () => {
+  try {
+    rmSync(profileDir, { recursive: true, force: true });
+  } catch (error) {
+    // 清理失败不影响断言结果。
+  }
+});
 
 const IMPL_WEIGHTS = {
   not_started: 0,
@@ -44,7 +55,15 @@ function dumpDom(targetUrl) {
   try {
     return execFileSync(
       CHROME,
-      ['--headless=new', '--disable-gpu', '--dump-dom', targetUrl],
+      [
+        '--headless=new',
+        '--disable-gpu',
+        '--no-first-run',
+        '--no-default-browser-check',
+        `--user-data-dir=${profileDir}`,
+        '--dump-dom',
+        targetUrl
+      ],
       {
         encoding: 'utf8',
         timeout: 30000,
@@ -187,5 +206,110 @@ if (dockHasPending) {
   if (!moduleDom.includes('阻塞（待确认）')) fail('dock blocked badge text missing');
   if (!moduleDom.includes('底坞几何')) fail('dock related decision not visible');
 }
+
+// ---- Task 6: 决策卡、本地记录与阻塞 ----
+const dockDesignHtml = sectionHtml(moduleDom, 'design');
+if (!dockDesignHtml.includes('data-decision-card="D-dock-geometry"')) {
+  fail('dock decision card missing from design section');
+}
+if (!dockDesignHtml.includes('data-decision="D-dock-geometry"')) {
+  fail('dock decision option buttons missing');
+}
+if (!dockDesignHtml.includes('data-option="confirmed"') || !dockDesignHtml.includes('data-option="current"')) {
+  fail('dock decision option ids missing');
+}
+if (!dockDesignHtml.includes('340 / 568 / 552 / 60 / 110')) {
+  fail('confirmed option values are not rendered verbatim');
+}
+if (!dockDesignHtml.includes('300 / 552 / 552 / 66 / 110')) {
+  fail('current option values are not rendered verbatim');
+}
+
+// 阻塞双口径：designStatus=pending（sidebar 无决策）与 pending 决策（tag-manager 设计已冻结）。
+const sidebarDom = dumpDom(`file://${indexPath}?selftest=1#/module/sidebar`);
+if (!sidebarDom.includes('data-status="blocked"')) {
+  fail('sidebar (designStatus=pending, no decision) is not blocked');
+}
+if (!sidebarDom.includes('阻塞（待确认）')) fail('sidebar blocked chip text missing');
+
+const tagManagerDom = dumpDom(`file://${indexPath}?selftest=1#/module/tag-manager`);
+if (!tagManagerDom.includes('data-status="blocked"')) {
+  fail('tag-manager (locked design, pending decision) is not blocked');
+}
+if (!tagManagerDom.includes('data-decision-card="D-tag-colors"')) {
+  fail('tag-manager decision card missing');
+}
+
+function decodeHtml(text) {
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function decisionTestPayload(domText) {
+  const match = domText.match(/<pre[^>]*data-decisiontest="ok"[^>]*>([\s\S]*?)<\/pre>/);
+  if (!match) return null;
+  try {
+    return JSON.parse(decodeHtml(match[1]));
+  } catch (error) {
+    fail(`decisiontest payload is not valid JSON: ${error.message}`);
+  }
+}
+
+// 放在最后执行：该 URL 会把 D-dock-geometry=confirmed 写入独立配置目录的 localStorage。
+// 不带 hash 也能确定性命中 dock 模块页，由 app.js 的 decisiontest 路由钩子保证。
+const decisionUrl = `file://${indexPath}?decisiontest=1`;
+const decisionDom = dumpDom(decisionUrl);
+const decisionPayload = decisionTestPayload(decisionDom);
+if (!decisionPayload) fail('decisiontest payload missing');
+if (!decisionDom.includes('data-route="module/dock"')) {
+  fail('decisiontest did not land on the dock module page');
+}
+
+if (decisionPayload.chosen !== 'confirmed') {
+  fail(`decisiontest chosen expected confirmed, got ${decisionPayload.chosen}`);
+}
+if (decisionPayload.stored !== 'confirmed') {
+  fail(`localStorage ffdash:decision:D-dock-geometry expected confirmed, got ${decisionPayload.stored}`);
+}
+if (decisionPayload.cardState !== 'pending-record') {
+  fail(`decisiontest cardState expected pending-record, got ${decisionPayload.cardState}`);
+}
+if (!Array.isArray(decisionPayload.exported)) fail('decisiontest exported is not an array');
+if (decisionPayload.exported.length !== 1) {
+  fail(`decisiontest exported expected 1 local selection, got ${decisionPayload.exported.length}`);
+}
+const exportedDock = decisionPayload.exported.find((entry) => entry.id === 'D-dock-geometry');
+if (!exportedDock || exportedDock.option !== 'confirmed') {
+  fail('decisiontest export does not contain D-dock-geometry=confirmed');
+}
+if (typeof exportedDock.at !== 'string' || Number.isNaN(Date.parse(exportedDock.at))) {
+  fail(`decisiontest export timestamp invalid: ${exportedDock.at}`);
+}
+
+const blockedModule = decisionPayload.blockedModule;
+if (!blockedModule || blockedModule.id !== 'dock' || blockedModule.blocked !== true) {
+  fail(`decisiontest blockedModule not blocked: ${JSON.stringify(blockedModule)}`);
+}
+const blockedReasons = Array.isArray(blockedModule.reasons) ? blockedModule.reasons : [];
+if (!blockedReasons.includes('design-pending') || !blockedReasons.includes('decision-pending')) {
+  fail(`dock blocked reasons incomplete: ${blockedReasons.join(',')}`);
+}
+
+if (!decisionDom.includes('data-card-state="pending-record"')) {
+  fail('selected decision card does not render data-card-state="pending-record"');
+}
+if (!decisionDom.includes('data-selected-option="confirmed"')) {
+  fail('selected option marker missing');
+}
+if (!decisionDom.includes('data-record-chip="pending"')) {
+  fail('pending-record chip marker missing');
+}
+if (!decisionDom.includes('待记录')) fail('pending-record chip text missing');
+if (!decisionDom.includes('data-status="blocked"')) fail('selected dock page lost blocked badge');
+if (!decisionDom.includes('阻塞（待确认）')) fail('selected dock page lost blocked chip text');
 
 console.log('smoke ok');
