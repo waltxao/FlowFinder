@@ -327,6 +327,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private let statusBarHeight: CGFloat = 18
     /// 顶部小白条热区高度（2026-10-23：为拉手预留，内容从 14pt 开始）
     private let topEdgeHeight: CGFloat = 14
+    /// 240 档：拉手移到底部 54pt 药丸，顶部只留 8pt
+    private var currentTopEdge: CGFloat { tierState.tier == .large ? 8 : topEdgeHeight }
+    private var currentStatusBar: CGFloat { tierState.tier == .large ? 54 : statusBarHeight }
     /// 收起态药丸内容左右缩进
     private let collapsedSideInset: CGFloat = 20
     /// 展开内容区相对栏体左右缩进：标准 132 → 30；大档 240 → 52
@@ -432,6 +435,27 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
     private let compactView = FFPillPassThroughView()
     private let expandedView = NSView()
+
+    // large 240（确认稿 A）：底部 54pt 药丸拉手 + 顶部动作行
+    private let largeBottomHandle = NSView()
+    private let largeHandleName = NSTextField(labelWithString: "")
+    private let largeHandleSub = NSTextField(labelWithString: "")
+    private let largeHandleChevron = NSImageView()
+    private var largeHandleLeadingC: NSLayoutConstraint!
+    private var largeHandleTrailingC: NSLayoutConstraint!
+    private var expandedTopC: NSLayoutConstraint!
+    private var expandedBottomC: NSLayoutConstraint!
+    private var modulesTopC: NSLayoutConstraint!
+    private var iconSizeBeforeLarge: CGFloat?
+    /// 240 卡片保留的 4 个核心字段行（确认稿 A）
+    private var nameRowView: NSStackView!
+    private var typeRowView: NSStackView!
+    private var sizeRowView: NSStackView!
+    private var locationRowView: NSStackView!
+    private var createdRowView: NSStackView!
+    private var modifiedRowView: NSStackView!
+    private var tagsRowView: NSStackView!
+    private var descRowView: NSStackView!
 
     // compact
     private let smallIconView = NSImageView()
@@ -903,6 +927,12 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         let locationRow = makeInfoRow(label: makeLabel("位置"), value: locationField)
         let createdRow = makeInfoRow(label: makeLabel("创建日期"), value: createdField)
         let modifiedRow = makeInfoRow(label: makeLabel("修改日期"), value: modifiedField)
+        nameRowView = nameRow
+        typeRowView = typeRow
+        sizeRowView = sizeRow
+        locationRowView = locationRow
+        createdRowView = createdRow
+        modifiedRowView = modifiedRow
         column1.addArrangedSubview(nameRow)
         column1.addArrangedSubview(typeRow)
         column1.addArrangedSubview(sizeRow)
@@ -968,6 +998,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         // v0.7.4 项 4：标签行 value 用 tagsValueView（药丸 + 编辑按钮）
         let tagsRow = makeInfoRow(label: makeLabel("标签"), value: tagsValueView)
         let descRow = makeInfoRow(label: makeLabel("文件说明"), value: descriptionField)
+        tagsRowView = tagsRow
+        descRowView = descRow
         column2.addArrangedSubview(tagsRow)
         column2.addArrangedSubview(descRow)
 
@@ -1106,6 +1138,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
         expandedStack.addArrangedSubview(modules)
         setupDockActionRow()
+        setupLargeCardChrome()
         // fileTypeInfoContainer 常年空置——专属信息行在 mainColumn1；从堆栈摘除避免与 modules 等高约束打架。
         // 属性与 clearFileTypeSpecificInfo 保持不动
 
@@ -1126,6 +1159,13 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         expandedLeadingC = expandedView.leadingAnchor.constraint(
             equalTo: leadingAnchor, constant: expandedSideInset)
         expandedTrailingC = expandedView.trailingAnchor.constraint(
+            equalTo: trailingAnchor, constant: -expandedSideInset)
+        expandedTopC = expandedView.topAnchor.constraint(equalTo: topAnchor, constant: topEdgeHeight)
+        expandedBottomC = expandedView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -statusBarHeight)
+        modulesTopC = modules.topAnchor.constraint(equalTo: expandedView.topAnchor, constant: 0)
+        largeHandleLeadingC = largeBottomHandle.leadingAnchor.constraint(
+            equalTo: leadingAnchor, constant: expandedSideInset)
+        largeHandleTrailingC = largeBottomHandle.trailingAnchor.constraint(
             equalTo: trailingAnchor, constant: -expandedSideInset)
 
         NSLayoutConstraint.activate([
@@ -1165,8 +1205,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             // expanded
             expandedLeadingC,
             expandedTrailingC,
-            expandedView.topAnchor.constraint(equalTo: topAnchor, constant: topEdgeHeight),
-            expandedView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -statusBarHeight),
+            expandedTopC,
+            expandedBottomC,
 
             // expandedStack 填满 expandedView
             expandedStack.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor),
@@ -1177,7 +1217,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             // 内容模块区填满 expandedView
             modules.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor),
             modules.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor),
-            modules.topAnchor.constraint(equalTo: expandedView.topAnchor),
+            modulesTopC,
             // 内容模块区填满 expandedView（高度确定链：分界线/图标区随栏高撑满，状态栏以上）
             modules.bottomAnchor.constraint(equalTo: expandedView.bottomAnchor),
 
@@ -1210,6 +1250,15 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
             // 各列的宽度/位置由信息区 stack（fillEqually）自动管理，此处不再单独约束
             heightConstraint,
+
+            // 240 确认稿 A：顶部动作行 + 底部 54pt 药丸拉手
+            dockActionRow.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor),
+            dockActionRow.topAnchor.constraint(equalTo: expandedView.topAnchor, constant: 8),
+            dockActionRow.heightAnchor.constraint(equalToConstant: 38),
+            largeHandleLeadingC,
+            largeHandleTrailingC,
+            largeBottomHandle.bottomAnchor.constraint(equalTo: bottomAnchor),
+            largeBottomHandle.heightAnchor.constraint(equalToConstant: 54),
         ])
 
         grip.onClick = { [weak self] in self?.handleGripClick() }
@@ -1245,7 +1294,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     /// 避免「先用旧列宽算图标、列宽就永远长不上去」的鸡生蛋问题。
     func updateIconEdge() {
         guard bigIconWidthC != nil else { return }
-        let contentHeight = max(bounds.height - topEdgeHeight - statusBarHeight, 1)
+        let contentHeight = max(bounds.height - currentTopEdge - currentStatusBar, 1)
         let edge: CGFloat
         if let manual = iconWidthOverride {
             iconWidth = min(FFDetailsLayoutPolicy.maximumPreviewColumnWidth,
@@ -1292,6 +1341,17 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     var flowOrderedRows: [NSView] {
         if selectedCount > 1 { return multiRows }
         guard entry != nil else { return [] }
+        if tierState.tier == .large,
+           let typeRowView, let sizeRowView, let modifiedRowView,
+           let tagsRowView, let descRowView {
+            // 确认稿 A：240 只保留 4 个核心字段（种类/大小/尺寸或项目数/修改）+ 标签/说明。
+            var rows: [NSView] = [typeRowView, sizeRowView]
+            rows.append(contentsOf: appendedTypeInfoRows.prefix(1))
+            rows.append(modifiedRowView)
+            rows.append(tagsRowView)
+            rows.append(descRowView)
+            return rows
+        }
         let base = infoRows
         guard base.count >= 8 else { return base }
         return Array(base[0..<6]) + appendedTypeInfoRows + Array(base[6..<base.count])
@@ -1350,7 +1410,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     /// internal：布局回归测试需要同一份口径（裸容器里 clip 不会 settle 到目标高度）
     var infoAreaSizeForFlow: CGSize {
         let icon = iconWidthC?.constant ?? iconWidth
-        let height = max(bounds.height - topEdgeHeight - statusBarHeight, 1)
+        let height = max(bounds.height - currentTopEdge - currentStatusBar, 1)
         let width = max(bounds.width - expandedSideInset * 2 - icon - iconDividerWidth, 1)
         return CGSize(width: width, height: height)
     }
@@ -1374,7 +1434,11 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         }
 
         let availableSize = infoAreaSizeForFlow
-        let columnCount = max(1, FFDetailsLayoutPolicy.scrollColumnCount(forWidth: availableSize.width))
+        let policyColumns = max(1, FFDetailsLayoutPolicy.scrollColumnCount(forWidth: availableSize.width))
+        // 确认稿 A：240 固定双列核心字段；窄到放不下时退回单列。
+        let columnCount = tierState.tier == .large
+            ? (availableSize.width >= 240 ? 2 : 1)
+            : policyColumns
         let columnWidth = max(
             80,
             (availableSize.width - CGFloat(columnCount - 1) * FFDetailsFlowLayout.columnGap)
@@ -1663,7 +1727,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
     /// 图标手柄 / 捏合：按当前档位可用高度封顶。
     private func adjustIconSizeBy(_ delta: CGFloat) {
-        let contentHeight = max(bounds.height - topEdgeHeight - statusBarHeight, 1)
+        let contentHeight = max(bounds.height - currentTopEdge - currentStatusBar, 1)
         let maxEdge = max(FFDetailsLayoutPolicy.minimumIconSize,
                           min(FFDetailsLayoutPolicy.maximumIconSize,
                               contentHeight - FFDetailsLayoutPolicy.iconVerticalPadding))
@@ -1681,7 +1745,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     }
 
     @objc private func handleMagnify(_ recognizer: NSMagnificationGestureRecognizer) {
-        let contentHeight = max(bounds.height - topEdgeHeight - statusBarHeight, 1)
+        let contentHeight = max(bounds.height - currentTopEdge - currentStatusBar, 1)
         let maxEdge = max(FFDetailsLayoutPolicy.minimumIconSize,
                           min(FFDetailsLayoutPolicy.maximumIconSize,
                               contentHeight - FFDetailsLayoutPolicy.iconVerticalPadding))
@@ -1815,6 +1879,105 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     @objc private func dockMoveTapped() { onDockMove?() }
     @objc private func dockMoreTapped() { onDockMore?() }
 
+    /// 240 确认稿 A：动作行在卡片顶行，底部是 54pt 药丸拉手（名称 + 大小·类型 + chevron）。
+    private func setupLargeCardChrome() {
+        largeBottomHandle.translatesAutoresizingMaskIntoConstraints = false
+        largeBottomHandle.isHidden = true
+        addSubview(largeBottomHandle)
+
+        let hairline = NSView()
+        hairline.translatesAutoresizingMaskIntoConstraints = false
+        hairline.wantsLayer = true
+        hairline.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
+        largeBottomHandle.addSubview(hairline)
+
+        largeHandleName.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        largeHandleName.textColor = NSColor.labelColor
+        largeHandleName.lineBreakMode = .byTruncatingTail
+        largeHandleName.maximumNumberOfLines = 1
+        largeHandleSub.font = NSFont.systemFont(ofSize: 10.5)
+        largeHandleSub.textColor = NSColor.secondaryLabelColor
+        largeHandleSub.lineBreakMode = .byTruncatingTail
+        largeHandleSub.maximumNumberOfLines = 1
+        let text = NSStackView(views: [largeHandleName, largeHandleSub])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+        text.translatesAutoresizingMaskIntoConstraints = false
+        largeBottomHandle.addSubview(text)
+
+        largeHandleChevron.image = NSImage(systemSymbolName: "chevron.down",
+                                           accessibilityDescription: "折叠")
+        largeHandleChevron.contentTintColor = NSColor.tertiaryLabelColor
+        largeHandleChevron.translatesAutoresizingMaskIntoConstraints = false
+        largeBottomHandle.addSubview(largeHandleChevron)
+
+        NSLayoutConstraint.activate([
+            hairline.leadingAnchor.constraint(equalTo: largeBottomHandle.leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: largeBottomHandle.trailingAnchor),
+            hairline.topAnchor.constraint(equalTo: largeBottomHandle.topAnchor),
+            hairline.heightAnchor.constraint(equalToConstant: 0.5),
+            text.leadingAnchor.constraint(equalTo: largeBottomHandle.leadingAnchor, constant: 14),
+            text.centerYAnchor.constraint(equalTo: largeBottomHandle.centerYAnchor),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: largeHandleChevron.leadingAnchor, constant: -8),
+            largeHandleChevron.trailingAnchor.constraint(equalTo: largeBottomHandle.trailingAnchor, constant: -14),
+            largeHandleChevron.centerYAnchor.constraint(equalTo: largeBottomHandle.centerYAnchor),
+            largeHandleChevron.widthAnchor.constraint(equalToConstant: 14),
+            largeHandleChevron.heightAnchor.constraint(equalToConstant: 14),
+        ])
+
+        let click = NSClickGestureRecognizer(target: self, action: #selector(largeHandleClicked))
+        largeBottomHandle.addGestureRecognizer(click)
+        let pan = NSPanGestureRecognizer(target: self, action: #selector(largeHandlePanned(_:)))
+        largeBottomHandle.addGestureRecognizer(pan)
+
+        expandedView.addSubview(dockActionRow)
+    }
+
+    @objc private func largeHandleClicked() { handleGripClick() }
+
+    @objc private func largeHandlePanned(_ gesture: NSPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            largeHandleDragStart = heightConstraint.constant
+        case .changed:
+            guard largeHandleDragStart != nil else { return }
+            applyHeightDrag(deltaY: gesture.translation(in: self).y)
+        case .ended, .cancelled:
+            largeHandleDragStart = nil
+            finishHeightDrag()
+        default:
+            break
+        }
+    }
+
+    private var largeHandleDragStart: CGFloat?
+
+    var largeBottomHandleHiddenForTesting: Bool { largeBottomHandle.isHidden }
+    var largeHandleNameForTesting: String { largeHandleName.stringValue }
+    var topGripHiddenForTesting: Bool { gripHandle?.isHidden ?? true }
+    var largePreviewSizeForTesting: CGFloat { previewIconSize }
+    var largeRowIdentifiersForTesting: [String] {
+        flowOrderedRows.map { row in
+            if row === nameRowView { return "name" }
+            if row === typeRowView { return "type" }
+            if row === sizeRowView { return "size" }
+            if row === locationRowView { return "location" }
+            if row === createdRowView { return "created" }
+            if row === modifiedRowView { return "modified" }
+            if row === tagsRowView { return "tags" }
+            if row === descRowView { return "desc" }
+            if appendedTypeInfoRows.contains(where: { $0 === row }) { return "extra" }
+            return "other"
+        }
+    }
+
+    func setTierForTesting(_ tier: FFDetailsTier) {
+        tierState = FFDetailsBarTierState(tier: tier,
+                                          lastExpanded: tier == .collapsed ? tierState.lastExpanded : tier)
+        applyTier(animated: false)
+    }
+
     var dockActionRowForTesting: NSStackView { dockActionRow }
     var dockActionButtonsForTesting: [NSButton] { dockActionButtons }
     var isDockNarrowForTesting: Bool { isDockNarrow }
@@ -1866,17 +2029,38 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         compactView.isHidden = expanded
         expandedView.isHidden = !expanded
         dividerIconToCol1?.isHidden = !expanded
-        gripHandle?.isHidden = false
-        iconResizeHandle?.isHidden = !expanded
-        statusLabel?.isHidden = !expanded
+        let large = tierState.tier == .large
+        // 240 确认稿 A：拉手在底部 54pt 药丸，顶部小白条不再出现。
+        gripHandle?.isHidden = large
+        iconResizeHandle?.isHidden = !expanded || large
+        statusLabel?.isHidden = !expanded || large
+        largeBottomHandle.isHidden = !large
+        dockActionRow.isHidden = !(large && expanded && !selectedFiles.isEmpty)
 
-        let inset: CGFloat = tierState.tier == .large ? 52 : 30
+        let inset: CGFloat = large ? 16 : 30
         expandedSideInset = inset
         expandedLeadingC?.constant = inset
         expandedTrailingC?.constant = -inset
+        largeHandleLeadingC?.constant = inset
+        largeHandleTrailingC?.constant = -inset
+        expandedTopC?.constant = currentTopEdge
+        expandedBottomC?.constant = -currentStatusBar
+        // 顶行 4 个动作圆钮占据 8..46，内容区让位，避免标签/字段与动作重叠。
+        modulesTopC?.constant = large ? 44 : 0
         statusLeadingC?.constant = inset
         statusTrailingC?.constant = -inset
         updatePillShape()
+
+        // 240 档强制大预览 110；离开大档恢复用户设定值（不落盘）。
+        if large {
+            if iconSizeBeforeLarge == nil { iconSizeBeforeLarge = previewIconSize }
+            if abs(previewIconSize - 110) > 0.5 {
+                applyPreviewIconSize(110, persist: false)
+            }
+        } else if let previous = iconSizeBeforeLarge {
+            iconSizeBeforeLarge = nil
+            applyPreviewIconSize(previous, persist: false)
+        }
 
         if expanded {
             loadThumbnail()
@@ -1921,7 +2105,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     // MARK: - Refresh
 
     private func refresh() {
-        dockActionRow.isHidden = selectedFiles.isEmpty
+        // 动作行只在 240 大档显示（确认稿 A 顶行动作）。
+        dockActionRow.isHidden = selectedFiles.isEmpty || tierState.tier != .large
         // 文件变化时取消上一次的缩略图请求
         if let oldPath = thumbnailLoadPath, oldPath != entry?.path {
             ThumbnailManager.shared.cancelGeneration(for: oldPath)
@@ -1955,6 +2140,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             // 灰色 folder 与「未选择文件」占位文本同一视觉层级，且同步显示无空窗。
             setPlaceholderIcon(icon: .folder)
         }
+        // 240 底部药丸拉手与收起态共用同一份名称/副字段。
+        largeHandleName.stringValue = compactNameField.stringValue
+        largeHandleSub.stringValue = compactSubField?.stringValue ?? ""
 
         // expanded 字段：名称 / 种类 / 大小 / 位置 / 创建日期 / 修改日期
         // 第二列：标签 / 文件说明 / 文件来源

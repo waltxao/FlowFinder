@@ -77,7 +77,7 @@ final class FFDetailsPillTests: XCTestCase {
         XCTAssertFalse(bar.statusLabelHiddenForTesting)
     }
 
-    /// 大档 240：卡片 12pt 圆角、横向内边距 52
+    /// 大档 240：卡片 12pt 圆角、横向内边距 16（确认稿 A）
     @MainActor
     func testLargeTierIsCardWithFiftyTwoInset() {
         UserDefaults.standard.set(240.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
@@ -88,7 +88,7 @@ final class FFDetailsPillTests: XCTestCase {
 
         XCTAssertEqual(bar.currentHeight, 240, accuracy: 0.5)
         XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5)
-        XCTAssertEqual(bar.expandedSideInsetForTesting, 52, accuracy: 0.5)
+        XCTAssertEqual(bar.expandedSideInsetForTesting, 16, accuracy: 0.5)
     }
 
     /// 点击药丸/胶囊空白区域同样切换折叠展开
