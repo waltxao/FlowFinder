@@ -106,7 +106,9 @@
 		FFB2A3000000000000000007 /* FFTitleHeaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A3000000000000000008; };
 		FFB2A4000000000000000001 /* FFColumnAdaptivePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A4000000000000000002; };
 		FFB2A5000000000000000001 /* FFTagChipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A5000000000000000002; };
+		FFB2A6000000000000000001 /* FFDockLayoutPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A6000000000000000002; };
 		FFB2A5000000000000000003 /* FFTagChipViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A5000000000000000004; };
+		FFB2A7000000000000000001 /* FFDockLayoutPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A7000000000000000002; };
 		FFB2A2000000000000000003 /* FFSidebarB2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A2000000000000000004; };
 		FFB2A1000000000000000003 /* FFMainWindowMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A1000000000000000004; };
 		FFB1C0000000000000000003 /* WindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1C0000000000000000004; };
@@ -315,7 +317,9 @@
 		FFB2A3000000000000000008 /* FFTitleHeaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTitleHeaderTests.swift; sourceTree = "<group>"; };
 		FFB2A4000000000000000002 /* FFColumnAdaptivePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFColumnAdaptivePolicyTests.swift; sourceTree = "<group>"; };
 		FFB2A5000000000000000002 /* FFTagChipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagChipView.swift; sourceTree = "<group>"; };
+		FFB2A6000000000000000002 /* FFDockLayoutPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDockLayoutPolicy.swift; sourceTree = "<group>"; };
 		FFB2A5000000000000000004 /* FFTagChipViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagChipViewTests.swift; sourceTree = "<group>"; };
+		FFB2A7000000000000000002 /* FFDockLayoutPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDockLayoutPolicyTests.swift; sourceTree = "<group>"; };
 		FFB2A2000000000000000004 /* FFSidebarB2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSidebarB2Tests.swift; sourceTree = "<group>"; };
 		FFB2A1000000000000000004 /* FFMainWindowMetricsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFMainWindowMetricsTests.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000004 /* WindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowCoordinator.swift; sourceTree = "<group>"; };
@@ -617,6 +621,7 @@
 				FFB1A3000000000000000002 /* FFTabContent.swift */,
 				FFB1A3000000000000000004 /* FFToolTabPlacementPolicy.swift */,
 				FFB1A6000000000000000002 /* FFChromeVisibility.swift */,
+				FFB2A6000000000000000002 /* FFDockLayoutPolicy.swift */,
 				FFB2A2000000000000000002 /* FFSidebarDevicePolicy.swift */,
 				FFB2A3000000000000000002 /* FFTitleHeaderPolicy.swift */,
 							FF0000000000000000200012 /* PaneState.swift */,
@@ -765,6 +770,7 @@
 				FFB2A3000000000000000008 /* FFTitleHeaderTests.swift */,
 				FFB2A4000000000000000002 /* FFColumnAdaptivePolicyTests.swift */,
 				FFB2A5000000000000000004 /* FFTagChipViewTests.swift */,
+				FFB2A7000000000000000002 /* FFDockLayoutPolicyTests.swift */,
 				FFB1C0000000000000000008 /* FFCoordinatorTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
@@ -1039,6 +1045,7 @@
 				FFB2A3000000000000000001 /* FFTitleHeaderPolicy.swift in Sources */,
 				FFB2A3000000000000000003 /* FFPaneTitleHeaderView.swift in Sources */,
 				FFB2A5000000000000000001 /* FFTagChipView.swift in Sources */,
+				FFB2A6000000000000000001 /* FFDockLayoutPolicy.swift in Sources */,
 				FFB2A3000000000000000005 /* MainWindowController+TitleHeader.swift in Sources */,
 				FFB1C0000000000000000001 /* AppCoordinator.swift in Sources */,
 				FFB1C0000000000000000003 /* WindowCoordinator.swift in Sources */,
@@ -1120,6 +1127,7 @@
 				FFB2A3000000000000000007 /* FFTitleHeaderTests.swift in Sources */,
 				FFB2A4000000000000000001 /* FFColumnAdaptivePolicyTests.swift in Sources */,
 				FFB2A5000000000000000003 /* FFTagChipViewTests.swift in Sources */,
+				FFB2A7000000000000000001 /* FFDockLayoutPolicyTests.swift in Sources */,
 				FFB1C0000000000000000007 /* FFCoordinatorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

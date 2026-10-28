@@ -445,6 +445,8 @@ public class MainWindowController: NSWindowController {
     var rightContentHost: FFPaneContentHostView!
     var leftGlassShell: FFGlassShell?
     var rightGlassShell: FFGlassShell?
+    var leftToolsHost: NSView!
+    var rightToolsHost: NSView!
     var leftTitleHeader: FFPaneTitleHeaderView!
     var rightTitleHeader: FFPaneTitleHeaderView!
     var leftTitleHeaderHeight: NSLayoutConstraint!
@@ -497,6 +499,7 @@ public class MainWindowController: NSWindowController {
     private var rightActiveBorder: FFActivePaneBorderView!
     private var leftDetailsBar: ExpandableDetailsBar!
     var leftDetailsBarForTesting: ExpandableDetailsBar? { leftDetailsBar }
+    var rightDetailsBarForTesting: ExpandableDetailsBar? { rightDetailsBar }
     private var rightDetailsBar: ExpandableDetailsBar!
     /// 2026-10-24 工具模块：详情栏右侧圆钮 + 工具栏 + 详情圆
     private var leftToolsModule: FFToolsModuleCoordinator?
@@ -1158,6 +1161,7 @@ public class MainWindowController: NSWindowController {
 
         // #7：两侧面板就绪后建立初始标签
         installTabStrips()
+        updateDockVisibility()
 
         taskCoordinator.start()
     }
@@ -1391,9 +1395,20 @@ public class MainWindowController: NSWindowController {
             }
         }
 
+        // B2：工具簇独立宿主，便于按焦点栏整体显隐。
+        let toolsHost = NSView()
+        toolsHost.translatesAutoresizingMaskIntoConstraints = false
+        glassShell.content.addSubview(toolsHost)
+        NSLayoutConstraint.activate([
+            toolsHost.leadingAnchor.constraint(equalTo: glassShell.content.leadingAnchor),
+            toolsHost.trailingAnchor.constraint(equalTo: glassShell.content.trailingAnchor),
+            toolsHost.topAnchor.constraint(equalTo: glassShell.content.topAnchor),
+            toolsHost.bottomAnchor.constraint(equalTo: glassShell.content.bottomAnchor),
+        ])
+
         // 2026-10-24 工具模块：详情栏右侧圆钮 → 工具栏；执行/选中变化/活动面板变化自动回详情。
         let toolsModule = FFToolsModuleCoordinator(
-            container: glassShell.content,
+            container: toolsHost,
             detailsBar: detailsBar,
             side: side,
             contextProvider: { [weak self] in self?.toolContext(for: side) }
@@ -1424,6 +1439,7 @@ public class MainWindowController: NSWindowController {
             leftToolsModule = toolsModule
             leftContentHost = contentHost
             leftGlassShell = glassShell
+            leftToolsHost = toolsHost
             leftTitleHeader = titleHeader
             leftTitleHeaderHeight = headerHeight
         case .right:
@@ -1435,6 +1451,7 @@ public class MainWindowController: NSWindowController {
             rightToolsModule = toolsModule
             rightContentHost = contentHost
             rightGlassShell = glassShell
+            rightToolsHost = toolsHost
             rightTitleHeader = titleHeader
             rightTitleHeaderHeight = headerHeight
         }
@@ -2928,6 +2945,7 @@ public class MainWindowController: NSWindowController {
         // 单双栏切换后标签组/工具栏位置重算
         applySidebarHiddenToolbarInset()
         refreshAllTitleHeaders()
+        updateDockVisibility()
         // 2026-10-20 #3：不再有「单栏单标签 → 拖面板退化成拖窗口」这层状态分支。
         // 拖面板只从标签起手，拖窗口只认区域白名单——行为不再随状态变化。
         updateActivePaneVisual()
@@ -2970,6 +2988,18 @@ public class MainWindowController: NSWindowController {
         window.contentView?.layoutSubtreeIfNeeded()
         mainSplitView?.setPosition(sidebarWidth, ofDividerAt: 0)
         isAdjustingPaneMode = false
+    }
+
+    /// B2 §3.6：双栏时底坞只在焦点栏显示；工具标签不显示文件底坞。
+    func updateDockVisibility() {
+        for side in [PaneSide.left, .right] {
+            let content = tabsStore(for: side)?.active.content ?? .files
+            let show = side == activePane && content.isFiles
+            let toolsHost = side == .left ? leftToolsHost : rightToolsHost
+            let details = side == .left ? leftDetailsBar : rightDetailsBar
+            toolsHost?.isHidden = !show
+            details?.isHidden = !show
+        }
     }
 
     private func updateActivePaneVisual() {
@@ -3208,6 +3238,7 @@ public class MainWindowController: NSWindowController {
             rightToolsModule?.closeIfActivePaneChanged()
         }
         updateActivePaneVisual()
+        updateDockVisibility()
         // 单窗模式下切换活动面板 = 切换可见侧
         if isSinglePaneMode { applyPaneMode() }
         // Wave2 P0-2：激活面板时同步键盘焦点到对应面板的列表/网格，消除
