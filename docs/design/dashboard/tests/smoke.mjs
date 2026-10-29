@@ -226,6 +226,36 @@ if (dockModule.demo.type === 'live' && !existsSync(dockDemoPath) && !moduleDom.i
 if (dockModule.demo.type === 'static' && !existsSync(dockDemoPath) && !moduleDom.includes('静态帧待生成（Task 14）')) {
   fail('static frame placeholder missing while frame file is absent');
 }
+if (existsSync(dockDemoPath) && !moduleDom.includes('data-demo-frame')) {
+  fail('dock live demo iframe missing');
+}
+
+function demoReport(query) {
+  const dom = dumpDom(`file://${join(dashboardRoot, 'assets/demos/main-window.html')}?${query}&selftest=1`);
+  const match = dom.match(/data-demo-selftest="ok"[^>]*>([^<]+)/);
+  if (!match) fail(`demo selftest missing for ${query}`);
+  return JSON.parse(match[1]);
+}
+const demoStandard = demoReport('tier=standard');
+if (demoStandard.dock[0] !== '568px' || demoStandard.dock[1] !== '132px') fail(`132 dock ${demoStandard.dock}`);
+if (demoStandard.preview !== '60px') fail(`132 preview ${demoStandard.preview}`);
+if (demoStandard.rowHeight !== '40px') fail(`single row ${demoStandard.rowHeight}`);
+if (demoStandard.actions !== 4) fail(`132 actions ${demoStandard.actions}`);
+if (demoStandard.sidebar !== '220px') fail(`sidebar ${demoStandard.sidebar}`);
+const demoLarge = demoReport('tier=large');
+if (demoLarge.dock[0] !== '552px' || demoLarge.dock[1] !== '240px') fail(`240 dock ${demoLarge.dock}`);
+if (demoLarge.preview !== '110px') fail(`240 preview ${demoLarge.preview}`);
+const demoDual = demoReport('mode=dual');
+if (demoDual.dock[0] !== '180px' || demoDual.dock[1] !== '44px') fail(`dual pill ${demoDual.dock}`);
+if (demoDual.rowHeight !== '34px') fail(`dual row ${demoDual.rowHeight}`);
+const demoDualCard = demoReport('mode=dual&tier=standard');
+if (demoDualCard.dock[0] !== '402px' || demoDualCard.dock[1] !== '132px') fail(`dual card ${demoDualCard.dock}`);
+const dockDemoDom = dumpDom(`file://${join(dashboardRoot, 'assets/demos/dock.html')}?tier=standard&selftest=1`);
+const dockDemoMatch = dockDemoDom.match(/data-demo-selftest="ok"[^>]*>([^<]+)/);
+if (!dockDemoMatch || JSON.parse(dockDemoMatch[1]).dock[0] !== '568px') fail('standalone dock demo geometry');
+const sidebarDemoDom = dumpDom(`file://${join(dashboardRoot, 'assets/demos/sidebar.html')}?selftest=1`);
+const sidebarDemoMatch = sidebarDemoDom.match(/data-demo-selftest="ok"[^>]*>([^<]+)/);
+if (!sidebarDemoMatch || JSON.parse(sidebarDemoMatch[1]).sidebar !== '220px') fail('standalone sidebar demo geometry');
 
 const relatedLedgerHtml = sectionHtml(moduleDom, 'related-ledger');
 if (!relatedLedgerHtml.includes('data-ledger-entry')) {

@@ -117,7 +117,7 @@ window.DASHBOARD_DATA = {
       batches: ["B1", "B2"],
       sourceMocks: ["ff-tabs-dualpane", "ff-merge-rule"],
       sourceNote: "无（ff-tabs-dualpane + ff-merge-rule 均为独立确认稿）。",
-      demo: { type: "live", src: "assets/demos/tabs.html", frame: [900, 720] },
+      demo: { type: "live", src: "assets/demos/main-window.html", frame: [900, 720] },
       responsibility: "每个栏位的标签条、标签合并与工具标签落栏规则。",
       mustMatch: [
         "单栏标签条 30pt / 双栏 44pt",
@@ -153,7 +153,7 @@ window.DASHBOARD_DATA = {
       batches: ["B2"],
       sourceMocks: ["ff-hero-scroll", "ff-skeleton-direction"],
       sourceNote: "无独立确认稿：工具栏密度由 ff-hero-scroll / ff-skeleton-direction 间接推导。",
-      demo: { type: "live", src: "assets/demos/top-bar.html", frame: [900, 720] },
+      demo: { type: "live", src: "assets/demos/main-window.html", frame: [900, 720] },
       responsibility: "顶部工具栏、面包屑与大标题的密度和滚动收起。",
       mustMatch: [
         "面包屑行 26–30pt",
@@ -189,7 +189,7 @@ window.DASHBOARD_DATA = {
       batches: ["B2"],
       sourceMocks: ["ff-columns", "ff-rowheight"],
       sourceNote: "无（ff-columns + ff-rowheight 均为独立确认稿）。",
-      demo: { type: "live", src: "assets/demos/list.html", frame: [900, 720] },
+      demo: { type: "live", src: "assets/demos/main-window.html", frame: [900, 720] },
       responsibility: "文件列表视图、列布局、行高与元信息列。",
       mustMatch: [
         "单栏行高 40 / 双栏 34",
@@ -498,7 +498,7 @@ window.DASHBOARD_DATA = {
       batches: ["B5"],
       sourceMocks: ["ff-pages-rest"],
       sourceNote: "来源 ff-pages-rest 内 states 面板，覆盖空/无匹配/权限/只读/断线/部分失败。",
-      demo: { type: "live", src: "assets/demos/states.html", frame: [900, 720] },
+      demo: { type: "static", src: "assets/frames/states.jpg", frame: [900, 720] },
       responsibility: "空、无匹配、无权限、只读、断线与部分失败的统一状态页。",
       mustMatch: [
         "每种状态 = 图标 + 一句事实 + 一个下一步",
