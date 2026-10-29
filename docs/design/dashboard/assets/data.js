@@ -2,8 +2,8 @@ window.DASHBOARD_DATA = {
   meta: {
     version: "1.0",
     updatedAt: "2026-10-29",
-    lastSyncedCommit: "6e23d52",
-    desktopVersion: "26102903",
+    lastSyncedCommit: "8cc4209",
+    desktopVersion: "26103001",
     sourceDocs: ["docs/HANDOVER.md", "docs/REQUIREMENTS-LEDGER.md"]
   },
 
@@ -170,7 +170,7 @@ window.DASHBOARD_DATA = {
       states: ["工具栏单行", "窄栏溢出", "滚动收起", "本栏范围（菜单）"],
       gaps: [
         "工具栏 26pt 单行已落地；范围选择器移入显示设置",
-        "大标题收起仍为 0，确认稿为 32pt",
+        "大标题 56 → 32 收起已落地；滚动偏移改读 clip 原点",
         "仪表盘 main-window demo 尚未画工具栏；深色逐屏未验"
       ],
       codeMap: [
@@ -181,9 +181,11 @@ window.DASHBOARD_DATA = {
       ledgerTags: ["顶部", "工具栏", "面包屑", "大标题", "本栏"],
       evidence: [
         { label: "2026-10-29 隔离真机 · 单栏 26pt 单行", path: "assets/evidence/topbar/2026-10-29-toolbar-single.png", version: "26102903", date: "2026-10-29" },
-        { label: "2026-10-29 隔离真机 · 双栏单行与窄栏溢出", path: "assets/evidence/topbar/2026-10-29-toolbar-dual.png", version: "26102903", date: "2026-10-29" }
+        { label: "2026-10-29 隔离真机 · 双栏单行与窄栏溢出", path: "assets/evidence/topbar/2026-10-29-toolbar-dual.png", version: "26102903", date: "2026-10-29" },
+        { label: "2026-10-30 隔离真机 · 大标题 56pt", path: "assets/evidence/topbar/2026-10-30-hero-56.png", version: "26103001", date: "2026-10-30" },
+        { label: "2026-10-30 隔离真机 · 收起后 32pt", path: "assets/evidence/topbar/2026-10-30-hero-32.png", version: "26103001", date: "2026-10-30" }
       ],
-      acceptance: { tests: "646/646（另 19 项环境阻塞/既有失败）", screenshots: 2, docs: true, desktopVersion: "26102903" }
+      acceptance: { tests: "647/647（另 19 项环境阻塞/既有失败）", screenshots: 4, docs: true, desktopVersion: "26103001" }
     },
     {
       id: "list",
