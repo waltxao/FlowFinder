@@ -148,7 +148,7 @@ window.DASHBOARD_DATA = {
       title: "顶部（工具栏/面包屑/大标题）",
       nav: "顶部",
       group: "window",
-      designStatus: "pending",
+      designStatus: "locked",
       implStatus: "in_progress",
       batches: ["B2"],
       sourceMocks: ["ff-hero-scroll", "ff-skeleton-direction"],
@@ -667,7 +667,8 @@ window.DASHBOARD_DATA = {
       id: "D-topbar-density",
       moduleId: "top-bar",
       title: "工具栏密度",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "single-row",
       question: "工具栏按 26pt 单行还是 30pt 两行 + 本栏范围选择器？",
       source: "ff-hero-scroll / ff-skeleton-direction",
       options: [

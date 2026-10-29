@@ -42,7 +42,7 @@ test('module inventory matches MODULE-INVENTORY.md', () => {
     { id: 'main-window', order: 1, designStatus: 'pending', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
     { id: 'sidebar', order: 2, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
     { id: 'tabs', order: 3, designStatus: 'locked', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
-    { id: 'top-bar', order: 4, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
+    { id: 'top-bar', order: 4, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
     { id: 'list', order: 5, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
     { id: 'grid', order: 6, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'static' },
     { id: 'dock', order: 7, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },

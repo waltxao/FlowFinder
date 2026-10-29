@@ -791,6 +791,7 @@ Phase 7 完成构建/测试/自检/产物收口。
 
 | 日期 | 内容 |
 |---|---|
+| 2026-10-29 | **设计决策 2/8 · 工具栏密度** —— 选定 A 26pt 单行（无「本栏」范围选择器）；`D-topbar-density` 转 confirmed，top-bar 设计状态转 locked。实现侧当前两行 30pt 待按稿收敛。验证：data tests 18/18，smoke ok。 |
 | 2026-10-29 | **设计决策 1/8 · 底坞几何** —— 选定 A 确认稿：药丸 340、132 卡 568×132（预览 60）、240 卡 552×240（预览 110）、双栏 180/402；`D-dock-geometry` 转 confirmed，dock 设计状态转 locked。实现侧 300/552/66 待按稿校准（132 未提交实现仍暂停）。验证：data tests 18/18，smoke ok。 |
 | 2026-10-29 | **决策卡可视预览** —— 8 张决策卡 16 个选项全部加 1:1 预览（dock 340/568/552 vs 300/552/66、toolbar 26 单行 vs 30 两行、7 色 vs 7+自定义、定宽 vs 自适应、网格 112 vs 缺稿、深色逐屏 vs 仅浅色、hero-scroll vs 当前 chrome、欢迎占栏 vs 自动分栏）；预览由 `assets/demos/preview-lab.html` 渲染，决策卡纵向堆叠，避免纯文字选型。验证：data tests 18/18，smoke ok。 |
 | 2026-10-29 | **设计仪表盘 v1（`docs/design-dashboard`）** —— 总览 + 16 模块 + 批次 + 台账 + 项目 + 归档 + 术语；`data.js` 16 模块/7 批次/8 决策/12 术语；台账从 Markdown 抽取 72 条（55 映射/17 未分类）；项目页由 HANDOVER 整理；决策卡 + localStorage 待记录 + 双口径阻塞；三页 live demo（主窗口/侧栏/底坞，340/568/552、预览 60/110、单 40/双 34）；其余静态帧；`check-sync` 与数据过期横幅。**验证**：data tests 17/17；smoke ok；check-sync OK。未改 App 代码、未 push；132 实现继续暂停。 |
