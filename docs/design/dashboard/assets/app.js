@@ -876,6 +876,9 @@
       ? `<p class="decision-card__confirmed" data-confirmed-choice="${escapeHtml(confirmedOption.id)}">已确认：${escapeHtml(confirmedOption.label)} · <code>${escapeHtml(confirmedOption.values)}</code></p>`
       : '';
     const options = Array.isArray(decision.options) ? decision.options : [];
+    const previewLayout = options.some((option) => option.preview && Array.isArray(option.preview.frame) && option.preview.frame[0] >= 520)
+      ? 'stack'
+      : 'grid';
     const optionsHTML = options.map((option, index) => {
       const selected = selectedOption === option.id;
       const confirmed = Boolean(confirmedOption && confirmedOption.id === option.id);
@@ -885,11 +888,15 @@
       const buttonState = isPending
         ? ` aria-pressed="${selected ? 'true' : 'false'}"`
         : ' disabled aria-disabled="true"';
+      const preview = option.preview
+        ? `<iframe class="decision-option__preview" data-decision-preview="${escapeHtml(decision.id)}:${escapeHtml(option.id)}" src="assets/demos/preview-lab.html?kind=${encodeURIComponent(option.preview.kind)}&variant=${encodeURIComponent(option.preview.variant)}" width="${option.preview.frame[0]}" height="${option.preview.frame[1]}" loading="lazy" scrolling="no" title="${escapeHtml(`${decision.title} · ${option.label} 预览`)}"></iframe>`
+        : '';
       return `<article class="decision-option" data-option-card="${escapeHtml(option.id)}"${selected ? ' data-selected="true"' : ''}${confirmed ? ' data-confirmed="true"' : ''}>
         <div class="decision-option__head">
           <span class="decision-option__index">选项 ${String.fromCharCode(65 + index)}</span>
           <span class="decision-option__label">${escapeHtml(option.label)}</span>
         </div>
+        ${preview}
         <p class="decision-option__desc" data-option-desc="${escapeHtml(option.id)}"><span class="decision-option__desc-label">取舍</span>${escapeHtml(decisionOptionTradeoff(option))}</p>
         <p class="decision-option__spec">
           <span class="decision-option__spec-label">规格值</span>
@@ -909,7 +916,7 @@
       </div>
       <p class="decision-card__meta">来源：${escapeHtml(decision.source)} · <span class="mono">${escapeHtml(decision.id)}</span></p>
       ${confirmedLine}
-      <div class="decision-options">${optionsHTML}</div>
+      <div class="decision-options" data-layout="${previewLayout}">${optionsHTML}</div>
       <p class="decision-card__note">本地选择只写入浏览器 localStorage（键 <code>${escapeHtml(DECISION_STORAGE_PREFIX)}${escapeHtml(decision.id)}</code>），且只对「待确认」决策生效；已确认决策只读，不写本地选择、不导出，由维护者把选择落回 data.js。</p>
     </article>`;
   }

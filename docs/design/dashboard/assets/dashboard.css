@@ -1388,3 +1388,7 @@ pre[data-tokentest] {
 .project-version { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
 .project-version:first-child { border-top: 0; }
 .project-version span:last-child { color: var(--text-2); }
+
+.decision-options[data-layout="stack"] { grid-template-columns: 1fr; }
+.decision-option__preview { display: block; width: 560px; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.decision-option { overflow-x: auto; }

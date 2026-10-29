@@ -142,6 +142,28 @@ if (!existsSync(syncPath) && !hasEvidenceVersions && dom.includes('data-banner="
 }
 
 const ledgerPath = join(dashboardRoot, 'data/ledger.json');
+const previewCount = (moduleDom.match(/data-decision-preview="/g) || []).length;
+if (previewCount < 2) fail(`dock decision previews expected 2, got ${previewCount}`);
+function previewReport(kind, variant) {
+  const dom = dumpDom(`file://${join(dashboardRoot, 'assets/demos/preview-lab.html')}?kind=${kind}&variant=${variant}`);
+  const match = dom.match(/__previewSelfTest[\s\S]*?return JSON\.stringify/);
+  const scriptMatch = dom.match(/window\.__previewSelfTest=\(\)=>\{[\s\S]*?\};/);
+  if (!scriptMatch) fail(`preview lab script missing for ${kind}/${variant}`);
+  const metricsMatch = dom.match(/data-preview-selftest/);
+  return { dom, metricsMatch };
+}
+const dockPreviewA = dumpDom(`file://${join(dashboardRoot, 'assets/demos/preview-lab.html')}?kind=dock&variant=confirmed`);
+if (!dockPreviewA.includes('class="dock card132 ')) fail('dock preview confirmed missing');
+const dockPreviewB = dumpDom(`file://${join(dashboardRoot, 'assets/demos/preview-lab.html')}?kind=dock&variant=current`);
+if (!dockPreviewB.includes('class="dock card132 current')) fail('dock preview current missing');
+const toolbarA = dumpDom(`file://${join(dashboardRoot, 'assets/demos/preview-lab.html')}?kind=toolbar&variant=compact`);
+if (!toolbarA.includes('class="toolbar ')) fail('toolbar preview missing');
+const tagsA = dumpDom(`file://${join(dashboardRoot, 'assets/demos/preview-lab.html')}?kind=tags&variant=fixed`);
+if ((tagsA.match(/class="chip"/g) || []).length < 7) fail('fixed tag preview chips missing');
+const tagsB = dumpDom(`file://${join(dashboardRoot, 'assets/demos/preview-lab.html')}?kind=tags&variant=custom`);
+if (!tagsB.includes('+ 自定义颜色')) fail('custom tag preview missing');
+const welcomeB = dumpDom(`file://${join(dashboardRoot, 'assets/demos/preview-lab.html')}?kind=welcome&variant=split`);
+if ((welcomeB.match(/class="pane"/g) || []).length < 2) fail('welcome split preview panes missing');
 const projectDom = dumpDom(`file://${indexPath}?selftest=1#/project`);
 for (const section of ['architecture', 'stack', 'versions', 'features', 'todos']) {
   if (!projectDom.includes(`data-project-section="${section}"`)) fail(`project section ${section} missing`);

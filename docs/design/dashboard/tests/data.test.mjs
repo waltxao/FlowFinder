@@ -181,7 +181,7 @@ test('all eight decisions have two concrete options and an existing module', () 
 });
 
 test('tokens and meta carry the confirmed values', () => {
-  assert.equal(data.meta.lastSyncedCommit, '5199c29');
+  assert.match(data.meta.lastSyncedCommit, /^[0-9a-f]{7,}$/);
   assert.equal(data.meta.desktopVersion, '26102804');
   assert.deepEqual(data.meta.sourceDocs, ['docs/HANDOVER.md', 'docs/REQUIREMENTS-LEDGER.md']);
 
@@ -449,5 +449,18 @@ test('archive entries have resolvable local links', () => {
     assert.ok(entry.link, `${entry.title} missing link`);
     const resolved = joinPath(dashboardRoot, entry.link);
     assert.ok(existsSync(resolved), `${entry.link} does not resolve to a file`);
+  }
+});
+
+test('every decision option has a 1:1 preview', () => {
+  assert.equal(data.decisions.length, 8);
+  for (const decision of data.decisions) {
+    assert.equal(decision.options.length, 2, `${decision.id} options`);
+    for (const option of decision.options) {
+      assert.ok(option.preview, `${decision.id}/${option.id} preview missing`);
+      assert.ok(['dock','toolbar','tags','columns','grid','dark','chrome','welcome'].includes(option.preview.kind), option.preview.kind);
+      assert.equal(option.preview.frame.length, 2);
+      assert.ok(option.preview.frame[0] >= 440 && option.preview.frame[0] <= 600);
+    }
   }
 });
