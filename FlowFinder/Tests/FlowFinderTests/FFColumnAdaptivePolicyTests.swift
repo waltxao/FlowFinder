@@ -28,6 +28,11 @@ final class FFColumnAdaptivePolicyTests: XCTestCase {
         }
     }
 
+    func testCombinedMetaColumnUsesFixedWidth() {
+        XCTAssertEqual(FFColumnAdaptivePolicy.combinedMetaWidth(isSinglePane: true), 168)
+        XCTAssertEqual(FFColumnAdaptivePolicy.combinedMetaWidth(isSinglePane: false), 138)
+    }
+
     func testLockedLayoutKeepsUserColumns() {
         let layout = FFColumnAdaptivePolicy.layout(
             availableWidth: 300, isLocked: true,

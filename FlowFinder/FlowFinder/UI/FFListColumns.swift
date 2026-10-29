@@ -134,6 +134,10 @@ struct FFColumnLayout: Equatable {
 
 enum FFColumnAdaptivePolicy {
     static let wideThreshold: CGFloat = 520
+    /// 两列模式下「大小 · 日期」合并列的定宽（确认稿 168 / 双栏 138）。
+    static func combinedMetaWidth(isSinglePane: Bool) -> CGFloat {
+        isSinglePane ? 168 : 138
+    }
 
     static func layout(availableWidth: CGFloat,
                        isLocked: Bool,

@@ -1221,8 +1221,10 @@ public class FileListView: NSView, FFRegionAware {
         }
         let columns = adaptiveColumns ?? FFListColumnsState.visibleColumns()
         for column in columns where !fittedOutColumns.contains(column.rawValue) {
-            let col = column.makeColumn(width: FFListColumnsState.width(for: column,
-                                                                       default: column.defaultWidth))
+            let initialWidth = (column == .modified && combinesSizeAndDate)
+                ? FFColumnAdaptivePolicy.combinedMetaWidth(isSinglePane: isSinglePaneMode)
+                : FFListColumnsState.width(for: column, default: column.defaultWidth)
+            let col = column.makeColumn(width: initialWidth)
             if column == .modified && combinesSizeAndDate {
                 col.title = "大小 · 日期"
                 col.headerCell.stringValue = "大小 · 日期"
@@ -1314,7 +1316,10 @@ public class FileListView: NSView, FFRegionAware {
         guard available > nameFloor else { return }
 
         func preferred(_ c: FFListColumn) -> CGFloat {
-            FFListColumnsState.width(for: c, default: c.defaultWidth)
+            if c == .modified && combinesSizeAndDate {
+                return FFColumnAdaptivePolicy.combinedMetaWidth(isSinglePane: isSinglePaneMode)
+            }
+            return FFListColumnsState.width(for: c, default: c.defaultWidth)
         }
 
         var columns = layout.columns
@@ -2207,6 +2212,7 @@ extension FileListView: NSTableViewDelegate {
         isSinglePaneMode = single
         tableView.rowHeight = FFListDensity.current.rowHeight(isSinglePane: single)
         reloadData()
+        DispatchQueue.main.async { [weak self] in self?.applyColumnFit() }
     }
 
     /// 返回自定义 FFTableRowView。标准 NSTableRowView.drawSelection 已能正确绘制
