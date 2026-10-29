@@ -31,11 +31,11 @@
 .meta-fixed{color:#8a8a8f;text-align:right;background:rgba(10,132,255,.08);border-radius:3px;padding:2px 4px}
 .meta-adapt{color:#8a8a8f;text-align:right;background:rgba(52,199,89,.10);border-radius:3px;padding:2px 4px}
 /* dock */
-.stage{position:relative;height:164px;border-radius:10px;background:linear-gradient(155deg,#e9f1ff,#f3ecff 42%,#e9fbf4);overflow:hidden}
+.stage{position:relative;height:208px;border-radius:10px;background:linear-gradient(155deg,#e9f1ff,#f3ecff 42%,#e9fbf4);overflow:hidden}
 .stage.dark{background:linear-gradient(155deg,#1a1a2e,#16213e 40%,#0f3460 70%,#1a1a3e)}
 .dock{position:absolute;left:12px;bottom:12px;display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(255,255,255,.86),rgba(255,255,255,.62));border:1px solid rgba(255,255,255,.8);box-shadow:0 8px 22px rgba(0,0,0,.14);overflow:hidden;border-radius:12px}
-.dock.card132{width:520px;height:132px;border-radius:12px}
-.dock.card132.current{width:504px}
+.dock.card132{width:568px;height:132px;border-radius:12px}
+.dock.card132.current{width:552px}
 .dock.card132 .body{display:flex;gap:10px;padding:8px 12px;align-items:center;flex:1}
 .dock.card132 .prev{width:60px;height:60px;border-radius:9px;background:linear-gradient(140deg,#8fd0ff,#3d8bfd 55%,#2b5bd7);display:grid;place-items:center;color:#fff;font-size:22px;flex:0 0 60px}
 .dock.card132.current .prev{width:66px;height:66px;flex-basis:66px}
@@ -46,6 +46,7 @@
 .dock .handle .hn{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dock .handle .hs{font-size:8.5px;color:#8a8a8f}
 .dock .handle .chev{margin-left:auto;color:#9a9aa0}
+.pilldemo{height:38px;border-radius:19px;background:linear-gradient(180deg,rgba(255,255,255,.86),rgba(255,255,255,.62));border:1px solid rgba(255,255,255,.8);display:flex;align-items:center;padding:0 14px;font-size:10px;color:#6e6e73;margin:2px 0 0 12px}
 /* tags */
 .tags{display:flex;flex-wrap:wrap;gap:6px;padding:8px 4px}
 .chip{height:20px;padding:0 9px;border-radius:10px;display:inline-flex;align-items:center;font-size:10.5px}
@@ -85,7 +86,8 @@ function chrome(opts){
 function dockPreview(){
   const current=variant==='current';
   const width=current?512:528;
-  return `<div class="stage"><div class="dock card132 ${current?'current':''}">
+  const pill=current?300:340;
+  return `<div class="stage"><div class="pilldemo" style="width:${pill}px">药丸 ${pill} × 54</div><div class="dock card132 ${current?'current':''}">
   <div class="body"><span class="prev">▧</span><div class="meta"><div><b>种类</b><span>PNG 图像</span></div><div><b>大小</b><span>305 KB</span></div><div><b>尺寸</b><span>2800 × 1800</span></div><div><b>修改</b><span>10月1日 14:56</span></div><div><b>标签</b><span>工作</span></div><div><b>位置</b><span>Desktop</span></div></div><div class="acts"><span class="act">↗</span><span class="act">⧉</span><span class="act">→</span><span class="act">···</span></div></div>
   <div class="handle"><div><div class="hn">5303c407fcba8563b4f7ecaa393e08a0.png</div><div class="hs">305 KB · PNG 图像</div></div><span class="chev">⌄</span></div></div></div>`;
 }
