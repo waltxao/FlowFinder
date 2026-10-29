@@ -104,3 +104,39 @@ final class FFToolbarRow2MergeTests: XCTestCase {
         XCTAssertFalse(toolbar.keyViewControls().contains { $0 === toolbar.scopePopupForTesting })
     }
 }
+
+// MARK: - 26pt 单行工具栏（确认稿 D-topbar-density）
+
+final class FFToolbarSingleRowTests: XCTestCase {
+    @MainActor
+    private func makeToolbar(width: CGFloat = 584) -> (PaneToolbar, NSView) {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 26))
+        let toolbar = PaneToolbar(frame: .zero)
+        toolbar.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(toolbar)
+        NSLayoutConstraint.activate([
+            toolbar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            toolbar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            toolbar.topAnchor.constraint(equalTo: container.topAnchor),
+            toolbar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        container.layoutSubtreeIfNeeded()
+        return (toolbar, container)
+    }
+
+    /// 26pt 单行：导航/面包屑与搜索/排序/分组/视图在同一横带，左右边距 16，无本栏选择器。
+    @MainActor
+    func testToolbarIs26ptSingleRowWithoutScopeSelector() throws {
+        let (toolbar, container) = makeToolbar()
+        let row2 = try XCTUnwrap(toolbar.row2ForTesting)
+
+        XCTAssertEqual(toolbar.toolbarHeightForTesting, 26, accuracy: 0.5)
+        XCTAssertEqual(toolbar.row1ForTesting.frame.midY, row2.frame.midY, accuracy: 1,
+                       "导航与搜索必须并排在同一行")
+        XCTAssertEqual(toolbar.row1ForTesting.frame.minX, 16, accuracy: 1)
+        XCTAssertEqual(container.bounds.width - row2.frame.maxX, 16, accuracy: 1)
+        XCTAssertTrue(toolbar.scopePopupForTesting.isHiddenOrHasHiddenAncestor,
+                      "本栏范围选择器已从工具栏移除")
+        XCTAssertEqual(toolbar.searchContainerForTesting.frame.height, 22, accuracy: 1)
+    }
+}

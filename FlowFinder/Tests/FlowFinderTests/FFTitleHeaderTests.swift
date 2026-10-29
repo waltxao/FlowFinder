@@ -15,17 +15,11 @@ final class FFTitleHeaderTests: XCTestCase {
         XCTAssertEqual(FFTitleHeaderPolicy.height(for: .collapsed), 0)
     }
 
-    func testHeaderViewShowsTitleCountAndQuery() {
-        let header = FFPaneTitleHeaderView(frame: NSRect(x: 0, y: 0, width: 600, height: 104))
+    func testHeaderViewShowsTitleAndCount() {
+        let header = FFPaneTitleHeaderView(frame: NSRect(x: 0, y: 0, width: 600, height: 56))
         header.update(title: "Desktop", count: 13)
         XCTAssertEqual(header.titleForTesting, "Desktop")
         XCTAssertEqual(header.countForTesting, "13 项")
-
-        var callbacks = 0
-        header.onSearchQueryChanged = { _ in callbacks += 1 }
-        header.setQuery("alpha")
-        XCTAssertEqual(header.searchFieldForTesting.stringValue, "alpha")
-        XCTAssertEqual(callbacks, 0, "程序化同步不应触发搜索回调")
     }
 
     private func makeController(single: Bool) -> MainWindowController {
@@ -36,7 +30,7 @@ final class FFTitleHeaderTests: XCTestCase {
         return controller
     }
 
-    func testSinglePaneShowsHeroAndHidesToolbarSearch() {
+    func testSinglePaneShowsHeroAndToolbarSearch() {
         let controller = makeController(single: true)
         defer { controller.close() }
         controller.refreshAllTitleHeaders()
@@ -44,7 +38,7 @@ final class FFTitleHeaderTests: XCTestCase {
         XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant,
                        FFMainWindowMetrics.titleHeroHeight)
         XCTAssertFalse(controller.titleHeader(for: .left)?.isHidden ?? true)
-        XCTAssertTrue(controller.paneToolbar(for: .left)?.isSearchContainerHiddenForTesting ?? false)
+        XCTAssertFalse(controller.paneToolbar(for: .left)?.isSearchContainerHiddenForTesting ?? true)
     }
 
     func testScrollingCollapsesHeroAndReturningRestoresIt() {

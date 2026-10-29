@@ -616,13 +616,12 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertTrue(dropped.isEmpty)
     }
 
-    /// 实测宽度：1060×700 双栏行宽 416，面板下限 400 时行宽 384。
-    /// 让位顺序固定 分组 → 范围 → 排序；搜索框/视图切换/显示设置永不收进「更多」。
-    func testRow2FitDropsGroupThenScopeThenSortAsTheRowNarrows() {
+    /// 26pt 单行：行宽不足时先收分组、再收排序；搜索框/视图切换/显示设置永不收起。
+    func testRow2FitDropsGroupThenSortAsTheRowNarrows() {
         let all = Set(FFToolbarRow2Fit.Slot.allCases)
-        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 416), [.group, .scope])
-        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 384), [.group, .scope])
-        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 300), [.group, .scope, .sort])
+        XCTAssertTrue(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 400).isEmpty)
+        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 320), [.group])
+        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 250), [.group, .sort])
     }
 
     /// 用户已关闭的项不该被当成「收进更多」。
@@ -666,29 +665,32 @@ final class FFShellLayoutTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey)
         let toolbar = PaneToolbar(frame: .zero)
         toolbar.side = .left
-        toolbar.applyRow2Fit(rowWidth: 416)
+        toolbar.applyRow2Fit(rowWidth: 250)
 
         let menu = toolbar.makeRow2OverflowMenu()
         let submenus = Set(menu.items.compactMap { $0.submenu?.title })
-        XCTAssertEqual(submenus, ["分组", "搜索范围"],
-                       "416pt 行宽下分组与范围被收起，菜单里必须还在")
-        XCTAssertFalse(submenus.contains("排序"))
+        XCTAssertEqual(submenus, ["分组", "排序"],
+                       "窄行下分组与排序被收起，菜单里必须还在")
+        XCTAssertFalse(submenus.contains("搜索范围"), "范围已移到显示设置")
 
         // 菜单项要真的能改状态：行内下拉此时是隐藏的，选完仍要写回同一份状态
-        let scopeEntry = try XCTUnwrap(menu.items.first { $0.submenu?.title == "搜索范围" })
-        XCTAssertEqual(scopeEntry.title, "搜索范围：本栏")
-        let pick = try XCTUnwrap(scopeEntry.submenu?.items.first { $0.title == "含子目录" })
+        let sortEntry = try XCTUnwrap(menu.items.first { $0.submenu?.title == "排序" })
+        XCTAssertEqual(sortEntry.title, "排序：名称")
+        let pick = try XCTUnwrap(sortEntry.submenu?.items.first { $0.title != "名称" })
         XCTAssertNotNil(pick.target)
         XCTAssertTrue(pick.target!.responds(to: pick.action!), "菜单项动作必须挂在工具栏自身")
         pick.target!.perform(pick.action, with: pick)
-        XCTAssertEqual(toolbar.scopePopupForTesting.titleOfSelectedItem, "含子目录")
+        XCTAssertEqual(toolbar.sortPopupForTesting.titleOfSelectedItem, pick.title)
+    }
 
-        // 再开一次：当前值要跟着变，勾也要跟着走
-        let reopened = toolbar.makeRow2OverflowMenu()
-        let reopenedEntry = try XCTUnwrap(reopened.items.first { $0.submenu?.title == "搜索范围" })
-        XCTAssertEqual(reopenedEntry.title, "搜索范围：含子目录")
-        let checked = reopenedEntry.submenu?.items.filter { $0.state == .on }.map { $0.title }
-        XCTAssertEqual(checked, ["含子目录"])
+    /// 单行移除「本栏」下拉后，范围仍可从显示设置调整。
+    func testDisplaySettingsCarriesSearchScope() throws {
+        let toolbar = PaneToolbar(frame: .zero)
+        let menu = toolbar.makeDisplaySettingsMenu()
+        let scopeEntry = try XCTUnwrap(menu.items.first { $0.title == "搜索范围" })
+        let pick = try XCTUnwrap(scopeEntry.submenu?.items.first { $0.title == "含子目录" })
+        pick.target!.perform(pick.action, with: pick)
+        XCTAssertEqual(toolbar.scopePopupForTesting.titleOfSelectedItem, "含子目录")
     }
 
     /// 声明的最小尺寸下：图标按钮不得被压成 0 宽，行内不得有控件越界。
@@ -712,7 +714,7 @@ final class FFShellLayoutTests: XCTestCase {
         for button in [toolbar.listViewButtonForTesting,
                        toolbar.gridViewButtonForTesting,
                        eyeButton] {
-            XCTAssertEqual(button.frame.width, 28, accuracy: 0.5,
+            XCTAssertEqual(button.frame.width, 22, accuracy: 0.5,
                            "主操作按钮被压成 \(button.frame.width)pt（R4-03：视图切换/显示设置消失）")
             XCTAssertFalse(button.isHiddenOrHasHiddenAncestor, "\(button) 在最小尺寸下不可见")
         }
@@ -724,15 +726,14 @@ final class FFShellLayoutTests: XCTestCase {
                                         "\(type(of: view)) 越出行首：\(view.frame)")
         }
 
-        // 侧栏可见时实测行宽只有 416pt：文字下拉整组收进「更多」，图标按钮宽度不受影响
-        toolbar.applyRow2Fit(rowWidth: 416)
-        XCTAssertEqual(toolbar.row2OverflowedSlots, [.group, .scope])
-        XCTAssertTrue(toolbar.groupPopupForTesting.isHiddenOrHasHiddenAncestor)
+        // 26pt 单行在 1060 双栏下必须把放不下的下拉收进「更多」，图标按钮不缩。
+        XCTAssertGreaterThan(row2.bounds.width, 0)
+        XCTAssertFalse(toolbar.row2OverflowedSlots.isEmpty,
+                       "1060 双栏单行放不下全部下拉，应有收起项")
         XCTAssertTrue(toolbar.scopePopupForTesting.isHiddenOrHasHiddenAncestor)
-        XCTAssertFalse(toolbar.sortPopupForTesting.isHiddenOrHasHiddenAncestor)
         XCTAssertFalse(toolbar.row2OverflowButtonForTesting.isHiddenOrHasHiddenAncestor,
-                       "分组/范围收进「更多」后必须留下入口")
-        XCTAssertEqual(eyeButton.frame.width, 28, accuracy: 0.5, "收起文字下拉不得挤压图标按钮")
+                       "下拉收进「更多」后必须留下入口")
+        XCTAssertEqual(eyeButton.frame.width, 22, accuracy: 0.5, "收起文字下拉不得挤压图标按钮")
     }
 
     /// 行宽不足时可以收起文字下拉，但被收起的项必须能在「更多」里继续用。
@@ -742,13 +743,14 @@ final class FFShellLayoutTests: XCTestCase {
         let dropped = toolbar.row2OverflowedSlots
         let popups: [FFToolbarRow2Fit.Slot: NSPopUpButton] = [
             .group: toolbar.groupPopupForTesting,
-            .scope: toolbar.scopePopupForTesting,
             .sort: toolbar.sortPopupForTesting,
         ]
-        for slot in FFToolbarRow2Fit.Slot.allCases {
+        for slot in [FFToolbarRow2Fit.Slot.group, .sort] {
             XCTAssertEqual(popups[slot]!.isHiddenOrHasHiddenAncestor, dropped.contains(slot),
                            "\(slot.rawValue) 的显隐应与收起状态一致", file: file, line: line)
         }
+        XCTAssertTrue(toolbar.scopePopupForTesting.isHiddenOrHasHiddenAncestor,
+                      "范围选择器在 26pt 单行中始终隐藏", file: file, line: line)
         XCTAssertEqual(toolbar.row2OverflowButtonForTesting.isHiddenOrHasHiddenAncestor,
                        dropped.isEmpty, "「更多」按钮只应在确有收起项时出现",
                        file: file, line: line)

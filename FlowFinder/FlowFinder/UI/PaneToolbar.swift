@@ -79,6 +79,7 @@ class PaneToolbar: NSView, FFRegionAware {
     // 2026-10-21：恢复固定两行；第二行内容可按应用级配置隐藏。
     private var row2: FFNonDragStackView!
     private var row2HeightConstraint: NSLayoutConstraint!
+    private var toolbarHeightConstraint: NSLayoutConstraint!
     var showsSecondaryRow: Bool { true }
     private(set) var visibleRow2Items: Set<FFToolbarRow2Item> =
         FFToolbarRow2Preferences.defaultItems
@@ -88,11 +89,10 @@ class PaneToolbar: NSView, FFRegionAware {
 
     /// 左边缘缩进。侧栏隐藏后这一栏顶到窗口最左，红绿灯与「显示侧栏」浮动按钮会压在
     /// 导航按钮上，所以窗口会把这里推到它们右侧；侧栏可见时回到常规 8pt。
-    var leadingInset: CGFloat = 8 {
+    var leadingInset: CGFloat = 16 {
         didSet {
             guard abs(leadingInset - oldValue) > 0.5 else { return }
             row1LeadingConstraint?.constant = leadingInset
-            row2LeadingConstraint?.constant = leadingInset
         }
     }
 
@@ -146,10 +146,9 @@ class PaneToolbar: NSView, FFRegionAware {
         guard rowWidth > 0, row2 != nil else { return }
         var enabled = Set<FFToolbarRow2Fit.Slot>()
         if visibleRow2Items.contains(.group) { enabled.insert(.group) }
-        if visibleRow2Items.contains(.search) { enabled.insert(.scope) }
         if visibleRow2Items.contains(.sort) { enabled.insert(.sort) }
         let dropped = FFToolbarRow2Fit.overflowed(from: enabled, rowWidth: rowWidth)
-        guard dropped != row2OverflowedSlots else { return }
+        // 显隐必须与最新分级一致；早退会在宽度回弹时留下错误的「更多」按钮。
         row2OverflowedSlots = dropped
         applyRow2Visibility()
     }
@@ -186,8 +185,9 @@ class PaneToolbar: NSView, FFRegionAware {
             name: .appearanceChanged, object: nil
         )
 
-        // 固定双行高度 72pt（每行 32 + 间距 4 + 边距 4）
-        heightAnchor.constraint(equalToConstant: 72).isActive = true
+        // 确认稿：26pt 单行（导航 + 面包屑 + 搜索 + 排序/分组 + 视图）
+        toolbarHeightConstraint = heightAnchor.constraint(equalToConstant: 26)
+        toolbarHeightConstraint.isActive = true
 
         setupRow1()
         setupRow2()
@@ -220,23 +220,20 @@ class PaneToolbar: NSView, FFRegionAware {
         row1.detachesHiddenViews = false
         row1.translatesAutoresizingMaskIntoConstraints = false
         row1.setContentHuggingPriority(.defaultHigh, for: .vertical)
-
-        // 行尾弹性占位：剩余空白必须落在面包屑之后，面包屑才能紧贴刷新按钮（T-04）。
-        // 没有它时栈视图会把空白分给 hugging 最低的视图，面包屑被拉满整行。
-        let row1Spacer = FFNonDragView()
-        row1Spacer.translatesAutoresizingMaskIntoConstraints = false
-        row1Spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(rawValue: 1), for: .horizontal)
-        row1Spacer.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 1), for: .horizontal)
-        row1.addArrangedSubview(row1Spacer)
+        // 单行时面包屑可被压缩，把宽度让给搜索与视图控件。
+        row1.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        row1.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         addSubview(row1)
 
-        row1LeadingConstraint = row1.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
+        row1LeadingConstraint = row1.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
+        // 单行宽度预算：面包屑最多占 160pt，把空间让给搜索/排序/分组/视图。
+        // 窄栏再按比例收缩，避免把右侧控件全部挤进「更多」。
         NSLayoutConstraint.activate([
-            row1.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            row1.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             row1LeadingConstraint,
-            row1.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            row1.heightAnchor.constraint(equalToConstant: 32),
+            row1.heightAnchor.constraint(equalToConstant: 22),
+            row1.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
         ])
     }
 
@@ -307,9 +304,9 @@ class PaneToolbar: NSView, FFRegionAware {
             searchStack.bottomAnchor.constraint(equalTo: searchContainer.bottomAnchor, constant: -2),
             searchIcon.widthAnchor.constraint(equalToConstant: 13),
             searchIcon.heightAnchor.constraint(equalToConstant: 13),
-            searchContainer.heightAnchor.constraint(equalToConstant: 24),
+            searchContainer.heightAnchor.constraint(equalToConstant: 22),
         ])
-        searchContainer.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        searchContainer.widthAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true
         // 搜索框 hugging 设为最低（1）：弹性吸收 row2 剩余宽度（窗口越宽搜索框越宽），
         // 右侧图标簇（排序/分组/视图/显示设置）因默认 hugging 更高而固定贴最右。
         searchContainer.setContentHuggingPriority(NSLayoutConstraint.Priority(rawValue: 1), for: .horizontal)
@@ -327,18 +324,24 @@ class PaneToolbar: NSView, FFRegionAware {
         scopePopup.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 735), for: .horizontal)
         scopePopup.setAccessibilityLabel("搜索范围")
         scopePopup.toolTip = "搜索范围：本栏 / 含子目录 / 双栏"
+        // 确认稿：26pt 单行不显示「本栏」范围选择器；范围改由显示设置菜单调整。
+        scopePopup.isHidden = true
 
         sortPopup = NSPopUpButton()
         sortPopup.addItems(withTitles: SortField.allCases.map { $0.rawValue })
         sortPopup.target = self
         sortPopup.action = #selector(sortSelected(_:))
         sortPopup.translatesAutoresizingMaskIntoConstraints = false
+        sortPopup.controlSize = .small
+        sortPopup.font = FFDesign.Text.sm
 
         groupPopup = NSPopUpButton()
         groupPopup.addItems(withTitles: ["无分组", "按种类", "按日期", "按大小"])
         groupPopup.target = self
         groupPopup.action = #selector(groupSelected(_:))
         groupPopup.translatesAutoresizingMaskIntoConstraints = false
+        groupPopup.controlSize = .small
+        groupPopup.font = FFDesign.Text.sm
         // 防止下拉菜单被横向拉伸：保持固有宽度，剩余宽度全部给搜索框
         sortPopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         groupPopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
@@ -349,6 +352,8 @@ class PaneToolbar: NSView, FFRegionAware {
         scopePopup.widthAnchor.constraint(equalToConstant: FFToolbarRow2Fit.width(for: .scope)).isActive = true
         sortPopup.widthAnchor.constraint(equalToConstant: FFToolbarRow2Fit.width(for: .sort)).isActive = true
         groupPopup.widthAnchor.constraint(equalToConstant: FFToolbarRow2Fit.width(for: .group)).isActive = true
+        sortPopup.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        groupPopup.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
         // R4-03：溢出分级取代 Wave4 Task 6 的「按抗压缩优先级挤压」——
         // 挤压的分档顺序（图标按钮宽度约束优先级最低）恰好让主操作先消失，
@@ -403,12 +408,12 @@ class PaneToolbar: NSView, FFRegionAware {
         row2.setContentHuggingPriority(.defaultHigh, for: .vertical)
         addSubview(row2)
 
-        row2LeadingConstraint = row2.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
-        row2HeightConstraint = row2.heightAnchor.constraint(equalToConstant: 32)
+        row2LeadingConstraint = row2.leadingAnchor.constraint(equalTo: row1.trailingAnchor, constant: 8)
+        row2HeightConstraint = row2.heightAnchor.constraint(equalToConstant: 22)
         NSLayoutConstraint.activate([
-            row2.topAnchor.constraint(equalTo: row1.bottomAnchor, constant: 4),
+            row2.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             row2LeadingConstraint,
-            row2.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            row2.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             row2HeightConstraint,
         ])
 
@@ -427,7 +432,8 @@ class PaneToolbar: NSView, FFRegionAware {
         searchContainer.isHidden = !searchVisible
         // 用户关闭（`visibleRow2Items`）与行宽不足（`row2OverflowedSlots`）都要让位，
         // 后者由 `applyRow2Fit` 在布局时重算，面板变宽会自动回到行内。
-        scopePopup.isHidden = !searchVisible || row2OverflowedSlots.contains(.scope)
+        // 26pt 单行不再显示「本栏」范围选择器，范围改由显示设置菜单调整。
+        scopePopup.isHidden = true
         sortPopup.isHidden = !visibleRow2Items.contains(.sort) || row2OverflowedSlots.contains(.sort)
         groupPopup.isHidden = !visibleRow2Items.contains(.group) || row2OverflowedSlots.contains(.group)
         listViewButton.isHidden = !visibleRow2Items.contains(.viewMode)
@@ -482,6 +488,28 @@ class PaneToolbar: NSView, FFRegionAware {
             menu.addItem(menuItem)
         }
         return menu
+    }
+
+    /// 显示设置里的搜索范围子菜单（单行工具栏不再显示范围下拉）。
+    private func makeScopeSubmenu() -> NSMenu {
+        let menu = NSMenu()
+        for scope in FFSearchScope.allCases {
+            let item = NSMenuItem(title: scope.title,
+                                  action: #selector(scopeMenuItemSelected(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.representedObject = scope.rawValue
+            item.state = scope == searchScope ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func scopeMenuItemSelected(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let scope = FFSearchScope(rawValue: raw) else { return }
+        scopePopup.selectItem(withTitle: scope.title)
+        scopeSelected(scopePopup)
     }
 
     @objc private func toggleRow2Item(_ sender: NSMenuItem) {
@@ -568,7 +596,7 @@ class PaneToolbar: NSView, FFRegionAware {
     ///   required 宽度约束会让抗压缩分级形同虚设）。Row1 导航按钮不传（保持固定不压缩）。
     private func createNavButton(icon: FFIconName, action: Selector, label: String, compressionPriority: NSLayoutConstraint.Priority? = nil) -> NSButton {
         let button = NSButton()
-        button.image = FFChromeIcon.image(icon, size: 14)
+        button.image = FFChromeIcon.image(icon, size: 16)
         button.bezelStyle = .accessoryBarAction
         button.controlSize = .small
         button.imagePosition = .imageOnly
@@ -576,13 +604,13 @@ class PaneToolbar: NSView, FFRegionAware {
         button.action = action
         button.translatesAutoresizingMaskIntoConstraints = false
         button.setAccessibilityLabel(label)
-        let widthConstraint = button.widthAnchor.constraint(equalToConstant: 28)
+        let widthConstraint = button.widthAnchor.constraint(equalToConstant: 22)
         if let priority = compressionPriority {
             widthConstraint.priority = priority
             button.setContentCompressionResistancePriority(priority, for: .horizontal)
         }
         widthConstraint.isActive = true
-        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 22).isActive = true
         return button
     }
 
@@ -590,7 +618,7 @@ class PaneToolbar: NSView, FFRegionAware {
     /// - compressionPriority: 同 createNavButton（Wave4 Task 6 溢出分级）
     private func createViewButton(icon: FFIconName, action: Selector, label: String, compressionPriority: NSLayoutConstraint.Priority? = nil) -> NSButton {
         let button = NSButton()
-        button.image = FFIcon.template(icon, size: 14)
+        button.image = FFIcon.template(icon, size: 16)
         button.bezelStyle = .accessoryBarAction
         button.controlSize = .small
         button.imagePosition = .imageOnly
@@ -598,13 +626,13 @@ class PaneToolbar: NSView, FFRegionAware {
         button.action = action
         button.translatesAutoresizingMaskIntoConstraints = false
         button.setAccessibilityLabel(label)
-        let widthConstraint = button.widthAnchor.constraint(equalToConstant: 28)
+        let widthConstraint = button.widthAnchor.constraint(equalToConstant: 22)
         if let priority = compressionPriority {
             widthConstraint.priority = priority
             button.setContentCompressionResistancePriority(priority, for: .horizontal)
         }
         widthConstraint.isActive = true
-        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 22).isActive = true
         return button
     }
 
@@ -647,10 +675,6 @@ class PaneToolbar: NSView, FFRegionAware {
 
     /// J2-07：程序化同步搜索词（双栏镜像用，不触发 delegate）。
     /// B2：单栏时搜索由大标题区承担，隐藏工具栏搜索框；双栏恢复。
-    func setSearchContainerVisible(_ visible: Bool) {
-        searchContainer?.isHidden = !visible
-    }
-
     func setSearchQuery(_ query: String) {
         guard searchTextField.stringValue != query else { return }
         isProgrammaticSearchUpdate = true
@@ -661,7 +685,10 @@ class PaneToolbar: NSView, FFRegionAware {
     var scopePopupForTesting: NSPopUpButton { scopePopup }
     var sortPopupForTesting: NSPopUpButton { sortPopup }
     var groupPopupForTesting: NSPopUpButton { groupPopup }
+    var row1ForTesting: NSStackView { row1 }
     var row2ForTesting: NSStackView? { row2 }
+    var searchContainerForTesting: NSView { searchContainer }
+    var toolbarHeightForTesting: CGFloat { toolbarHeightConstraint?.constant ?? bounds.height }
     var listViewButtonForTesting: NSButton { listViewButton }
     var gridViewButtonForTesting: NSButton { gridViewButton }
     var row2OverflowButtonForTesting: NSButton { row2OverflowButton }
@@ -670,7 +697,7 @@ class PaneToolbar: NSView, FFRegionAware {
     /// 搜索框 → 排序 → 分组 → 视图分段（列表/网格切换按钮）。链尾由 MainWindowController
     /// 接到当前视图模式的文件列表/网格，再经窗口级 keyViewLoop 流转到另一面板。
     func keyViewControls() -> [NSView] {
-        [searchTextField, scopePopup, sortPopup, groupPopup, listViewButton, gridViewButton,
+        [searchTextField, sortPopup, groupPopup, listViewButton, gridViewButton,
          displaySettingsButton, row2OverflowButton]
             .compactMap { $0 }
             .filter { !$0.isHiddenOrHasHiddenAncestor }
@@ -781,6 +808,12 @@ class PaneToolbar: NSView, FFRegionAware {
         systemItem.state = showSystem ? .on : .off
         menu.addItem(systemItem)
 
+        // 26pt 单行移除「本栏」范围选择器后，范围仍从这里可调。
+        menu.addItem(.separator())
+        let scopeItem = NSMenuItem(title: "搜索范围", action: nil, keyEquivalent: "")
+        scopeItem.submenu = makeScopeSubmenu()
+        menu.addItem(scopeItem)
+
         // 2026-10-20 #3：显示列（与列头右键、菜单栏「显示」同一份状态）
         menu.addItem(.separator())
         let columnsItem = NSMenuItem(title: "显示列", action: nil, keyEquivalent: "")
@@ -889,24 +922,24 @@ enum FFToolbarRow2Fit {
         case sort
     }
 
-    static let searchWidth: CGFloat = 120
-    static let viewButtonWidth: CGFloat = 28
+    static let searchWidth: CGFloat = 100
+    static let viewButtonWidth: CGFloat = 22
     static let separatorWidth: CGFloat = 5
-    static let eyeWidth: CGFloat = 28
-    static let overflowWidth: CGFloat = 28
+    static let eyeWidth: CGFloat = 22
+    static let overflowWidth: CGFloat = 22
     static let spacing: CGFloat = 4
 
     /// 每个槽位的预留宽度 = 最长标题的固有宽度（`testRow2FitWidthsCoverEveryPopupTitle` 守住）
     static func width(for slot: Slot) -> CGFloat {
         switch slot {
-        case .group: return 87
+        case .group: return 75
         case .scope: return 84
-        case .sort: return 100
+        case .sort: return 84
         }
     }
 
-    /// 让位顺序：最常用（排序）最后收
-    private static let dropOrder: [Slot] = [.group, .scope, .sort]
+    /// 让位顺序：最常用（排序）最后收；单行不再有 scope 槽位
+    private static let dropOrder: [Slot] = [.group, .sort]
 
     /// 返回在 `rowWidth` 下需要收进「更多」的槽位。
     ///

@@ -1392,7 +1392,7 @@ public class MainWindowController: NSWindowController {
         // 详情栏宿主同样要在内容裁切层之上，否则整张卡片被列表盖住（不是空白，是不可见）。
         container.addSubview(dockDetailsHost, positioned: .above, relativeTo: glassShell.view)
 
-        // B2 标题区（每栏独立）：单栏大标题 + 搜索胶囊；双栏高度归零。
+        // B2 标题区（每栏独立）：单栏大标题 + 计数；搜索在 26pt 工具栏中提供。
         let titleHeader = FFPaneTitleHeaderView()
         contentClip.addSubview(titleHeader)
         let headerHeight = titleHeader.heightAnchor.constraint(equalToConstant: 0)
@@ -1402,9 +1402,6 @@ public class MainWindowController: NSWindowController {
             titleHeader.topAnchor.constraint(equalTo: contentClip.topAnchor),
             headerHeight,
         ])
-        titleHeader.onSearchQueryChanged = { [weak self] query in
-            self?.applySearchQuery(side: side, query: query)
-        }
 
         // 添加到裁切层
         contentClip.addSubview(toolbar)
@@ -2488,7 +2485,6 @@ public class MainWindowController: NSWindowController {
             return name.isEmpty ? state.path : name
         }()
         titleHeader(for: side)?.update(title: title, count: state.files.count)
-        titleHeader(for: side)?.setQuery(state.searchQuery)
         refreshTitleHeaderMode(side: side)
 
         // 问题7修复：刷新状态栏（项目数 + 磁盘可用空间）
@@ -3592,11 +3588,10 @@ extension MainWindowController: PaneToolbarDelegate {
         applySearchQuery(side: side, query: query)
     }
 
-    /// 工具栏与大标题区共用的搜索入口（含双栏镜像）。
+    /// 工具栏搜索入口（含双栏镜像）。
     func applySearchQuery(side: PaneSide, query: String) {
         let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
         vm.setSearchQuery(query)
-        titleHeader(for: side)?.setQuery(query)
 
         // J2-07 双栏：任一侧输入都镜像到另一侧，两侧各自过滤当前目录。
         guard vm.state.searchScope == .bothPanes else { return }
@@ -3607,7 +3602,6 @@ extension MainWindowController: PaneToolbarDelegate {
         peerToolbar?.setSearchScope(.bothPanes)
         peerVM.setSearchQuery(query)
         peerToolbar?.setSearchQuery(query)
-        titleHeader(for: peerSide)?.setQuery(query)
     }
 
     func paneToolbar(_ toolbar: PaneToolbar, didChangeSearchScope scope: FFSearchScope) {

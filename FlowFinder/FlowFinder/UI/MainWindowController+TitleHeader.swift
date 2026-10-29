@@ -42,8 +42,6 @@ extension MainWindowController {
             height.constant = target
         }
         header.isHidden = (mode == .hidden)
-        // 单栏搜索由大标题区承担；双栏保留工具栏搜索。
-        paneToolbar(for: side)?.setSearchContainerVisible(!isSinglePaneMode)
     }
 
     func refreshAllTitleHeaders() {
