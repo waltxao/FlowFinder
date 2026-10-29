@@ -607,6 +607,14 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertTrue(FFViewModePolicy.shouldApply(previous: nil, current: .list))
     }
 
+    // MARK: - 滚动偏移（大标题收起）
+
+    func testListScrollOffsetUsesClipOrigin() {
+        XCTAssertEqual(FileListView.verticalOffset(clipOriginY: 0), 0)
+        XCTAssertEqual(FileListView.verticalOffset(clipOriginY: 300), 300)
+        XCTAssertEqual(FileListView.verticalOffset(clipOriginY: -300), 300)
+    }
+
     // MARK: - R4-03：最小尺寸 1060×700 下的工具栏/面包屑/列分级
 
     /// 行宽充足时什么都不收。

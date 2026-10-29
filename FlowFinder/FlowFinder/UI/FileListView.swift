@@ -692,14 +692,16 @@ public class FileListView: NSView, FFRegionAware {
     /// B2：滚动偏移回调（驱动单栏大标题收起/恢复）。
     var onVerticalScrollOffset: ((CGFloat) -> Void)?
 
-    /// 用滚动条比例换算距顶部距离：clip 的 origin 会受撑开/inset 影响，顶部不为 0。
+    /// 滚动条 doubleValue 在 overlay scroller 下可能恒为 0，直接读 clip 原点。
+    static func verticalOffset(clipOriginY: CGFloat, topInset: CGFloat = 0) -> CGFloat {
+        abs(clipOriginY + topInset)
+    }
+
     private func reportVerticalScrollOffset() {
         guard let scrollView else { return }
-        let clipHeight = scrollView.contentView.bounds.height
-        let docHeight = scrollView.documentView?.frame.height ?? 0
-        let maxOffset = max(0, docHeight - clipHeight)
-        let value = scrollView.verticalScroller?.doubleValue ?? 0
-        onVerticalScrollOffset?(maxOffset * value)
+        let offset = Self.verticalOffset(clipOriginY: scrollView.contentView.bounds.origin.y,
+                                         topInset: scrollView.contentInsets.top)
+        onVerticalScrollOffset?(offset)
     }
     private var cancellables = Set<AnyCancellable>()
     private var lastFilesCount: Int = -1
