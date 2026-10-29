@@ -1212,6 +1212,15 @@
     </section>`;
   }
 
+  function batchRollupHTML(batch) {
+    const modules = (batch.moduleIds || [])
+      .map((id) => DATA.modules.find((module) => module.id === id))
+      .filter(Boolean);
+    if (modules.length === 0) return '<span class="mono">—</span>';
+    const count = (status) => modules.filter((module) => module.implStatus === status).length;
+    return `<span class="mono">${modules.length} 模块 · 验收 ${count('accepted')} · 待验 ${count('implemented')} · 进行中 ${count('in_progress')} · 未开始 ${count('not_started')}</span>`;
+  }
+
   function batchesPageHTML() {
     const batches = DATA.batches;
     const accepted = batches.filter((batch) => batch.status === 'accepted').length;
@@ -1220,7 +1229,7 @@
       <td class="mono">${escapeHtml(batch.id)}</td>
       <td><strong>${escapeHtml(batch.title)}</strong></td>
       <td>${batchStatusChip(batch.status)}</td>
-      <td>${batch.moduleIds.length}</td>
+      <td data-batch-rollup>${batchRollupHTML(batch)}</td>
       <td>${escapeHtml(batch.acceptance)}</td>
     </tr>`).join('');
 
@@ -1232,7 +1241,7 @@
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>批次</th><th>名称</th><th>状态</th><th>模块数</th><th>验收口径</th></tr></thead>
+          <thead><tr><th>批次</th><th>名称</th><th>状态</th><th>模块汇总（只读）</th><th>验收口径</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -1285,13 +1294,36 @@
   }
 
   function projectPageHTML() {
-    return `${pageHeaderHTML('项目', '项目交接、架构与版本信息。', '<div class="page-meta"><span>数据源 docs/HANDOVER.md</span></div>')}
-    <section class="card" aria-labelledby="project-placeholder-title">
-      <div class="card__header">
-        <h2 id="project-placeholder-title">项目概况</h2>
-        <span class="card__hint">抽取任务完成后接入</span>
-      </div>
-      <p class="placeholder">项目页数据将从交接文档抽取；抽取完成前仅保留页面骨架。</p>
+    const project = window.DASHBOARD_PROJECT;
+    if (!isRecord(project)) {
+      return `${pageHeaderHTML('项目', '项目交接、架构与版本信息。', '<div class="page-meta"><span>数据源 docs/HANDOVER.md</span></div>')}
+      <section class="card"><div class="card__header"><h2>项目概况</h2><span class="card__hint">等待抽取</span></div>
+      <p class="empty-note">项目数据尚未接入。</p></section>`;
+    }
+    const list = (items, attribute) => `<ul class="entity-list">${(items || []).map((item, index) => `<li ${attribute}="${index}">${escapeHtml(item)}</li>`).join('')}</ul>`;
+    const architecture = (project.architecture || []).map((item, index) => `<div class="project-block" data-project-block="architecture-${index}"><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.body)}</p></div>`).join('');
+    const versions = (project.versions || []).map((item) => `<div class="project-version"><span class="mono">${escapeHtml(item.version)}</span><span>${escapeHtml(item.note)}</span></div>`).join('');
+    return `${pageHeaderHTML('项目', '项目交接、架构、技术栈、版本、已实现与待办。', `<div class="page-meta"><span>数据源 ${escapeHtml(project.source)}</span><span>${escapeHtml(project.generatedAt)}</span></div>`)}
+    <p class="module-note">${escapeHtml(project.note)}</p>
+    <section class="card" data-project-section="architecture" aria-labelledby="project-architecture-title">
+      <div class="card__header"><h2 id="project-architecture-title">架构</h2><span class="card__hint">${project.architecture.length} 个模块</span></div>
+      <div class="project-grid">${architecture}</div>
+    </section>
+    <section class="card" data-project-section="stack" aria-labelledby="project-stack-title">
+      <div class="card__header"><h2 id="project-stack-title">技术栈</h2><span class="card__hint">${project.stack.length} 项</span></div>
+      ${list(project.stack, 'data-project-stack')}
+    </section>
+    <section class="card" data-project-section="versions" aria-labelledby="project-versions-title">
+      <div class="card__header"><h2 id="project-versions-title">版本</h2><span class="card__hint">Release / 桌面副本 / 分支</span></div>
+      <div class="project-versions">${versions}</div>
+    </section>
+    <section class="card" data-project-section="features" aria-labelledby="project-features-title">
+      <div class="card__header"><h2 id="project-features-title">已实现</h2><span class="card__hint">${project.features.length} 项</span></div>
+      ${list(project.features, 'data-project-feature')}
+    </section>
+    <section class="card" data-project-section="todos" aria-labelledby="project-todos-title">
+      <div class="card__header"><h2 id="project-todos-title">待办</h2><span class="card__hint">${project.todos.length} 项</span></div>
+      ${list(project.todos, 'data-project-todo')}
     </section>`;
   }
 

@@ -1,0 +1,31 @@
+// 项目页数据：以 docs/HANDOVER.md 为当前真相，旧 handover HTML 仅补遗。
+window.DASHBOARD_PROJECT = {
+  generatedAt: '2026-10-28',
+  source: 'docs/HANDOVER.md + flowfinder-handover/flowfinder-handover.html（补遗）',
+  note: '旧 handover HTML 已于 2026-10-28 归档；本页只保留仍有效的架构、技术栈与版本信息。',
+  architecture: [
+    { title: '客户端', body: 'Swift / AppKit，MVC + Coordinator；MainWindowController 负责窗口、侧栏、双栏与底坞装配。' },
+    { title: '核心', body: 'Rust core 通过 C ABI FFI 提供目录枚举、搜索、去重、任务、设置与 SMB 能力。' },
+    { title: '迁移策略', body: 'Strangler：B0–B6 分批移植，每批可回滚；过渡期 AppKit 与旧桥接层并存。' }
+  ],
+  stack: ['Swift / AppKit（部署目标 macOS 26.0）', 'Rust core + C ABI FFI', 'XCTest（Swift）+ cargo test（Rust）', 'Makefile + xcodebuild + 桌面副本自动部署'],
+  versions: [
+    { version: '0.8.0-b2 · 26102601', note: '最近 GitHub Release' },
+    { version: '0.8.0 · 26102804', note: '当前桌面副本（落后设计仪表盘工作区）' },
+    { version: 'docs/design-dashboard', note: '设计仪表盘分支（本地，未 push）' }
+  ],
+  features: [
+    'B0 可靠性：撤销凭证、目录误删防护、双→单标签合并',
+    'B1 壳与标签：macOS 26 玻璃壳、SF 导航图标、异构标签、设置工具标签',
+    'B2 主窗口：密度、侧栏、标题区、列与网格、焦点底坞；B2-fix 展开卡片',
+    '保真轮：240 卡 A、主窗口三件套（密度/玻璃/侧栏）'
+  ],
+  todos: [
+    'B2 余项：132 底坞按设计稿定稿、工具栏 26/30、元信息列宽、网格确认、深色逐屏',
+    'B3 标签系统：标签管理页、规则面板、Finder 同步与 SMB 降级',
+    'B4 查重页 + 任务中心标签页',
+    'B5 设置/欢迎/预览/Sheets/五状态/批量压缩',
+    'B6 可访问性、10k 性能与回归',
+    '设计仪表盘 v1：总览 + 16 模块 + 3 页 live 样板'
+  ]
+};

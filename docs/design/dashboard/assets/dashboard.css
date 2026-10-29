@@ -1379,3 +1379,12 @@ pre[data-tokentest] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.project-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.project-block { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--surface-2); }
+.project-block h3 { margin: 0 0 6px; font-size: 14px; }
+.project-block p { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.6; }
+.project-versions { display: flex; flex-direction: column; gap: 6px; }
+.project-version { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
+.project-version:first-child { border-top: 0; }
+.project-version span:last-child { color: var(--text-2); }

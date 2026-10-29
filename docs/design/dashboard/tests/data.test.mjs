@@ -425,3 +425,16 @@ test('ledger extraction has V1 entries and valid module mappings', () => {
   assert.ok(unclassified > 0, 'no unclassified entries');
   assert.ok(ledger.entries.some((e) => e.moduleIds.includes('dock')), 'dock mapping missing');
 });
+
+const projectSandbox = { window: {} };
+vm.runInNewContext(readFileSync(joinPath(dashboardRoot, 'assets/project-data.js'), 'utf8'), projectSandbox);
+const project = projectSandbox.window.DASHBOARD_PROJECT;
+
+test('project page data has five non-empty sections', () => {
+  assert.ok(project);
+  for (const key of ['architecture', 'stack', 'versions', 'features', 'todos']) {
+    assert.ok(Array.isArray(project[key]) && project[key].length > 0, `${key} empty`);
+  }
+  assert.ok(project.architecture.every((item) => item.title && item.body));
+  assert.ok(project.versions.every((item) => item.version && item.note));
+});

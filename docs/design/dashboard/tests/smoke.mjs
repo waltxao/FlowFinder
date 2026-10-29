@@ -142,6 +142,14 @@ if (!existsSync(syncPath) && !hasEvidenceVersions && dom.includes('data-banner="
 }
 
 const ledgerPath = join(dashboardRoot, 'data/ledger.json');
+const projectDom = dumpDom(`file://${indexPath}?selftest=1#/project`);
+for (const section of ['architecture', 'stack', 'versions', 'features', 'todos']) {
+  if (!projectDom.includes(`data-project-section="${section}"`)) fail(`project section ${section} missing`);
+}
+if (!projectDom.includes('data-project-todo')) fail('project todos missing');
+const batchesDom = dumpDom(`file://${indexPath}?selftest=1#/batches`);
+if (!batchesDom.includes('data-batch-rollup')) fail('batch rollup missing');
+
 const ledgerDom = dumpDom(`file://${indexPath}?selftest=1#/ledger`);
 if (!ledgerDom.includes('data-ledger-scope="v1"')) fail('ledger default scope is not V1');
 if (!ledgerDom.includes('data-ledger-entry')) fail('ledger V1 entries missing');
