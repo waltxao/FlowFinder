@@ -150,6 +150,12 @@ if (!projectDom.includes('data-project-todo')) fail('project todos missing');
 const batchesDom = dumpDom(`file://${indexPath}?selftest=1#/batches`);
 if (!batchesDom.includes('data-batch-rollup')) fail('batch rollup missing');
 
+const archiveDom = dumpDom(`file://${indexPath}?selftest=1#/archive`);
+if (!archiveDom.includes('data-archive-link')) fail('archive links missing');
+if ((archiveDom.match(/data-archive-link/g) || []).length < 6) fail('archive entries < 6');
+const termsDom = dumpDom(`file://${indexPath}?selftest=1#/terms`);
+if ((termsDom.match(/class="term"/g) || []).length < 12) fail('terms < 12');
+
 const ledgerDom = dumpDom(`file://${indexPath}?selftest=1#/ledger`);
 if (!ledgerDom.includes('data-ledger-scope="v1"')) fail('ledger default scope is not V1');
 if (!ledgerDom.includes('data-ledger-entry')) fail('ledger V1 entries missing');

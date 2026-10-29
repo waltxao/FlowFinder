@@ -396,7 +396,7 @@ test('validator allows empty evidence and requires listed evidence files to exis
   }
 });
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { dirname, join as joinPath } from 'node:path';
@@ -437,4 +437,14 @@ test('project page data has five non-empty sections', () => {
   }
   assert.ok(project.architecture.every((item) => item.title && item.body));
   assert.ok(project.versions.every((item) => item.version && item.note));
+});
+
+test('archive entries have resolvable local links', () => {
+  assert.ok(data.archive.length >= 6, `archive only ${data.archive.length}`);
+  for (const entry of data.archive) {
+    assert.ok(entry.title && entry.date && entry.source && entry.replacedBy);
+    assert.ok(entry.link, `${entry.title} missing link`);
+    const resolved = joinPath(dashboardRoot, entry.link);
+    assert.ok(existsSync(resolved), `${entry.link} does not resolve to a file`);
+  }
 });

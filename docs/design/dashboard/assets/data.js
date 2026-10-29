@@ -754,35 +754,49 @@ window.DASHBOARD_DATA = {
       date: "2026-10-26",
       source: "ff-details-home",
       replacedBy: "底坞（dock）",
-      link: "docs/design/mocks/ff-details-home.html"
+      link: "../mocks/ff-details-home.html"
     },
     {
       title: "132 卡同宽 340",
       date: "2026-10-28",
       source: "ff-pill-card-refine 方案 A",
       replacedBy: "132 卡 568 宽（方案 B）",
-      link: "docs/design/mocks/ff-pill-card-refine.html"
+      link: "../mocks/ff-pill-card-refine.html"
     },
     {
       title: "旧设计总稿 v1",
       date: "2026-10-27",
       source: "FLOWFINDER-DESIGN-SPEC-v1.html",
       replacedBy: "设计仪表盘模块页",
-      link: "docs/design/archive/FLOWFINDER-DESIGN-SPEC-v1.html"
+      link: "../archive/FLOWFINDER-DESIGN-SPEC-v1.html"
     },
     {
       title: "旧交互原型 v3",
       date: "2026-10-27",
       source: "FLOWFINDER-PROTOTYPE-v3.html",
       replacedBy: "仪表盘 live demo",
-      link: "docs/design/archive/FLOWFINDER-PROTOTYPE-v3.html"
+      link: "../archive/FLOWFINDER-PROTOTYPE-v3.html"
+    },
+    {
+      title: "旧交互原型 v1",
+      date: "2026-10-28",
+      source: "FLOWFINDER-PROTOTYPE-v1.html",
+      replacedBy: "仪表盘模块页 + live demo",
+      link: "../archive/FLOWFINDER-PROTOTYPE-v1.html"
+    },
+    {
+      title: "旧交互原型 v2",
+      date: "2026-10-28",
+      source: "FLOWFINDER-PROTOTYPE-v2.html",
+      replacedBy: "仪表盘模块页 + live demo",
+      link: "../archive/FLOWFINDER-PROTOTYPE-v2.html"
     },
     {
       title: "旧 handover HTML",
       date: "2026-10-28",
       source: "flowfinder-handover/flowfinder-handover.html",
       replacedBy: "docs/HANDOVER.md + 项目页",
-      link: "docs/design/archive/handover-legacy.html"
+      link: "../archive/handover-legacy.html"
     }
   ],
 

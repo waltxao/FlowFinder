@@ -1334,7 +1334,7 @@
         <p class="record__title">${escapeHtml(entry.title)}</p>
         <p class="record__meta">来源 ${escapeHtml(entry.source)} · 被「${escapeHtml(entry.replacedBy)}」取代</p>
       </div>
-      <span class="record__meta">${escapeHtml(entry.link)}</span>
+      <span class="record__meta">${entry.link ? `<a href="${escapeHtml(entry.link)}" target="_blank" rel="noopener" data-archive-link>${escapeHtml(entry.link)}</a>` : '—'}</span>
       <span class="record__date">${escapeHtml(entry.date)}</span>
     </li>`).join('');
 
