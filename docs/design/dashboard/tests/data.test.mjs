@@ -39,12 +39,12 @@ test('data.js loads through a fake window and passes schema validation', () => {
 
 test('module inventory matches MODULE-INVENTORY.md', () => {
   const expected = [
-    { id: 'main-window', order: 1, designStatus: 'pending', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
-    { id: 'sidebar', order: 2, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
+    { id: 'main-window', order: 1, designStatus: 'locked', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
+    { id: 'sidebar', order: 2, designStatus: 'locked', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
     { id: 'tabs', order: 3, designStatus: 'locked', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
     { id: 'top-bar', order: 4, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
-    { id: 'list', order: 5, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
-    { id: 'grid', order: 6, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'static' },
+    { id: 'list', order: 5, designStatus: 'locked', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
+    { id: 'grid', order: 6, designStatus: 'locked', implStatus: 'implemented', batches: ['B2'], demoType: 'static' },
     { id: 'dock', order: 7, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
     { id: 'settings', order: 8, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
     { id: 'tag-manager', order: 9, designStatus: 'locked', implStatus: 'not_started', batches: ['B3'], demoType: 'static' },
@@ -54,7 +54,7 @@ test('module inventory matches MODULE-INVENTORY.md', () => {
     { id: 'sheets', order: 13, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
     { id: 'states', order: 14, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
     { id: 'icons', order: 15, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2', 'B5'], demoType: 'static' },
-    { id: 'motion-tokens', order: 16, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2', 'B5'], demoType: 'live' }
+    { id: 'motion-tokens', order: 16, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2', 'B5'], demoType: 'live' }
   ];
 
   assert.equal(data.modules.length, 16);

@@ -38,7 +38,7 @@ window.DASHBOARD_DATA = {
       title: "主窗口骨架",
       nav: "主窗口",
       group: "window",
-      designStatus: "pending",
+      designStatus: "locked",
       implStatus: "implemented",
       batches: ["B1", "B2"],
       sourceMocks: ["ff-hero-scroll", "ff-tabs-dualpane", "ff-glass-scope"],
@@ -75,7 +75,7 @@ window.DASHBOARD_DATA = {
       title: "侧栏",
       nav: "侧栏",
       group: "window",
-      designStatus: "pending",
+      designStatus: "locked",
       implStatus: "implemented",
       batches: ["B2"],
       sourceMocks: ["ff-glass-scope", "ff-skeleton-direction"],
@@ -184,7 +184,7 @@ window.DASHBOARD_DATA = {
       title: "列表",
       nav: "列表",
       group: "window",
-      designStatus: "pending",
+      designStatus: "locked",
       implStatus: "implemented",
       batches: ["B2"],
       sourceMocks: ["ff-columns", "ff-rowheight"],
@@ -221,7 +221,7 @@ window.DASHBOARD_DATA = {
       title: "网格",
       nav: "网格",
       group: "window",
-      designStatus: "pending",
+      designStatus: "locked",
       implStatus: "implemented",
       batches: ["B2"],
       sourceMocks: [],
@@ -346,7 +346,7 @@ window.DASHBOARD_DATA = {
       ],
       interactions: ["新建标签", "重命名标签", "合并到…", "删除标签"],
       states: ["标签列表", "标签详情", "新建标签", "合并标签", "删除确认"],
-      gaps: ["未开始", "标签颜色 7 色 vs 7 色 + 自定义未定"],
+      gaps: ["未开始", "标签颜色：固定 7 色 + 名称（已确认）"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/Model/TagIndexStore.swift", symbol: "TagIndexStore" },
         { path: "FlowFinder/FlowFinder/Model/Tag.swift", symbol: "Tag" },
@@ -564,7 +564,7 @@ window.DASHBOARD_DATA = {
       title: "动效与令牌",
       nav: "动效令牌",
       group: "system",
-      designStatus: "pending",
+      designStatus: "locked",
       implStatus: "in_progress",
       batches: ["B2", "B5"],
       sourceMocks: ["ff-motion"],
@@ -680,7 +680,8 @@ window.DASHBOARD_DATA = {
       id: "D-tag-colors",
       moduleId: "tag-manager",
       title: "标签颜色",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "fixed-seven",
       question: "标签颜色用系统固定 7 色，还是 7 色 + 自定义映射？",
       source: "ff-tag-colors",
       options: [
@@ -692,7 +693,9 @@ window.DASHBOARD_DATA = {
       id: "D-meta-columns",
       moduleId: "list",
       title: "元信息列宽",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "fixed",
+
       question: "元信息列用定宽 168/138，还是随窗口自适应均分？",
       source: "ff-columns",
       options: [
@@ -704,7 +707,9 @@ window.DASHBOARD_DATA = {
       id: "D-grid-geometry",
       moduleId: "grid",
       title: "网格几何",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "b2-values",
+
       question: "112×124 / 间距 16 / 13 是否作为最终网格规格？",
       source: "B2 实现（缺独立确认稿）",
       options: [
@@ -716,7 +721,9 @@ window.DASHBOARD_DATA = {
       id: "D-dark-mode",
       moduleId: "main-window",
       title: "深色模式",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "per-page",
+
       question: "深色是否逐屏与浅色同等确认，还是首版只承诺浅色？",
       source: "2026-10-28 设计总稿",
       options: [
@@ -728,7 +735,9 @@ window.DASHBOARD_DATA = {
       id: "D-single-pane-chrome",
       moduleId: "main-window",
       title: "单栏 chrome",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "hero-global",
+
       question: "单栏采用 hero-scroll 全局标签条，还是当前每栏标签条 + 两行工具栏？",
       source: "ff-hero-scroll / 当前实现",
       options: [
@@ -740,7 +749,9 @@ window.DASHBOARD_DATA = {
       id: "D-welcome-placement",
       moduleId: "welcome-preview",
       title: "欢迎页单栏放置",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "occupy-current",
+
       question: "单栏打开欢迎页时占当前栏，还是自动分栏到另一栏？",
       source: "ff-pages-rest / FFToolTabPlacementPolicy",
       options: [

@@ -325,19 +325,21 @@ for (const option of dockDecision.options) {
   }
 }
 
-// 阻塞双口径：designStatus=pending（sidebar 无决策）与 pending 决策（tag-manager 设计已冻结）。
+// 所有模块设计已按既有确认稿标记为 locked；阻塞链路由 decisiontest 夹具覆盖。
 const sidebarDom = dumpDom(`file://${indexPath}?selftest=1#/module/sidebar`);
-if (!sidebarDom.includes('data-status="blocked"')) {
-  fail('sidebar (designStatus=pending, no decision) is not blocked');
+if (sidebarDom.includes('data-status="blocked"')) {
+  fail('sidebar should not be blocked after decisions were reconciled');
 }
-if (!sidebarDom.includes('阻塞（待确认）')) fail('sidebar blocked chip text missing');
-
 const tagManagerDom = dumpDom(`file://${indexPath}?selftest=1#/module/tag-manager`);
-if (!tagManagerDom.includes('data-status="blocked"')) {
-  fail('tag-manager (locked design, pending decision) is not blocked');
-}
 if (!tagManagerDom.includes('data-decision-card="D-tag-colors"')) {
   fail('tag-manager decision card missing');
+}
+const gridDom = dumpDom(`file://${indexPath}?selftest=1#/module/grid`);
+if (gridDom.includes('data-status="blocked"')) {
+  fail('grid should not be blocked after decisions were reconciled');
+}
+if (!gridDom.includes('data-decision-card="D-grid-geometry"')) {
+  fail('grid decision card missing');
 }
 
 // settings 无 pending 决策且设计已冻结：必须不阻塞。
