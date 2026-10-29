@@ -12,7 +12,16 @@ final class FFTitleHeaderTests: XCTestCase {
         XCTAssertEqual(FFTitleHeaderPolicy.mode(content: .tool(.settings), isSinglePane: true, scrollOffset: 0), .hidden)
         XCTAssertEqual(FFTitleHeaderPolicy.height(for: .hero), FFMainWindowMetrics.titleHeroHeight)
         XCTAssertEqual(FFTitleHeaderPolicy.height(for: .hidden), 0)
-        XCTAssertEqual(FFTitleHeaderPolicy.height(for: .collapsed), 0)
+        XCTAssertEqual(FFTitleHeaderPolicy.height(for: .collapsed), 32)
+    }
+
+    func testScrolledHeroKeepsCompact32ptHeader() {
+        let controller = makeController(single: true)
+        defer { controller.close() }
+        controller.refreshAllTitleHeaders()
+        controller.updateTitleScroll(side: .left, offset: 200)
+        XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant, 32)
+        XCTAssertFalse(controller.titleHeader(for: .left)?.isHidden ?? true)
     }
 
     func testHeaderViewShowsTitleAndCount() {
@@ -47,12 +56,12 @@ final class FFTitleHeaderTests: XCTestCase {
         controller.refreshAllTitleHeaders()
 
         controller.updateTitleScroll(side: .left, offset: 200)
-        XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant, 0)
+        XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant, 32)
 
         // AppKit 非翻转坐标下向下滚动是负值，同样必须收起
         controller.updateTitleScroll(side: .left, offset: 0)
         controller.updateTitleScroll(side: .left, offset: -200)
-        XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant, 0)
+        XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant, 32)
 
         controller.updateTitleScroll(side: .left, offset: 0)
         XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant,
