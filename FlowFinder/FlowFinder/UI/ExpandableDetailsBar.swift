@@ -312,6 +312,134 @@ private final class FFFlippedDocumentView: NSView {
 ///   - `update(with entry: FileEntry?)` 更新显示的文件信息
 ///   - `isExpanded: Bool` 展开/收起状态
 
+
+// MARK: - 132 确认稿 B 的卡身（60 预览 + 六字段网格 + 内嵌动作）
+
+final class FFStandardDetailsBody: NSView {
+    let preview = NSImageView()
+    let actionHost = NSView()
+    private let grid: NSGridView
+    private let cells: [FFLargeDetailsBodyCell]
+    private var previewWidthC: NSLayoutConstraint!
+    private var previewHeightC: NSLayoutConstraint!
+
+    override init(frame frameRect: NSRect) {
+        let labels = ["种类", "大小", "尺寸", "修改", "标签", "位置"]
+        cells = labels.map { FFLargeDetailsBodyCell(caption: $0) }
+        grid = NSGridView(views: [
+            [cells[0], cells[1], cells[2]],
+            [cells[3], cells[4], cells[5]],
+        ])
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(preview)
+        previewWidthC = preview.widthAnchor.constraint(equalToConstant: 60)
+        previewHeightC = preview.heightAnchor.constraint(equalToConstant: 60)
+        // 收起态卡片体隐藏但仍参与 Auto Layout：内部尺寸用 750，避免把 340 药丸撑到 500+。
+        previewWidthC.priority = .defaultHigh
+        previewHeightC.priority = .defaultHigh
+        previewWidthC.isActive = true
+        previewHeightC.isActive = true
+
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.rowSpacing = 6
+        grid.columnSpacing = 14
+        grid.xPlacement = .leading
+        grid.yPlacement = .top
+        addSubview(grid)
+
+        actionHost.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(actionHost)
+
+        NSLayoutConstraint.activate([
+            preview.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            preview.centerYAnchor.constraint(equalTo: centerYAnchor),
+            grid.leadingAnchor.constraint(equalTo: preview.trailingAnchor, constant: 12),
+            grid.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionHost.leadingAnchor.constraint(equalTo: grid.trailingAnchor, constant: 10),
+            actionHost.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            actionHost.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionHost.heightAnchor.constraint(equalToConstant: 38),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("FFStandardDetailsBody 不支持 IB 初始化") }
+
+    func setMeta(type: String, size: String, extra: String?, modified: String,
+                 tags: String, location: String) {
+        cells[0].value = type
+        cells[1].value = size
+        cells[2].value = extra ?? "—"
+        cells[3].value = modified
+        cells[4].value = tags
+        cells[5].value = location
+    }
+
+    func setNarrow(_ narrow: Bool) {
+        grid.column(at: 2).isHidden = narrow
+    }
+
+    func setPreviewSize(_ size: CGFloat) {
+        guard abs(previewWidthC.constant - size) > 0.5 else { return }
+        previewWidthC.constant = size
+        previewHeightC.constant = size
+    }
+
+    func setExtraCaption(_ text: String) {
+        cells[2].setCaption(text)
+    }
+}
+
+/// 单个「标签在上、值在下」的元信息单元（132/240 共用）。
+final class FFLargeDetailsBodyCell: NSView {
+    private let captionLabel: NSTextField
+    private let valueLabel: NSTextField
+
+    init(caption: String) {
+        captionLabel = NSTextField(labelWithString: caption)
+        captionLabel.font = FFDesign.Text.xs
+        captionLabel.textColor = NSColor.tertiaryLabelColor
+        valueLabel = NSTextField(labelWithString: "—")
+        valueLabel.font = FFDesign.Text.caption
+        valueLabel.textColor = NSColor.labelColor
+        valueLabel.lineBreakMode = .byTruncatingTail
+        valueLabel.maximumNumberOfLines = 1
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        captionLabel.translatesAutoresizingMaskIntoConstraints = false
+        valueLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(captionLabel)
+        addSubview(valueLabel)
+        NSLayoutConstraint.activate([
+            captionLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            captionLabel.topAnchor.constraint(equalTo: topAnchor),
+            captionLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            valueLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            valueLabel.topAnchor.constraint(equalTo: captionLabel.bottomAnchor, constant: 1),
+            valueLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            valueLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        let minWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 70)
+        minWidth.priority = .defaultHigh
+        minWidth.isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("FFLargeDetailsBodyCell 不支持 IB 初始化") }
+
+    var value: String {
+        get { valueLabel.stringValue }
+        set { valueLabel.stringValue = newValue.isEmpty ? "—" : newValue }
+    }
+
+    func setCaption(_ text: String) {
+        captionLabel.stringValue = text
+    }
+}
+
 // MARK: - 240 确认稿 A 的卡内布局（大预览 + 双列字段 + 标签 + 说明）
 
 /// 只负责 240 档的排布与静态字段展示；数据由 ExpandableDetailsBar 灌入，
@@ -436,9 +564,19 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private let statusBarHeight: CGFloat = 18
     /// 顶部小白条热区高度（2026-10-23：为拉手预留，内容从 14pt 开始）
     private let topEdgeHeight: CGFloat = 14
-    /// 240 档：拉手移到底部 54pt 药丸，顶部只留 8pt
-    private var currentTopEdge: CGFloat { tierState.tier == .large ? 8 : topEdgeHeight }
-    private var currentStatusBar: CGFloat { tierState.tier == .large ? 54 : statusBarHeight }
+    /// 单文件展开使用 132/240 卡片体：顶部留 8pt、底部让出拉手；多选/空选回到模块布局。
+    private var usesExpandedBody: Bool {
+        tierState.tier != .collapsed && selectedCount == 1 && entry != nil
+    }
+    private var currentTopEdge: CGFloat {
+        tierState.tier == .collapsed ? topEdgeHeight : (usesExpandedBody ? 8 : topEdgeHeight)
+    }
+    private var currentStatusBar: CGFloat {
+        tierState.tier == .collapsed ? statusBarHeight : (usesExpandedBody ? expandedHandleHeight : statusBarHeight)
+    }
+    private var expandedHandleHeight: CGFloat {
+        isCompactDock ? FFMainWindowMetrics.Dock.dualHandle : FFMainWindowMetrics.Dock.singleHandle
+    }
     /// 收起态药丸内容左右缩进
     private let collapsedSideInset: CGFloat = 20
     /// 展开内容区相对栏体左右缩进：标准 132 → 30；大档 240 → 52
@@ -462,7 +600,10 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     var onDockMore: (() -> Void)?
     private let dockActionRow = NSStackView()
     private var dockActionButtons: [NSButton] = []
+    private var dockActionSizeConstraints: [NSLayoutConstraint] = []
     private(set) var isDockNarrow = false
+    /// 双栏紧凑底坞：药丸/拉手 44pt，预览与动作钮同步缩小。
+    private(set) var isCompactDock = false
     /// 三档状态机（D-02 / D-02a / D-08）
     private var tierState: FFDetailsBarTierState
     /// 顶部小白条（点击切换 / 拖动调高）
@@ -506,7 +647,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     var bigIconSizeForTesting: CGFloat { bigIconWidthC?.constant ?? 0 }
     var nameFieldForTesting: NSTextField { nameField }
     var locationFieldForTesting: NSTextField { locationField }
-    var tierForTesting: FFDetailsTier { tierState.tier }
+    var currentTier: FFDetailsTier { tierState.tier }
+    var tierForTesting: FFDetailsTier { currentTier }
     /// 全部列容器（1…4）。可见性由 rearrangeFlow 按列数控制
     private var columnViews: [NSStackView] = []
 
@@ -558,6 +700,21 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private var iconSizeBeforeLarge: CGFloat?
     /// 240 卡片保留的 4 个核心字段行（确认稿 A）
     private var largeBody: FFLargeDetailsBody!
+    private var standardBody: FFStandardDetailsBody!
+    private let standardActionRow = NSStackView()
+    private var standardActionButtons: [NSButton] = []
+    private var standardActionSizeConstraints: [NSLayoutConstraint] = []
+    private var largeHandleHeightC: NSLayoutConstraint!
+    private var standardHandleHeightC: NSLayoutConstraint!
+    private let standardBottomHandle = NSView()
+    private let standardHandleThumb = NSImageView()
+    private let standardHandleName = NSTextField(labelWithString: "")
+    private let standardHandleSub = NSTextField(labelWithString: "")
+    private let standardHandleChevron = NSImageView()
+    private var standardHandleLeadingC: NSLayoutConstraint!
+    private var standardHandleTrailingC: NSLayoutConstraint!
+    private var standardHandleDragStart: CGFloat?
+    private var currentTagNames: [String] = []
     private var tagsValueViewRef: NSStackView!
     private var tagsEditWidthC: NSLayoutConstraint!
     private var largeExtraCaptionText: String?
@@ -1256,6 +1413,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         expandedStack.addArrangedSubview(modules)
         setupDockActionRow()
         setupLargeCardChrome()
+        setupStandardCardChrome()
         // fileTypeInfoContainer 常年空置——专属信息行在 mainColumn1；从堆栈摘除避免与 modules 等高约束打架。
         // 属性与 clearFileTypeSpecificInfo 保持不动
 
@@ -1284,6 +1442,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             equalTo: leadingAnchor, constant: expandedSideInset)
         largeHandleTrailingC = largeBottomHandle.trailingAnchor.constraint(
             equalTo: trailingAnchor, constant: -expandedSideInset)
+        largeHandleHeightC = largeBottomHandle.heightAnchor.constraint(
+            equalToConstant: FFMainWindowMetrics.Dock.singleHandle)
 
         NSLayoutConstraint.activate([
             // 鼠标拦截层撑满（修复穿透：确保详情栏区域内的点击不穿到下方文件列表）
@@ -1375,7 +1535,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             largeHandleLeadingC,
             largeHandleTrailingC,
             largeBottomHandle.bottomAnchor.constraint(equalTo: bottomAnchor),
-            largeBottomHandle.heightAnchor.constraint(equalToConstant: 54),
+            largeHandleHeightC,
         ])
 
         grip.onClick = { [weak self] in self?.handleGripClick() }
@@ -1615,7 +1775,6 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     override func layout() {
         super.layout()
         updatePillShape()
-        syncLargeBodyContent()
         guard isExpanded || heightConstraint.constant > collapsedHeight + 1,
               bounds.size != lastArrangedSize, !isFlowDeferred else { return }
         isFlowDeferred = true
@@ -1983,8 +2142,15 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             button.isBordered = false
             button.imagePosition = .imageOnly
             button.translatesAutoresizingMaskIntoConstraints = false
-            button.widthAnchor.constraint(equalToConstant: 36).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            let widthC = button.widthAnchor.constraint(
+                equalToConstant: FFMainWindowMetrics.Dock.singleAction)
+            let heightC = button.heightAnchor.constraint(
+                equalToConstant: FFMainWindowMetrics.Dock.singleAction)
+            widthC.priority = .defaultHigh
+            heightC.priority = .defaultHigh
+            widthC.isActive = true
+            heightC.isActive = true
+            dockActionSizeConstraints.append(contentsOf: [widthC, heightC])
             button.setAccessibilityLabel(label)
             button.toolTip = label
             dockActionButtons.append(button)
@@ -2069,6 +2235,170 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             body.bottomAnchor.constraint(equalTo: expandedView.bottomAnchor),
         ])
         largeBody = body
+    }
+
+    /// 132 确认稿 B：60 预览 + 六字段网格 + 内嵌动作 + 底部 54 药丸（带缩略图）。
+    private func setupStandardCardChrome() {
+        let body = FFStandardDetailsBody()
+        expandedView.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor),
+            body.topAnchor.constraint(equalTo: expandedView.topAnchor),
+            body.bottomAnchor.constraint(equalTo: expandedView.bottomAnchor),
+        ])
+        standardBody = body
+
+        standardActionRow.orientation = .horizontal
+        standardActionRow.spacing = 6
+        standardActionRow.alignment = .centerY
+        standardActionRow.translatesAutoresizingMaskIntoConstraints = false
+        standardActionRow.isHidden = true
+        let specs: [(String, String, Selector)] = [
+            ("arrow.up.forward.app", "打开", #selector(dockOpenTapped)),
+            ("doc.on.doc", "复制", #selector(dockCopyTapped)),
+            ("arrow.right.to.line", "移动到另一栏", #selector(dockMoveTapped)),
+            ("ellipsis", "更多", #selector(dockMoreTapped)),
+        ]
+        for (symbol, label, action) in specs {
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .regular))
+            let button = NSButton(image: image ?? NSImage(), target: self, action: action)
+            button.bezelStyle = .accessoryBarAction
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.translatesAutoresizingMaskIntoConstraints = false
+            let widthC = button.widthAnchor.constraint(
+                equalToConstant: FFMainWindowMetrics.Dock.singleAction)
+            let heightC = button.heightAnchor.constraint(
+                equalToConstant: FFMainWindowMetrics.Dock.singleAction)
+            widthC.priority = .defaultHigh
+            heightC.priority = .defaultHigh
+            widthC.isActive = true
+            heightC.isActive = true
+            standardActionSizeConstraints.append(contentsOf: [widthC, heightC])
+            button.setAccessibilityLabel(label)
+            button.toolTip = label
+            standardActionButtons.append(button)
+            standardActionRow.addArrangedSubview(button)
+        }
+        body.actionHost.addSubview(standardActionRow)
+        NSLayoutConstraint.activate([
+            standardActionRow.leadingAnchor.constraint(equalTo: body.actionHost.leadingAnchor),
+            standardActionRow.trailingAnchor.constraint(equalTo: body.actionHost.trailingAnchor),
+            standardActionRow.centerYAnchor.constraint(equalTo: body.actionHost.centerYAnchor),
+        ])
+
+        standardBottomHandle.translatesAutoresizingMaskIntoConstraints = false
+        standardBottomHandle.isHidden = true
+        addSubview(standardBottomHandle)
+
+        standardHandleThumb.imageScaling = .scaleProportionallyUpOrDown
+        standardHandleThumb.translatesAutoresizingMaskIntoConstraints = false
+        standardBottomHandle.addSubview(standardHandleThumb)
+
+        standardHandleName.font = FFDesign.Text.caption
+        standardHandleName.textColor = NSColor.labelColor
+        standardHandleName.lineBreakMode = .byTruncatingTail
+        standardHandleName.maximumNumberOfLines = 1
+        standardHandleName.isEditable = false
+        standardHandleName.delegate = self
+        let rename = NSClickGestureRecognizer(target: self, action: #selector(beginStandardHandleRename))
+        standardHandleName.addGestureRecognizer(rename)
+        standardHandleSub.font = FFDesign.Text.xs
+        standardHandleSub.textColor = NSColor.secondaryLabelColor
+        standardHandleSub.lineBreakMode = .byTruncatingTail
+        let text = NSStackView(views: [standardHandleName, standardHandleSub])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 0
+        text.translatesAutoresizingMaskIntoConstraints = false
+        standardBottomHandle.addSubview(text)
+
+        standardHandleChevron.image = NSImage(systemSymbolName: "chevron.down",
+                                              accessibilityDescription: "折叠")
+        standardHandleChevron.contentTintColor = NSColor.tertiaryLabelColor
+        standardHandleChevron.translatesAutoresizingMaskIntoConstraints = false
+        standardBottomHandle.addSubview(standardHandleChevron)
+
+        standardHandleLeadingC = standardBottomHandle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
+        standardHandleTrailingC = standardBottomHandle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
+        standardHandleHeightC = standardBottomHandle.heightAnchor.constraint(
+            equalToConstant: FFMainWindowMetrics.Dock.singleHandle)
+        NSLayoutConstraint.activate([
+            standardHandleLeadingC,
+            standardHandleTrailingC,
+            standardBottomHandle.bottomAnchor.constraint(equalTo: bottomAnchor),
+            standardHandleHeightC,
+            standardHandleThumb.leadingAnchor.constraint(equalTo: standardBottomHandle.leadingAnchor, constant: 12),
+            standardHandleThumb.centerYAnchor.constraint(equalTo: standardBottomHandle.centerYAnchor),
+            standardHandleThumb.widthAnchor.constraint(equalToConstant: 32),
+            standardHandleThumb.heightAnchor.constraint(equalToConstant: 32),
+            text.leadingAnchor.constraint(equalTo: standardHandleThumb.trailingAnchor, constant: 10),
+            text.centerYAnchor.constraint(equalTo: standardBottomHandle.centerYAnchor),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: standardHandleChevron.leadingAnchor, constant: -8),
+            standardHandleChevron.trailingAnchor.constraint(equalTo: standardBottomHandle.trailingAnchor, constant: -12),
+            standardHandleChevron.centerYAnchor.constraint(equalTo: standardBottomHandle.centerYAnchor),
+            standardHandleChevron.widthAnchor.constraint(equalToConstant: 14),
+            standardHandleChevron.heightAnchor.constraint(equalToConstant: 14),
+        ])
+
+        standardBottomHandle.setAccessibilityElement(true)
+        standardBottomHandle.setAccessibilityRole(.slider)
+        standardBottomHandle.setAccessibilityLabel("调整详情栏高度")
+        standardBottomHandle.setAccessibilityHelp("点击折叠，拖动调整高度，点击文件名可改名")
+        standardBottomHandle.addGestureRecognizer(
+            NSClickGestureRecognizer(target: self, action: #selector(standardHandleClicked)))
+        standardBottomHandle.addGestureRecognizer(
+            NSPanGestureRecognizer(target: self, action: #selector(standardHandlePanned(_:))))
+    }
+
+    @objc private func standardHandleClicked() { handleGripClick() }
+
+    @objc private func standardHandlePanned(_ gesture: NSPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            standardHandleDragStart = heightConstraint.constant
+        case .changed:
+            guard standardHandleDragStart != nil else { return }
+            applyHeightDrag(deltaY: gesture.translation(in: self).y)
+        case .ended, .cancelled:
+            standardHandleDragStart = nil
+            finishHeightDrag()
+        default:
+            break
+        }
+    }
+
+    @objc private func beginStandardHandleRename() {
+        guard entry != nil else { return }
+        standardHandleName.isEditable = true
+        standardHandleName.isSelectable = true
+        standardHandleName.drawsBackground = true
+        standardHandleName.backgroundColor = NSColor.textBackgroundColor
+        window?.makeFirstResponder(standardHandleName)
+        if let editor = standardHandleName.currentEditor() {
+            let name = standardHandleName.stringValue as NSString
+            let extRange = name.range(of: ".", options: .backwards)
+            if extRange.location == NSNotFound || extRange.location == 0 {
+                editor.selectAll(nil)
+            } else {
+                editor.selectedRange = NSRange(location: 0, length: extRange.location)
+            }
+        }
+    }
+
+    private func commitStandardHandleRename() {
+        let newName = standardHandleName.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = entry?.name ?? newName
+        standardHandleName.isEditable = false
+        standardHandleName.isSelectable = false
+        standardHandleName.drawsBackground = false
+        guard let entry, !newName.isEmpty, newName != original else {
+            standardHandleName.stringValue = original
+            return
+        }
+        onRename?(entry.path, newName)
     }
 
     @objc private func largeHandleClicked() { handleGripClick() }
@@ -2164,15 +2494,93 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         syncLargeBodyContent()
     }
 
-    private func updateLargeBodySelectionState() {
-        guard largeBody != nil else { return }
-        let active = tierState.tier == .large && selectedCount <= 1
-        setLargeBodyActive(active)
-        dockActionRow.isHidden = !(active && !selectedFiles.isEmpty)
+    private func updateExpandedBodyState() {
+        guard largeBody != nil, standardBody != nil else { return }
+        let expanded = tierState.tier != .collapsed
+        let single = selectedCount == 1 && entry != nil
+        let large = tierState.tier == .large && single
+        let standard = tierState.tier == .standard && single
+        setLargeBodyActive(large)
+        setStandardBodyActive(standard)
+        let usesBody = large || standard
+        contentModules?.isHidden = usesBody
+        gripHandle?.isHidden = usesBody || !expanded
+        statusLabel?.isHidden = !expanded || usesBody
+        largeBottomHandle.isHidden = !large
+        standardBottomHandle.isHidden = !standard
+        expandedTopC?.constant = usesBody ? 8 : topEdgeHeight
+        expandedBottomC?.constant = usesBody ? -expandedHandleHeight : -statusBarHeight
+        modulesTopC?.constant = large ? 44 : 0
+        dockActionRow.isHidden = !(large && !selectedFiles.isEmpty)
+        standardActionRow.isHidden = !(standard && !selectedFiles.isEmpty)
+        syncExpandedBodies()
+
+        let d = FFMainWindowMetrics.Dock.self
+        let target: CGFloat? = large ? (isCompactDock ? d.dualPreviewLarge : d.singlePreviewLarge)
+            : (standard ? (isCompactDock ? d.dualPreview : d.singlePreview) : nil)
+        if let target {
+            if iconSizeBeforeLarge == nil { iconSizeBeforeLarge = previewIconSize }
+            if abs(previewIconSize - target) > 0.5 {
+                applyPreviewIconSize(target, persist: false)
+            }
+        } else if let previous = iconSizeBeforeLarge {
+            iconSizeBeforeLarge = nil
+            applyPreviewIconSize(previous, persist: false)
+        }
+    }
+
+    /// 展开过程中栏宽先由 340 变到卡片宽度；列数必须在宽度落定后再判断。
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = abs(newSize.width - frame.width) > 0.5
+        super.setFrameSize(newSize)
+        guard widthChanged, isExpanded else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.standardBody?.setNarrow((self?.bounds.width ?? 0) < 480)
+        }
+    }
+
+    private func setStandardBodyActive(_ active: Bool) {
+        guard let standardBody else { return }
+        if active == !standardBody.isHidden { return }
+        standardBody.isHidden = !active
+        standardBody.setNarrow(bounds.width < 480)
+        if active { syncStandardBodyContent() }
+    }
+
+    private static func shortDate(_ text: String) -> String {
+        guard let range = text.range(of: "年") else { return text }
+        return String(text[range.upperBound...])
+    }
+
+    private func syncExpandedBodies() {
+        syncStandardBodyContent()
+        standardHandleName.stringValue = compactNameField.stringValue
+        standardHandleSub.stringValue = compactSubField?.stringValue ?? ""
+        standardHandleThumb.image = smallIconView.image
+        standardHandleThumb.contentTintColor = smallIconView.contentTintColor
+        syncLargeBodyContent()
+    }
+
+    private func syncStandardBodyContent() {
+        guard let standardBody, !standardBody.isHidden else { return }
+        let tagsText = currentTagNames.isEmpty ? "无标签" : currentTagNames.joined(separator: "、")
+        standardBody.setExtraCaption(largeExtraCaptionText ?? "尺寸")
+        let parent = (locationField.stringValue as NSString).deletingLastPathComponent
+        standardBody.setMeta(type: typeField.stringValue,
+                             size: sizeField.stringValue,
+                             extra: largeExtraValueText,
+                             modified: Self.shortDate(modifiedField.stringValue),
+                             tags: tagsText,
+                             location: (parent as NSString).lastPathComponent)
+        if let image = bigIconView.image {
+            standardBody.preview.image = image
+            standardBody.preview.contentTintColor = bigIconView.contentTintColor
+        }
     }
 
     /// 大卡片静态字段与预览跟随既有字段更新（文件夹大小异步回填也能同步）。
     private func syncLargeBodyContent() {
+        syncStandardBodyContent()
         guard let largeBody, !largeBody.isHidden else { return }
         largeBody.setMeta(type: typeField.stringValue,
                           size: sizeField.stringValue,
@@ -2186,6 +2594,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     }
 
     var largeBottomHandleHiddenForTesting: Bool { largeBottomHandle.isHidden }
+    var standardBodyHiddenForTesting: Bool { standardBody?.isHidden ?? true }
+    var standardBottomHandleHiddenForTesting: Bool { standardBottomHandle.isHidden }
+    var standardActionRowForTesting: NSStackView { standardActionRow }
     var largeTagsHostForTesting: NSView? { largeBody?.tagsHost }
     var largeDescBoxForTesting: NSView? { largeBody?.descBox }
     var tagsValueSuperviewForTesting: NSView? { tagsValueViewRef?.superview }
@@ -2227,20 +2638,39 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         if dockActionButtons.count == 4 {
             dockActionButtons[2].isHidden = narrow
         }
+        if standardActionButtons.count == 4 {
+            standardActionButtons[2].isHidden = narrow
+        }
     }
 
-    /// B2 §3.6：双栏底坞 44pt，单栏 54pt；只改收起态高度，展开档位不变。
+    /// B2 §3.6：双栏底坞 44pt，单栏 54pt；展开档位高度不变，拉手/预览/动作钮同步缩小。
     func setCompactDock(_ compact: Bool) {
-        let target = compact ? FFMainWindowMetrics.Dock.dualPillHeight
-                             : FFMainWindowMetrics.Dock.singlePillHeight
-        guard abs(collapsedHeight - target) > 0.5 else { return }
-        let wasCollapsed = tierState.tier == .collapsed
-        collapsedHeight = target
-        if wasCollapsed {
-            heightConstraint.constant = target
-            onHeightChanged?(target)
+        isCompactDock = compact
+        let d = FFMainWindowMetrics.Dock.self
+        let handle = compact ? d.dualHandle : d.singleHandle
+        largeHandleHeightC?.constant = handle
+        standardHandleHeightC?.constant = handle
+        let action = compact ? d.dualAction : d.singleAction
+        for constraint in dockActionSizeConstraints + standardActionSizeConstraints {
+            constraint.constant = action
+        }
+        standardBody?.setPreviewSize(compact ? d.dualPreview : d.singlePreview)
+        standardBody?.setNarrow(bounds.width < 480)
+
+        let target = compact ? d.dualPillHeight : d.singlePillHeight
+        if abs(collapsedHeight - target) > 0.5 {
+            let wasCollapsed = tierState.tier == .collapsed
+            collapsedHeight = target
+            if wasCollapsed {
+                heightConstraint.constant = target
+                onHeightChanged?(target)
+            }
         }
         updatePillShape()
+        if isExpanded {
+            updateExpandedBodyState()
+            rearrangeFlow()
+        }
     }
 
     /// 收起态是药丸（圆角 = 高度/2 = 27）；展开态是卡片（12pt 圆角），
@@ -2267,38 +2697,19 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         compactView.isHidden = expanded
         expandedView.isHidden = !expanded
         dividerIconToCol1?.isHidden = !expanded
-        let large = tierState.tier == .large
-        // 240 确认稿 A：拉手在底部 54pt 药丸，顶部小白条不再出现。
-        gripHandle?.isHidden = large
-        iconResizeHandle?.isHidden = !expanded || large
-        statusLabel?.isHidden = !expanded || large
-        largeBottomHandle.isHidden = !large
-
-        let inset: CGFloat = large ? 16 : 30
+        iconResizeHandle?.isHidden = !expanded
+        let inset: CGFloat = tierState.tier == .large ? 16 : 8
         expandedSideInset = inset
         expandedLeadingC?.constant = inset
         expandedTrailingC?.constant = -inset
         largeHandleLeadingC?.constant = inset
         largeHandleTrailingC?.constant = -inset
-        expandedTopC?.constant = currentTopEdge
-        expandedBottomC?.constant = -currentStatusBar
-        // 顶行 4 个动作圆钮占据 8..46，内容区让位，避免标签/字段与动作重叠。
-        modulesTopC?.constant = large ? 44 : 0
+        standardHandleLeadingC?.constant = inset
+        standardHandleTrailingC?.constant = -inset
         statusLeadingC?.constant = inset
         statusTrailingC?.constant = -inset
         updatePillShape()
-
-        // 240 档强制大预览 110；离开大档恢复用户设定值（不落盘）。
-        if large {
-            if iconSizeBeforeLarge == nil { iconSizeBeforeLarge = previewIconSize }
-            if abs(previewIconSize - 110) > 0.5 {
-                applyPreviewIconSize(110, persist: false)
-            }
-        } else if let previous = iconSizeBeforeLarge {
-            iconSizeBeforeLarge = nil
-            applyPreviewIconSize(previous, persist: false)
-        }
-        updateLargeBodySelectionState()
+        updateExpandedBodyState()
 
         if expanded {
             loadThumbnail()
@@ -2451,8 +2862,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         // 文件类型专属信息（分辨率 / EXIF / 时长 / 编码 等）
         updateFileTypeSpecificInfo(entry: entry)
 
-        updateLargeBodySelectionState()
-        syncLargeBodyContent()
+        updateExpandedBodyState()
         rearrangeFlow()
 
         if isExpanded { loadThumbnail() }
@@ -2664,6 +3074,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
     private func updateTags(path: String, tags: [Tag]) {
         clearTags()
+        currentTagNames = tags.map(\.name)
         if tags.isEmpty {
             showNoTagsPlaceholder()
             return
@@ -2680,6 +3091,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             pill.menu = menu
             tagsContainer.addArrangedSubview(pill)
         }
+        syncExpandedBodies()
     }
 
     private func showNoTagsPlaceholder() {
@@ -2691,10 +3103,12 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     }
 
     private func clearTags() {
+        currentTagNames = []
         for v in tagsContainer.arrangedSubviews {
             tagsContainer.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
+        syncExpandedBodies()
     }
 
     private func makeTagPill(tag: Tag) -> NSView {
@@ -3259,6 +3673,15 @@ extension ExpandableDetailsBar: NSTextFieldDelegate {
     func control(_ control: NSControl,
                  textView: NSTextView,
                  doCommandBy commandSelector: Selector) -> Bool {
+        if control === standardHandleName,
+           commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            standardHandleName.stringValue = entry?.name ?? standardHandleName.stringValue
+            standardHandleName.isEditable = false
+            standardHandleName.isSelectable = false
+            standardHandleName.drawsBackground = false
+            window?.makeFirstResponder(nil)
+            return true
+        }
         if control === largeHandleName,
            commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             largeHandleEditing = false
@@ -3288,6 +3711,8 @@ extension ExpandableDetailsBar: NSTextFieldDelegate {
                 commitNameEditing()
             } else if let field = obj.object as? NSTextField, field === largeHandleName {
                 commitLargeHandleRename()
+            } else if let field = obj.object as? NSTextField, field === standardHandleName {
+                commitStandardHandleRename()
             }
             return
         }

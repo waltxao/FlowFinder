@@ -1491,7 +1491,12 @@ public class MainWindowController: NSWindowController {
             side: side,
             contextProvider: { [weak self] in self?.toolContext(for: side) }
         )
+        toolsModule.dockBarWidthProvider = { [weak self] tier in
+            guard let self else { return FFMainWindowMetrics.Dock.singlePillWidth }
+            return FFDockLayoutPolicy.preferredWidth(isSinglePane: self.isSinglePaneMode, tier: tier)
+        }
         toolsModule.install()
+        toolsModule.updateDockBarWidth()
 
         // B1：内容宿主覆盖在文件 UI 之上，只在工具标签激活时显示并让文件 UI 让位。
         let contentHost = FFPaneContentHostView()
@@ -3113,7 +3118,8 @@ public class MainWindowController: NSWindowController {
     func applyDockCompactMode() {
         leftDetailsBar?.setCompactDock(!isSinglePaneMode)
         rightDetailsBar?.setCompactDock(!isSinglePaneMode)
-        applyDockNarrowMode()
+        leftToolsModule?.updateDockBarWidth()
+        rightToolsModule?.updateDockBarWidth()
         applyDockNarrowMode()
     }
 

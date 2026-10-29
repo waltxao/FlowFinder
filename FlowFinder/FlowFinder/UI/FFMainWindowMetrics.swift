@@ -19,9 +19,10 @@ enum FFMainWindowMetrics {
     static let searchCapsuleHeight: CGFloat = 56
 
     enum Dock {
-        static let singlePillWidth: CGFloat = 300
+        static let singlePillWidth: CGFloat = 340
         static let singlePillHeight: CGFloat = 54
-        static let singleCardWidth: CGFloat = 552
+        static let singleCardWidth: CGFloat = 568
+        static let singleLargeCardWidth: CGFloat = 552
         static let singleCardHeight: CGFloat = 132
         static let singlePreview: CGFloat = 60
         static let singlePreviewLarge: CGFloat = 110

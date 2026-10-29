@@ -155,9 +155,11 @@ final class FFDetailsLayoutTests: XCTestCase {
         // 栏按展开态尺寸挂载；子视图未参与布局，frame 仍是初始化值
         let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: 132))
         container.addSubview(bar)
-        bar.update(with: FileEntry(path: "/tmp/ff-flow-demo.pdf",
-                                   name: "demo.pdf",
-                                   isDirectory: false))
+        // 132 单选走标准卡片体；流动重排只在多选（信息模块）分支使用。
+        bar.update(with: [
+            FileEntry(path: "/tmp/ff-flow-demo.pdf", name: "demo.pdf", isDirectory: false),
+            FileEntry(path: "/tmp/ff-flow-demo2.pdf", name: "demo2.pdf", isDirectory: false),
+        ])
         bar.isExpanded = true
 
         XCTAssertEqual(bar.infoAreaSizeForFlow.height, 132 - 14 - 18,
@@ -170,7 +172,7 @@ final class FFDetailsLayoutTests: XCTestCase {
         let visibleRows = columns.flatMap { column in
             column.arrangedSubviews.filter { !$0.isHiddenOrHasHiddenAncestor }
         }
-        XCTAssertEqual(visibleRows.count, 8, "展开态应放下全部信息行")
+        XCTAssertEqual(visibleRows.count, 4, "多选摘要应放下全部信息行")
         let tallest = columns.map { $0.fittingSize.height }.max() ?? 0
         XCTAssertLessThanOrEqual(tallest, bar.infoAreaSizeForFlow.height + 1,
                                  "行总高不得超过可用高度，否则会被裁切")

@@ -728,8 +728,8 @@ final class FFToolsModuleCoordinator {
     private let detailsBar: ExpandableDetailsBar
     private let side: PaneSide
     private let contextProvider: () -> FFToolContext?
-    /// B2：收起/展开的固定底坞宽度（单栏 300/552，双栏 180/402），由控制器注入。
-    var dockBarWidthProvider: ((Bool) -> CGFloat)?
+    /// B2：固定底坞宽度（单栏 340/568/552，双栏 180/402/402），由控制器按档位注入。
+    var dockBarWidthProvider: ((FFDetailsTier) -> CGFloat)?
     private let taskSummaryProvider: () -> FFTaskSummary
 
     let button = FFRoundToolButton()
@@ -770,6 +770,11 @@ final class FFToolsModuleCoordinator {
         detailsCircle.translatesAutoresizingMaskIntoConstraints = false
         button.translatesAutoresizingMaskIntoConstraints = false
         closeButton.translatesAutoresizingMaskIntoConstraints = false
+        container.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(containerFrameDidChange(_:)),
+                                               name: NSView.frameDidChangeNotification,
+                                               object: container)
 
         container.addSubview(cluster)
         container.addSubview(detailsCircle)
@@ -824,6 +829,8 @@ final class FFToolsModuleCoordinator {
                 self.applyTaskSummary(self.taskSummaryProvider())
             }
             .store(in: &taskCancellables)
+
+        updateDockBarWidth()
     }
 
     /// 任务记录/进度变化：切换任务钮与注水；工具簇打开时刷新圆钮但不关闭。
@@ -870,11 +877,24 @@ final class FFToolsModuleCoordinator {
         }
         let containerWidth = container.bounds.width
         guard containerWidth > 0 else { return }
-        let preferred = provider(detailsBar.isExpanded)
+        let preferred = provider(detailsBar.currentTier)
         detailsBarTrailingConstraint.constant = FFDockLayoutPolicy.trailingConstant(
             containerWidth: containerWidth,
             preferredWidth: preferred)
         container.layoutSubtreeIfNeeded()
+    }
+
+    /// 栏宽变化由 AppKit 布局触发；此刻同步改约束会重入布局引擎并崩溃，合并到下一拍。
+    private var isWidthUpdateScheduled = false
+
+    @objc private func containerFrameDidChange(_ notification: Notification) {
+        guard !isToolsOpen, !isWidthUpdateScheduled else { return }
+        isWidthUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isWidthUpdateScheduled = false
+            self.updateDockBarWidth()
+        }
     }
 
     private var canAnimateMorph: Bool {

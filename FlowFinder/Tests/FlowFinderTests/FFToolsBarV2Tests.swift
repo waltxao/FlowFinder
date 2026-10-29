@@ -61,9 +61,9 @@ final class FFDetailsPillTests: XCTestCase {
                       "收起态隐藏底部项目计数，避免文字压到药丸圆角")
     }
 
-    /// 标准 132：展开为卡片（12pt 圆角）、横向内边距 30
+    /// 标准 132：展开为卡片（12pt 圆角）、横向内边距 8、底部 54 药丸
     @MainActor
-    func testStandardTierIsCardWithThirtyInset() {
+    func testStandardTierIsCardWithEightInsetAndBottomHandle() {
         let (bar, container) = makeBar()
         selectFile(bar)
         bar.updateStatus(itemCount: 3)
@@ -73,8 +73,10 @@ final class FFDetailsPillTests: XCTestCase {
         XCTAssertEqual(bar.currentHeight, 132, accuracy: 0.5)
         XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5,
                        "展开态是卡片，不能沿用 66pt 药丸半径")
-        XCTAssertEqual(bar.expandedSideInsetForTesting, 30, accuracy: 0.5)
-        XCTAssertFalse(bar.statusLabelHiddenForTesting)
+        XCTAssertEqual(bar.expandedSideInsetForTesting, 8, accuracy: 0.5)
+        XCTAssertTrue(bar.statusLabelHiddenForTesting, "132 底部是药丸拉手，不再显示状态行")
+        XCTAssertFalse(bar.standardBodyHiddenForTesting)
+        XCTAssertFalse(bar.standardBottomHandleHiddenForTesting)
     }
 
     /// 大档 240：卡片 12pt 圆角、横向内边距 16（确认稿 A）
@@ -154,9 +156,14 @@ final class FFToolsBarV2Tests: XCTestCase {
 
     @MainActor
     private func makeCoordinator(
-        containerHeight: CGFloat = 400
+        containerWidth: CGFloat = 584,
+        containerHeight: CGFloat = 400,
+        singlePane: Bool = true
     ) -> (FFToolsModuleCoordinator, NSView, ExpandableDetailsBar, ContextBox) {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: containerHeight))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: containerWidth, height: containerHeight))
+        // 根视图没有父级时 Auto Layout 会按内容撑大；显式钉住宽度，模拟真实栏宽。
+        container.widthAnchor.constraint(equalToConstant: containerWidth).isActive = true
+        container.heightAnchor.constraint(equalToConstant: containerHeight).isActive = true
         let bar = ExpandableDetailsBar(frame: .zero)
         bar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(bar)
@@ -172,6 +179,9 @@ final class FFToolsBarV2Tests: XCTestCase {
             contextProvider: { box.context },
             taskSummaryProvider: { .empty }
         )
+        coordinator.dockBarWidthProvider = { tier in
+            FFDockLayoutPolicy.preferredWidth(isSinglePane: singlePane, tier: tier)
+        }
         coordinator.install()
         container.layoutSubtreeIfNeeded()
         return (coordinator, container, bar, box)
@@ -181,7 +191,7 @@ final class FFToolsBarV2Tests: XCTestCase {
         FFToolPageCatalog.entries(context: context).filter { $0.availability.isAvailable }
     }
 
-    /// 默认态：54pt 药丸 + 右侧 54pt 工具圆钮，同高同心，间距 8
+    /// 默认态：340pt 药丸 + 右侧 54pt 工具圆钮，同高同心
     @MainActor
     func testDefaultPillAndToolButtonShareHeight() {
         let (coordinator, container, bar, _) = makeCoordinator()
@@ -193,19 +203,21 @@ final class FFToolsBarV2Tests: XCTestCase {
         XCTAssertTrue(coordinator.closeButtonForTesting.isHidden)
         XCTAssertTrue(coordinator.clusterForTesting.isHidden)
 
+        XCTAssertEqual(bar.frame.width, 340, accuracy: 0.5)
         XCTAssertEqual(button.frame.width, 54, accuracy: 0.5)
         XCTAssertEqual(button.frame.height, 54, accuracy: 0.5)
         XCTAssertEqual(button.frame.midY, bar.frame.midY, accuracy: 1,
                        "工具按钮与折叠详情栏同高同心")
         XCTAssertEqual(container.bounds.maxX - button.frame.maxX, 8, accuracy: 1)
-        XCTAssertEqual(button.frame.minX - bar.frame.maxX, 8, accuracy: 1)
+        XCTAssertGreaterThan(button.frame.minX - bar.frame.maxX, 8,
+                             "药丸固定 340，工具钮贴右，中间留空")
         XCTAssertEqual(bar.cornerRadiusForTesting, 27, accuracy: 0.5)
-        XCTAssertEqual(coordinator.detailsBarTrailingConstraintForTesting.constant, -70, accuracy: 0.5)
+        XCTAssertEqual(coordinator.detailsBarTrailingConstraintForTesting.constant, -236, accuracy: 0.5)
     }
 
-    /// 展开态：工具按钮自动隐藏，详情栏胶囊铺到右侧 8pt
+    /// 展开 132：工具按钮自动隐藏，卡片固定 568 宽（584 内容宽时两侧各 8）
     @MainActor
-    func testExpandedCapsuleHidesToolButtonAndFillsWidth() {
+    func testExpandedCapsuleHidesToolButtonAndKeepsConfirmedWidth() {
         let (coordinator, container, bar, _) = makeCoordinator()
         bar.update(with: FileEntry(path: "/tmp/a.txt", name: "a.txt", isDirectory: false))
         bar.isExpanded = true
@@ -213,9 +225,33 @@ final class FFToolsBarV2Tests: XCTestCase {
 
         XCTAssertTrue(coordinator.toolButtonForTesting.isHidden, "展开时工具按钮自动隐藏")
         XCTAssertTrue(coordinator.closeButtonForTesting.isHidden)
+        XCTAssertEqual(bar.frame.width, 568, accuracy: 0.5)
         XCTAssertEqual(bar.frame.maxX, container.bounds.maxX - 8, accuracy: 1)
         XCTAssertEqual(coordinator.detailsBarTrailingConstraintForTesting.constant, -8, accuracy: 0.5)
         XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5)
+    }
+
+    /// 240 与双栏：固定宽度 552 / 180 / 402
+    @MainActor
+    func testLargeAndDualDockKeepConfirmedWidths() {
+        let (singleCoordinator, singleContainer, singleBar, _) = makeCoordinator()
+        singleBar.update(with: FileEntry(path: "/tmp/a.txt", name: "a.txt", isDirectory: false))
+        singleBar.setTierForTesting(.large)
+        singleContainer.layoutSubtreeIfNeeded()
+        XCTAssertEqual(singleBar.frame.width, 552, accuracy: 0.5)
+        XCTAssertEqual(singleCoordinator.detailsBarTrailingConstraintForTesting.constant, -24, accuracy: 0.5)
+
+        let (dualCoordinator, dualContainer, dualBar, _) = makeCoordinator(
+            containerWidth: 426, singlePane: false)
+        XCTAssertEqual(dualBar.frame.width, 180, accuracy: 0.5)
+        dualBar.update(with: FileEntry(path: "/tmp/b.txt", name: "b.txt", isDirectory: false))
+        dualBar.setTierForTesting(.standard)
+        dualContainer.layoutSubtreeIfNeeded()
+        XCTAssertEqual(dualBar.frame.width, 402, accuracy: 0.5)
+        dualBar.setTierForTesting(.large)
+        dualContainer.layoutSubtreeIfNeeded()
+        XCTAssertEqual(dualBar.frame.width, 402, accuracy: 0.5)
+        _ = dualCoordinator
     }
 
     /// 展开时不能打开工具；收起后恢复

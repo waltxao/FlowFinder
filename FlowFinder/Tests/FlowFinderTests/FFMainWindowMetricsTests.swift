@@ -15,9 +15,10 @@ final class FFMainWindowMetricsTests: XCTestCase {
         XCTAssertEqual(FFMainWindowMetrics.titleCollapseThreshold, 24)
         XCTAssertEqual(FFMainWindowMetrics.searchCapsuleHeight, 56)
 
-        XCTAssertEqual(FFMainWindowMetrics.Dock.singlePillWidth, 300)
+        XCTAssertEqual(FFMainWindowMetrics.Dock.singlePillWidth, 340)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singlePillHeight, 54)
-        XCTAssertEqual(FFMainWindowMetrics.Dock.singleCardWidth, 552)
+        XCTAssertEqual(FFMainWindowMetrics.Dock.singleCardWidth, 568)
+        XCTAssertEqual(FFMainWindowMetrics.Dock.singleLargeCardWidth, 552)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singlePreview, 60)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singlePreviewLarge, 110)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singleAction, 36)
