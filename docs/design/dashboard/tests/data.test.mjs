@@ -52,7 +52,7 @@ test('module inventory matches MODULE-INVENTORY.md', () => {
     { id: 'tasks', order: 11, designStatus: 'locked', implStatus: 'not_started', batches: ['B4'], demoType: 'static' },
     { id: 'welcome-preview', order: 12, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
     { id: 'sheets', order: 13, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
-    { id: 'states', order: 14, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'live' },
+    { id: 'states', order: 14, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
     { id: 'icons', order: 15, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2', 'B5'], demoType: 'static' },
     { id: 'motion-tokens', order: 16, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2', 'B5'], demoType: 'live' }
   ];
@@ -360,6 +360,7 @@ test('validator checks demo schema but not demo file existence', () => {
 
 test('validator allows empty evidence and requires listed evidence files to exist', () => {
   const emptyEvidence = clone();
+  emptyEvidence.modules.forEach((module) => { module.evidence = []; });
   assert.deepEqual(emptyEvidence.modules[0].evidence, []);
   assert.deepEqual(validateData(emptyEvidence), []);
 
@@ -371,6 +372,7 @@ test('validator allows empty evidence and requires listed evidence files to exis
   });
 
   const missing = clone();
+  missing.modules.forEach((module) => { module.evidence = []; });
   missing.modules[0].evidence = [missingEvidence('assets/evidence/never-created/shot.png')];
   const missingErrors = validateData(missing);
   assert.ok(
@@ -383,6 +385,7 @@ test('validator allows empty evidence and requires listed evidence files to exis
     writeFileSync(join(evidenceRoot, 'shot.png'), 'fixture');
 
     const existing = clone();
+    existing.modules.forEach((module) => { module.evidence = []; });
     existing.modules[0].evidence = [missingEvidence('shot.png')];
     assert.deepEqual(validateData(existing, { baseDir: evidenceRoot }), []);
 

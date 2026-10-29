@@ -62,3 +62,5 @@ rust-core/*relinked*.dylib
 docs/*.log
 
 .worktrees/
+
+docs/design/dashboard/assets/sync-data.js

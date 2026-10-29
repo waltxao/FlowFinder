@@ -666,8 +666,9 @@
     const reasons = [];
     const sync = externalData.sync;
 
-    if (isRecord(sync) && sync.head && meta.lastSyncedCommit && sync.head !== meta.lastSyncedCommit) {
-      reasons.push(`data.js 同步提交 ${meta.lastSyncedCommit} 与 data/sync.json 的最新提交 ${sync.head} 不一致`);
+    const synced = sync && (sync.synced || meta.lastSyncedCommit);
+    if (isRecord(sync) && sync.head && synced && sync.head !== synced) {
+      reasons.push(`数据最后同步于 ${synced}，当前 HEAD 为 ${sync.head}`);
     }
 
     const mismatches = evidenceVersionMismatches();

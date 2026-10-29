@@ -66,7 +66,7 @@ window.DASHBOARD_DATA = {
         { path: "FlowFinder/FlowFinder/UI/FFMainWindowMetrics.swift", symbol: "FFMainWindowMetrics" }
       ],
       ledgerTags: ["主窗口", "单栏", "双栏", "chrome", "玻璃"],
-      evidence: [],
+      evidence: [{ label: "26102804 真机 · 渐变玻璃 + 侧栏", path: "assets/evidence/main-window/26102804.png", version: "26102804", date: "2026-10-28" }],
       acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
     },
     {
@@ -103,7 +103,7 @@ window.DASHBOARD_DATA = {
         { path: "FlowFinder/FlowFinder/UI/FFGlassView.swift", symbol: "FFGlassView" }
       ],
       ledgerTags: ["侧栏", "标签", "设备", "容量条"],
-      evidence: [],
+      evidence: [{ label: "26102804 真机 · 侧栏胶囊与容量条", path: "assets/evidence/sidebar/26102804.png", version: "26102804", date: "2026-10-28" }],
       acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
     },
     {
@@ -285,7 +285,7 @@ window.DASHBOARD_DATA = {
         { path: "FlowFinder/FlowFinder/Model/FFDockLayoutPolicy.swift", symbol: "FFDockLayoutPolicy.layout" }
       ],
       ledgerTags: ["底坞", "药丸", "卡片", "dock"],
-      evidence: [],
+      evidence: [{ label: "26102804 真机 · 240 展开卡片", path: "assets/evidence/dock/26102804.png", version: "26102804", date: "2026-10-28" }],
       acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
     },
     {
