@@ -281,7 +281,7 @@ window.DASHBOARD_DATA = {
       gaps: [
         "132 已校准：药丸 340、卡片 568×132、预览 60、动作行回卡内",
         "240 固定宽度 552 已接策略，本轮未再真机复验",
-        "深色卡片字段仍为深字，逐屏深色待做"
+        "深色下卡片仍为浅色玻璃与深字，逐屏深色稿待做"
       ],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/ExpandableDetailsBar.swift", symbol: "ExpandableDetailsBar.applyTier" },
@@ -293,7 +293,7 @@ window.DASHBOARD_DATA = {
         { label: "2026-10-29 隔离真机 · 单栏药丸 340", path: "assets/evidence/dock/2026-10-29-pill-340.png", version: "26102804", date: "2026-10-29" },
         { label: "2026-10-29 隔离真机 · 单栏 132 卡片", path: "assets/evidence/dock/2026-10-29-card132-single.png", version: "26102804", date: "2026-10-29" },
         { label: "2026-10-29 隔离真机 · 双栏 132 卡片 402", path: "assets/evidence/dock/2026-10-29-card132-dual.png", version: "26102804", date: "2026-10-29" },
-        { label: "2026-10-29 双栏深色 · 卡片可用但文字对比度待修", path: "assets/evidence/dock/2026-10-29-dark-dual.png", version: "26102804", date: "2026-10-29" },
+        { label: "2026-10-29 双栏深色 · 卡片仍浅色玻璃（逐屏深色待做）", path: "assets/evidence/dock/2026-10-29-dark-dual.png", version: "26102804", date: "2026-10-29" },
         { label: "26102804 真机 · 240 展开卡片", path: "assets/evidence/dock/26102804.png", version: "26102804", date: "2026-10-28" }
       ],
       acceptance: { tests: "664/665（既有 paint 测试在 clean HEAD 同样失败）", screenshots: 4, docs: true, desktopVersion: "26102804（桌面副本未重部署）" }

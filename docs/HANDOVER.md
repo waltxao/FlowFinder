@@ -1282,7 +1282,7 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 - **宽度接线**：`FFToolsModuleCoordinator.dockBarWidthProvider` 签名改为按 `FFDetailsTier` 取宽，`install()` 首次计算；栏宽变化监听**延后到下一拍**再改约束，修复了在 AppKit 布局回调里同步 setConstant 导致的 `NSISEngine _flushPendingRemovals` 崩溃（选中、单双栏切换均可复现）。
 - **布局稳定性**：移除 `layout()` 内对 `NSGridView` 列的同步显隐（同样造成布局引擎重入崩溃），改在卡片激活/紧凑切换时设置、并在 `setFrameSize` 后异步按落定宽度刷新列数；`currentTopEdge/currentStatusBar` 改为按「是否有单文件卡片体」推导，多选/空选仍走模块布局（132 可用高 100）。
 - **验证**：聚焦 27/27（dock policy / metrics / tools v2 / details pill）；全量 Swift **664/665**，唯一失败为 **既有** `FFBatchRenameTests.testBottomBarControlsArePainted`（clean HEAD `fd8f394` 同样 1 色失败，`/tmp/ff-head-paint-test.log`），本轮未改该路径。
-- **真机（隔离副本 `com.flowfinder.b2width`，临时 HOME `/tmp/ff-ui-home`，构建仍 26102804，桌面副本未重部署）**：单栏 810/840/860 窗口，药丸像素测量 **338.5pt**；132 卡片边框 **131.5pt 高**，860 内容宽下实测 **566.5pt**（被栏宽夹紧，策略首选 568），预览 60、六字段、4 动作；双栏 1400 下卡片 **402×132**、四字段、预览 50；选中行、切换单双栏均不再崩溃。深色下卡片字段仍是深字（对比度待修，属深色逐屏项）。
+- **真机（隔离副本 `com.flowfinder.b2width`，临时 HOME `/tmp/ff-ui-home`，构建仍 26102804，桌面副本未重部署）**：单栏 810/840/860 窗口，药丸像素测量 **338.5pt**；132 卡片边框 **131.5pt 高**，860 内容宽下实测 **566.5pt**（被栏宽夹紧，策略首选 568），预览 60、六字段、4 动作；双栏 1400 下卡片 **402×132**、四字段、预览 50；选中行、切换单双栏均不再崩溃。深色下卡片仍是浅色玻璃与深字，未按逐屏深色稿切换（属深色逐屏项）。
 - **证据**：`docs/images/audit-2026-10-29-b2-132/`（pill-340-single / card132-single-860 / card132-dual-1400 / dark-dual-after-toggle）；仪表盘对应 `assets/evidence/dock/2026-10-29-*`。
 - **提交**：`79886b8`（App 132 校准）、`cd965a9`（仪表盘 preview-lab 宽度修正）；未 push。桌面副本仍为 26102804。
 
