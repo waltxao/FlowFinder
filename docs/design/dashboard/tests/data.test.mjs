@@ -182,7 +182,7 @@ test('all eight decisions have two concrete options and an existing module', () 
 
 test('tokens and meta carry the confirmed values', () => {
   assert.match(data.meta.lastSyncedCommit, /^[0-9a-f]{7,}$/);
-  assert.equal(data.meta.desktopVersion, '26102804');
+  assert.equal(data.meta.desktopVersion, '26102902');
   assert.deepEqual(data.meta.sourceDocs, ['docs/HANDOVER.md', 'docs/REQUIREMENTS-LEDGER.md']);
 
   assert.deepEqual(data.tokens.rowHeight, {

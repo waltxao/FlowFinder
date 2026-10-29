@@ -2,8 +2,8 @@ window.DASHBOARD_DATA = {
   meta: {
     version: "1.0",
     updatedAt: "2026-10-29",
-    lastSyncedCommit: "79886b8",
-    desktopVersion: "26102804",
+    lastSyncedCommit: "2340ae4",
+    desktopVersion: "26102902",
     sourceDocs: ["docs/HANDOVER.md", "docs/REQUIREMENTS-LEDGER.md"]
   },
 
@@ -205,15 +205,15 @@ window.DASHBOARD_DATA = {
         "双击打开文件"
       ],
       states: ["单选", "多选", "列菜单展开", "只读", "空文件夹"],
-      gaps: ["当前列宽自适应，待改为定宽 168 / 双栏 138"],
+      gaps: ["锁定列后沿用用户列宽，不再套用 168/138"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FileListView.swift", symbol: "FileListView" },
         { path: "FlowFinder/FlowFinder/UI/FFListColumns.swift", symbol: "FFColumnLayout" },
         { path: "FlowFinder/FlowFinder/UI/FFListColumns.swift", symbol: "FFListColumnsState" }
       ],
       ledgerTags: ["列表", "行高", "列", "密度", "元信息"],
-      evidence: [],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      evidence: [{ label: "26102902 真机 · 双栏合并列 138", path: "assets/evidence/list/2026-10-29-combined-meta-dual.png", version: "26102902", date: "2026-10-29" }],
+      acceptance: { tests: "664/665（既有 paint 测试失败）", screenshots: 1, docs: true, desktopVersion: "26102902" }
     },
     {
       id: "grid",
@@ -296,7 +296,7 @@ window.DASHBOARD_DATA = {
         { label: "2026-10-29 双栏深色 · 卡片仍浅色玻璃（逐屏深色待做）", path: "assets/evidence/dock/2026-10-29-dark-dual.png", version: "26102804", date: "2026-10-29" },
         { label: "26102804 真机 · 240 展开卡片", path: "assets/evidence/dock/26102804.png", version: "26102804", date: "2026-10-28" }
       ],
-      acceptance: { tests: "664/665（既有 paint 测试在 clean HEAD 同样失败）", screenshots: 4, docs: true, desktopVersion: "26102804（桌面副本未重部署）" }
+      acceptance: { tests: "664/665（既有 paint 测试在 clean HEAD 同样失败）", screenshots: 4, docs: true, desktopVersion: "26102902" }
     },
     {
       id: "settings",
