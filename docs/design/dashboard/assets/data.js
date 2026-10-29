@@ -2,8 +2,8 @@ window.DASHBOARD_DATA = {
   meta: {
     version: "1.0",
     updatedAt: "2026-10-29",
-    lastSyncedCommit: "2340ae4",
-    desktopVersion: "26102902",
+    lastSyncedCommit: "6e23d52",
+    desktopVersion: "26102903",
     sourceDocs: ["docs/HANDOVER.md", "docs/REQUIREMENTS-LEDGER.md"]
   },
 
@@ -167,16 +167,23 @@ window.DASHBOARD_DATA = {
         "搜索框聚焦 ⌘F",
         "搜索 / 排序 / 分组 / 视图同排"
       ],
-      states: ["工具栏单行", "工具栏两行", "滚动收起", "本栏范围选择"],
-      gaps: ["当前仍为 30pt 两行 + 本栏选择器，待收敛为 26pt 单行", "深色逐屏未验"],
+      states: ["工具栏单行", "窄栏溢出", "滚动收起", "本栏范围（菜单）"],
+      gaps: [
+        "工具栏 26pt 单行已落地；范围选择器移入显示设置",
+        "大标题收起仍为 0，确认稿为 32pt",
+        "仪表盘 main-window demo 尚未画工具栏；深色逐屏未验"
+      ],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/PaneToolbar.swift", symbol: "PaneToolbar" },
         { path: "FlowFinder/FlowFinder/UI/BreadcrumbBar.swift", symbol: "BreadcrumbBar" },
         { path: "FlowFinder/FlowFinder/UI/FFPaneTitleHeaderView.swift", symbol: "FFPaneTitleHeaderView" }
       ],
       ledgerTags: ["顶部", "工具栏", "面包屑", "大标题", "本栏"],
-      evidence: [],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      evidence: [
+        { label: "2026-10-29 隔离真机 · 单栏 26pt 单行", path: "assets/evidence/topbar/2026-10-29-toolbar-single.png", version: "26102903", date: "2026-10-29" },
+        { label: "2026-10-29 隔离真机 · 双栏单行与窄栏溢出", path: "assets/evidence/topbar/2026-10-29-toolbar-dual.png", version: "26102903", date: "2026-10-29" }
+      ],
+      acceptance: { tests: "646/646（另 19 项环境阻塞/既有失败）", screenshots: 2, docs: true, desktopVersion: "26102903" }
     },
     {
       id: "list",
