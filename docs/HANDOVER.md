@@ -1260,6 +1260,16 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 - **验证**：全量 Swift **663/663 0 失败（`/tmp/ff-b3-full.log`；因 TCC 重授权耗时 830s）**；隔离真机 810×900 截图：单栏行高 40、渐变玻璃侧栏/顶栏、彩色胶囊标签、三条设备容量条与橙色告警。证据 `docs/images/b2fix-2026-10-28/main-window-glass-sidebar.png`。
 - **未覆盖**：132 底坞仍为旧行样式；工具栏仍 30pt；设置/工具页群与搜索/Sheets/状态条仍待 B5；深色模式本屏未逐项复验。
 
+## 1.41 2026-10-29 设计仪表盘 v1（docs/design/dashboard）
+
+- **目标**：把确认设计、实现进度、台账、项目交接、归档与待确认决策合成一个本地双击可打开的可视化仪表盘，作为后续 UI/UX 的单一事实源。
+- **结构**：总览 / 16 个模块页 / 批次 B0–B6 / 台账时间线（默认 V1，可看全部）/ 项目 / 归档 / 术语；模块页固定 7 段，设计与当前实现按三段式呈现。
+- **数据**：`assets/data.js` 人工维护 16 模块、7 批次、8 决策、12 术语、归档 6 条；`ledger-data.js` 从 REQUIREMENTS-LEDGER.md 抽取 72 条（55 条映射到模块，17 条未分类）；`project-data.js` 由 HANDOVER + 旧交接补遗整理；`sync-data.js` 本地生成（gitignored）。
+- **演示**：`assets/demos/main-window.html` / `sidebar.html` / `dock.html` 为 live demo，数值取自确认稿（单 40/双 34、药丸 340、132 卡 568×132、240 卡 552×240、预览 60/110）；其余模块静态帧取自 ff-* 原稿；`grid` 缺独立确认稿，用决策卡占位。
+- **验证**：`node --test docs/design/dashboard/tests/data.test.mjs` 17/17；`node docs/design/dashboard/tests/smoke.mjs` → `smoke ok`（含 16 路由、决策卡、令牌面板、台账 V1/全部、项目/批次/归档/术语、三 demo 几何）；`node docs/design/dashboard/scripts/check-sync.mjs` 通过。
+- **未定决策（决策卡，阻塞实现）**：底坞几何、工具栏 26/30、标签色、元信息列宽、网格、深色逐屏、单栏 chrome、欢迎页落栏。
+- **边界**：仅 docs/design/dashboard 与文档；未改 App 代码，未 push；主工作区 132 未提交实现继续暂停。
+
 ## 2. 产品定位
 
 | 项 | 结论 |

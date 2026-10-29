@@ -1,7 +1,7 @@
 window.DASHBOARD_DATA = {
   meta: {
     version: "1.0",
-    updatedAt: "2026-10-28",
+    updatedAt: "2026-10-29",
     lastSyncedCommit: "5199c29",
     desktopVersion: "26102804",
     sourceDocs: ["docs/HANDOVER.md", "docs/REQUIREMENTS-LEDGER.md"]
