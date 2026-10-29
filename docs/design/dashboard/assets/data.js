@@ -257,7 +257,7 @@ window.DASHBOARD_DATA = {
       title: "底坞",
       nav: "底坞",
       group: "window",
-      designStatus: "pending",
+      designStatus: "locked",
       implStatus: "in_progress",
       batches: ["B2"],
       sourceMocks: ["ff-dock-tiers", "ff-glass-dock", "ff-pill-card-refine", "ff-240-content", "ff-geometry-fix"],
@@ -654,12 +654,13 @@ window.DASHBOARD_DATA = {
       id: "D-dock-geometry",
       moduleId: "dock",
       title: "底坞几何",
-      status: "pending",
+      status: "confirmed",
+      confirmedOption: "confirmed",
       question: "药丸/卡片/预览常量按确认稿还是当前实现？",
       source: "2026-10-28 设计总稿 / MODULE-INVENTORY",
       options: [
-        { id: "confirmed", label: "确认稿", values: "340 / 568 / 552 / 60 / 110", description: "保留两份确认稿原值，132 更宽、信息更松", preview: {kind:"dock",variant:"confirmed",frame:[560,180]} },
-        { id: "current", label: "当前实现", values: "300 / 552 / 552 / 66 / 110", description: "与现有代码一致，但偏离确认稿 340/568", preview: {kind:"dock",variant:"current",frame:[560,180]} }
+        { id: "confirmed", label: "确认稿", values: "340 / 568 / 552 / 60 / 110", description: "保留两份确认稿原值，132 更宽、信息更松", preview: {kind:"dock",variant:"confirmed",frame:[600,230]} },
+        { id: "current", label: "当前实现", values: "300 / 552 / 552 / 66 / 110", description: "与现有代码一致，但偏离确认稿 340/568", preview: {kind:"dock",variant:"current",frame:[600,230]} }
       ]
     },
     {

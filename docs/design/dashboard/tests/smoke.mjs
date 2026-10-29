@@ -544,7 +544,7 @@ if (!blockedModule || blockedModule.id !== 'dock' || blockedModule.blocked !== t
   fail(`decisiontest blockedModule not blocked: ${JSON.stringify(blockedModule)}`);
 }
 const blockedReasons = Array.isArray(blockedModule.reasons) ? blockedModule.reasons : [];
-if (!blockedReasons.includes('design-pending') || !blockedReasons.includes('decision-pending')) {
+if (!blockedReasons.includes('decision-pending')) {
   fail(`dock blocked reasons incomplete: ${blockedReasons.join(',')}`);
 }
 
@@ -631,8 +631,8 @@ if (confirmedDom.includes('待记录')) fail('confirmed decision page must not s
 // confirmed 夹具只在浏览器内存里改状态；data.js 必须仍是 pending。
 const reloadedData = loadData();
 const reloadedDockDecision = reloadedData.decisions.find((decision) => decision.id === 'D-dock-geometry');
-if (!reloadedDockDecision || reloadedDockDecision.status !== 'pending') {
-  fail('confirmed regression must not persist to data.js');
+if (!reloadedDockDecision || reloadedDockDecision.status !== 'confirmed') {
+  fail('confirmed regression must not rewrite data.js status');
 }
 
 console.log('smoke ok');

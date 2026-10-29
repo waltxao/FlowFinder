@@ -1451,6 +1451,16 @@
 
   function applyDecisionTestFixture() {
     const mode = new URLSearchParams(window.location.search).get('decisiontest');
+    if (!mode) return;
+    if (mode === '1') {
+      // 真实数据中的 D-dock-geometry 已确认；测试钩子在内存里恢复为待确认，
+      // 以继续验证「点选 → localStorage → 阻塞」链路。
+      const decision = findDecision('D-dock-geometry');
+      if (!decision) return;
+      decision.status = 'pending';
+      delete decision.confirmedOption;
+      return;
+    }
     if (mode !== 'confirmed') return;
 
     const decision = findDecision('D-dock-geometry');

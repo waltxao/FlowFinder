@@ -791,6 +791,7 @@ Phase 7 完成构建/测试/自检/产物收口。
 
 | 日期 | 内容 |
 |---|---|
+| 2026-10-29 | **设计决策 1/8 · 底坞几何** —— 选定 A 确认稿：药丸 340、132 卡 568×132（预览 60）、240 卡 552×240（预览 110）、双栏 180/402；`D-dock-geometry` 转 confirmed，dock 设计状态转 locked。实现侧 300/552/66 待按稿校准（132 未提交实现仍暂停）。验证：data tests 18/18，smoke ok。 |
 | 2026-10-29 | **决策卡可视预览** —— 8 张决策卡 16 个选项全部加 1:1 预览（dock 340/568/552 vs 300/552/66、toolbar 26 单行 vs 30 两行、7 色 vs 7+自定义、定宽 vs 自适应、网格 112 vs 缺稿、深色逐屏 vs 仅浅色、hero-scroll vs 当前 chrome、欢迎占栏 vs 自动分栏）；预览由 `assets/demos/preview-lab.html` 渲染，决策卡纵向堆叠，避免纯文字选型。验证：data tests 18/18，smoke ok。 |
 | 2026-10-29 | **设计仪表盘 v1（`docs/design-dashboard`）** —— 总览 + 16 模块 + 批次 + 台账 + 项目 + 归档 + 术语；`data.js` 16 模块/7 批次/8 决策/12 术语；台账从 Markdown 抽取 72 条（55 映射/17 未分类）；项目页由 HANDOVER 整理；决策卡 + localStorage 待记录 + 双口径阻塞；三页 live demo（主窗口/侧栏/底坞，340/568/552、预览 60/110、单 40/双 34）；其余静态帧；`check-sync` 与数据过期横幅。**验证**：data tests 17/17；smoke ok；check-sync OK。未改 App 代码、未 push；132 实现继续暂停。 |
 | 2026-10-28 | **主窗口三件套保真（密度 / 全玻璃 / 侧栏）** —— ① `FFListDensity` 从 base/tagged 语义修正为按栏模式：紧凑 36/30、标准 40/34、宽松 44/38，`FileListView.setSinglePaneMode` 在 `applyPaneMode` 接线；② 新增 `FFWindowCanvasGradientView`（浅/深两套渐变）作为玻璃底，侧栏/顶栏透明、列表保持不透明白底；③ 侧栏标签改 18pt 彩色胶囊（标签色 14%/22%/30% 底，计数后缀，左对齐）；④ 设备行 44pt，名称 + 可用/总量 + 2pt 使用率条（≥85% 橙）。**验证**：全量 Swift 663/663 0 失败（`/tmp/ff-b3-full.log`，TCC 重授权 830s）；隔离真机 810×900 截图确认。证据 `docs/images/b2fix-2026-10-28/main-window-glass-sidebar.png`。**未覆盖**：132 底坞、30pt 工具栏、设置/工具页群、搜索/Sheets/状态条、深色逐屏。未 push。 |

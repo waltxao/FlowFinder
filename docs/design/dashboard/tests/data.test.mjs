@@ -45,7 +45,7 @@ test('module inventory matches MODULE-INVENTORY.md', () => {
     { id: 'top-bar', order: 4, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
     { id: 'list', order: 5, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
     { id: 'grid', order: 6, designStatus: 'pending', implStatus: 'implemented', batches: ['B2'], demoType: 'static' },
-    { id: 'dock', order: 7, designStatus: 'pending', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
+    { id: 'dock', order: 7, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
     { id: 'settings', order: 8, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
     { id: 'tag-manager', order: 9, designStatus: 'locked', implStatus: 'not_started', batches: ['B3'], demoType: 'static' },
     { id: 'duplicate', order: 10, designStatus: 'locked', implStatus: 'not_started', batches: ['B4'], demoType: 'static' },
@@ -313,6 +313,7 @@ test('validator requires a per-option tradeoff and a confirmed choice', () => {
 
   const confirmed = clone();
   confirmed.decisions[0].status = 'confirmed';
+  delete confirmed.decisions[0].confirmedOption;
   assert.ok(
     validateData(confirmed).some((error) => error.includes('confirmedOption is required')),
     validateData(confirmed).join('\n')
