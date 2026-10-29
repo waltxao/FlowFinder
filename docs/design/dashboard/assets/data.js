@@ -58,8 +58,8 @@ window.DASHBOARD_DATA = {
         "⌘, 在当前栏打开设置标签",
         "焦点栏切换时工具栏与底坞同步"
       ],
-      states: ["单栏", "双栏", "焦点栏左/右", "浅色", "深色（待确认）"],
-      gaps: ["单栏 chrome 与 hero-scroll 全局标签条不一致", "深色未逐屏确认"],
+      states: ["单栏", "双栏", "焦点栏左/右", "浅色", "深色"],
+      gaps: ["单栏 chrome 仍是每栏标签条 + 两行工具栏，需按 hero-scroll 重构", "深色逐屏验收未做"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/MainWindowController.swift", symbol: "MainWindowController.togglePaneMode" },
         { path: "FlowFinder/FlowFinder/UI/WindowShellCoordinator.swift", symbol: "WindowShellCoordinator" },
@@ -96,7 +96,7 @@ window.DASHBOARD_DATA = {
         "容量告警显示橙色状态"
       ],
       states: ["默认", "标签筛选", "设备悬停", "容量告警", "空收藏"],
-      gaps: ["标签胶囊/容量条规格待确认"],
+      gaps: ["深色逐屏验收未做"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/SidebarView.swift", symbol: "SidebarView" },
         { path: "FlowFinder/FlowFinder/UI/SidebarFavoritesStore.swift", symbol: "SidebarFavoritesStore" },
@@ -152,11 +152,11 @@ window.DASHBOARD_DATA = {
       implStatus: "in_progress",
       batches: ["B2"],
       sourceMocks: ["ff-hero-scroll", "ff-skeleton-direction"],
-      sourceNote: "无独立确认稿：工具栏密度由 ff-hero-scroll / ff-skeleton-direction 间接推导。",
+      sourceNote: "确认依据：ff-hero-scroll + ff-skeleton-direction；26pt 单行，已确认。",
       demo: { type: "live", src: "assets/demos/main-window.html", frame: [900, 720] },
       responsibility: "顶部工具栏、面包屑与大标题的密度和滚动收起。",
       mustMatch: [
-        "面包屑行 26–30pt",
+        "工具栏 26pt 单行",
         "标题收起后 32pt",
         "图标 16pt",
         "工具栏左右边距 16pt"
@@ -165,10 +165,10 @@ window.DASHBOARD_DATA = {
         "滚动时大标题收起",
         "面包屑逐级返回",
         "搜索框聚焦 ⌘F",
-        "本栏范围选择（待定）"
+        "搜索 / 排序 / 分组 / 视图同排"
       ],
       states: ["工具栏单行", "工具栏两行", "滚动收起", "本栏范围选择"],
-      gaps: ["工具栏 26pt 单行 vs 30pt 两行 + 本栏范围未定", "无独立确认稿"],
+      gaps: ["当前仍为 30pt 两行 + 本栏选择器，待收敛为 26pt 单行", "深色逐屏未验"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/PaneToolbar.swift", symbol: "PaneToolbar" },
         { path: "FlowFinder/FlowFinder/UI/BreadcrumbBar.swift", symbol: "BreadcrumbBar" },
@@ -195,7 +195,7 @@ window.DASHBOARD_DATA = {
         "单栏行高 40 / 双栏 34",
         "列头 22pt",
         "名称列 1.6fr",
-        "元信息列 168 / 138（候选定宽）",
+        "元信息列定宽 168 / 双栏 138",
         "行内图标 18pt"
       ],
       interactions: [
@@ -205,7 +205,7 @@ window.DASHBOARD_DATA = {
         "双击打开文件"
       ],
       states: ["单选", "多选", "列菜单展开", "只读", "空文件夹"],
-      gaps: ["元信息列宽定宽 168/138 vs 自适应均分未定"],
+      gaps: ["当前列宽自适应，待改为定宽 168 / 双栏 138"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FileListView.swift", symbol: "FileListView" },
         { path: "FlowFinder/FlowFinder/UI/FFListColumns.swift", symbol: "FFColumnLayout" },
@@ -225,11 +225,11 @@ window.DASHBOARD_DATA = {
       implStatus: "implemented",
       batches: ["B2"],
       sourceMocks: [],
-      sourceNote: "缺独立确认稿：112×124/16/13 仅存在于 B2 实现，须以决策卡确认。",
+      sourceNote: "无独立确认稿；沿用 B2 112×124/16/13，后续如需改再开决策。",
       demo: { type: "static", src: "assets/frames/grid.jpg", frame: [900, 720] },
       responsibility: "文件网格视图、格子尺寸、间距与缩略图。",
       mustMatch: [
-        "格子 112×124（待确认）",
+        "格子 112×124（沿用 B2）",
         "间距 16",
         "名称字号 13pt",
         "缩略图 88pt",
@@ -242,7 +242,7 @@ window.DASHBOARD_DATA = {
         "拖入文件到文件夹"
       ],
       states: ["默认", "选中", "多选", "空文件夹"],
-      gaps: ["缺独立确认稿", "112×124/16/13 是否最终未定"],
+      gaps: ["无独立确认稿；沿用 B2 112×124/16/13，后续如需改再开决策"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FileGridView.swift", symbol: "FileGridView" },
         { path: "FlowFinder/FlowFinder/UI/FFMainWindowMetrics.swift", symbol: "FFMainWindowMetrics.Grid" }
@@ -278,7 +278,7 @@ window.DASHBOARD_DATA = {
         "空格/⌘O 从卡片打开"
       ],
       states: ["未选择", "单选", "多选", "双栏焦点切换", "54 / 132 / 240"],
-      gaps: ["132 档实现未提交", "动作行已回退", "340/568/552 vs 300/552 未定"],
+      gaps: ["132 档实现未提交", "动作行已回退", "当前 300/552/66，待按 340/568/60 校准"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/ExpandableDetailsBar.swift", symbol: "ExpandableDetailsBar.applyTier" },
         { path: "FlowFinder/FlowFinder/UI/ExpandableDetailsBar.swift", symbol: "ExpandableDetailsBar.applyPreviewIconSize" },
@@ -446,7 +446,7 @@ window.DASHBOARD_DATA = {
         "⌘O 打开、⌥⌘I 简介"
       ],
       states: ["欢迎-授权", "欢迎-完成", "预览-图片", "预览-空"],
-      gaps: ["未开始", "欢迎页单栏占位是否特殊处理待决策"],
+      gaps: ["未开始", "欢迎页按占当前栏实现（不自动分栏）"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/OnboardingWindowController.swift", symbol: "OnboardingWindowController" },
         { path: "FlowFinder/FlowFinder/UI/QuickLookPreviewView.swift", symbol: "QuickLookPreviewView" },
@@ -568,7 +568,7 @@ window.DASHBOARD_DATA = {
       implStatus: "in_progress",
       batches: ["B2", "B5"],
       sourceMocks: ["ff-motion"],
-      sourceNote: "无独立确认稿：ff-motion 给候选值，令牌值仍待确认。",
+      sourceNote: "确认依据：ff-motion + 各确认稿令牌值（已确认）。",
       demo: { type: "live", src: "assets/demos/token-preview.html", frame: [900, 720] },
       responsibility: "动效时长、曲线与设计令牌面板。",
       mustMatch: [
@@ -585,7 +585,7 @@ window.DASHBOARD_DATA = {
         "导出令牌 JSON（待记录）"
       ],
       states: ["标准 0.36s", "快速 0.2s", "减少动态 0.12s", "令牌面板"],
-      gaps: ["动效与令牌值待确认", "令牌面板未开始"],
+      gaps: ["令牌面板未开始", "深色逐屏未验"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FFVisualTokens.swift", symbol: "FFVisualTokens" },
         { path: "FlowFinder/FlowFinder/UI/FFVisualTokens.swift", symbol: "FFSizePreference" },
