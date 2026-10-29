@@ -1212,9 +1212,96 @@ main > * {
   overflow-wrap: anywhere;
 }
 
+/* 令牌面板：实时调参，值只停留在本次会话（待记录） */
+.token-panel {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid #f0d5a5;
+  border-radius: 12px;
+  background: #fffdf7;
+}
+
+.token-panel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.token-panel__header .module-block__title {
+  margin: 0;
+}
+
+.token-panel__lede {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.token-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 24px;
+  margin: 14px 0 10px;
+}
+
+.token-control {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 56px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.token-control__label {
+  color: var(--muted);
+}
+
+.token-control input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.token-control__value {
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  text-align: right;
+}
+
+.token-panel__metrics {
+  margin: 6px 0 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.token-panel__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.token-panel__export {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.token-panel__export code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
 /* 仅在 ?selftest=1 / ?decisiontest=1 时追加，便于 headless 烟测读取 */
 pre[data-selftest],
-pre[data-decisiontest] {
+pre[data-decisiontest],
+pre[data-tokentest] {
   margin: 0 0 0 var(--nav-width);
   padding: 0 40px 40px;
   overflow-x: auto;
@@ -1261,13 +1348,18 @@ pre[data-decisiontest] {
     grid-template-columns: 1fr;
   }
 
+  .token-controls {
+    grid-template-columns: 1fr;
+  }
+
   .stale-banner {
     flex-direction: column;
     gap: 6px;
   }
 
   pre[data-selftest],
-  pre[data-decisiontest] {
+  pre[data-decisiontest],
+  pre[data-tokentest] {
     padding: 0 20px 32px;
   }
 }

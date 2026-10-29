@@ -58,6 +58,20 @@
   const DECISION_STORAGE_PREFIX = 'ffdash:decision:';
   const DECISION_STORAGE_AT_SUFFIX = ':at';
 
+  // 令牌面板：滑块顺序、数据键与 CSS 变量一一对应。改动只写内存与 iframe，
+  // 不写回 data.js；由维护者把 __exportTokens() 的结果落库。
+  const TOKEN_CONTROLS = [
+    { key: 'rowHeightSingle', label: '行高（单栏）', min: 28, max: 56, step: 1, unit: 'px' },
+    { key: 'rowHeightDual', label: '行高（双栏）', min: 24, max: 52, step: 1, unit: 'px' },
+    { key: 'pillWidth', label: '药丸宽', min: 200, max: 420, step: 2, unit: 'px' },
+    { key: 'card132', label: '132 卡宽', min: 420, max: 720, step: 2, unit: 'px' },
+    { key: 'card240', label: '240 卡宽', min: 420, max: 720, step: 2, unit: 'px' },
+    { key: 'preview132', label: '132 预览', min: 40, max: 120, step: 1, unit: 'px' },
+    { key: 'preview240', label: '240 预览', min: 60, max: 160, step: 1, unit: 'px' },
+    { key: 'radius', label: '面板圆角', min: 6, max: 30, step: 1, unit: 'px' },
+    { key: 'motion', label: '动效时长', min: 0.1, max: 1, step: 0.01, unit: 's' }
+  ];
+
   // Task 4 起沿用同一权重口径：未开始 0 / 进行中 0.4 / 已实现待验 0.75 / 验收通过 1。
   const IMPL_WEIGHTS = {
     not_started: 0,
@@ -93,6 +107,11 @@
   // localStorage 在 file:// 或隐私模式下可能不可用；内存副本保证本次会话仍可记录与导出。
   const decisionMemory = new Map();
 
+  // 令牌面板的当前值：仅本次会话内存，不写 localStorage / data.js。
+  let tokenValues = null;
+  let tokenTestPending = false;
+  let tokenTestTimer = null;
+
   function storageGet(key) {
     if (decisionMemory.has(key)) return decisionMemory.get(key);
     try {
@@ -108,6 +127,213 @@
       window.localStorage.setItem(key, value);
     } catch (error) {
       // 忽略：本次会话仍可从内存导出。
+    }
+  }
+
+  function defaultTokenValues() {
+    const tokens = (DATA && DATA.tokens) || {};
+    const rowHeight = tokens.rowHeight || {};
+    const standard = Array.isArray(rowHeight.standard) ? rowHeight.standard : [40, 34];
+    const dock = tokens.dock || {};
+    const radius = tokens.radius || {};
+    const motion = tokens.motion || {};
+    return {
+      rowHeightSingle: Number(standard[0]) || 40,
+      rowHeightDual: Number(standard[1]) || 34,
+      pillWidth: Number(dock.pillSingle) || 340,
+      card132: Number(dock.card132Single) || 568,
+      card240: Number(dock.card240Single) || 552,
+      preview132: Number(dock.preview132) || 60,
+      preview240: Number(dock.preview240) || 110,
+      radius: Number(radius.panel) || 12,
+      motion: Number(motion.standard) || 0.36
+    };
+  }
+
+  function currentTokenValues() {
+    if (!tokenValues) tokenValues = defaultTokenValues();
+    return tokenValues;
+  }
+
+  // 只导出本次会话的滑块值；状态固定「待记录」，由维护者手动落回 data.js。
+  function exportTokens() {
+    const values = currentTokenValues();
+    return {
+      status: '待记录',
+      values: {
+        rowHeight: { single: values.rowHeightSingle, dual: values.rowHeightDual },
+        dock: {
+          pillSingle: values.pillWidth,
+          card132Single: values.card132,
+          card240Single: values.card240,
+          preview132: values.preview132,
+          preview240: values.preview240
+        },
+        radius: { panel: values.radius },
+        motion: { standard: values.motion }
+      }
+    };
+  }
+
+  function formatTokenValue(control, value) {
+    const decimals = control.step < 1 ? 2 : 0;
+    return `${Number(value).toFixed(decimals)}${control.unit}`;
+  }
+
+  function tokenPanelHTML() {
+    const values = currentTokenValues();
+    const controls = TOKEN_CONTROLS.map((control) => `<label class="token-control" for="token-${control.key}">
+      <span class="token-control__label">${escapeHtml(control.label)}</span>
+      <input type="range" id="token-${control.key}" data-token="${control.key}" min="${control.min}" max="${control.max}" step="${control.step}" value="${values[control.key]}">
+      <output class="token-control__value" data-token-output="${control.key}">${formatTokenValue(control, values[control.key])}</output>
+    </label>`).join('');
+
+    return `<div class="token-panel" data-token-panel data-token-status="pending">
+      <div class="token-panel__header">
+        <div>
+          <h3 class="module-block__title">令牌面板（实时调参）</h3>
+          <p class="token-panel__lede">滑块写入预览 iframe 的 CSS 变量；本页不改写 data.js。</p>
+        </div>
+        <span class="decision-record-chip" data-record-chip="pending">待记录</span>
+      </div>
+      <div class="token-controls">${controls}</div>
+      <p class="token-panel__metrics" data-token-metrics data-token-ready="false">等待预览回传计算几何…</p>
+      <div class="token-panel__actions">
+        <button type="button" class="decision-option__button" data-token-reset>恢复 data.js 值</button>
+        <span class="token-panel__export">导出：<code>window.__exportTokens()</code></span>
+      </div>
+      <p class="decision-card__note">「待记录」表示值只在当前浏览器会话内生效；维护者确认后再写回 assets/data.js。</p>
+    </div>`;
+  }
+
+  function applyTokenMetrics(metrics) {
+    const output = document.querySelector('[data-token-metrics]');
+    if (!output || !metrics) return;
+    output.setAttribute('data-token-ready', 'true');
+    output.textContent = [
+      `行高 ${metrics.rowHeightSingle}/${metrics.rowHeightDual}px`,
+      `药丸 ${metrics.pillWidth}px`,
+      `132 卡 ${metrics.card132Width}px`,
+      `240 卡 ${metrics.card240Width}px`,
+      `预览 ${metrics.preview132}/${metrics.preview240}px`,
+      `圆角 ${metrics.radius}px`,
+      `动效 ${metrics.motion}`
+    ].join(' · ');
+  }
+
+  function postTokensToFrame() {
+    const frame = document.querySelector('[data-token-frame]');
+    if (!frame || !frame.contentWindow) return;
+    if (frame.getAttribute('data-token-loaded') !== 'true') return;
+    frame.contentWindow.postMessage({ type: 'tokens', values: currentTokenValues() }, '*');
+  }
+
+  function finishTokenTest(metrics, error) {
+    if (!tokenTestPending) return;
+    tokenTestPending = false;
+    if (tokenTestTimer) {
+      clearTimeout(tokenTestTimer);
+      tokenTestTimer = null;
+    }
+
+    const previous = document.querySelector('pre[data-tokentest]');
+    if (previous) previous.remove();
+
+    const payload = {
+      rowHeightSingle: 42,
+      metrics: metrics || null,
+      exported: typeof window.__exportTokens === 'function' ? window.__exportTokens() : null,
+      panel: Boolean(document.querySelector('[data-token-panel]')),
+      frame: Boolean(document.querySelector('[data-token-frame]'))
+    };
+    if (error) payload.error = error;
+
+    const output = document.createElement('pre');
+    output.setAttribute('data-tokentest', 'ok');
+    output.setAttribute('aria-hidden', 'true');
+    output.textContent = JSON.stringify(payload);
+    document.body.appendChild(output);
+  }
+
+  function runTokenTest(force) {
+    if (!force && (tokenTestPending || document.querySelector('pre[data-tokentest]'))) return;
+    const panel = document.querySelector('[data-token-panel]');
+    const input = panel ? panel.querySelector('input[data-token="rowHeightSingle"]') : null;
+    if (!input) return;
+
+    tokenTestPending = true;
+    input.value = '42';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    if (tokenTestTimer) clearTimeout(tokenTestTimer);
+    tokenTestTimer = setTimeout(() => finishTokenTest(null, 'preview-timeout'), 2500);
+  }
+
+  function handleTokenMessage(event) {
+    const data = event.data;
+    if (!data || (data.type !== 'token-ready' && data.type !== 'token-metrics')) return;
+
+    const frame = document.querySelector('[data-token-frame]');
+    if (!frame || event.source !== frame.contentWindow) return;
+
+    frame.setAttribute('data-token-loaded', 'true');
+    if (data.type === 'token-ready') {
+      postTokensToFrame();
+      return;
+    }
+
+    applyTokenMetrics(data.metrics);
+    if (tokenTestPending) finishTokenTest(data.metrics);
+  }
+
+  function syncTokenControls(panel) {
+    if (!panel) return;
+    for (const control of TOKEN_CONTROLS) {
+      const input = panel.querySelector(`input[data-token="${control.key}"]`);
+      const output = panel.querySelector(`[data-token-output="${control.key}"]`);
+      if (input) input.value = String(tokenValues[control.key]);
+      if (output) output.textContent = formatTokenValue(control, tokenValues[control.key]);
+    }
+  }
+
+  function bindTokenPanel() {
+    const panel = document.querySelector('[data-token-panel]');
+    if (!panel) return;
+
+    tokenValues = currentTokenValues();
+    syncTokenControls(panel);
+
+    panel.addEventListener('input', (event) => {
+      const input = event.target && event.target.closest ? event.target.closest('input[data-token]') : null;
+      if (!input) return;
+      const control = TOKEN_CONTROLS.find((candidate) => candidate.key === input.getAttribute('data-token'));
+      if (!control) return;
+      const value = Number(input.value);
+      if (!Number.isFinite(value)) return;
+      tokenValues[control.key] = value;
+      const output = panel.querySelector(`[data-token-output="${control.key}"]`);
+      if (output) output.textContent = formatTokenValue(control, value);
+      postTokensToFrame();
+    });
+
+    panel.addEventListener('click', (event) => {
+      const reset = event.target && event.target.closest ? event.target.closest('[data-token-reset]') : null;
+      if (!reset) return;
+      tokenValues = defaultTokenValues();
+      syncTokenControls(panel);
+      postTokensToFrame();
+    });
+
+    const frame = document.querySelector('[data-token-frame]');
+    if (frame) {
+      const markLoaded = () => {
+        frame.setAttribute('data-token-loaded', 'true');
+        postTokensToFrame();
+      };
+      if (frame.getAttribute('data-token-loaded') === 'true') {
+        postTokensToFrame();
+      } else {
+        frame.addEventListener('load', markLoaded, { once: true });
+      }
     }
   }
 
@@ -208,6 +434,19 @@
       window.history.replaceState(null, '', `${base}#/module/dock`);
     } catch (error) {
       window.location.hash = '#/module/dock';
+    }
+  }
+
+  // 令牌测试钩子落在动效与令牌模块页，方便 headless 直接读取面板与 iframe 几何。
+  function ensureTokenTestRoute() {
+    const mode = new URLSearchParams(window.location.search).get('tokentest');
+    if (!mode) return;
+    if (window.location.hash === '#/module/motion-tokens') return;
+    try {
+      const base = window.location.href.split('#')[0];
+      window.history.replaceState(null, '', `${base}#/module/motion-tokens`);
+    } catch (error) {
+      window.location.hash = '#/module/motion-tokens';
     }
   }
 
@@ -682,6 +921,15 @@
   function demoAreaHTML(module) {
     const isLive = module.demo.type === 'live';
     const placeholder = isLive ? '演示待接入（Task 11–13）' : '静态帧待生成（Task 14）';
+    const frame = Array.isArray(module.demo.frame) ? module.demo.frame : [900, 720];
+
+    // 令牌预览是 Task 7 的唯一演示页，直接内联 iframe，避免存在性探测延迟。
+    if (module.id === 'motion-tokens' && isLive) {
+      return `<div class="demo-area" data-demo-area data-demo-module="${escapeHtml(module.id)}" data-demo-type="${escapeHtml(module.demo.type)}" data-demo-ready="true">
+        <iframe class="demo-frame demo-frame--live" data-demo-frame="live" data-token-frame src="${escapeHtml(module.demo.src)}" title="${escapeHtml(`${module.title} · 可操作演示`)}" width="${frame[0]}" height="${frame[1]}"></iframe>
+      </div>`;
+    }
+
     return `<div class="demo-area" data-demo-area data-demo-module="${escapeHtml(module.id)}" data-demo-type="${escapeHtml(module.demo.type)}">
       <p class="demo-placeholder" data-demo-placeholder="${escapeHtml(module.demo.type)}">${placeholder}</p>
     </div>`;
@@ -753,6 +1001,7 @@
       const moduleId = area.getAttribute('data-demo-module');
       const module = DATA.modules.find((candidate) => candidate.id === moduleId);
       if (!module) continue;
+      if (area.querySelector('[data-demo-frame]')) continue;
 
       const isLive = module.demo.type === 'live';
       const frame = Array.isArray(module.demo.frame) ? module.demo.frame : [900, 720];
@@ -869,6 +1118,7 @@
       </div>
       <div data-slot="design">
         ${demoAreaHTML(module)}
+        ${module.id === 'motion-tokens' ? tokenPanelHTML() : ''}
         <div class="module-block">
           <h3 class="module-block__title">必须一致（${module.mustMatch.length} 条）</h3>
           ${moduleListHTML(module.mustMatch, 'data-must-match')}
@@ -1108,8 +1358,14 @@
       modules: modules.length,
       navItems: document.querySelectorAll('.sidebar nav a').length,
       moduleRoutes: modules.map((module) => moduleHref(module)),
-      exportDecisions: typeof window.__exportDecisions === 'function' ? 'function' : typeof window.__exportDecisions
+      exportDecisions: typeof window.__exportDecisions === 'function' ? 'function' : typeof window.__exportDecisions,
+      exportTokens: typeof window.__exportTokens === 'function' ? 'function' : typeof window.__exportTokens
     };
+
+    if (currentRoute.name === 'module') {
+      result.tokenPanel = Boolean(document.querySelector('[data-token-panel]'));
+      result.tokenFrame = Boolean(document.querySelector('[data-token-frame]'));
+    }
 
     if (currentRoute.name === 'overview' && hasData()) {
       const progress = computeProgress();
@@ -1306,6 +1562,8 @@
     document.title = `${pageTitle()} · FlowFinder 设计仪表盘`;
     if (currentRoute.name === 'module') {
       hydrateDemoAreas();
+      bindTokenPanel();
+      if (new URLSearchParams(window.location.search).get('tokentest') === '1') runTokenTest(false);
       scrollToRouteAnchor();
     }
     appendSelfTest();
@@ -1313,13 +1571,16 @@
   }
 
   window.__exportDecisions = exportDecisions;
+  window.__exportTokens = exportTokens;
   window.__dashboardSelfTest = selfTestResult;
 
   function init() {
     normalizeInitialHash();
     ensureDecisionTestRoute();
+    ensureTokenTestRoute();
     applyDecisionTestFixture();
     window.addEventListener('hashchange', renderRoute);
+    window.addEventListener('message', handleTokenMessage);
     document.addEventListener('click', handleDecisionClick);
     renderRoute();
     loadOptionalExternalData();

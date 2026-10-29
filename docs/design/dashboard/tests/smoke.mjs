@@ -51,7 +51,7 @@ function fail(message) {
 if (!existsSync(CHROME)) fail(`Chrome not found at ${CHROME}`);
 if (!existsSync(indexPath)) fail(`index.html missing at ${indexPath}`);
 
-function dumpDom(targetUrl) {
+function dumpDom(targetUrl, extraArgs = []) {
   try {
     return execFileSync(
       CHROME,
@@ -61,6 +61,7 @@ function dumpDom(targetUrl) {
         '--no-first-run',
         '--no-default-browser-check',
         `--user-data-dir=${profileDir}`,
+        ...extraArgs,
         '--dump-dom',
         targetUrl
       ],
@@ -361,6 +362,63 @@ function decodeHtml(text) {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
+}
+
+// ---- Task 7: 令牌面板 ----
+const tokenModuleDom = dumpDom(`file://${indexPath}?selftest=1#/module/motion-tokens`);
+if (!tokenModuleDom.includes('data-route="module/motion-tokens"')) {
+  fail('motion-tokens route identity missing');
+}
+if (!tokenModuleDom.includes('data-token-panel')) fail('token panel missing');
+if (!tokenModuleDom.includes('data-token="rowHeightSingle"')) fail('rowHeightSingle slider missing');
+if (!tokenModuleDom.includes('data-token="motion"')) fail('motion slider missing');
+if (!tokenModuleDom.includes('data-token="card132"') || !tokenModuleDom.includes('data-token="card240"')) {
+  fail('dock card width sliders missing');
+}
+if (!tokenModuleDom.includes('待记录')) fail('token panel pending-record chip missing');
+if (!tokenModuleDom.includes('data-token-frame')) fail('token preview iframe missing');
+if (!tokenModuleDom.includes('"exportTokens":"function"')) {
+  fail('window.__exportTokens is not exposed as a function');
+}
+
+function tokenTestPayload(domText, attribute) {
+  const match = domText.match(new RegExp(`<pre[^>]*${attribute}="ok"[^>]*>([\\s\\S]*?)<\\/pre>`));
+  if (!match) return null;
+  try {
+    return JSON.parse(decodeHtml(match[1]));
+  } catch (error) {
+    fail(`${attribute} payload is not valid JSON: ${error.message}`);
+  }
+}
+
+const tokenTestDom = dumpDom(`file://${indexPath}?tokentest=1`, ['--virtual-time-budget=4000']);
+const tokenPayload = tokenTestPayload(tokenTestDom, 'data-tokentest');
+if (!tokenPayload) fail('tokentest payload missing');
+if (tokenPayload.rowHeightSingle !== 42) {
+  fail(`tokentest slider expected 42, got ${tokenPayload.rowHeightSingle}`);
+}
+if (!tokenPayload.metrics || tokenPayload.metrics.rowHeightSingle !== 42) {
+  fail(`tokentest iframe .row height expected 42px, got ${JSON.stringify(tokenPayload.metrics)}`);
+}
+if (!tokenPayload.panel || !tokenPayload.frame) {
+  fail('tokentest did not render the token panel and preview frame');
+}
+if (
+  !tokenPayload.exported ||
+  tokenPayload.exported.status !== '待记录' ||
+  tokenPayload.exported.values.rowHeight.single !== 42
+) {
+  fail(`token export does not carry the live slider value: ${JSON.stringify(tokenPayload.exported)}`);
+}
+
+const previewTestDom = dumpDom(
+  `file://${join(dashboardRoot, 'assets/demos/token-preview.html')}?tokentest=1`,
+  ['--virtual-time-budget=2000']
+);
+const previewPayload = tokenTestPayload(previewTestDom, 'data-tokentest');
+if (!previewPayload) fail('token-preview.html ?tokentest=1 payload missing');
+if (!previewPayload.metrics || previewPayload.metrics.rowHeightSingle !== 42) {
+  fail(`token-preview.html row height expected 42, got ${JSON.stringify(previewPayload.metrics)}`);
 }
 
 function decisionTestPayload(domText) {

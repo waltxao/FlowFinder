@@ -204,6 +204,34 @@ test('tokens and meta carry the confirmed values', () => {
   assert.deepEqual(data.tokens.motion, { standard: 0.36, reduce: 0.12, hero: 0.2 });
 });
 
+test('token model covers all live panel sliders and stays inside their bounds', () => {
+  const values = {
+    rowHeightSingle: data.tokens.rowHeight.standard[0],
+    rowHeightDual: data.tokens.rowHeight.standard[1],
+    pillWidth: data.tokens.dock.pillSingle,
+    card132: data.tokens.dock.card132Single,
+    card240: data.tokens.dock.card240Single,
+    preview132: data.tokens.dock.preview132,
+    preview240: data.tokens.dock.preview240,
+    radius: data.tokens.radius.panel,
+    motion: data.tokens.motion.standard
+  };
+
+  for (const [key, value] of Object.entries(values)) {
+    assert.ok(Number.isFinite(value) && value > 0, `${key} must be a positive number`);
+  }
+
+  assert.ok(values.rowHeightSingle >= 28 && values.rowHeightSingle <= 56);
+  assert.ok(values.rowHeightDual >= 24 && values.rowHeightDual <= 52);
+  assert.ok(values.pillWidth >= 200 && values.pillWidth <= 420);
+  assert.ok(values.card132 >= 420 && values.card132 <= 720);
+  assert.ok(values.card240 >= 420 && values.card240 <= 720);
+  assert.ok(values.preview132 >= 40 && values.preview132 <= 120);
+  assert.ok(values.preview240 >= 60 && values.preview240 <= 160);
+  assert.ok(values.radius >= 6 && values.radius <= 30);
+  assert.ok(values.motion >= 0.1 && values.motion <= 1);
+});
+
 test('glossary has all twelve terms and archive has at least four entries', () => {
   const requiredTerms = [
     '模块页',
