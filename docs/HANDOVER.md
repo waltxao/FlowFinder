@@ -1,7 +1,7 @@
 # FlowFinder 交接文档（大改前基线）
 
 > **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）· **2026-10-27 增补**（B0 可靠性批次 + 真机验收，见 §1.36）· **2026-10-28 增补**（B1 壳与标签系统，见 §1.37；B2 主窗口部分验收，见 §1.38）
-> **当前版本：** **0.8.0-26102804 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-28 由 `make build` 部署为 **26102804**，旧 26102802 备份在 `/tmp/ff-desktop-backup/`）；**当前分支：`feat/v0.9-overhaul`（B2 已合并；设计仪表盘 v1 已合并；未 push）**
+> **当前版本：** **0.8.0-26102804 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；当前桌面副本已于 2026-10-28 由 `make build` 部署为 **26102804**，旧 26102802 备份在 `/tmp/ff-desktop-backup/`）；**当前分支：`feat/v0.9-overhaul`（B2 已合并；设计仪表盘 v1 已合并；B2 132 底坞校准 `79886b8` 已提交；未 push）**
 > **最新 Release：** https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2（0.8.0 Beta · 构建 0.8.0-26102601）
 > **本地路径：** `/Volumes/Iris-Data/文件管理系统/flowfinder-native`
 > **代码规模：** Swift 118 文件 / 46,900+ 行（2026-10-24 工具模块后，未逐个文件复核）；Rust 24 文件 / 13,529 行（不变）
@@ -1272,8 +1272,19 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 - **决策卡预览**：8 张决策卡的 16 个选项均带 1:1 可视预览（底坞 / 工具栏 / 标签 / 列宽 / 网格 / 深色 / 单栏 chrome / 欢迎页），A/B 纵向堆叠，点选后标「待记录」。
 - **演示**：`assets/demos/main-window.html` / `sidebar.html` / `dock.html` 为 live demo，数值取自确认稿（单 40/双 34、药丸 340、132 卡 568×132、240 卡 552×240、预览 60/110）；其余模块静态帧取自 ff-* 原稿；`grid` 缺独立确认稿，用决策卡占位。
 - **验证**：`node --test docs/design/dashboard/tests/data.test.mjs` 17/17；`node docs/design/dashboard/tests/smoke.mjs` → `smoke ok`（含 16 路由、决策卡、令牌面板、台账 V1/全部、项目/批次/归档/术语、三 demo 几何）；`node docs/design/dashboard/scripts/check-sync.mjs` 通过。
-- **未定决策（决策卡，阻塞实现）**：底坞几何、工具栏 26/30、标签色、元信息列宽、网格、深色逐屏、单栏 chrome、欢迎页落栏。
-- **边界**：仅 docs/design/dashboard 与文档；未改 App 代码，未 push；主工作区 132 未提交实现继续暂停。
+- **决策状态**：8 项全部 confirmed，**0 项待确认**；16 模块设计全部 locked。原「待确认」列表已由 2026-10-29 决策对账清除，保留此注防止旧文档回潮。
+- **边界**：仪表盘 v1 仅改 docs/design/dashboard 与文档，未 push；App 侧 132 校准则另见 §1.42（`79886b8`）。
+
+## 1.42 2026-10-29 B2 132 底坞校准（固定宽度接回）
+
+- **几何**：`FFMainWindowMetrics.Dock` 单栏药丸 300→**340**、132 卡 552→**568**、新增 240 卡 **552**；双栏保持 180/402。`FFDockLayoutPolicy.preferredWidth(isSinglePane:tier:)` 输出 340/568/552（单）与 180/402/402（双），`trailingConstant` 继续在窄栏夹到两侧 8pt。
+- **132 卡片体**：`FFStandardDetailsBody` 由未提交稿转正——60 预览 + 3×2 六字段（种类/大小/尺寸或分辨率/修改/标签/位置）+ 卡内 4 动作（打开/复制/移动/更多）+ 底部 54pt 药丸拉手（32 缩略图 + 名称 + 大小·类型 + chevron）。双栏紧凑档：拉手 44、预览 50、动作 30、第三列隐藏（402 卡）。
+- **宽度接线**：`FFToolsModuleCoordinator.dockBarWidthProvider` 签名改为按 `FFDetailsTier` 取宽，`install()` 首次计算；栏宽变化监听**延后到下一拍**再改约束，修复了在 AppKit 布局回调里同步 setConstant 导致的 `NSISEngine _flushPendingRemovals` 崩溃（选中、单双栏切换均可复现）。
+- **布局稳定性**：移除 `layout()` 内对 `NSGridView` 列的同步显隐（同样造成布局引擎重入崩溃），改在卡片激活/紧凑切换时设置、并在 `setFrameSize` 后异步按落定宽度刷新列数；`currentTopEdge/currentStatusBar` 改为按「是否有单文件卡片体」推导，多选/空选仍走模块布局（132 可用高 100）。
+- **验证**：聚焦 27/27（dock policy / metrics / tools v2 / details pill）；全量 Swift **664/665**，唯一失败为 **既有** `FFBatchRenameTests.testBottomBarControlsArePainted`（clean HEAD `fd8f394` 同样 1 色失败，`/tmp/ff-head-paint-test.log`），本轮未改该路径。
+- **真机（隔离副本 `com.flowfinder.b2width`，临时 HOME `/tmp/ff-ui-home`，构建仍 26102804，桌面副本未重部署）**：单栏 810/840/860 窗口，药丸像素测量 **338.5pt**；132 卡片边框 **131.5pt 高**，860 内容宽下实测 **566.5pt**（被栏宽夹紧，策略首选 568），预览 60、六字段、4 动作；双栏 1400 下卡片 **402×132**、四字段、预览 50；选中行、切换单双栏均不再崩溃。深色下卡片字段仍是深字（对比度待修，属深色逐屏项）。
+- **证据**：`docs/images/audit-2026-10-29-b2-132/`（pill-340-single / card132-single-860 / card132-dual-1400 / dark-dual-after-toggle）；仪表盘对应 `assets/evidence/dock/2026-10-29-*`。
+- **提交**：`79886b8`（App 132 校准）、`cd965a9`（仪表盘 preview-lab 宽度修正）；未 push。桌面副本仍为 26102804。
 
 ## 2. 产品定位
 
