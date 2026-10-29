@@ -89,11 +89,20 @@
   };
 
   let currentRoute = { name: 'overview', id: null, anchor: null, path: 'overview' };
+  let ledgerShowAll = new URLSearchParams(window.location.search).get('ledger') === 'all';
 
   // 可选的运行时数据：存在时使用，缺省时保持空态，绝不伪造台账条目。
+  const ledgerGlobal = window.DASHBOARD_LEDGER;
+  const syncGlobal = window.DASHBOARD_SYNC;
   const externalData = {
-    ledger: hasData() && Array.isArray(DATA.ledger) ? DATA.ledger : null,
-    sync: hasData() && isRecord(DATA.sync) ? DATA.sync : null
+    ledger: Array.isArray(ledgerGlobal)
+      ? ledgerGlobal
+      : isRecord(ledgerGlobal) && Array.isArray(ledgerGlobal.entries)
+        ? ledgerGlobal.entries
+        : hasData() && Array.isArray(DATA.ledger)
+          ? DATA.ledger
+          : null,
+    sync: isRecord(syncGlobal) ? syncGlobal : hasData() && isRecord(DATA.sync) ? DATA.sync : null
   };
 
   function hasData() {
@@ -1231,13 +1240,47 @@
   }
 
   function ledgerPageHTML() {
-    return `${pageHeaderHTML('台账', '需求台账与历史变更记录。', '<div class="page-meta"><span>数据源 docs/REQUIREMENTS-LEDGER.md</span></div>')}
-    <section class="card" aria-labelledby="ledger-placeholder-title">
+    if (!Array.isArray(externalData.ledger)) {
+      return `${pageHeaderHTML('台账', '需求台账与历史变更记录。', '<div class="page-meta"><span>数据源 docs/REQUIREMENTS-LEDGER.md</span></div>')}
+      <section class="card" aria-labelledby="ledger-empty-title">
+        <div class="card__header"><h2 id="ledger-empty-title">台账时间线</h2><span class="card__hint">等待抽取</span></div>
+        <p class="empty-note">台账尚未接入（Task 8）</p>
+      </section>`;
+    }
+    const since = (isRecord(ledgerGlobal) && ledgerGlobal.since) || '2026-10-26';
+    const all = externalData.ledger
+      .filter((entry) => isRecord(entry) && typeof entry.text === 'string' && entry.text.trim())
+      .map((entry, index) => ({ entry, index }))
+      .sort((left, right) => {
+        const byDate = String(right.entry.date || '').localeCompare(String(left.entry.date || ''));
+        return byDate !== 0 ? byDate : left.index - right.index;
+      })
+      .map(({ entry }) => entry);
+    const entries = ledgerShowAll ? all : all.filter((entry) => String(entry.date || '') >= since);
+    const unclassified = entries.filter((entry) => !Array.isArray(entry.moduleIds) || entry.moduleIds.length === 0).length;
+    const rows = entries.length === 0
+      ? '<p class="empty-note">当前范围内没有台账条目。</p>'
+      : `<ol class="ledger-list" data-ledger-list>${entries.map((entry) => {
+          const moduleLinks = (Array.isArray(entry.moduleIds) ? entry.moduleIds : [])
+            .map((moduleId) => modulesInOrder().find((module) => module.id === moduleId))
+            .filter(Boolean)
+            .map((module) => `<a class="ledger-row__module" href="${moduleHref(module)}">${escapeHtml(module.nav || module.title)}</a>`)
+            .join('');
+          const batch = entry.batch ? `<span class="ledger-row__batch">${escapeHtml(entry.batch)}</span>` : '';
+          const meta = [batch, moduleLinks || '<span class="ledger-row__unclassified">未分类</span>'].filter(Boolean).join(' ');
+          return `<li class="ledger-row" data-ledger-entry data-date="${escapeHtml(entry.date || '')}">
+            <span class="ledger-row__date">${escapeHtml(entry.date || '—')}</span>
+            <div class="ledger-row__body"><p class="ledger-row__text">${escapeHtml(entry.text)}</p><p class="ledger-row__meta">${meta}</p></div>
+          </li>`;
+        }).join('')}</ol>`;
+    return `${pageHeaderHTML('台账', '需求台账与历史变更记录：默认只看 V1（2026-10-26 起），可切换全部历史。', '<div class="page-meta"><span>数据源 docs/REQUIREMENTS-LEDGER.md</span></div>')}
+    <section class="card" aria-labelledby="ledger-list-title" data-ledger-scope="${ledgerShowAll ? 'all' : 'v1'}">
       <div class="card__header">
-        <h2 id="ledger-placeholder-title">台账时间线</h2>
-        <span class="card__hint">抽取任务完成后接入</span>
+        <h2 id="ledger-list-title">台账时间线</h2>
+        <span class="card__hint">${entries.length} 条 · ${ledgerShowAll ? '全部历史' : `V1（${since} 起）`}${unclassified ? ` · ${unclassified} 条未分类` : ''}</span>
+        <button type="button" class="button button--small" data-ledger-toggle>${ledgerShowAll ? '只看 V1' : '显示全部历史'}</button>
       </div>
-      <p class="placeholder">台账抽取尚未接入。完成台账抽取任务后，这里将按日期展示历史条目，并映射到对应模块与批次。</p>
+      ${rows}
     </section>`;
   }
 
@@ -1316,39 +1359,6 @@
       if (module) return module.title;
     }
     return ROUTE_LABELS[currentRoute.name] || ROUTE_LABELS.overview;
-  }
-
-  // 可选增强：台账与同步戳。读取失败（含 file:// 拦截）时保持空态。
-  function fetchOptionalJSON(relativePath) {
-    if (typeof window.fetch !== 'function') return Promise.resolve(null);
-    return window
-      .fetch(relativePath, { cache: 'no-store' })
-      .then((response) => (response && response.ok ? response.json() : null))
-      .catch(() => null);
-  }
-
-  function loadOptionalExternalData() {
-    Promise.all([
-      fetchOptionalJSON('data/ledger.json'),
-      fetchOptionalJSON('data/sync.json')
-    ]).then(([ledger, sync]) => {
-      let changed = false;
-
-      if (Array.isArray(ledger)) {
-        externalData.ledger = ledger;
-        changed = true;
-      } else if (isRecord(ledger) && Array.isArray(ledger.entries)) {
-        externalData.ledger = ledger.entries;
-        changed = true;
-      }
-
-      if (isRecord(sync)) {
-        externalData.sync = sync;
-        changed = true;
-      }
-
-      if (changed) renderRoute();
-    });
   }
 
   function selfTestResult() {
@@ -1582,8 +1592,12 @@
     window.addEventListener('hashchange', renderRoute);
     window.addEventListener('message', handleTokenMessage);
     document.addEventListener('click', handleDecisionClick);
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('[data-ledger-toggle]')) return;
+      ledgerShowAll = !ledgerShowAll;
+      renderRoute();
+    });
     renderRoute();
-    loadOptionalExternalData();
   }
 
   if (document.readyState === 'loading') {

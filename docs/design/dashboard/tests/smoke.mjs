@@ -142,9 +142,14 @@ if (!existsSync(syncPath) && !hasEvidenceVersions && dom.includes('data-banner="
 }
 
 const ledgerPath = join(dashboardRoot, 'data/ledger.json');
-if (!existsSync(ledgerPath) && !dom.includes('台账尚未接入（Task 8）')) {
-  fail('ledger empty state missing while data/ledger.json is absent');
-}
+const ledgerDom = dumpDom(`file://${indexPath}?selftest=1#/ledger`);
+if (!ledgerDom.includes('data-ledger-scope="v1"')) fail('ledger default scope is not V1');
+if (!ledgerDom.includes('data-ledger-entry')) fail('ledger V1 entries missing');
+const v1Count = (ledgerDom.match(/data-ledger-entry/g) || []).length;
+const ledgerAllDom = dumpDom(`file://${indexPath}?ledger=all&selftest=1#/ledger`);
+if (!ledgerAllDom.includes('data-ledger-scope="all"')) fail('ledger all-history scope missing');
+const allCount = (ledgerAllDom.match(/data-ledger-entry/g) || []).length;
+if (!(allCount > v1Count)) fail(`ledger all-history count ${allCount} not greater than V1 ${v1Count}`);
 
 // ---- Task 5: 模块页 7 段模板 ----
 function sectionHtml(domText, name) {
@@ -209,8 +214,8 @@ if (dockModule.demo.type === 'static' && !existsSync(dockDemoPath) && !moduleDom
 }
 
 const relatedLedgerHtml = sectionHtml(moduleDom, 'related-ledger');
-if (!existsSync(ledgerPath) && !relatedLedgerHtml.includes('台账尚未接入（Task 8）')) {
-  fail('related-ledger empty state missing while data/ledger.json is absent');
+if (!relatedLedgerHtml.includes('data-ledger-entry')) {
+  fail('related-ledger entries missing for dock');
 }
 
 const dockHasPending = data.decisions.some(

@@ -395,3 +395,33 @@ test('validator allows empty evidence and requires listed evidence files to exis
     rmSync(evidenceRoot, { recursive: true, force: true });
   }
 });
+
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { dirname, join as joinPath } from 'node:path';
+
+const dashboardRoot = joinPath(dirname(fileURLToPath(import.meta.url)), '..');
+const ledgerSandbox = { window: {} };
+vm.runInNewContext(readFileSync(joinPath(dashboardRoot, 'assets/ledger-data.js'), 'utf8'), ledgerSandbox);
+const ledger = ledgerSandbox.window.DASHBOARD_LEDGER;
+
+test('ledger extraction has V1 entries and valid module mappings', () => {
+  assert.equal(ledger.source, 'docs/REQUIREMENTS-LEDGER.md');
+  assert.equal(ledger.since, '2026-10-26');
+  assert.ok(ledger.entries.length >= 50, `only ${ledger.entries.length} entries`);
+  const moduleIds = new Set(data.modules.map((m) => m.id));
+  let mapped = 0;
+  let unclassified = 0;
+  for (const entry of ledger.entries) {
+    assert.match(entry.date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(entry.text.trim().length > 0);
+    assert.ok(Array.isArray(entry.moduleIds));
+    for (const id of entry.moduleIds) assert.ok(moduleIds.has(id), `unknown module ${id}`);
+    if (entry.moduleIds.length) mapped++;
+    else unclassified++;
+  }
+  assert.ok(mapped > 0, 'no mapped entries');
+  assert.ok(unclassified > 0, 'no unclassified entries');
+  assert.ok(ledger.entries.some((e) => e.moduleIds.includes('dock')), 'dock mapping missing');
+});
