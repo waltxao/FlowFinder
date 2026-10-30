@@ -218,6 +218,8 @@
 		FF1000270000000000000027 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FF1000260000000000000026; };
 		FFB300000000000000000002 /* TagSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000001; };
 		FFB30000000000000000000A /* TagSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000009; };
+		FFB300000000000000000004 /* TagRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000003; };
+		FFB30000000000000000000C /* TagRuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB30000000000000000000B; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -435,6 +437,8 @@
 		FF1000260000000000000026 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
 		FFB300000000000000000001 /* TagSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagSystem.swift; sourceTree = "<group>"; };
 		FFB300000000000000000009 /* TagSystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagSystemTests.swift; sourceTree = "<group>"; };
+		FFB300000000000000000003 /* TagRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagRules.swift; sourceTree = "<group>"; };
+		FFB30000000000000000000B /* TagRuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagRuleTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -635,6 +639,7 @@
 				FF0000000000000000200014 /* SidebarItem.swift */,
 				FF0000000000000000200016 /* Tag.swift */,
 				FFB300000000000000000001 /* TagSystem.swift */,
+				FFB300000000000000000003 /* TagRules.swift */,
 				FF0000000000000000200018 /* TaskInfo.swift */,
 				FF000000000000000020001A /* VolumeInfo.swift */,
 				FFA100010000000000000001 /* TagIndexStore.swift */,
@@ -781,6 +786,7 @@
 				FFB2A8000000000000000002 /* FFDockActionTests.swift */,
 				FFB1C0000000000000000008 /* FFCoordinatorTests.swift */,
 				FFB300000000000000000009 /* TagSystemTests.swift */,
+				FFB30000000000000000000B /* TagRuleTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
 			sourceTree = "<group>";
@@ -1000,6 +1006,7 @@
 				FF0000000000000000200013 /* SidebarItem.swift in Sources */,
 				FF0000000000000000200015 /* Tag.swift in Sources */,
 				FFB300000000000000000002 /* TagSystem.swift in Sources */,
+				FFB300000000000000000004 /* TagRules.swift in Sources */,
 				FF0000000000000000200017 /* TaskInfo.swift in Sources */,
 				FF0000000000000000200019 /* VolumeInfo.swift in Sources */,
 				FF000000000000000020001B /* AppearanceSettingsView.swift in Sources */,
@@ -1141,6 +1148,7 @@
 				FFB2A8000000000000000001 /* FFDockActionTests.swift in Sources */,
 				FFB1C0000000000000000007 /* FFCoordinatorTests.swift in Sources */,
 				FFB30000000000000000000A /* TagSystemTests.swift in Sources */,
+				FFB30000000000000000000C /* TagRuleTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
