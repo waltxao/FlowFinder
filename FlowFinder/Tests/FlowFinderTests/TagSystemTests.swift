@@ -305,4 +305,55 @@ final class TagSystemTests: XCTestCase {
 
         wait(for: [backgroundDone, didPost], timeout: 5)
     }
+
+    /// 原生写入成功后必须清掉同路径的历史会话覆盖层，否则降级期间写入的
+    /// 旧标签会一直优先返回（tags/cachedTags/isSessionOnly 全部指向旧值）。
+    func testNativeSuccessClearsStaleSessionOverlay() {
+        final class FlakyIO: TagIO {
+            var shouldFail = true
+            var stored: [Tag] = []
+            func read(path: String) throws -> [Tag] { stored }
+            func write(_ tags: [Tag], path: String) throws {
+                if shouldFail { throw TagIOError.unsupported }
+                stored = tags
+            }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let io = FlakyIO()
+        let service = TagService(io: io, overlay: SessionTagOverlay())
+        let path = "/Volumes/smb/remount.txt"
+
+        XCTAssertEqual(service.setTags([Tag(name: "会话A", colorIndex: .red)], for: path),
+                       .session(reason: .unsupported))
+        XCTAssertEqual(service.tags(for: path).map(\.name), ["会话A"])
+        XCTAssertTrue(service.isSessionOnly(path: path))
+
+        io.shouldFail = false
+        XCTAssertEqual(service.setTags([Tag(name: "原生B", colorIndex: .blue)], for: path), .native)
+        XCTAssertEqual(service.tags(for: path).map(\.name), ["原生B"],
+                       "原生成功后不得再返回会话旧值")
+        XCTAssertEqual(service.cachedTags(for: path).map(\.name), ["原生B"])
+        XCTAssertFalse(service.isSessionOnly(path: path))
+    }
+
+    /// 原生读取失败（ENOATTR 之外的错误）时无法确认原生内容，不得把旧自有标签
+    /// 写回原生并删除旧 xattr；只做只读回退。
+    func testNativeReadFailureDoesNotMigrateLegacy() {
+        final class FailingReadIO: TagIO {
+            var writeCount = 0
+            var removeLegacyCount = 0
+            func read(path: String) throws -> [Tag] { throw TagIOError.failed(EIO) }
+            func write(_ tags: [Tag], path: String) throws { writeCount += 1 }
+            func legacyTags(path: String) throws -> [Tag]? { [Tag(name: "旧红", color: "#FF453A")] }
+            func removeLegacy(path: String) { removeLegacyCount += 1 }
+        }
+        let io = FailingReadIO()
+        let service = TagService(io: io, overlay: SessionTagOverlay())
+        let tags = service.tags(for: "/tmp/unreadable.txt")
+        XCTAssertEqual(tags.map(\.name), ["旧红"])
+        XCTAssertEqual(tags.first?.colorIndex, .red)
+        XCTAssertEqual(io.writeCount, 0, "原生读失败时不得写原生覆盖未知内容")
+        XCTAssertEqual(io.removeLegacyCount, 0, "原生读失败时不得删除旧自有 xattr")
+    }
 }

@@ -269,6 +269,8 @@ final class TagLibraryStore {
 enum TagIOError: Error, Equatable {
     case unsupported
     case readOnly
+    /// 原生 xattr 存在但内容无法解析（损坏的 plist / 非法编码）
+    case malformed
     case failed(Int32)
 
     static func from(errno code: Int32) -> TagIOError {
@@ -299,12 +301,17 @@ struct NativeTagIO: TagIO {
 
     func read(path: String) throws -> [Tag] {
         guard let data = try readXattr(path: path, name: Self.nativeName) else { return [] }
-        if let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-           let entries = plist as? [String] {
+        if let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
+            guard let entries = plist as? [String] else { throw TagIOError.malformed }
             return entries.compactMap(Self.tag(fromEntry:))
         }
-        // 旧错误格式：换行串，按两两配对
-        guard let raw = String(data: data, encoding: .utf8) else { return [] }
+        // 旧错误格式：换行串，按两两配对。二进制 plist 损坏时不能当作空标签，
+        // 否则读失败会被下游误判为「原生无标签」并用旧数据覆盖。
+        guard let raw = String(data: data, encoding: .utf8),
+              !raw.hasPrefix("bplist"),
+              !raw.contains("\0") else {
+            throw TagIOError.malformed
+        }
         return Self.parseLegacyLines(raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
     }
 
@@ -369,10 +376,19 @@ struct NativeTagIO: TagIO {
 
     private func readXattr(path: String, name: String) throws -> Data? {
         let size = getxattr(path, name, nil, 0, 0, 0)
+        if size < 0 {
+            // 属性不存在 = 无标签；其它错误（EIO/EACCES…）必须上抛，
+            // 读失败不得伪装成「空标签」。
+            guard errno == ENOATTR else { throw TagIOError.from(errno: errno) }
+            return nil
+        }
         guard size > 0 else { return nil }
         var data = Data(count: size)
         let result = data.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, 0) }
-        guard result >= 0 else { throw TagIOError.from(errno: errno) }
+        if result < 0 {
+            guard errno == ENOATTR else { throw TagIOError.from(errno: errno) }
+            return nil
+        }
         return data
     }
 
@@ -405,9 +421,18 @@ final class SessionTagOverlay {
     }
 
     func set(_ tags: [Tag], for path: String, reason: TagSessionReason) {
+        // volumeRoot 要走 URL resourceValues（阻塞文件系统查询），必须在锁外算，
+        // 否则 cachedTags/tags 每次读取都会排在卷查询后面。
+        let root = Self.volumeRoot(for: path)
         lock.lock(); defer { lock.unlock() }
         tagsByPath[path] = NativeTagIO.dedupe(tags)
-        failedVolumes.insert(Self.volumeRoot(for: path))
+        failedVolumes.insert(root)
+    }
+
+    /// 移除某路径的会话覆盖层（原生写入成功后调用，避免旧会话值继续优先返回）。
+    func remove(path: String) {
+        lock.lock(); defer { lock.unlock() }
+        tagsByPath.removeValue(forKey: path)
     }
 
     func tags(for path: String) -> [Tag]? {
@@ -450,7 +475,16 @@ final class TagService {
         if let session = overlay.tags(for: path) { return session }
         if let cached = cache.object(forKey: path as NSString) as? [Tag] { return cached }
 
-        let native = (try? io.read(path: path)) ?? []
+        let native: [Tag]
+        do {
+            native = try io.read(path: path)
+        } catch {
+            // 原生读失败（ENOATTR 之外的错误 / 损坏内容）时无法确认原生标签，
+            // 只读回退到旧自有 xattr：不写原生、不删旧 xattr、不写缓存，
+            // 避免把旧数据覆盖到未知的原生内容上。
+            guard let legacy = try? io.legacyTags(path: path), !legacy.isEmpty else { return [] }
+            return NativeTagIO.dedupe(legacy)
+        }
         // 旧自有 xattr 只在读取时迁移；迁移是 best-effort，失败不影响返回。
         if let legacy = try? io.legacyTags(path: path), !legacy.isEmpty {
             let nativeNames = Set(native.map { TagIndexStore.normalize($0.name) })
@@ -507,18 +541,22 @@ final class TagService {
         do {
             try io.write(normalized, path: path)
             io.removeLegacy(path: path)
+            // 原生已是最新真值：清掉同路径的历史会话覆盖层，否则降级期间写入的
+            // 旧标签会继续优先返回。
+            overlay.remove(path: path)
             cache.setObject(normalized as NSArray, forKey: path as NSString)
             TagIndexStore.shared.record(tags: normalized, path: path)
             Self.postTagsDidChange(path: path, tags: normalized)
             return .native
         } catch {
-            // 旧缓存可能已过期；会话命中的路径由覆盖层优先返回。
+            // 旧缓存与旧会话值都可能已过期，先清掉再按错误类型决定是否重建会话。
             cache.removeObject(forKey: path as NSString)
+            overlay.remove(path: path)
             let reason: TagSessionReason?
             switch error as? TagIOError {
             case .unsupported: reason = .unsupported
             case .readOnly: reason = .readOnly
-            case .failed, nil: reason = nil
+            case .failed, .malformed, nil: reason = nil
             }
             guard let reason else { return .failed }
             overlay.set(normalized, for: path, reason: reason)

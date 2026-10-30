@@ -48,7 +48,11 @@ final class TagCountService {
                     let tags = TagBridge.shared.getTags(path: path)
                     // 顺带填充标签倒排索引：用户浏览到的目录就是索引的采集面，
                     // 不需要额外的全盘扫描，删除标签时才有反查依据。
-                    TagIndexStore.shared.record(tags: tags, path: path)
+                    // 会话覆盖层标签只存在于本次运行（SMB/只读），写进索引会
+                    // 在重启后变成幽灵标签，因此跳过低落盘路径。
+                    if !TagService.shared.isSessionOnly(path: path) {
+                        TagIndexStore.shared.record(tags: tags, path: path)
+                    }
                     for tag in tags {
                         local[tag.name, default: 0] += 1
                     }
