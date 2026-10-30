@@ -256,6 +256,25 @@ enum TagRuleAutoRunText {
     static func skipNotice(_ count: Int) -> String { "\(tooLarge(count))，已跳过自动规则" }
 }
 
+/// 超限提示与「已按规则更新 N 项 · 撤销」toast 共用一个位置：
+/// 可撤销 toast 正在显示时，超限提示必须排队等它消失，绝不能顶掉撤销入口。
+struct TagRuleSkipNoticeGate {
+    private(set) var pendingCount: Int?
+
+    /// 返回 true 表示可立即显示；false 表示已排队（连续事件只保留最新一条）。
+    mutating func receive(count: Int, applyToastVisible: Bool) -> Bool {
+        guard applyToastVisible else { return true }
+        pendingCount = count
+        return false
+    }
+
+    /// 取出并清空排队中的超限提示。
+    mutating func takePending() -> Int? {
+        defer { pendingCount = nil }
+        return pendingCount
+    }
+}
+
 /// 撤销结果 → UI 动作（纯映射，便于测试与 toast/汇总页共用）。
 enum TagRuleUndoPresentation {
     enum Action: Equatable {
@@ -615,11 +634,19 @@ final class TagRuleService {
         case .skipTooLarge:
             // 有规则本会作用于该目录：跳过是用户可见的，必须提示（C1），
             // 同目录约 10s 去重，避免连续重载刷屏。
+            // 抑制窗口内不提示：刚运行/撤销后的可撤销 toast 不能被超限提示顶掉。
+            guard !isAutoRunSuppressed(folder: path) else { return }
             notifyOversizedSkip(folder: path, count: entries.count)
         case .run:
             // 刚运行/撤销过该目录：短时间内不再自动贴回标签（I3）。
             guard !isAutoRunSuppressed(folder: path) else { return }
-            _ = run(folder: path, entries: entries, trigger: .auto)
+            // 锁外预检只挡绝大多数重复加载；撤销可能正在锁内进行（尚未记录活动），
+            // 此时加载会通过预检并排在锁上。拿到锁后必须复查，否则撤销一结束
+            // 这次排队的运行就会把用户刚撤销的标签立刻贴回去。
+            lock.lock()
+            defer { lock.unlock() }
+            guard !isAutoRunSuppressed(folder: path) else { return }
+            _ = performRun(folder: path, entries: entries, trigger: .auto, rules: nil)
         }
     }
 
@@ -646,7 +673,11 @@ final class TagRuleService {
         stateLock.lock()
         let previous = lastSkipNotice[folder]
         let shouldNotify = previous.map { now.timeIntervalSince($0) >= skipNoticeInterval } ?? true
-        if shouldNotify { lastSkipNotice[folder] = now }
+        if shouldNotify {
+            lastSkipNotice[folder] = now
+            // 只保留近 60s 的记录，避免访问过的大量目录永久驻留。
+            lastSkipNotice = lastSkipNotice.filter { now.timeIntervalSince($0.value) < 60 }
+        }
         stateLock.unlock()
         guard shouldNotify else { return }
         didSkip(folder, count)

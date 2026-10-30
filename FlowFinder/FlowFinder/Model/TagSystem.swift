@@ -406,6 +406,40 @@ struct NativeTagIO: TagIO {
 /// 写入失败卷的会话内标签：只在内存，不落盘、不进 TagIndexStore。
 enum TagSessionReason: String, Equatable { case unsupported, readOnly }
 
+/// SMB / 只读卷的提示文案（spec §5.3）。
+/// 文案区分「不支持」与「只读」，窗口层按卷根每会话只提示一次。
+enum TagSessionPromptPolicy {
+    static func title(for reason: TagSessionReason) -> String {
+        switch reason {
+        case .unsupported: return "此卷不支持标签同步"
+        case .readOnly: return "只读卷"
+        }
+    }
+
+    static func message(for reason: TagSessionReason) -> String {
+        switch reason {
+        case .unsupported: return "此卷不支持标签同步，标签仅本会话可见，Finder 不显示。"
+        case .readOnly: return "只读卷，标签仅本会话可见。"
+        }
+    }
+
+    /// 已有 sheet 占用窗口时的底部 banner 文案（避免 NSAlert 抢 sheet 崩溃）。
+    static func bannerText(for reason: TagSessionReason, volume: String) -> String {
+        volume.isEmpty ? message(for: reason) : "\(message(for: reason))（卷：\(volume)）"
+    }
+}
+
+/// 每卷每会话只提示一次的纯状态门（窗口层持有，测试可独立验证）。
+struct TagSessionPromptGate {
+    private(set) var shownVolumes: Set<String> = []
+
+    /// 首次遇到该卷返回 true；空卷根（无法归属卷）不提示。
+    mutating func shouldPrompt(for volumeRoot: String) -> Bool {
+        guard !volumeRoot.isEmpty else { return false }
+        return shownVolumes.insert(volumeRoot).inserted
+    }
+}
+
 final class SessionTagOverlay {
     private let lock = NSLock()
     private var tagsByPath: [String: [Tag]] = [:]
@@ -420,13 +454,16 @@ final class SessionTagOverlay {
         return (path as NSString).deletingLastPathComponent
     }
 
-    func set(_ tags: [Tag], for path: String, reason: TagSessionReason) {
+    /// 返回本次写入归属的卷根：调用方用它发「仅本会话」提示，避免二次卷查询。
+    @discardableResult
+    func set(_ tags: [Tag], for path: String, reason: TagSessionReason) -> String {
         // volumeRoot 要走 URL resourceValues（阻塞文件系统查询），必须在锁外算，
         // 否则 cachedTags/tags 每次读取都会排在卷查询后面。
         let root = Self.volumeRoot(for: path)
         lock.lock(); defer { lock.unlock() }
         tagsByPath[path] = NativeTagIO.dedupe(tags)
         failedVolumes.insert(root)
+        return root
     }
 
     /// 移除某路径的会话覆盖层（原生写入成功后调用，避免旧会话值继续优先返回）。
@@ -464,14 +501,31 @@ final class TagService {
     private let io: TagIO
     private let overlay: SessionTagOverlay
     private let cache = NSCache<NSString, NSArray>()
+    /// 最近一次读/写观察到的规范化标签名（按路径）。外部改名检测用它对比
+    /// FSEvents 之后的当前值；NSCache 线程安全，随浏览规模自然有界。
+    private let observedTags = NSCache<NSString, NSArray>()
+    /// 标签库当前名称（规范化前）；测试注入固定集合，生产读 TagLibraryStore。
+    private let libraryNames: () -> Set<String>
 
-    init(io: TagIO = NativeTagIO(), overlay: SessionTagOverlay = SessionTagOverlay()) {
+    init(io: TagIO = NativeTagIO(),
+         overlay: SessionTagOverlay = SessionTagOverlay(),
+         libraryNames: @escaping () -> Set<String> = {
+             Set(TagLibraryStore.shared.entries.map(\.name))
+         }) {
         self.io = io
         self.overlay = overlay
+        self.libraryNames = libraryNames
         cache.countLimit = 5000
+        observedTags.countLimit = 5000
     }
 
     func tags(for path: String) -> [Tag] {
+        let tags = loadTags(for: path)
+        noteObservedTags(path: path, tags: tags)
+        return tags
+    }
+
+    private func loadTags(for path: String) -> [Tag] {
         if let session = overlay.tags(for: path) { return session }
         if let cached = cache.object(forKey: path as NSString) as? [Tag] { return cached }
 
@@ -545,6 +599,7 @@ final class TagService {
             // 旧标签会继续优先返回。
             overlay.remove(path: path)
             cache.setObject(normalized as NSArray, forKey: path as NSString)
+            noteObservedTags(path: path, tags: normalized)
             TagIndexStore.shared.record(tags: normalized, path: path)
             Self.postTagsDidChange(path: path, tags: normalized)
             return .native
@@ -559,9 +614,94 @@ final class TagService {
             case .failed, .malformed, nil: reason = nil
             }
             guard let reason else { return .failed }
-            overlay.set(normalized, for: path, reason: reason)
+            let volumeRoot = overlay.set(normalized, for: path, reason: reason)
+            noteObservedTags(path: path, tags: normalized)
             Self.postTagsDidChange(path: path, tags: normalized)
+            // 会话覆盖层只在内存：通知窗口层按卷提示「仅本会话可见」。
+            Self.postSessionOnlyDetected(path: path, volumeRoot: volumeRoot, reason: reason)
             return .session(reason: reason)
+        }
+    }
+
+    // MARK: - 外部同步（FSEvents）
+
+    /// 记录某路径最近一次被观察到的规范化标签名。
+    /// 浏览、预热、写入都会经过这里，因此 Finder 外部改名时能拿到改名前的名字。
+    private func noteObservedTags(path: String, tags: [Tag]) {
+        let names = Set(tags.map { TagIndexStore.normalize($0.name) }.filter { !$0.isEmpty })
+        observedTags.setObject(Array(names) as NSArray, forKey: path as NSString)
+    }
+
+    private func observedNames(for path: String) -> Set<String>? {
+        guard let names = observedTags.object(forKey: path as NSString) as? [String] else { return nil }
+        return Set(names)
+    }
+
+    /// FSEvents 批次的标签同步：失效缓存 → 读取当前值 → 与上次观察值对比。
+    ///
+    /// `previous` 必须在调用线程同步抓取（调用方在主线程、任何刷新之前调用），
+    /// 否则同一批次的目录刷新会先把观察值更新成「当前」，改名检测永远为空。
+    /// 只有曾经观察过的路径参与对比：新路径没有基线，不能推断「消失」，只静默建基线。
+    func syncExternalChanges(paths: [String], folder: String) {
+        let uniquePaths = Array(Set(paths)).filter { !$0.isEmpty }
+        guard !uniquePaths.isEmpty, !folder.isEmpty else { return }
+
+        var previousByPath: [String: Set<String>] = [:]
+        for path in uniquePaths {
+            if let names = observedNames(for: path) { previousByPath[path] = names }
+        }
+        // 标签库也在调用线程（生产为主线程）同步取快照：
+        // 后台只读 xattr，不跨线程访问 TagLibraryStore.entries（无锁数组）。
+        let library = Set(libraryNames().map(TagIndexStore.normalize))
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            var previous = Set<String>()
+            var current = Set<String>()
+            // 展示名（保留用户输入大小写）：detector 只比较规范化名，提示里要还原。
+            var displayNames: [String: String] = [:]
+            for path in uniquePaths {
+                self.invalidate(path: path)
+                let tags = self.tags(for: path)
+                var names = Set<String>()
+                for tag in tags {
+                    let key = TagIndexStore.normalize(tag.name)
+                    guard !key.isEmpty else { continue }
+                    names.insert(key)
+                    if displayNames[key] == nil { displayNames[key] = tag.name }
+                }
+                guard let before = previousByPath[path] else { continue }
+                previous.formUnion(before)
+                current.formUnion(names)
+            }
+            guard !previous.isEmpty, !current.isEmpty else { return }
+
+            guard var candidate = TagSyncDetector.detectRename(previous: previous,
+                                                               current: current,
+                                                               library: library) else { return }
+            if let display = displayNames[candidate.newName] {
+                candidate = TagRenameCandidate(oldName: candidate.oldName, newName: display)
+            }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .tagRenameCandidateDetected, object: nil,
+                                                userInfo: ["candidate": candidate, "folder": folder])
+            }
+        }
+    }
+
+    /// `.tagSessionOnlyDetected` 与标签变更广播一致：非主线程调用改投主线程。
+    private static func postSessionOnlyDetected(path: String, volumeRoot: String,
+                                                reason: TagSessionReason) {
+        let post = {
+            NotificationCenter.default.post(name: .tagSessionOnlyDetected, object: nil,
+                                            userInfo: ["path": path,
+                                                       "volume": volumeRoot,
+                                                       "reason": reason.rawValue])
+        }
+        if Thread.isMainThread {
+            post()
+        } else {
+            DispatchQueue.main.async(execute: post)
         }
     }
 
@@ -589,4 +729,53 @@ final class TagService {
         return overlay.volumeRoots.contains(root) ? root : nil
     }
     func clearSessionOverlay() { overlay.clear() }
+}
+
+// MARK: - 外部改名检测（纯函数）
+
+/// 一次外部标签改名的候选：监听集里恰好一个库标签消失、同时出现一个库外新名。
+struct TagRenameCandidate: Equatable {
+    let oldName: String
+    let newName: String
+}
+
+enum TagSyncDetector {
+    /// `previous` / `current` / `library` 都按 `TagIndexStore.normalize` 归一后比较；
+    /// 返回值也是规范化名称（窗口层负责还原展示名）。
+    ///
+    /// 为什么要求「恰好 1 个消失 + 恰好 1 个出现」：批量外部编辑可能同时移除
+    /// 多个库标签并引入多个新名，自动认定其中任一为改名会写错文件；宁可不提示。
+    static func detectRename(previous: Set<String>, current: Set<String>,
+                             library: Set<String>) -> TagRenameCandidate? {
+        let libraryKeys = Set(library.map(TagIndexStore.normalize))
+        let previousKeys = Set(previous.map(TagIndexStore.normalize))
+        let currentKeys = Set(current.map(TagIndexStore.normalize))
+        let disappeared = previousKeys.intersection(libraryKeys).subtracting(currentKeys)
+        let appeared = currentKeys.subtracting(previousKeys).subtracting(libraryKeys)
+        guard disappeared.count == 1, appeared.count == 1,
+              let old = disappeared.first, let new = appeared.first else { return nil }
+        return TagRenameCandidate(oldName: old, newName: new)
+    }
+}
+
+/// 改名提示的文案（NSAlert 与测试共用，避免两处口径漂移）。
+enum TagSyncPromptText {
+    static let mergeTitle = "合并到…"
+    static let ignoreTitle = "忽略"
+
+    static func renameTitle(_ candidate: TagRenameCandidate) -> String {
+        "改名为「\(candidate.newName)」"
+    }
+
+    static func informativeText(_ candidate: TagRenameCandidate) -> String {
+        "检测到标签「\(candidate.oldName)」已被外部改名为「\(candidate.newName)」。"
+            + "要同步这次改名吗？选择「忽略」会把新名加入标签库，旧标签保留为 0 个文件。"
+    }
+}
+
+extension Notification.Name {
+    /// 外部改名候选（userInfo: candidate + folder），由窗口层弹「改名为/合并到/忽略」。
+    static let tagRenameCandidateDetected = Notification.Name("TagRenameCandidateDetected")
+    /// 卷写入降级为会话覆盖层（userInfo: path + volume + reason），每卷每会话提示一次。
+    static let tagSessionOnlyDetected = Notification.Name("TagSessionOnlyDetected")
 }

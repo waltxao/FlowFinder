@@ -193,6 +193,201 @@ final class TagSystemTests: XCTestCase {
         XCTAssertTrue(reopened.entries.isEmpty, "标签库文件已存在（[]）时不得补种默认标签")
     }
 
+    // MARK: - B3 Task 9：外部改名检测 / SMB 会话提示
+
+    func testDetectExternalTagRename() {
+        let previous: Set<String> = ["工作", "重要"]
+        let current: Set<String> = ["项目", "重要"]
+        let candidate = TagSyncDetector.detectRename(previous: previous, current: current, library: ["工作", "重要"])
+        XCTAssertEqual(candidate?.oldName, "工作")
+        XCTAssertEqual(candidate?.newName, "项目")
+
+        XCTAssertNil(TagSyncDetector.detectRename(previous: previous, current: ["重要"], library: ["工作", "重要"]))
+    }
+
+    /// 只有「恰好一个库标签消失 + 恰好一个库外新名出现」才算改名：
+    /// 多消失/多出现一律保守放弃，避免把批量外部编辑误报成改名。
+    func testDetectRenameRequiresSingleDepartureAndUnknownArrival() {
+        let library: Set<String> = ["工作", "重要"]
+        XCTAssertNil(TagSyncDetector.detectRename(previous: ["工作", "重要"],
+                                                  current: ["项目", "其他"], library: library))
+        XCTAssertNil(TagSyncDetector.detectRename(previous: ["工作", "重要"],
+                                                  current: ["重要", "项目", "其他"], library: library))
+        XCTAssertEqual(TagSyncDetector.detectRename(previous: ["工作", "外部"],
+                                                    current: ["项目", "外部"], library: library),
+                       TagRenameCandidate(oldName: "工作", newName: "项目"))
+        // 新名已在库里不是「未知新名」，是用户的正常标签操作。
+        XCTAssertNil(TagSyncDetector.detectRename(previous: ["工作"],
+                                                  current: ["重要"], library: library))
+        XCTAssertNil(TagSyncDetector.detectRename(previous: ["工作"], current: ["工作"], library: library))
+    }
+
+    /// 名称比较与库匹配统一走 TagIndexStore.normalize（大小写不敏感、去首尾空白）。
+    func testDetectRenameNormalizesCaseAndWhitespace() {
+        let candidate = TagSyncDetector.detectRename(previous: [" Work ", "重要"],
+                                                     current: [" project", "重要"],
+                                                     library: ["work", "重要"])
+        XCTAssertEqual(candidate, TagRenameCandidate(oldName: "work", newName: "project"))
+    }
+
+    func testTagSyncPromptTextDescribesRename() {
+        let candidate = TagRenameCandidate(oldName: "工作", newName: "项目")
+        XCTAssertEqual(TagSyncPromptText.renameTitle(candidate), "改名为「项目」")
+        XCTAssertTrue(TagSyncPromptText.informativeText(candidate).contains("工作"))
+        XCTAssertTrue(TagSyncPromptText.informativeText(candidate).contains("项目"))
+        XCTAssertEqual(TagSyncPromptText.mergeTitle, "合并到…")
+        XCTAssertEqual(TagSyncPromptText.ignoreTitle, "忽略")
+    }
+
+    /// SMB/只读失败文案必须区分「不支持」与「只读」（spec §5.3）。
+    func testSessionPromptPolicyDistinguishesUnsupportedAndReadOnly() {
+        XCTAssertEqual(TagSessionPromptPolicy.message(for: .unsupported),
+                       "此卷不支持标签同步，标签仅本会话可见，Finder 不显示。")
+        XCTAssertEqual(TagSessionPromptPolicy.message(for: .readOnly),
+                       "只读卷，标签仅本会话可见。")
+        XCTAssertNotEqual(TagSessionPromptPolicy.title(for: .unsupported),
+                          TagSessionPromptPolicy.title(for: .readOnly))
+        XCTAssertEqual(TagSessionPromptPolicy.bannerText(for: .readOnly, volume: "/Volumes/x"),
+                       "只读卷，标签仅本会话可见。（卷：/Volumes/x）")
+        XCTAssertEqual(TagSessionPromptPolicy.bannerText(for: .readOnly, volume: ""),
+                       "只读卷，标签仅本会话可见。")
+    }
+
+    /// 每卷每会话只提示一次：同一卷重复失败不再排队，其它卷仍可提示。
+    func testSessionPromptGatePromptsOncePerVolume() {
+        var gate = TagSessionPromptGate()
+        XCTAssertTrue(gate.shouldPrompt(for: "/Volumes/smb"))
+        XCTAssertFalse(gate.shouldPrompt(for: "/Volumes/smb"))
+        XCTAssertTrue(gate.shouldPrompt(for: "/Volumes/readonly"))
+        XCTAssertFalse(gate.shouldPrompt(for: ""), "空卷根不得提示")
+    }
+
+    /// 会话降级写入必须广播 `.tagSessionOnlyDetected`（卷根 + reason），
+    /// 由窗口层决定每卷每会话提示一次。
+    func testSessionWritePostsSessionOnlyDetectedWithVolumeAndReason() throws {
+        struct FailingIO: TagIO {
+            func read(path: String) throws -> [Tag] { [] }
+            func write(_ tags: [Tag], path: String) throws { throw TagIOError.readOnly }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff-session-\(UUID().uuidString).txt")
+        var payload: (path: String, volume: String, reason: TagSessionReason)?
+        let notified = expectation(forNotification: .tagSessionOnlyDetected, object: nil) { note in
+            guard let path = note.userInfo?["path"] as? String, path == url.path,
+                  let volume = note.userInfo?["volume"] as? String,
+                  let raw = note.userInfo?["reason"] as? String,
+                  let reason = TagSessionReason(rawValue: raw) else { return false }
+            payload = (path, volume, reason)
+            return true
+        }
+        let service = TagService(io: FailingIO(), overlay: SessionTagOverlay())
+        XCTAssertEqual(service.setTags([Tag(name: "只读标签", colorIndex: .green)], for: url.path),
+                       .session(reason: .readOnly))
+        wait(for: [notified], timeout: 2)
+        XCTAssertEqual(payload?.reason, .readOnly)
+        XCTAssertFalse(payload?.volume.isEmpty ?? true, "通知必须携带卷根用于去重")
+    }
+
+    /// 端到端（无 UI）：浏览时的读取建立基线 → Finder 侧改名 → sync 失效缓存、
+    /// 读当前值并广播候选；新名展示大小写保留。
+    func testSyncExternalChangesDetectsRenameAfterBaselineRead() {
+        final class MutableIO: TagIO {
+            private let lock = NSLock()
+            private var stored: [Tag] = []
+            var current: [Tag] {
+                get { lock.lock(); defer { lock.unlock() }; return stored }
+                set { lock.lock(); stored = newValue; lock.unlock() }
+            }
+            func read(path: String) throws -> [Tag] { current }
+            func write(_ tags: [Tag], path: String) throws { current = tags }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let io = MutableIO()
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff-sync-\(UUID().uuidString)", isDirectory: true)
+        let path = folder.appendingPathComponent("a.txt").path
+        io.current = [Tag(name: "Work", colorIndex: .blue)]
+
+        let service = TagService(io: io, overlay: SessionTagOverlay(),
+                                 libraryNames: { ["work"] })
+        // 基线：目录浏览会读一次标签（TagCountService/PaneState 走同一入口）。
+        XCTAssertEqual(service.tags(for: path).map(\.name), ["Work"])
+
+        io.current = [Tag(name: "Project", colorIndex: .blue)]
+        var notifiedCandidate: TagRenameCandidate?
+        let notified = expectation(forNotification: .tagRenameCandidateDetected, object: nil) { note in
+            guard note.userInfo?["folder"] as? String == folder.path,
+                  let candidate = note.userInfo?["candidate"] as? TagRenameCandidate else {
+                return false
+            }
+            notifiedCandidate = candidate
+            return true
+        }
+        service.syncExternalChanges(paths: [path], folder: folder.path)
+        wait(for: [notified], timeout: 2)
+        XCTAssertEqual(notifiedCandidate?.oldName, "work")
+        XCTAssertEqual(notifiedCandidate?.newName, "Project", "提示应保留外部新名的大小写")
+        XCTAssertEqual(service.tags(for: path).map(\.name), ["Project"], "缓存已失效并读到新值")
+    }
+
+    /// 真实原生 xattr 往返：Finder 直接改写 `_kMDItemUserTags` 后，
+    /// sync 必须失效缓存、读到新值并广播改名候选（不依赖 UI/FSEvents 事件源）。
+    func testSyncExternalChangesReadsRealNativeXattrRename() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff-native-sync-\(UUID().uuidString).txt")
+        try "x".write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let io = NativeTagIO()
+        try io.write([Tag(name: "工作", colorIndex: .blue)], path: url.path)
+        let service = TagService(io: io, overlay: SessionTagOverlay(),
+                                 libraryNames: { ["工作"] })
+        XCTAssertEqual(service.tags(for: url.path).map(\.name), ["工作"], "浏览读取建立基线")
+
+        // 模拟 Finder：直接改写原生 xattr（绕过 TagService，缓存仍是旧值）。
+        try io.write([Tag(name: "项目", colorIndex: .green)], path: url.path)
+        let folder = url.deletingLastPathComponent().path
+        var candidate: TagRenameCandidate?
+        let notified = expectation(forNotification: .tagRenameCandidateDetected, object: nil) { note in
+            guard note.userInfo?["folder"] as? String == folder else { return false }
+            candidate = note.userInfo?["candidate"] as? TagRenameCandidate
+            return true
+        }
+        service.syncExternalChanges(paths: [url.path], folder: folder)
+        wait(for: [notified], timeout: 2)
+        XCTAssertEqual(candidate, TagRenameCandidate(oldName: "工作", newName: "项目"))
+        XCTAssertEqual(service.tags(for: url.path).map(\.name), ["项目"])
+    }
+
+    /// 没有基线（从未读过）时不得凭空猜「消失」，只静默建立基线。
+    func testSyncExternalChangesWithoutBaselineDoesNotGuess() {
+        final class MutableIO: TagIO {
+            var current: [Tag] = []
+            func read(path: String) throws -> [Tag] { current }
+            func write(_ tags: [Tag], path: String) throws { current = tags }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let io = MutableIO()
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff-sync-\(UUID().uuidString)", isDirectory: true)
+        let path = folder.appendingPathComponent("a.txt").path
+        io.current = [Tag(name: "Project", colorIndex: .none)]
+
+        let service = TagService(io: io, overlay: SessionTagOverlay(),
+                                 libraryNames: { ["work"] })
+        let unexpected = expectation(forNotification: .tagRenameCandidateDetected, object: nil) { note in
+            note.userInfo?["folder"] as? String == folder.path
+        }
+        unexpected.isInverted = true
+        service.syncExternalChanges(paths: [path], folder: folder.path)
+        wait(for: [unexpected], timeout: 0.5)
+        XCTAssertEqual(service.tags(for: path).map(\.name), ["Project"])
+    }
+
     // MARK: - B3 Task 3：原生 xattr 单源 + 会话覆盖层
 
     func testNativeXattrRoundTripUsesFinderIndex() throws {

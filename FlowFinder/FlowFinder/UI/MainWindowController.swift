@@ -507,6 +507,14 @@ public class MainWindowController: NSWindowController {
     private var tagRuleToast: FFTagRuleToast?
     private var tagRuleToastRunID: UUID?
     private var tagRuleToastHideWork: DispatchWorkItem?
+    /// B3 Task 9：超限提示在可撤销 toast 显示期间排队，避免顶掉撤销入口。
+    private var skipNoticeGate = TagRuleSkipNoticeGate()
+    private var pendingSkipToastSide: PaneSide?
+    /// B3 Task 9：外部改名提示（单飞行）与 SMB/只读卷每卷每会话一次提示。
+    private let tagSyncPrompt = TagSyncPromptController()
+    private var sessionPromptGate = TagSessionPromptGate()
+    /// 标签写入后合并刷新文件视图（外部改名/批量规则会连续广播）。
+    private var fileTagsReloadWork: DispatchWorkItem?
     /// #7：每个操作区顶部标签条与标签集合
     var leftTabStrip: PaneTabStripView?
     var rightTabStrip: PaneTabStripView?
@@ -1879,6 +1887,7 @@ public class MainWindowController: NSWindowController {
 
     /// C1：目录过大跳过自动运行。仅当本窗口正打开该目录时提示；
     /// 通知已由服务端按目录 ~10s 去重。
+    /// Task 9 残留 1：可撤销 toast 正在显示时排队，绝不顶掉「撤销」入口。
     @objc private func handleTagRulesDidSkip(_ note: Notification) {
         guard let folder = note.userInfo?["folder"] as? String,
               let count = note.userInfo?["count"] as? Int, !folder.isEmpty else { return }
@@ -1893,6 +1902,24 @@ public class MainWindowController: NSWindowController {
         } else {
             side = .right
         }
+        guard skipNoticeGate.receive(count: count, applyToastVisible: isTagRuleApplyToastVisible) else {
+            pendingSkipToastSide = side
+            return
+        }
+        showTagRuleSkipToast(count: count, side: side)
+    }
+
+    /// 当前是否有「已按规则更新 N 项 · 撤销」toast 正在显示。
+    private var isTagRuleApplyToastVisible: Bool {
+        guard let toast = tagRuleToast, !toast.isHidden, toast.mode == .applied,
+              tagRuleToastRunID != nil else { return false }
+        return true
+    }
+
+    private func flushPendingSkipToastIfNeeded() {
+        guard let count = skipNoticeGate.takePending() else { return }
+        let side = pendingSkipToastSide ?? activePane
+        pendingSkipToastSide = nil
         showTagRuleSkipToast(count: count, side: side)
     }
 
@@ -1942,15 +1969,28 @@ public class MainWindowController: NSWindowController {
     }
 
     private func scheduleTagRuleToastHide() {
-        let work = DispatchWorkItem { [weak self] in self?.tagRuleToast?.isHidden = true }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.tagRuleToast?.isHidden = true
+            self.tagRuleToastHideWork = nil
+            // 排队中的超限提示在可撤销 toast 消失后再显示。
+            self.flushPendingSkipToastIfNeeded()
+        }
         tagRuleToastHideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
     }
 
+    /// 立即收起 toast（撤销/跳转时），并把排队中的超限提示放出来。
+    private func hideTagRuleToastAndFlushPending() {
+        tagRuleToastHideWork?.cancel()
+        tagRuleToastHideWork = nil
+        tagRuleToast?.isHidden = true
+        flushPendingSkipToastIfNeeded()
+    }
+
     /// 超限 toast 的「查看规则」：跳到标签管理 → 全部规则，用户可在那里立即运行。
     private func openTagRulesForManualRun() {
-        tagRuleToastHideWork?.cancel()
-        tagRuleToast?.isHidden = true
+        hideTagRuleToastAndFlushPending()
         FFTagManagerToolPage.shared.pendingSection = .rules
         _ = openToolTab(.tagManager)
     }
@@ -1967,8 +2007,7 @@ public class MainWindowController: NSWindowController {
 
     private func undoTagRuleRunFromToast() {
         guard let runID = tagRuleToastRunID else { return }
-        tagRuleToastHideWork?.cancel()
-        tagRuleToast?.isHidden = true
+        hideTagRuleToastAndFlushPending()
         // 撤销逐项写 xattr，不能卡主线程。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = TagRuleService.shared.undo(runID: runID)
@@ -1996,6 +2035,113 @@ public class MainWindowController: NSWindowController {
                 alert.runModal()
             }
         }
+    }
+
+    // MARK: - B3 Task 9：外部改名提示 / SMB 会话提示 / 标签变更刷新
+
+    /// FSEvents 批次检测到「一个库标签消失 + 一个库外新名出现」。
+    /// 只有本窗口正显示该目录时才提示，避免多窗口/无关目录被打扰。
+    @objc private func handleTagRenameCandidateDetected(_ note: Notification) {
+        guard let candidate = note.userInfo?["candidate"] as? TagRenameCandidate,
+              let folder = note.userInfo?["folder"] as? String, !folder.isEmpty else { return }
+        let leftMatches = leftPaneViewModel.currentPath == folder
+        let rightMatches = rightPaneViewModel.currentPath == folder
+        guard leftMatches || rightMatches else { return }
+
+        let excluded = Set([candidate.oldName, candidate.newName].map(TagIndexStore.normalize))
+        let mergeTargets = TagLibraryStore.shared.entries
+            .map(\.name)
+            .filter { !excluded.contains(TagIndexStore.normalize($0)) }
+        tagSyncPrompt.present(candidate: candidate,
+                              folder: folder,
+                              mergeTargets: mergeTargets,
+                              in: window,
+                              onRename: { [weak self] in
+                                  self?.applyExternalTagRename(candidate)
+                              },
+                              onMerge: { [weak self] target in
+                                  self?.applyExternalTagMerge(candidate, into: target)
+                              },
+                              onIgnore: {
+                                  // 忽略：新名进库，旧标签保留为 0 文件（文件保持新名）。
+                                  _ = TagLibraryStore.shared.add(name: candidate.newName, color: .none)
+                              })
+    }
+
+    /// 「改名为」：标签库改名 + 规则迁移 + 文件上的旧标签名批量改写。
+    /// 走 `TagManagerCoordinator` 复用合并语义与规则去重，不另写一套。
+    private func applyExternalTagRename(_ candidate: TagRenameCandidate) {
+        let library = TagLibraryStore.shared
+        let oldDisplay = library.tag(named: candidate.oldName)?.name ?? candidate.oldName
+        let result = TagManagerCoordinator().rename(oldDisplay, to: candidate.newName)
+        switch result {
+        case .renamed, .merged:
+            refreshFileViewsAfterTagChange()
+        case .added, .rejected:
+            NSSound.beep()
+        }
+    }
+
+    /// 「合并到…」：外部新名先临时进库（coordinator 要求来源存在），
+    /// 再合并到用户选择的目标标签（文件改用目标名 + 目标色）。
+    private func applyExternalTagMerge(_ candidate: TagRenameCandidate, into target: String) {
+        let library = TagLibraryStore.shared
+        if library.tag(named: candidate.newName) == nil {
+            _ = library.add(name: candidate.newName, color: .none)
+        }
+        switch TagManagerCoordinator().merge(source: candidate.newName, into: target) {
+        case .merged:
+            refreshFileViewsAfterTagChange()
+        case .rejected:
+            NSSound.beep()
+        }
+    }
+
+    /// SMB/只读卷写入降级：每卷每会话只提示一次，文案区分原因。
+    /// 窗口已有 sheet 时退化为底部 banner，避免 NSAlert 抢 sheet。
+    @objc private func handleTagSessionOnlyDetected(_ note: Notification) {
+        guard let volume = note.userInfo?["volume"] as? String,
+              let raw = note.userInfo?["reason"] as? String,
+              let reason = TagSessionReason(rawValue: raw) else { return }
+        guard sessionPromptGate.shouldPrompt(for: volume) else { return }
+
+        guard let window else {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = TagSessionPromptPolicy.title(for: reason)
+            alert.informativeText = "\(TagSessionPromptPolicy.message(for: reason))\n卷：\(volume)"
+            alert.addButton(withTitle: "好")
+            alert.runModal()
+            return
+        }
+        guard window.attachedSheet == nil else {
+            showSMBStatus(TagSessionPromptPolicy.bannerText(for: reason, volume: volume))
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = TagSessionPromptPolicy.title(for: reason)
+        alert.informativeText = "\(TagSessionPromptPolicy.message(for: reason))\n卷：\(volume)"
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window)
+    }
+
+    /// 任一标签写入后合并刷新（0.25s 防抖）：外部改名/合并与规则批量写入
+    /// 会连续广播 `.fileTagsDidChange`，逐个重载会把主线程打爆。
+    @objc private func handleFileTagsDidChange(_ note: Notification) {
+        fileTagsReloadWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.refreshFileViewsAfterTagChange()
+        }
+        fileTagsReloadWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func refreshFileViewsAfterTagChange() {
+        leftFileListView?.reloadData()
+        leftFileGridView?.reloadData()
+        rightFileListView?.reloadData()
+        rightFileGridView?.reloadData()
     }
 
     private func setupNotifications() {
@@ -2156,6 +2302,21 @@ public class MainWindowController: NSWindowController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleTagRulesDidSkip(_:)),
             name: .tagRulesDidSkip, object: nil
+        )
+        // B3 Task 9：FSEvents 检测到外部标签改名 → 弹「改名为/合并到/忽略」。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleTagRenameCandidateDetected(_:)),
+            name: .tagRenameCandidateDetected, object: nil
+        )
+        // B3 Task 9：SMB/只读卷写入降级 → 每卷每会话提示一次。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleTagSessionOnlyDetected(_:)),
+            name: .tagSessionOnlyDetected, object: nil
+        )
+        // B3 Task 9：外部改名/批量写入后提示文件视图重绘标签点（合并 0.25s）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleFileTagsDidChange(_:)),
+            name: .fileTagsDidChange, object: nil
         )
     }
 
@@ -2357,6 +2518,7 @@ public class MainWindowController: NSWindowController {
     }
 
     /// Wave3 Task 6: flush 累积的变更事件（主线程）：批量失效 + 每面板至多一次刷新
+    /// B3 Task 9：同一批次先同步标签（外部改名检测 + 标签缓存失效），再做目录刷新。
     private func flushFileSystemChanges() {
         fsChangeFlushWorkItem = nil
         guard !pendingChangedPaths.isEmpty else { return }
@@ -2379,6 +2541,12 @@ public class MainWindowController: NSWindowController {
         }
         let affectsLeft = affects(leftPath)
         let affectsRight = affects(rightPath)
+        // 外部改名检测必须在任何失效/刷新之前抓取「上次观察到的标签名」，
+        // 否则本批次的目录刷新会先把观察值更新成当前值，检测永远为空。
+        for (folder, folderPaths) in changedPathsByVisibleFolder(paths,
+                                                                  folders: [leftPath, rightPath]) {
+            TagService.shared.syncExternalChanges(paths: folderPaths, folder: folder)
+        }
 
         // 一次后台调用批量失效全部去重路径及其父目录（Wave1 P0-1：主线程无 semaphore 往返）
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -2388,6 +2556,13 @@ public class MainWindowController: NSWindowController {
                 if !parentDir.isEmpty && parentDir != path {
                     try? CoreBridge.shared.invalidateCache(path: parentDir)
                 }
+                // 标签缓存同样按路径失效，刷新后才能读到 Finder 刚写入的新标签。
+                TagService.shared.invalidate(path: path)
+            }
+            // 文件移动/删除自愈：旧路径已不存在时清掉索引关系；
+            // 新路径由下次浏览（TagCountService 记录）自然补回，不做全盘配对迁移。
+            for path in paths where !FileManager.default.fileExists(atPath: path) {
+                TagIndexStore.shared.forget(path: path)
             }
             // 缓存失效完成后回主线程刷新受影响的面板（每面板至多一次）
             DispatchQueue.main.async { [weak self] in
@@ -2399,6 +2574,17 @@ public class MainWindowController: NSWindowController {
                 }
             }
         }
+    }
+
+    /// 按当前可见目录归类变更路径（只取直接子项；同名目录只算一次）。
+    private func changedPathsByVisibleFolder(_ paths: Set<String>,
+                                             folders: [String]) -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        for folder in Set(folders) where !folder.isEmpty {
+            let matching = paths.filter { ($0 as NSString).deletingLastPathComponent == folder }
+            if !matching.isEmpty { result[folder] = Array(matching) }
+        }
+        return result
     }
 
     // MARK: - Keyboard Events
@@ -4008,5 +4194,66 @@ extension MainWindowController {
     public override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
         panel.dataSource = nil
         panel.delegate = nil
+    }
+}
+
+// MARK: - B3 Task 9：外部标签改名提示
+
+/// FSEvents 外部改名候选的提示（非模态 sheet）：
+/// 「改名为「新名」」/「合并到…」/「忽略」。
+/// 单飞行：同一时刻只展示一个提示，显示期间的重复候选丢弃（同批次不会产生第二个不同候选）。
+/// 动作闭包由 MainWindowController 注入，本类只负责取值与按钮语义。
+final class TagSyncPromptController {
+    private weak var alert: NSAlert?
+    private var isPresenting = false
+
+    func present(candidate: TagRenameCandidate,
+                 folder: String,
+                 mergeTargets: [String],
+                 in window: NSWindow?,
+                 onRename: @escaping () -> Void,
+                 onMerge: @escaping (String) -> Void,
+                 onIgnore: @escaping () -> Void) {
+        guard !isPresenting else { return }
+        isPresenting = true
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "检测到外部标签改名"
+        alert.informativeText = TagSyncPromptText.informativeText(candidate) + "\n目录：\(folder)"
+        alert.addButton(withTitle: TagSyncPromptText.renameTitle(candidate))
+
+        var targetPopup: NSPopUpButton?
+        if !mergeTargets.isEmpty {
+            alert.addButton(withTitle: TagSyncPromptText.mergeTitle)
+            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26),
+                                      pullsDown: false)
+            popup.addItems(withTitles: mergeTargets)
+            popup.setAccessibilityLabel("选择要合并到的标签")
+            alert.accessoryView = popup
+            targetPopup = popup
+        }
+        alert.addButton(withTitle: TagSyncPromptText.ignoreTitle)
+        self.alert = alert
+
+        let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self else { return }
+            self.isPresenting = false
+            self.alert = nil
+            if response == .alertFirstButtonReturn {
+                onRename()
+            } else if !mergeTargets.isEmpty && response == .alertSecondButtonReturn {
+                onMerge(targetPopup?.titleOfSelectedItem ?? mergeTargets[0])
+            } else {
+                onIgnore()
+            }
+        }
+
+        if let window, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            // 已有 sheet 占用窗口时用应用级 modal，避免 beginSheet 冲突。
+            handle(alert.runModal())
+        }
     }
 }

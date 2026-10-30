@@ -550,9 +550,130 @@ final class TagRuleTests: XCTestCase {
         XCTAssertEqual(log.records.count, 2)
     }
 
-    // MARK: - Task 8 fix I8：自动运行接线
+    // MARK: - Task 9：超限提示抑制 / 在途撤销竞态
+
+    /// 残留 1：运行/撤销后的抑制窗口内不得弹超限提示，
+    /// 否则「已按规则更新 N 项 · 撤销」会被「目录过大」抢走。
+    func testOversizedSkipHonorsSuppressionWindow() {
+        var clock = Date(timeIntervalSince1970: 6_000)
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        var current: [String: Set<String>] = [:]
+        var skipped: [(folder: String, count: Int)] = []
+        let service = TagRuleService(runLog: TagRunLogStore(fileURL: Self.tempURL("runs")),
+                                     store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { current[$0] ?? [] },
+                                     writeTags: { tags, path in
+                                         current[path] = Set(tags)
+                                         return .native
+                                     },
+                                     clock: { clock },
+                                     didSkip: { folder, count in skipped.append((folder, count)) })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+        let oversized = (0...5000).map {
+            FileEntry(path: "/tmp/f\($0).png", name: "f\($0).png", isDirectory: false)
+        }
+
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+        XCTAssertEqual(current["/tmp/报表.png"], ["工作"])
+
+        clock = clock.addingTimeInterval(1)
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: oversized)
+        XCTAssertEqual(skipped.count, 0, "运行后的抑制窗口内不得提示超限")
+
+        clock = clock.addingTimeInterval(6)
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: oversized)
+        XCTAssertEqual(skipped.count, 1, "抑制窗口过后超限提示应恢复")
+    }
+
+    /// 残留 1 的 UI 半边：已有可撤销 toast 时，超限提示必须排队，
+    /// 不能覆盖正在显示的「已按规则更新 N 项 · 撤销」。
+    func testSkipNoticeQueuesBehindActiveApplyToast() {
+        var gate = TagRuleSkipNoticeGate()
+        XCTAssertTrue(gate.receive(count: 6001, applyToastVisible: false))
+        XCTAssertNil(gate.takePending())
+
+        XCTAssertFalse(gate.receive(count: 7001, applyToastVisible: true))
+        XCTAssertEqual(gate.pendingCount, 7001)
+        XCTAssertFalse(gate.receive(count: 8001, applyToastVisible: true))
+        XCTAssertEqual(gate.pendingCount, 8001, "连续超限事件只保留最新一条")
+
+        XCTAssertEqual(gate.takePending(), 8001)
+        XCTAssertNil(gate.pendingCount)
+    }
+
+    /// 残留 2：目录加载在撤销进行中通过预检、阻塞在运行锁上；
+    /// 撤销结束记录活动后，锁内复查必须拦下这次自动运行。
+    func testAutoRunRechecksSuppressionUnderLockWhileUndoIsInFlight() throws {
+        var clock = Date(timeIntervalSince1970: 4_000)
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        var current: [String: Set<String>] = [:]
+        let dataLock = NSLock()
+        let undoEnteredWrite = DispatchSemaphore(value: 0)
+        let releaseUndo = DispatchSemaphore(value: 0)
+        var blockNextWrite = false
+        let service = TagRuleService(
+            runLog: log, store: store,
+            availableTags: { ["工作"] },
+            readTags: { path in
+                dataLock.lock(); defer { dataLock.unlock() }
+                return current[path] ?? []
+            },
+            writeTags: { tags, path in
+                var shouldBlock = false
+                dataLock.lock()
+                if blockNextWrite {
+                    blockNextWrite = false
+                    shouldBlock = true
+                }
+                dataLock.unlock()
+                if shouldBlock {
+                    undoEnteredWrite.signal()
+                    releaseUndo.wait()
+                }
+                dataLock.lock()
+                current[path] = Set(tags)
+                dataLock.unlock()
+                return .native
+            },
+            clock: { clock })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+        let record = try XCTUnwrap(service.run(folder: "/tmp", entries: [entry], trigger: .manual))
+        XCTAssertEqual(current["/tmp/报表.png"], ["工作"])
+        clock = clock.addingTimeInterval(6)  // 手动运行自身的抑制窗口已过
+
+        blockNextWrite = true
+        let undoDone = expectation(description: "undo done")
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = service.undo(runID: record.id)
+            undoDone.fulfill()
+        }
+        XCTAssertEqual(undoEnteredWrite.wait(timeout: .now() + 5), .success)
+
+        let autoDone = expectation(description: "queued auto-run done")
+        DispatchQueue.global(qos: .userInitiated).async {
+            service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+            autoDone.fulfill()
+        }
+        // 让加载先通过锁外预检并排在锁上，再放行撤销。
+        usleep(150_000)
+        releaseUndo.signal()
+
+        wait(for: [undoDone, autoDone], timeout: 5)
+        XCTAssertEqual(current["/tmp/报表.png"], [], "撤销后在途加载不得把规则贴回")
+        XCTAssertEqual(log.records.count, 1)
+        XCTAssertEqual(log.records.first?.status, .undone)
+    }
+
+
 
     func testHandlePaneDidFinishLoadingAppliesMatchingRulesOnly() {
+        var clock = Date(timeIntervalSince1970: 7_000)
         let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
         let store = TagRuleStore(fileURL: Self.tempURL("rules"))
         store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
@@ -565,6 +686,7 @@ final class TagRuleTests: XCTestCase {
                                          current[path] = Set(tags)
                                          return .native
                                      },
+                                     clock: { clock },
                                      didSkip: { folder, count in skipped.append((folder, count)) })
         let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
                               size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
@@ -588,6 +710,8 @@ final class TagRuleTests: XCTestCase {
         let oversized = (0...5000).map {
             FileEntry(path: "/tmp/f\($0).png", name: "f\($0).png", isDirectory: false)
         }
+        // 运行后的抑制窗口内超限提示被抑制，窗口过后才允许提示。
+        clock = clock.addingTimeInterval(6)
         service.handlePaneDidFinishLoading(path: "/tmp", entries: oversized)
         XCTAssertEqual(skipped.count, 1)
         XCTAssertEqual(skipped.first?.count, 5001)
