@@ -4,7 +4,8 @@ import Foundation
 /// 智能文件夹的搜索条件集合。
 ///
 /// 语义：不同条件之间为 AND；`extensions` 内部为 OR；`tags` 为 AND（全部命中）。
-/// 所有字段都是可选/可空，空条件表示「不过滤」。
+/// 空条件表示「不匹配任何文件」（predicate = FALSEPREDICATE、RawQuery = `false`），
+/// 避免一个没有条件的智能文件夹列出整个卷。Task 3 的编辑器会拒绝保存空条件。
 struct SmartFolderCriteria: Equatable {
     var nameContains: String?
     var extensions: [String]?
@@ -77,22 +78,31 @@ enum SmartFolderQuery {
             parts.append(NSPredicate(format: "kMDItemFSContentChangeDate <= %@", before as NSDate))
         }
         for tag in criteria.tags where !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append(NSPredicate(format: "kMDItemUserTags CONTAINS[cd] %@", tag))
+            // 精确等值：`kMDItemUserTags` 是数组属性，ANY 在本地求值时逐个元素比较；
+            // 与 RawQuery 的 `==` 一致，避免 CONTAINS 把「工作台」当成「工作」。
+            parts.append(NSPredicate(format: "ANY kMDItemUserTags == %@", tag))
         }
 
-        return parts.isEmpty ? NSPredicate(value: true) : NSCompoundPredicate(andPredicateWithSubpredicates: parts)
+        return parts.isEmpty
+            ? NSPredicate(value: false)
+            : NSCompoundPredicate(andPredicateWithSubpredicates: parts)
     }
 
     /// Finder/Spotlight 查询串（`.savedSearch` 的 `RawQuery`）。
+    ///
+    /// 引号字符串中的 `\` 与 `"` 会被转义；扩展名之间是 OR，必须用括号分组，
+    /// 否则 `A == "*.png"cd && A == "*.pdf"cd` 永远匹配不到文件。
     static func rawQuery(for criteria: SmartFolderCriteria) -> String {
         var parts: [String] = []
 
         if let text = criteria.nameContains?.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {
-            parts.append("kMDItemFSName == \"*\(text)*\"cd")
+            parts.append("kMDItemFSName == \"*\(escaped(text))*\"cd")
         }
-        for ext in criteria.normalizedExtensions {
-            parts.append("kMDItemFSName == \"*.\(ext)\"cd")
+        let extensions = criteria.normalizedExtensions
+        if !extensions.isEmpty {
+            let clauses = extensions.map { "kMDItemFSName == \"*.\(escaped($0))\"cd" }
+            parts.append("(\(clauses.joined(separator: " || ")))")
         }
         if let min = criteria.minSize { parts.append("kMDItemFSSize >= \(min)") }
         if let max = criteria.maxSize { parts.append("kMDItemFSSize <= \(max)") }
@@ -103,39 +113,83 @@ enum SmartFolderQuery {
             parts.append("kMDItemFSContentChangeDate <= $time.iso(\(iso(before)))")
         }
         for tag in criteria.tags where !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append("kMDItemUserTags == \"\(tag)\"")
+            parts.append("kMDItemUserTags == \"\(escaped(tag))\"")
         }
 
         return parts.isEmpty ? "false" : parts.joined(separator: " && ")
     }
 
-    /// `rawQuery(for:)` 的逆过程（best-effort）：外部 Finder 文件没有 `FlowFinderCriteria`
-    /// sidecar 时，从 RawQuery 字符串恢复可识别的条件；无法识别的子句静默忽略。
-    static func criteria(fromRawQuery raw: String) -> SmartFolderCriteria {
-        var criteria = SmartFolderCriteria()
-        for clause in raw.components(separatedBy: " && ") {
-            let part = clause.trimmingCharacters(in: .whitespaces)
-            guard !part.isEmpty else { continue }
+    /// 转义 Spotlight 查询字符串字面量中的反斜杠与双引号。
+    private static func escaped(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+    }
 
-            if let value = stringValue(in: part, key: "kMDItemFSName") {
-                if value.hasPrefix("*") && value.hasSuffix("*") {
+    /// `rawQuery(for:)` 的逆过程（best-effort）：外部 Finder 文件没有 `FlowFinderCriteria`
+    /// sidecar（或 Finder 改写了 RawQuery）时，从 RawQuery 字符串恢复可识别的条件。
+    ///
+    /// - 空串与 `false` 都是合法的「空条件」（匹配不到任何文件）。
+    /// - 非空但没有任何子句可识别时返回 `nil`（不支持），避免把未知查询退化成「匹配所有」。
+    static func criteria(fromRawQuery raw: String) -> SmartFolderCriteria? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return SmartFolderCriteria() }
+
+        let unwrapped = stripOuterParens(trimmed)
+        if unwrapped == "false" { return SmartFolderCriteria() }
+
+        let clauses = splitTopLevel(unwrapped, separator: "&&")
+            .map { stripOuterParens($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .filter { !$0.isEmpty }
+        guard !clauses.isEmpty else { return nil }
+
+        var criteria = SmartFolderCriteria()
+        var recognized = 0
+
+        for clause in clauses {
+            if let extensions = extensionValues(in: clause) {
+                criteria.extensions = (criteria.extensions ?? []) + extensions
+                recognized += 1
+                continue
+            }
+            if let value = stringValue(in: clause, key: "kMDItemFSName") {
+                if value.count > 2, value.hasPrefix("*"), value.hasSuffix("*") {
                     criteria.nameContains = String(value.dropFirst().dropLast())
-                } else if value.hasPrefix("*."), value.count > 2 {
+                    recognized += 1
+                } else if value.count > 2, value.hasPrefix("*.") {
                     criteria.extensions = (criteria.extensions ?? []) + [String(value.dropFirst(2))]
+                    recognized += 1
                 }
-            } else if let value = stringValue(in: part, key: "kMDItemUserTags") {
+                continue
+            }
+            if let value = stringValue(in: clause, key: "kMDItemUserTags") {
                 criteria.tags.append(value)
-            } else if let number = numberValue(in: part, key: "kMDItemFSSize", op: ">=") {
+                recognized += 1
+                continue
+            }
+            if let number = numberValue(in: clause, key: "kMDItemFSSize", op: ">=") {
                 criteria.minSize = number
-            } else if let number = numberValue(in: part, key: "kMDItemFSSize", op: "<=") {
+                recognized += 1
+                continue
+            }
+            if let number = numberValue(in: clause, key: "kMDItemFSSize", op: "<=") {
                 criteria.maxSize = number
-            } else if let date = dateValue(in: part, op: ">=") {
+                recognized += 1
+                continue
+            }
+            if let date = dateValue(in: clause, op: ">=") {
                 criteria.modifiedAfter = date
-            } else if let date = dateValue(in: part, op: "<=") {
+                recognized += 1
+                continue
+            }
+            if let date = dateValue(in: clause, op: "<=") {
                 criteria.modifiedBefore = date
+                recognized += 1
+                continue
             }
         }
-        return criteria
+
+        return recognized > 0 ? criteria : nil
     }
 
     // MARK: - RawQuery parsing helpers
@@ -154,17 +208,141 @@ enum SmartFolderQuery {
         return formatter.date(from: string)
     }
 
-    /// 解析 `KEY == "value"cd` / `KEY == "value"`，返回去引号、去掉 `cd` 后缀的值。
+    /// 解析 `(kMDItemFSName == "*.png"cd || kMDItemFSName == "*.pdf"cd)` 形态的扩展名 OR 组。
+    /// 只有全部子句都是扩展名时才接受，避免把任意 OR 误读成扩展名条件。
+    private static func extensionValues(in clause: String) -> [String]? {
+        let parts = splitTopLevel(clause, separator: "||")
+            .map { stripOuterParens($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard parts.count > 1 else { return nil }
+
+        var extensions: [String] = []
+        for part in parts {
+            guard let value = stringValue(in: part, key: "kMDItemFSName"),
+                  value.count > 2, value.hasPrefix("*.")
+            else { return nil }
+            extensions.append(String(value.dropFirst(2)))
+        }
+        return extensions
+    }
+
+    /// 去掉配平的整层括号：`((A && B))` → `A && B`。
+    private static func stripOuterParens(_ input: String) -> String {
+        var result = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        while result.hasPrefix("(") && result.hasSuffix(")") {
+            let chars = Array(result)
+            var depth = 0
+            var inQuote = false
+            var escaped = false
+            var enclosesWholeString = false
+
+            for (index, char) in chars.enumerated() {
+                if escaped {
+                    escaped = false
+                    continue
+                }
+                if char == "\\" {
+                    escaped = true
+                    continue
+                }
+                if char == "\"" {
+                    inQuote.toggle()
+                    continue
+                }
+                if inQuote { continue }
+                if char == "(" {
+                    depth += 1
+                } else if char == ")" {
+                    depth -= 1
+                    if depth == 0 {
+                        enclosesWholeString = index == chars.count - 1
+                        break
+                    }
+                }
+            }
+
+            guard enclosesWholeString else { break }
+            result = String(chars.dropFirst().dropLast())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return result
+    }
+
+    /// 按顶层分隔符切分：忽略括号内与引号内（含 `\` 转义）的分隔符。
+    private static func splitTopLevel(_ input: String, separator: String) -> [String] {
+        let chars = Array(input)
+        let separatorChars = Array(separator)
+        var parts: [String] = []
+        var current = ""
+        var depth = 0
+        var inQuote = false
+        var escaped = false
+        var index = 0
+
+        while index < chars.count {
+            let char = chars[index]
+            if escaped {
+                current.append(char)
+                escaped = false
+            } else if char == "\\" {
+                current.append(char)
+                escaped = true
+            } else if char == "\"" {
+                inQuote.toggle()
+                current.append(char)
+            } else if !inQuote && char == "(" {
+                depth += 1
+                current.append(char)
+            } else if !inQuote && char == ")" {
+                depth -= 1
+                current.append(char)
+            } else if !inQuote, depth == 0, char == separatorChars[0],
+                      index + separatorChars.count <= chars.count,
+                      Array(chars[index..<(index + separatorChars.count)]) == separatorChars {
+                parts.append(current)
+                current = ""
+                index += separatorChars.count
+                continue
+            } else {
+                current.append(char)
+            }
+            index += 1
+        }
+
+        parts.append(current)
+        return parts
+    }
+
+    /// 解析 `KEY == "value"cd` / `KEY == "value"`，返回去引号、去转义、去掉 `cd` 后缀的值。
     private static func stringValue(in clause: String, key: String) -> String? {
         let prefix = "\(key) == "
         guard clause.hasPrefix(prefix) else { return nil }
         var value = String(clause.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-        if value.hasSuffix("cd") { value = String(value.dropLast(2)) }
+        if value.hasSuffix("\"cd") || value.hasSuffix("'cd") {
+            value = String(value.dropLast(2))
+        }
         if value.count >= 2,
            (value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")) {
             value = String(value.dropFirst().dropLast())
         }
+        value = unescape(value)
         return value.isEmpty ? nil : value
+    }
+
+    private static func unescape(_ value: String) -> String {
+        var result = ""
+        var escaped = false
+        for char in value {
+            if escaped {
+                result.append(char)
+                escaped = false
+            } else if char == "\\" {
+                escaped = true
+            } else {
+                result.append(char)
+            }
+        }
+        if escaped { result.append("\\") }
+        return result
     }
 
     private static func numberValue(in clause: String, key: String, op: String) -> UInt64? {
@@ -181,6 +359,12 @@ enum SmartFolderQuery {
     }
 }
 
+/// `.savedSearch` 写入失败的类型化错误。
+enum SavedSearchCodecError: Error, Equatable {
+    /// `setxattr("com.apple.FinderInfo")` 失败：Finder 不会把文件识别为智能文件夹。
+    case finderInfoFailed(url: URL, code: Int32)
+}
+
 /// `.savedSearch` 的读写。
 ///
 /// 结构以真实 Finder 样本为准（`~/Library/Saved Searches/*.savedSearch`、Finder.app canned search）：
@@ -193,7 +377,12 @@ enum SmartFolderQuery {
 enum SavedSearchCodec {
     static let flowFinderCriteriaKey = "FlowFinderCriteria"
 
-    static func write(_ folder: SmartFolder, to url: URL) throws {
+    /// 写入 `.savedSearch`。
+    ///
+    /// `finderInfoWriter` 仅为测试注入：FinderInfo 写失败时要让调用方收到错误，
+    /// 而不是返回成功却生成一个 Finder 不认识的普通文件。
+    static func write(_ folder: SmartFolder, to url: URL,
+                      finderInfoWriter: (URL) throws -> Void = { try applyFinderInfo(to: $0) }) throws {
         let query = SmartFolderQuery.rawQuery(for: folder.criteria)
         let plist: [String: Any] = [
             "CompatibleVersion": 1,
@@ -219,21 +408,25 @@ enum SavedSearchCodec {
                     "ShowToolbar": true,
                 ],
             ],
-            flowFinderCriteriaKey: sidecar(for: folder),
+            flowFinderCriteriaKey: sidecar(for: folder, rawQuery: query),
         ]
         // Finder 真机验证：必须是 XML plist；binary plist 会被当作普通文件（标题带扩展名、0 项）。
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try data.write(to: url, options: .atomic)
-        applyFinderInfo(to: url)
+        try finderInfoWriter(url)
     }
 
     /// Finder 用 32 字节 `com.apple.FinderInfo` 识别 `.savedSearch`（byte[9] = 0x10，即 kIsSavedSearch 位）。
-    /// 缺失时 Finder 会把文件当普通文档打开（标题带扩展名、0 项）。
-    private static func applyFinderInfo(to url: URL) {
+    /// 缺失时 Finder 会把文件当普通文档打开（标题带扩展名、0 项），因此写失败必须抛错。
+    static func applyFinderInfo(to url: URL) throws {
         var info = [UInt8](repeating: 0, count: 32)
         info[9] = 0x10
-        info.withUnsafeBytes { buffer in
-            _ = setxattr(url.path, "com.apple.FinderInfo", buffer.baseAddress, buffer.count, 0, 0)
+        let (status, code): (Int32, Int32) = info.withUnsafeBytes { buffer in
+            let status = setxattr(url.path, "com.apple.FinderInfo", buffer.baseAddress, buffer.count, 0, 0)
+            return (status, errno)
+        }
+        guard status == 0 else {
+            throw SavedSearchCodecError.finderInfoFailed(url: url, code: code)
         }
     }
 
@@ -244,20 +437,30 @@ enum SavedSearchCodec {
         else { return nil }
 
         let fallbackName = url.deletingPathExtension().lastPathComponent
-        if let sidecar = dict[flowFinderCriteriaKey] as? [String: Any] {
+        let raw = (dict["RawQuery"] as? String)
+            ?? ((dict["RawQueryDict"] as? [String: Any])?["RawQuery"] as? String)
+            ?? ""
+
+        // sidecar 只在它记录的 RawQuery 与 plist 完全一致时才可信：
+        // Finder 或其他工具改写 RawQuery 后，sidecar 已经过期。
+        if let sidecar = dict[flowFinderCriteriaKey] as? [String: Any],
+           (sidecar["rawQuery"] as? String) == raw {
             let name = (sidecar["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName
             return SmartFolder(url: url, name: name, criteria: criteria(fromSidecar: sidecar))
         }
 
-        // 外部 Finder 创建的智能文件夹：只能从 RawQuery 尽力恢复条件，不猜测缺失字段。
-        let raw = (dict["RawQuery"] as? String)
-            ?? ((dict["RawQueryDict"] as? [String: Any])?["RawQuery"] as? String)
-            ?? ""
-        return SmartFolder(url: url, name: fallbackName, criteria: SmartFolderQuery.criteria(fromRawQuery: raw))
+        // 外部 Finder 创建的智能文件夹（或 RawQuery 已被改写）：只能从 RawQuery 尽力恢复，
+        // 无法识别时返回 nil（不支持），不猜测条件。
+        guard let criteria = SmartFolderQuery.criteria(fromRawQuery: raw) else { return nil }
+        return SmartFolder(url: url, name: fallbackName, criteria: criteria)
     }
 
-    private static func sidecar(for folder: SmartFolder) -> [String: Any] {
-        var dict: [String: Any] = ["name": folder.name, "tags": folder.criteria.tags]
+    private static func sidecar(for folder: SmartFolder, rawQuery: String) -> [String: Any] {
+        var dict: [String: Any] = [
+            "name": folder.name,
+            "tags": folder.criteria.tags,
+            "rawQuery": rawQuery,
+        ]
         let criteria = folder.criteria
         if let value = criteria.nameContains { dict["nameContains"] = value }
         if let value = criteria.extensions { dict["extensions"] = value }

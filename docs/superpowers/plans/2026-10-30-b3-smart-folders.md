@@ -76,6 +76,23 @@ final class SmartFolderTests: XCTestCase {
         XCTAssertTrue(format.contains("kMDItemUserTags"))
     }
 
+    func testSavedSearchUsesXMLAndFinderInfo() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("智能-\(UUID()).savedSearch")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let folder = SmartFolder(url: url, name: "报表",
+                                 criteria: SmartFolderCriteria(nameContains: "报表"))
+        try SavedSearchCodec.write(folder, to: url)
+
+        let head = try Data(contentsOf: url).prefix(5)
+        XCTAssertEqual(String(data: head, encoding: .utf8), "<?xml")
+
+        var info = [UInt8](repeating: 0, count: 32)
+        let length = getxattr(url.path, "com.apple.FinderInfo", &info, 32, 0, 0)
+        XCTAssertEqual(length, 32)
+        XCTAssertEqual(info[9], 0x10)
+    }
+
     func testSavedSearchRoundTrip() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("智能-\(UUID()).savedSearch")
@@ -166,7 +183,7 @@ enum SmartFolderQuery {
 }
 ```
 
-`SavedSearchCodec`：使用 binary plist，结构已由真实 Finder 样本验证（`~/Library/Saved Searches/*.savedSearch` 与 Finder.app canned search）：
+`SavedSearchCodec`：使用 **XML plist + FinderInfo**（binary plist 会被 Finder 当作普通文件；2026-10-30 真机验证），结构已由真实 Finder 样本验证（`~/Library/Saved Searches/*.savedSearch` 与 Finder.app canned search）：
 
 ```swift
 enum SavedSearchCodec {
@@ -200,8 +217,19 @@ enum SavedSearchCodec {
             ],
             flowFinderCriteriaKey: criteriaDictionary(folder.criteria),
         ]
-        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        // 真实 Finder 样本是 XML plist；binary plist 会被当作普通文件。
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try data.write(to: url, options: .atomic)
+        applyFinderInfo(to: url)
+    }
+
+    /// Finder 用 FinderInfo 识别 .savedSearch；缺失时窗口标题带扩展名且不按智能文件夹处理。
+    private static func applyFinderInfo(to url: URL) {
+        var info = [UInt8](repeating: 0, count: 32)
+        info[9] = 0x10
+        _ = info.withUnsafeBytes {
+            setxattr(url.path, "com.apple.FinderInfo", $0.baseAddress, info.count, 0, 0)
+        }
     }
 
     static func read(url: URL) -> SmartFolder? {
@@ -296,8 +324,10 @@ extension SmartFolderQuery {
 }
 ```
 
-**已验证的格式假设（2026-10-30）**：真实样本键为 `CompatibleVersion`(1)、`RawQuery`(字符串)、`RawQueryDict{FinderFilesOnly,RawQuery,SearchScopes,UserFilesOnly}`、`SearchCriteria{CurrentFolderPath,FXScope,FXScopeArrayOfPaths}`、`SuggestedAttributes`、`ViewSettings.WindowState`。`RawQuery` 为字符串而非数组；把本 App 的条件额外写入 `FlowFinderCriteria` 字典，Finder 忽略未知键，App 可无损回读。
+**已验证的格式（2026-10-30，Finder 真机）**：真实样本键为 `CompatibleVersion`(1)、`RawQuery`(字符串)、`RawQueryDict{FinderFilesOnly,RawQuery,SearchScopes,UserFilesOnly}`、`SearchCriteria{CurrentFolderPath,FXScope,FXScopeArrayOfPaths}`、`SuggestedAttributes`、`ViewSettings.WindowState`；文件必须是 **XML plist**、位于 `~/Library/Saved Searches`，并带 32 字节 `com.apple.FinderInfo`（byte[9]=0x10）。用该组合生成的 `ff-probe3` 在 Finder 中标题为 `ff-probe3` 且命中已知文件（1 项）；binary plist / 无 FinderInfo 会被当成普通文件（标题带扩展名、0 项）。本 App 额外写 `FlowFinderCriteria` 字典，Finder 忽略未知键，App 可无损回读。
 **验证状态（2026-10-30）**：已用 Finder 真实保存的样本确认结构（见上）；Task 1 仍需在真机用 Finder 双击生成的 `.savedSearch` 验证能打开并显示结果；若 FXScope/scope 键导致空结果，按样本调整 `SearchScopes`/`FXScopeArrayOfPaths`，并用 fixture 单测锁定。
+
+**Task 1 fix-round errata（2026-10-30，review；以 `FlowFinder/FlowFinder/Model/SmartFolder.swift` 为准）**：上面的示例代码在以下点已过时——扩展名 RawQuery 必须用括号 + `||` 分组（否则多扩展名返回 0 项）；`applyFinderInfo` 写失败抛 `SavedSearchCodecError.finderInfoFailed` 并由 `write` 传播；sidecar 记录精确 `RawQuery` 且仅在与 plist 一致时可信；空条件 = `FALSEPREDICATE` / `false`（匹配不到任何文件，编辑器拒绝保存空条件）；标签两侧都用精确等值（predicate `ANY kMDItemUserTags ==`）；名称/标签写入 RawQuery 前转义 `\` 与 `"`。
 
 - [ ] **Step 5: 运行测试**
 
@@ -310,13 +340,23 @@ Expected: 3 tests 0 failures
 
 ```bash
 python3 - <<'PY'
-import plistlib
+import os, plistlib
+path = "/tmp/report.savedSearch"
+query = 'kMDItemFSName == "*report*"cd'
 data = {
   "CompatibleVersion": 1,
-  "SearchString": "report",
-  "RawQuery": [{"kMDItemFSName": "*report*"}],
+  "RawQuery": query,
+  "RawQueryDict": {
+    "FinderFilesOnly": True,
+    "RawQuery": query,
+    "SearchScopes": ["kMDQueryScopeComputer"],
+    "UserFilesOnly": True,
+  },
 }
-open("/tmp/report.savedSearch", "wb").write(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
+open(path, "wb").write(plistlib.dumps(data, fmt=plistlib.FMT_XML))
+info = bytearray(32)
+info[9] = 0x10  # kIsSavedSearch；Finder 只认带 FinderInfo 的 XML plist
+os.setxattr(path, "com.apple.FinderInfo", bytes(info))
 PY
 open /tmp/report.savedSearch
 ```
