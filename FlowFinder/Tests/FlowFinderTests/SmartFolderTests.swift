@@ -474,6 +474,183 @@ final class SmartFolderTests: XCTestCase {
         XCTAssertEqual(posts, 0, "构造时只加载，不应广播变更通知")
     }
 
+    // MARK: - Service 名称包含 / 源 URL 守卫（review fix）
+
+    /// 判据：名称必须落在服务目录内。`../escaped` 会写到 Saved Searches 之外，
+    /// `/` 会构造子路径，`..` 是保留路径片段——三者都必须在落盘前被拒绝。
+    func testServiceRejectsTraversalAndPathSeparatorNames() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let escapedName = "../escaped-\(UUID().uuidString)"
+        let escapedURL = dir.deletingLastPathComponent()
+            .appendingPathComponent("\(escapedName.dropFirst(3)).savedSearch")
+        defer { try? FileManager.default.removeItem(at: escapedURL) }
+
+        let service = SmartFolderService(directory: dir)
+        let criteria = SmartFolderCriteria(nameContains: "报表")
+        for name in [escapedName, "子目录/报表", ".."] {
+            XCTAssertThrowsError(try service.create(name: name, criteria: criteria),
+                                 "名称「\(name)」应被拒绝") { error in
+                guard case SmartFolderServiceError.invalidName = error else {
+                    return XCTFail("unexpected error: \(error)")
+                }
+            }
+        }
+        XCTAssertNil(try service.create(name: "   ", criteria: criteria), "空名称仍返回 nil")
+        XCTAssertTrue(service.folders.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: escapedURL.path),
+                       "不得在服务目录之外落盘")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+    }
+
+    /// 判据：重命名同样不能把文件写出服务目录；失败后原文件保持不变。
+    func testServiceRenameRejectsTraversalAndPathSeparatorNames() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "报表", criteria: SmartFolderCriteria(nameContains: "报表")))
+        for name in ["../escaped-\(UUID().uuidString)", "a/b", ".."] {
+            XCTAssertThrowsError(try service.rename(folder, to: name),
+                                 "新名称「\(name)」应被拒绝") { error in
+                guard case SmartFolderServiceError.invalidName = error else {
+                    return XCTFail("unexpected error: \(error)")
+                }
+            }
+        }
+        XCTAssertEqual(service.folders.map(\.name), ["报表"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["报表.savedSearch"])
+    }
+
+    /// 判据：delete/rename 的源 URL 必须在服务目录内；目录外的 `.savedSearch` 不得被删除或搬走。
+    func testServiceDeleteAndRenameIgnoreSourceOutsideDirectory() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let outsideURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("outside-\(UUID().uuidString).savedSearch")
+        let foreign = SmartFolder(url: outsideURL, name: "外部",
+                                  criteria: SmartFolderCriteria(nameContains: "外部"))
+        try SavedSearchCodec.write(foreign, to: outsideURL)
+        defer { try? FileManager.default.removeItem(at: outsideURL) }
+
+        let service = SmartFolderService(directory: dir)
+        service.delete(foreign)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideURL.path),
+                      "delete 不得删除服务目录之外的 .savedSearch")
+
+        XCTAssertThrowsError(try service.rename(foreign, to: "改名")) { error in
+            guard case SmartFolderServiceError.folderOutsideDirectory = error else {
+                return XCTFail("unexpected error: \(error)")
+            }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideURL.path),
+                      "rename 不得搬走服务目录之外的 .savedSearch")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+    }
+
+    /// 判据：增删改只影响自己的 `.savedSearch`；同目录的普通文件与其他智能文件夹必须保留。
+    func testServicePreservesUnrelatedFilesInDirectory() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let notesURL = dir.appendingPathComponent("notes.txt")
+        try Data("keep".utf8).write(to: notesURL)
+        let otherURL = dir.appendingPathComponent("other.savedSearch")
+        try SavedSearchCodec.write(SmartFolder(url: otherURL, name: "other",
+                                               criteria: SmartFolderCriteria(nameContains: "other")),
+                                   to: otherURL)
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "报表", criteria: SmartFolderCriteria(nameContains: "报表")))
+        XCTAssertEqual(Set(service.folders.map(\.name)), ["other", "报表"])
+
+        service.delete(folder)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: notesURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: otherURL.path))
+        XCTAssertEqual(service.folders.map(\.name), ["other"])
+    }
+
+    /// 判据：FinderInfo 写失败（plist 已落盘）时，服务必须删除半成品 `.savedSearch` 并抛错。
+    func testServiceRemovesPartialFileWhenCodecWriteFails() throws {
+        struct InjectedFailure: Error {}
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SmartFolderService(directory: dir) { folder, url in
+            try SavedSearchCodec.write(folder, to: url, finderInfoWriter: { _ in throw InjectedFailure() })
+        }
+        XCTAssertThrowsError(try service.create(name: "报表",
+                                                criteria: SmartFolderCriteria(nameContains: "报表"))) { error in
+            XCTAssertTrue(error is InjectedFailure)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [],
+                       "写失败后不得留下半成品 .savedSearch")
+        XCTAssertTrue(service.folders.isEmpty)
+    }
+
+    /// 判据：重命名写失败时原文件必须保留，目标位置的半成品必须删除。
+    func testServiceRenameFailureKeepsOriginalAndRemovesPartial() throws {
+        struct InjectedFailure: Error {}
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var failWrites = false
+        let service = SmartFolderService(directory: dir) { folder, url in
+            try SavedSearchCodec.write(folder, to: url, finderInfoWriter: { _ in
+                if failWrites { throw InjectedFailure() }
+            })
+        }
+        let folder = try XCTUnwrap(service.create(name: "报表",
+                                                  criteria: SmartFolderCriteria(nameContains: "报表")))
+        failWrites = true
+        XCTAssertThrowsError(try service.rename(folder, to: "月度报表")) { error in
+            XCTAssertTrue(error is InjectedFailure)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.url.path), "原文件必须保留")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["报表.savedSearch"])
+        XCTAssertEqual(service.folders.map(\.name), ["报表"])
+    }
+
+    /// 判据（大小写不敏感卷）：`Report` → `report` 必须原地改名，不得生成
+    /// `report 2.savedSearch`，sidecar 与显示名都应是新的大小写。
+    func testServiceCaseOnlyRenameKeepsSingleFile() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "Report",
+                                                  criteria: SmartFolderCriteria(nameContains: "report")))
+        let renamed = try XCTUnwrap(service.rename(folder, to: "report"))
+
+        XCTAssertEqual(renamed.name, "report")
+        XCTAssertEqual(renamed.url.lastPathComponent, "report.savedSearch")
+        XCTAssertEqual(service.folders.map(\.name), ["report"])
+
+        // APFS 大小写不敏感卷可能保留原文件名大小写（同一文件），因此只断言「只有一个文件」。
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertEqual(files.count, 1)
+        XCTAssertEqual(files.map { $0.lowercased() }, ["report.savedsearch"])
+
+        let caseSensitive = try XCTUnwrap(
+            try dir.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+                .volumeSupportsCaseSensitiveNames)
+        if !caseSensitive {
+            // 大小写不敏感卷上 `report.savedSearch` 在写入前就是源文件本身；
+            // 不排除源 URL 的实现会把它当作重名冲突，产生「report 2.savedSearch」。
+            XCTAssertFalse(files.contains("report 2.savedSearch"))
+            XCTAssertEqual(try XCTUnwrap(SavedSearchCodec.read(url: renamed.url)).name, "report")
+        }
+    }
+
     /// 人工 Finder 探针夹具：固定路径，供 Step 6 用 `open` 打开（不弹任何授权对话框）。
     func testWritesProbeFixtureForFinderGate() throws {
         let url = URL(fileURLWithPath: "/tmp/ff-smartfolder-probe.savedSearch")

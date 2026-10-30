@@ -489,13 +489,23 @@ enum SavedSearchCodec {
 ///
 /// 所有 UI 通过 `SmartFolderService.shared` 使用；`directory` 可注入，测试只操作临时目录，
 /// 不会读写用户真实的 Saved Searches。每次列表变化都广播 `.smartFoldersDidChange`。
+///
+/// 名称只允许单个路径片段（不能含 `/` 或 `..`）；所有目标与源 URL 都必须落在服务目录内，
+/// 避免用户输入把 `.savedSearch` 写到目录之外。
 final class SmartFolderService {
     static let shared = SmartFolderService()
     private(set) var folders: [SmartFolder] = []
     private let directory: URL
+    private let writer: SavedSearchWriter
 
-    init(directory: URL = SmartFolderService.defaultDirectory()) {
+    /// 写入 `.savedSearch` 的注入点（默认 `SavedSearchCodec.write`）。
+    /// 测试用它模拟 FinderInfo 失败，验证半成品的清理。
+    typealias SavedSearchWriter = (SmartFolder, URL) throws -> Void
+
+    init(directory: URL = SmartFolderService.defaultDirectory(),
+         writer: @escaping SavedSearchWriter = { try SavedSearchCodec.write($0, to: $1) }) {
         self.directory = directory
+        self.writer = writer
         // 只加载、不广播：`init` 期间 `shared` 仍在 dispatch_once 内，
         // 观察者若在回调里访问 `SmartFolderService.shared` 会重入静态初始化并崩溃。
         loadFolders()
@@ -522,31 +532,60 @@ final class SmartFolderService {
     }
 
     func create(name: String, criteria: SmartFolderCriteria) throws -> SmartFolder? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard let trimmed = try validatedName(name) else { return nil }
         // 首次使用时 `~/Library/Saved Searches` 可能不存在；写入前先补建目录。
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = uniqueURL(for: trimmed)
+        guard isContainedInDirectory(url) else {
+            throw SmartFolderServiceError.targetOutsideDirectory(url)
+        }
         let folder = SmartFolder(url: url, name: trimmed, criteria: criteria)
-        try SavedSearchCodec.write(folder, to: url)
+        do {
+            try writer(folder, url)
+        } catch {
+            // plist 可能已经落盘（FinderInfo 失败）：不留半成品。
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
         reload()
         return folder
     }
 
     func rename(_ folder: SmartFolder, to newName: String) throws -> SmartFolder? {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        // 同名为无操作：否则 uniqueURL 会把自身文件当作重名冲突，产生「名字 2」副本。
+        guard let trimmed = try validatedName(newName) else { return nil }
+        // 源 URL 必须在服务目录内：否则删除源文件会波及用户的任意文件。
+        guard isContainedInDirectory(folder.url) else {
+            throw SmartFolderServiceError.folderOutsideDirectory(folder.url)
+        }
+        // 同名（含大小写完全相同）为无操作：否则 uniqueURL 会把自身文件当作重名冲突。
         guard trimmed != folder.name else { return folder }
-        let url = uniqueURL(for: trimmed)
+        let url = uniqueURL(for: trimmed, excluding: folder.url)
+        guard isContainedInDirectory(url) else {
+            throw SmartFolderServiceError.targetOutsideDirectory(url)
+        }
+        // 大小写不敏感卷上 `Report` → `report` 的目标就是源文件本身：
+        // 写完后不能再 removeItem，否则会删掉刚写好的文件。
+        let isInPlace = isSameFile(url, folder.url)
         let updated = SmartFolder(url: url, name: trimmed, criteria: folder.criteria)
-        try SavedSearchCodec.write(updated, to: url)
-        try? FileManager.default.removeItem(at: folder.url)
+        do {
+            try writer(updated, url)
+        } catch {
+            // 目标与源是同一文件时，删除“半成品”会丢掉唯一副本，保留原路径交给上层报错。
+            if !isInPlace {
+                try? FileManager.default.removeItem(at: url)
+            }
+            throw error
+        }
+        if !isInPlace {
+            try? FileManager.default.removeItem(at: folder.url)
+        }
         reload()
         return updated
     }
 
     func delete(_ folder: SmartFolder) {
+        // 只删除服务目录内的文件；外部 URL 静默忽略。
+        guard isContainedInDirectory(folder.url) else { return }
         try? FileManager.default.removeItem(at: folder.url)
         reload()
     }
@@ -556,14 +595,67 @@ final class SmartFolderService {
         NSWorkspace.shared.open(folder.url)
     }
 
-    private func uniqueURL(for name: String) -> URL {
+    /// 校验名称：空名称返回 `nil`；含 `/` 或 `..` 的名称抛 `invalidName`。
+    private func validatedName(_ raw: String) throws -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.contains("/"), !trimmed.contains("..") else {
+            throw SmartFolderServiceError.invalidName(raw)
+        }
+        return trimmed
+    }
+
+    /// 标准化（含符号链接解析）后的父目录必须等于服务目录。
+    /// 临时目录在 `/var` 下、目录枚举返回 `/private/var`，必须解析后再比较。
+    private func isContainedInDirectory(_ url: URL) -> Bool {
+        canonical(url).deletingLastPathComponent().path == canonical(directory).path
+    }
+
+    private func canonical(_ url: URL) -> URL {
+        url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    /// 两个 URL 是否指向同一文件（大小写不敏感卷上 `Report` 与 `report` 相同）。
+    private func isSameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        let left = try? lhs.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        let right = try? rhs.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        if let left, let right {
+            return left.isEqual(right)
+        }
+        return canonical(lhs).path == canonical(rhs).path
+    }
+
+    /// 目标名称唯一化；`excluding` 用于重命名：与源 URL 相同的候选视为可用（原地改名）。
+    private func uniqueURL(for name: String, excluding excludedURL: URL? = nil) -> URL {
         var candidate = directory.appendingPathComponent("\(name).savedSearch")
         var index = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
+            if let excludedURL, isSameFile(candidate, excludedURL) { break }
             candidate = directory.appendingPathComponent("\(name) \(index).savedSearch")
             index += 1
         }
         return candidate
+    }
+}
+
+/// `SmartFolderService` 的输入/包含性错误。
+enum SmartFolderServiceError: Error, Equatable, LocalizedError {
+    /// 名称含 `/` 或 `..`（空名称由服务返回 `nil`，不抛错）。
+    case invalidName(String)
+    /// 源 URL 不在服务目录内（拒绝删除/搬走外部文件）。
+    case folderOutsideDirectory(URL)
+    /// 目标 URL 不在服务目录内（拒绝写到目录之外）。
+    case targetOutsideDirectory(URL)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidName(let name):
+            return "智能文件夹名称「\(name)」无效：不能包含「/」或「..」。"
+        case .folderOutsideDirectory(let url):
+            return "智能文件夹不在应用管理目录内：\(url.path)"
+        case .targetOutsideDirectory(let url):
+            return "目标路径不在应用管理目录内：\(url.path)"
+        }
     }
 }
 

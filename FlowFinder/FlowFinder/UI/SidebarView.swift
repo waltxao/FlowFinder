@@ -256,6 +256,14 @@ class SidebarView: NSView, FFRegionAware {
     var toolPillFocusView: NSView { toolPill }
     /// 侧栏收藏列表：批次 4 接入窗口 keyViewLoop（侧栏 → 左栏 → 右栏）
     var sidebarFocusableView: NSView { favoritesOutlineView }
+    /// B3 SF-2：智能文件夹行（不含标题与空态提示），供测试断言重建结果
+    var smartFolderRowsForTesting: [NSButton] {
+        smartFoldersStack.arrangedSubviews.compactMap { $0 as? NSButton }
+    }
+    /// B3 SF-2：空态提示「暂无智能文件夹」，供测试断言
+    var smartFolderEmptyStateForTesting: NSTextField? {
+        smartFoldersStack.arrangedSubviews.compactMap { $0 as? NSTextField }.first
+    }
 
     /// v0.8.0 P1: 侧边栏滚动容器——品牌区与底部工具行固定，中间内容整体滚动
     /// （访达同构：工具栏与底部不动，中间滚动；收藏 20+ 项不再溢出重叠）
@@ -268,6 +276,9 @@ class SidebarView: NSView, FFRegionAware {
     private var smartFoldersSectionView: NSStackView!
     /// 智能文件夹行容器（标题下方，随 `.smartFoldersDidChange` 重建）
     private let smartFoldersStack = NSStackView()
+    /// B3 SF-2：智能文件夹服务。默认 `.shared`；测试经 `init(frame:smartFolderService:)`
+    /// 注入临时目录服务，不读写真实的 `~/Library/Saved Searches`。
+    let smartFolderService: SmartFolderService
 
     private var favoritesOutlineView: FFFNoDisclosureOutlineView!
     /// 任务 F10-5: 标签视图（垂直纵向排列：圆点 + 完整标签名，每行一个）（v0.6.6）
@@ -289,11 +300,20 @@ class SidebarView: NSView, FFRegionAware {
     private let tagsDataSource = TagsSidebarDataSource()
 
     override init(frame frameRect: NSRect) {
+        smartFolderService = .shared
+        super.init(frame: frameRect)
+        setupUI()
+    }
+
+    /// B3 SF-2 测试入口：注入 temp-backed service，避免读取真实 Saved Searches。
+    init(frame frameRect: NSRect, smartFolderService: SmartFolderService) {
+        self.smartFolderService = smartFolderService
         super.init(frame: frameRect)
         setupUI()
     }
 
     required init?(coder: NSCoder) {
+        smartFolderService = .shared
         super.init(coder: coder)
         setupUI()
     }
@@ -670,7 +690,7 @@ class SidebarView: NSView, FFRegionAware {
 
     private func rebuildSmartFolders() {
         smartFoldersStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let folders = SmartFolderService.shared.folders
+        let folders = smartFolderService.folders
         guard !folders.isEmpty else {
             let empty = NSTextField(labelWithString: "暂无智能文件夹")
             empty.font = NSFont.systemFont(ofSize: 11)
@@ -726,7 +746,7 @@ class SidebarView: NSView, FFRegionAware {
     /// 菜单项与行按钮只携带 URL；每次动作都从 service 的最新列表取对象，避免持有过期副本。
     private func smartFolder(for represented: Any?) -> SmartFolder? {
         guard let url = represented as? URL else { return nil }
-        return SmartFolderService.shared.folders.first {
+        return smartFolderService.folders.first {
             $0.url.standardizedFileURL == url.standardizedFileURL
         }
     }
@@ -758,10 +778,11 @@ class SidebarView: NSView, FFRegionAware {
         field.stringValue = folder.name
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
+        let service = smartFolderService
         runSmartFolderAlert(alert) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
             do {
-                _ = try SmartFolderService.shared.rename(folder, to: field.stringValue)
+                _ = try service.rename(folder, to: field.stringValue)
             } catch {
                 self?.presentSmartFolderError("无法重命名智能文件夹", error: error)
             }
@@ -777,9 +798,10 @@ class SidebarView: NSView, FFRegionAware {
         alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")
         alert.buttons.first?.hasDestructiveAction = true
+        let service = smartFolderService
         runSmartFolderAlert(alert) { response in
             guard response == .alertFirstButtonReturn else { return }
-            SmartFolderService.shared.delete(folder)
+            service.delete(folder)
         }
     }
 
