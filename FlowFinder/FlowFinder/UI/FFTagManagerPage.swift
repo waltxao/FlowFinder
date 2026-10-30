@@ -160,6 +160,7 @@ final class FFTagManagerViewController: NSViewController {
     /// 计数代次：标签库变化后旧回调不得覆盖新结果。
     private var countGeneration = 0
     private var selectedTag: Tag?
+    private let coordinator = TagManagerCoordinator()
 
     private var tagTable: NSTableView!
     private var detailScrollView: NSScrollView!
@@ -207,11 +208,12 @@ final class FFTagManagerViewController: NSViewController {
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        // 新建 / 改色 / 合并 / 删除在 Task 7 接入；此处只做可见占位，避免假成功。
         addButton.bezelStyle = .rounded
         addButton.controlSize = .small
-        addButton.isEnabled = false
-        addButton.toolTip = "新建标签将在后续版本提供"
+        addButton.target = self
+        addButton.action = #selector(addTapped)
+        addButton.isEnabled = true
+        addButton.toolTip = "新建标签"
         addButton.setAccessibilityLabel("新建标签")
         addButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -332,6 +334,9 @@ final class FFTagManagerViewController: NSViewController {
 
         detailView = FFTagDetailView()
         detailView.translatesAutoresizingMaskIntoConstraints = false
+        detailView.onMerge = { [weak self] in self?.presentMergeSheet() }
+        detailView.onDelete = { [weak self] in self?.presentDeleteConfirmation() }
+        detailView.onColorChange = { [weak self] color in self?.changeColor(to: color) }
 
         let document = FFTagDetailDocumentView()
         document.translatesAutoresizingMaskIntoConstraints = false
@@ -503,6 +508,11 @@ final class FFTagManagerViewController: NSViewController {
             tagTable.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         } else {
             selectedTag = nil
+            // 正在看的标签被删掉：窄栏钻取必须退回列表，否则只剩空详情。
+            if mode == .narrow, narrowShowsDetail {
+                narrowShowsDetail = false
+                applyMode()
+            }
         }
         refreshDetail()
 
@@ -548,9 +558,109 @@ final class FFTagManagerViewController: NSViewController {
     }
 
     private func refreshDetail() {
-        if let tag = selectedTag {
-            detailView.update(tag: tag, count: count(for: tag), rules: rules(for: tag))
+        guard let tag = selectedTag else {
+            detailView.clear()
+            return
         }
+        detailView.setCanMerge(tags.count > 1)
+        detailView.update(tag: tag, count: count(for: tag), rules: rules(for: tag))
+    }
+
+    private func selectTag(named name: String) {
+        guard let index = tags.firstIndex(where: {
+            TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name)
+        }) else { return }
+        selectedTag = tags[index]
+        tagTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        tagTable.scrollRowToVisible(index)
+        if mode == .narrow {
+            narrowShowsDetail = true
+            applyMode()
+        }
+        refreshDetail()
+    }
+
+    // MARK: - 新建 / 改色 / 合并 / 删除
+
+    @objc private func addTapped() {
+        guard view.window != nil else { return }
+        let editor = FFTagEditorSheetController(name: "",
+                                                color: FFTagColorPalette.defaultColor) { [weak self] name, color in
+            guard let self else { return .rejected("页面已关闭") }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .rejected("标签名称不能为空") }
+            if let existing = TagLibraryStore.shared.tag(named: trimmed) {
+                return .rejected("标签「\(existing.name)」已存在")
+            }
+            guard let tag = self.coordinator.create(name: trimmed, color: color) else {
+                return .rejected("无法创建标签")
+            }
+            self.selectSection(.tags)
+            self.selectTag(named: tag.name)
+            return .added(tag.name)
+        }
+        presentSheet(editor)
+    }
+
+    private func changeColor(to color: TagColor) {
+        guard let tag = selectedTag else { return }
+        _ = coordinator.recolor(tag.name, to: color)
+    }
+
+    private func presentMergeSheet() {
+        guard let tag = selectedTag, tags.count > 1, view.window != nil else { return }
+        let sheet = FFTagMergeSheetController(source: tag, candidates: tags) { [weak self] target in
+            guard let self else { return }
+            switch self.coordinator.merge(source: tag.name, into: target) {
+            case .merged(let into, let moved, let skipped):
+                self.selectSection(.tags)
+                self.selectTag(named: into)
+                if skipped > 0 {
+                    self.presentInfoAlert(
+                        title: "合并完成",
+                        message: "已合并到「\(into)」，迁移 \(moved) 条规则，跳过 \(skipped) 条重复规则。")
+                }
+            case .rejected(let reason):
+                self.presentInfoAlert(title: "无法合并", message: reason)
+            }
+        }
+        presentSheet(sheet)
+    }
+
+    private func presentDeleteConfirmation() {
+        guard let tag = selectedTag, let window = view.window else { return }
+        let ruleCount = rules(for: tag).count
+        // 同步展示索引内数量；真正删除仍走索引 ∪ Spotlight（TagIndexStore.mutateTag）。
+        let indexedFiles = TagIndexStore.shared.paths(forTagNamed: tag.name).count
+        FFTagDeleteConfirmation.present(from: window, tag: tag,
+                                        files: indexedFiles, rules: ruleCount) { [weak self] in
+            guard let self else { return }
+            _ = self.coordinator.delete(name: tag.name)
+            if self.mode == .narrow {
+                self.narrowShowsDetail = false
+                self.applyMode()
+            }
+        }
+    }
+
+    /// 工具页是通过 `setToolContentView` 挂进宿主视图的，本控制器不在窗口的
+    /// view controller 层级里，直接 `presentAsSheet` 会静默失败；改由窗口的
+    /// contentViewController 呈现。
+    private func presentSheet(_ controller: NSViewController) {
+        guard let window = view.window else { return }
+        let presenter = window.contentViewController
+        if let presenter, presenter !== self {
+            presenter.presentAsSheet(controller)
+        } else {
+            presentAsSheet(controller)
+        }
+    }
+
+    private func presentInfoAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.runModal()
     }
 }
 
@@ -666,12 +776,12 @@ final class FFTagManagerCellView: NSTableCellView {
 // MARK: - 详情
 
 /// 标签详情骨架：名称、计数、Finder 显示、色板、存储说明、自动规则、操作按钮。
-/// 改色/合并/删除与规则编辑由 Task 7/8 接入，此处按钮为禁用占位。
+/// 改色/合并/删除已接线；规则编辑由 Task 8 接入（当前仅展示规则列表）。
 final class FFTagDetailView: NSView {
 
-    var onMerge: (() -> Void)?
-    var onDelete: (() -> Void)?
-    var onColorChange: ((TagColor) -> Void)?
+    var onMerge: (() -> Void)? { didSet { refreshActionAvailability() } }
+    var onDelete: (() -> Void)? { didSet { refreshActionAvailability() } }
+    var onColorChange: ((TagColor) -> Void)? { didSet { refreshActionAvailability() } }
 
     private let nameLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
@@ -685,6 +795,8 @@ final class FFTagDetailView: NSView {
     private let deleteButton = NSButton(title: "删除标签", target: nil, action: nil)
     private var currentColor: TagColor = .none
     private var ruleViews: [NSView] = []
+    private var hasSelection = false
+    private var canMerge = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -722,7 +834,7 @@ final class FFTagDetailView: NSView {
         mergeButton.target = self
         mergeButton.action = #selector(mergeTapped)
         mergeButton.isEnabled = false
-        mergeButton.toolTip = "合并功能将在后续版本提供"
+        mergeButton.toolTip = "至少需要两个标签才能合并"
         mergeButton.translatesAutoresizingMaskIntoConstraints = false
 
         deleteButton.bezelStyle = .rounded
@@ -731,7 +843,7 @@ final class FFTagDetailView: NSView {
         deleteButton.target = self
         deleteButton.action = #selector(deleteTapped)
         deleteButton.isEnabled = false
-        deleteButton.toolTip = "删除功能将在后续版本提供"
+        deleteButton.toolTip = "删除标签并从所有文件移除"
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
 
         let actions = NSStackView(views: [mergeButton, deleteButton])
@@ -761,6 +873,7 @@ final class FFTagDetailView: NSView {
     }
 
     func update(tag: Tag, count: Int?, rules: [TagRule]) {
+        hasSelection = true
         nameLabel.stringValue = tag.name
         countLabel.stringValue = count.map { "\($0) 个文件" } ?? "统计中…"
         currentColor = tag.colorIndex
@@ -787,6 +900,36 @@ final class FFTagDetailView: NSView {
                 ruleViews.append(label)
             }
         }
+        refreshActionAvailability()
+    }
+
+    /// 合并是否可用（至少要有一个其它标签可合并到）。
+    func setCanMerge(_ value: Bool) {
+        canMerge = value
+        refreshActionAvailability()
+    }
+
+    /// 没有任何标签时清空详情，避免继续显示已删除标签。
+    func clear() {
+        hasSelection = false
+        canMerge = false
+        nameLabel.stringValue = "未选择标签"
+        countLabel.stringValue = ""
+        finderLabel.stringValue = ""
+        currentColor = .none
+        ruleViews.forEach { $0.removeFromSuperview() }
+        ruleViews = []
+        rebuildColors()
+        refreshActionAvailability()
+    }
+
+    /// 按钮只在对应流程已接好线时启用，避免出现点了没反应的假按钮。
+    private func refreshActionAvailability() {
+        mergeButton.isEnabled = hasSelection && canMerge && onMerge != nil
+        deleteButton.isEnabled = hasSelection && onDelete != nil
+        for case let button as NSButton in colorStrip.arrangedSubviews {
+            button.isEnabled = hasSelection && onColorChange != nil
+        }
     }
 
     private func rebuildColors() {
@@ -812,11 +955,10 @@ final class FFTagDetailView: NSView {
                 button.heightAnchor.constraint(equalToConstant: 14).isActive = true
                 button.toolTip = color.displayName
                 button.setAccessibilityLabel("颜色：\(color.displayName)")
-                // Task 7 接入改色；此处禁用，避免点击无反馈的空操作。
-                button.isEnabled = false
                 colorStrip.addArrangedSubview(button)
             }
         }
+        refreshActionAvailability()
     }
 
     @objc private func colorTapped(_ sender: NSButton) {

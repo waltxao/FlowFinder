@@ -599,4 +599,186 @@ final class TagSystemTests: XCTestCase {
         XCTAssertEqual(io.writeCount, 0, "原生读失败时不得写原生覆盖未知内容")
         XCTAssertEqual(io.removeLegacyCount, 0, "原生读失败时不得删除旧自有 xattr")
     }
+
+    // MARK: - B3 Task 7：标签 CRUD 与规则联动
+
+    /// 合并把来源规则迁到目标标签，删除把该标签的规则一并清掉。
+    func testMergeMovesRulesAndDeleteRemovesRules() {
+        let rulesURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rules-\(UUID()).json")
+        let libraryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lib-\(UUID()).json")
+        defer {
+            try? FileManager.default.removeItem(at: rulesURL)
+            try? FileManager.default.removeItem(at: libraryURL)
+        }
+
+        let rules = TagRuleStore(fileURL: rulesURL)
+        let sourceRule = TagRule(id: UUID(), name: "源规则", isEnabled: true, tagName: "工作",
+                                 action: .add, targetFolders: [],
+                                 conditions: TagRuleConditions(extensions: ["png"]), order: 0)
+        rules.add(sourceRule)
+
+        let library = TagLibraryStore(fileURL: libraryURL)
+        let coordinator = TagManagerCoordinator(library: library, rules: rules,
+                                                fileEffects: .noop)
+        _ = coordinator.create(name: "工作", color: .blue)
+        _ = coordinator.create(name: "重要", color: .red)
+
+        XCTAssertEqual(coordinator.merge(source: "工作", into: "重要"),
+                       .merged(into: "重要", movedRules: 1))
+        XCTAssertEqual(rules.rules.first?.tagName, "重要")
+
+        let deleteResult = coordinator.delete(name: "重要")
+        XCTAssertEqual(deleteResult.rulesRemoved, 1)
+        XCTAssertTrue(rules.rules.isEmpty)
+    }
+
+    /// 合并到自身（含大小写/空白归一后相同）必须拒绝，且不得动规则、文件或标签库。
+    func testMergeRejectsSelfMergeAndMissingTarget() {
+        let fixture = TagManagerFixture()
+        defer { fixture.cleanup() }
+        _ = fixture.coordinator.create(name: "工作", color: .blue)
+        let rule = TagRule(id: UUID(), name: "规则", isEnabled: true, tagName: "工作",
+                           action: .add, targetFolders: [], conditions: TagRuleConditions(), order: 0)
+        fixture.rules.add(rule)
+
+        XCTAssertEqual(fixture.coordinator.merge(source: "工作", into: " 工作 "),
+                       .rejected("不能合并到自身"))
+        XCTAssertEqual(fixture.coordinator.merge(source: "工作", into: "不存在"),
+                       .rejected("标签不存在"))
+        XCTAssertEqual(fixture.rules.rules.map(\.tagName), ["工作"])
+        XCTAssertNotNil(fixture.library.tag(named: "工作"))
+        XCTAssertTrue(fixture.recorder.mutations.isEmpty, "被拒绝的合并不应改文件")
+    }
+
+    /// 合并跳过与目标已有规则完全相同的规则，并在结果里报告跳过条数；
+    /// 文件上的来源标签改写成目标名 + 目标色。
+    func testMergeSkipsDuplicateRulesAndReportsCount() {
+        let fixture = TagManagerFixture()
+        defer { fixture.cleanup() }
+        _ = fixture.coordinator.create(name: "工作", color: .blue)
+        _ = fixture.coordinator.create(name: "重要", color: .red)
+
+        let sharedConditions = TagRuleConditions(extensions: ["png"])
+        fixture.rules.add(TagRule(id: UUID(), name: "目标规则", isEnabled: true, tagName: "重要",
+                                  action: .add, targetFolders: [],
+                                  conditions: sharedConditions, order: 0))
+        fixture.rules.add(TagRule(id: UUID(), name: "重复来源规则", isEnabled: true, tagName: "工作",
+                                  action: .add, targetFolders: [],
+                                  conditions: sharedConditions, order: 1))
+        fixture.rules.add(TagRule(id: UUID(), name: "独有来源规则", isEnabled: true, tagName: "工作",
+                                  action: .add, targetFolders: [],
+                                  conditions: TagRuleConditions(extensions: ["jpg"]), order: 2))
+
+        let result = fixture.coordinator.merge(source: "工作", into: "重要")
+        XCTAssertEqual(result, .merged(into: "重要", movedRules: 1, skippedDuplicates: 1))
+        XCTAssertEqual(fixture.rules.rules.count, 2)
+        XCTAssertEqual(fixture.rules.rules.map(\.tagName), ["重要", "重要"])
+        XCTAssertFalse(fixture.rules.rules.contains { $0.name == "重复来源规则" })
+        XCTAssertTrue(fixture.rules.rules.contains { $0.name == "独有来源规则" })
+
+        let mutation = fixture.recorder.mutations.last
+        XCTAssertEqual(mutation?.old, "工作")
+        XCTAssertEqual(mutation?.new, "重要")
+        XCTAssertEqual(mutation?.color, TagColor.red.hex, "文件上的来源标签应改用目标色")
+    }
+
+    /// 删除标签同时删除规则、标签库定义，并让文件侧移除该标签（含 Spotlight 路径走 live 端口）。
+    func testDeleteRemovesRulesAndFileTag() {
+        let fixture = TagManagerFixture()
+        defer { fixture.cleanup() }
+        _ = fixture.coordinator.create(name: "工作", color: .blue)
+        _ = fixture.coordinator.create(name: "重要", color: .red)
+        fixture.rules.add(TagRule(id: UUID(), name: "工作规则", isEnabled: true, tagName: "工作",
+                                  action: .add, targetFolders: [],
+                                  conditions: TagRuleConditions(), order: 0))
+        fixture.rules.add(TagRule(id: UUID(), name: "重要规则", isEnabled: true, tagName: "重要",
+                                  action: .add, targetFolders: [],
+                                  conditions: TagRuleConditions(), order: 1))
+        fixture.recorder.indexedCount = 4
+
+        let result = fixture.coordinator.delete(name: " 工作 ")
+        XCTAssertEqual(result.filesChanged, 4, "同步结果先以索引计数估算")
+        XCTAssertEqual(result.rulesRemoved, 1)
+        XCTAssertEqual(fixture.rules.rules.map(\.tagName), ["重要"])
+        XCTAssertNil(fixture.library.tag(named: "工作"))
+        XCTAssertNotNil(fixture.library.tag(named: "重要"))
+
+        let mutation = fixture.recorder.mutations.last
+        XCTAssertEqual(mutation?.old, "工作")
+        XCTAssertNil(mutation?.new)
+        XCTAssertNil(mutation?.color)
+    }
+
+    /// 改名迁移规则；改色把新颜色写回文件。
+    func testRenameMigratesRulesAndRecolorWritesFiles() {
+        let fixture = TagManagerFixture()
+        defer { fixture.cleanup() }
+        _ = fixture.coordinator.create(name: "工作", color: .blue)
+        fixture.rules.add(TagRule(id: UUID(), name: "规则", isEnabled: true, tagName: "工作",
+                                  action: .remove, targetFolders: ["/tmp"],
+                                  conditions: TagRuleConditions(nameContains: "报告"), order: 0))
+
+        XCTAssertEqual(fixture.coordinator.rename("工作", to: "私事"),
+                       .renamed(from: "工作", to: "私事"))
+        XCTAssertEqual(fixture.rules.rules.first?.tagName, "私事")
+        XCTAssertEqual(fixture.library.tag(named: "私事")?.colorIndex, .blue)
+        XCTAssertEqual(fixture.recorder.mutations.last?.old, "工作")
+        XCTAssertEqual(fixture.recorder.mutations.last?.new, "私事")
+        XCTAssertNil(fixture.recorder.mutations.last?.color, "普通改名保留文件上的原色")
+
+        XCTAssertTrue(fixture.coordinator.recolor("私事", to: .red))
+        XCTAssertEqual(fixture.library.tag(named: "私事")?.colorIndex, .red)
+        XCTAssertEqual(fixture.recorder.mutations.last?.old, "私事")
+        XCTAssertEqual(fixture.recorder.mutations.last?.new, "私事")
+        XCTAssertEqual(fixture.recorder.mutations.last?.color, TagColor.red.hex)
+    }
+}
+
+// MARK: - Task 7 测试夹具
+
+/// 每次测试使用独立临时标签库/规则文件，文件副作用只记录不落盘，
+/// 绝不触碰真实 TagIndexStore / Spotlight / 用户文件。
+private final class TagManagerFixture {
+    let library: TagLibraryStore
+    let rules: TagRuleStore
+    let recorder = TagFileEffectRecorder()
+    let coordinator: TagManagerCoordinator
+    private let libraryURL: URL
+    private let rulesURL: URL
+
+    init() {
+        let dir = FileManager.default.temporaryDirectory
+        libraryURL = dir.appendingPathComponent("taglib-\(UUID().uuidString).json")
+        rulesURL = dir.appendingPathComponent("rules-\(UUID().uuidString).json")
+        library = TagLibraryStore(fileURL: libraryURL)
+        rules = TagRuleStore(fileURL: rulesURL)
+        coordinator = TagManagerCoordinator(library: library, rules: rules,
+                                            fileEffects: recorder.effects)
+    }
+
+    func cleanup() {
+        try? FileManager.default.removeItem(at: libraryURL)
+        try? FileManager.default.removeItem(at: rulesURL)
+    }
+}
+
+private final class TagFileEffectRecorder {
+    struct Mutation {
+        let old: String
+        let new: String?
+        let color: String?
+    }
+
+    private(set) var mutations: [Mutation] = []
+    var indexedCount = 0
+
+    var effects: TagFileSideEffects {
+        TagFileSideEffects(
+            mutateTag: { [weak self] old, new, color in
+                self?.mutations.append(Mutation(old: old, new: new, color: color))
+            },
+            indexedFileCount: { [weak self] _ in self?.indexedCount ?? 0 })
+    }
 }
