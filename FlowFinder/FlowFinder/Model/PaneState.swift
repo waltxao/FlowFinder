@@ -69,6 +69,10 @@ struct PaneState: Equatable {
     /// B3 SF-4：当前面板是智能文件夹结果页（Spotlight 虚拟源）。
     /// 非 nil 时 `path` 只是 `.savedSearch` 的会话标识，列表来自查询而非目录枚举。
     var smartFolder: SmartFolder?
+    /// B3 SF-4 review I1：历史里的 `.savedSearch` 路径 → 智能文件夹。
+    /// 后退/前进经过智能文件夹时重新进入虚拟源，而不是把它当目录打开（会报错）。
+    /// 随 `captureSession()` 复制，切标签不丢。
+    var smartFolderLocations: [String: SmartFolder] = [:]
     /// B3 SF-4 review C1：Spotlight 完全未索引时的不可用原因（规格 §5.5 文案）。
     /// 非 nil 时列表显示状态页，且不会启动查询。
     var smartFolderUnavailableMessage: String?
@@ -256,6 +260,11 @@ public class PaneViewModel: ObservableObject {
         // 历史上限：超出时裁掉最旧条目，防止无限增长
         if state.history.count > 500 {
             state.history.removeFirst(state.history.count - 500)
+            // 同步裁掉已不在历史里的智能文件夹映射，避免无界增长。
+            let retained = Set(state.history)
+            state.smartFolderLocations = state.smartFolderLocations.filter {
+                retained.contains($0.key)
+            }
         }
         state.historyIndex = state.history.count - 1
         state.path = path
@@ -268,28 +277,34 @@ public class PaneViewModel: ObservableObject {
 
     func goBack() -> Bool {
         guard state.historyIndex > 0 else { return false }
-        clearSmartFolderSource()
         state.historyIndex -= 1
-        state.path = state.history[state.historyIndex]
-        state.selectedFiles.removeAll()
-        state.searchQuery = ""
-        state.tagFilter = nil  // 任务 F11-8: 导航时清除标签筛选
-        state.error = nil
-        loadDirectory()
+        restoreHistoryLocation()
         return true
     }
 
     func goForward() -> Bool {
         guard state.historyIndex < state.history.count - 1 else { return false }
-        clearSmartFolderSource()
         state.historyIndex += 1
-        state.path = state.history[state.historyIndex]
+        restoreHistoryLocation()
+        return true
+    }
+
+    /// I1：后退/前进落到历史里的目标位置。
+    /// 目标曾经是智能文件夹（映射里有 `.savedSearch` 路径）时重新进入虚拟源，
+    /// 否则按真实目录加载——否则会对 `.savedSearch` 文件做目录枚举并报错。
+    private func restoreHistoryLocation() {
+        let target = state.history[state.historyIndex]
+        clearSmartFolderSource()
+        state.path = target
         state.selectedFiles.removeAll()
         state.searchQuery = ""
         state.tagFilter = nil  // 任务 F11-8: 导航时清除标签筛选
         state.error = nil
-        loadDirectory()
-        return true
+        if let folder = state.smartFolderLocations[target] {
+            loadSmartFolder(folder, mode: .enter)
+        } else {
+            loadDirectory()
+        }
     }
 
     func goUp() {
@@ -337,7 +352,10 @@ public class PaneViewModel: ObservableObject {
         let entering = mode == .enter
         state.smartFolder = folder
         state.path = folder.url.path
+        // I1：记录路径 → 智能文件夹，后退/前进经过该路径时重新进入虚拟源。
+        state.smartFolderLocations[folder.url.path] = folder
         if entering {
+            recordSmartFolderHistory(path: folder.url.path)
             state.searchQuery = ""
             state.tagFilters = []
             state.selectedFiles = []
@@ -431,6 +449,23 @@ public class PaneViewModel: ObservableObject {
     func reloadSmartFolder() {
         guard let folder = state.smartFolder else { return }
         loadSmartFolder(folder, mode: .reload)
+    }
+
+    /// I1：进入智能文件夹时确保历史栈里有它的路径（直接载入/新会话时补一条）。
+    /// 已经在当前位置时不重复追加，避免后退一次又回到同一处。
+    private func recordSmartFolderHistory(path: String) {
+        if state.history.isEmpty {
+            state.history = [path]
+            state.historyIndex = 0
+            return
+        }
+        guard state.history.indices.contains(state.historyIndex),
+              state.history[state.historyIndex] != path else { return }
+        if state.historyIndex < state.history.count - 1 {
+            state.history = Array(state.history.prefix(state.historyIndex + 1))
+        }
+        state.history.append(path)
+        state.historyIndex = state.history.count - 1
     }
 
     /// I2：面板被折叠/隐藏或切到工具标签时停止在途查询，但保留虚拟源与结果。

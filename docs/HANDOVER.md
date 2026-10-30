@@ -1381,6 +1381,18 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
   4. 智能文件夹内「前往文件夹」被整体禁用（过度拦截）；外部重命名/删除已打开的智能文件夹不会刷新标签页标题/条件；删除/移动结果文件后索引延迟内可能出现幽灵条目。
   5. 深色/AX 未单独走查智能文件夹页面。
 - **提交**：智能文件夹链 `a32a2b3..948a0cf`（含各轮修复）+ 收口提交；未 push。
+- **2026-10-31 整分支评审修复（C1 + I1–I7，HEAD `f1177ba` 之上）**：
+  1. **C1 非无损改名**：`SmartFolder.isLossless`（sidecar 可读或 RawQuery 全子句识别 = true；部分解析 = false）。非无损文件夹的 `rename` 改为 `moveItem` 字节级搬动（不重写 plist/sidecar），`update`/编辑器保存抛 `notEditable` 明确文案；测试比对改名前后字节一致并断言 update 被拒。
+  2. **I1 后退/前进**：`PaneState.smartFolderLocations`（路径 → SmartFolder，随 `captureSession` 复制），`goBack`/`goForward` 目标路径是 `.savedSearch` 时重新进入虚拟源；导航测试覆盖「进入 → 真实目录 → 后退 → 前进」。
+  3. **I2 编辑条件入口**：侧栏右键新增「编辑条件…」（无损可用，非无损置灰 + tooltip），发窗口作用域 `.editSmartFolderRequested`；`MainWindowController` 用同一编辑器打开（服务仍走 `update`）。
+  4. **I3 外部变化**：`SmartFolderService.unreadableFolders`（解析失败的 `.savedSearch`）→ 侧栏禁用「无法读取」行（仅「在 Finder 中显示」，无删除）；`SmartFolderDirectoryWatcher`（FSEvents）注入式变化源 + `startWatching()`，应用激活时兜底 `reload()`；`reload()` 只在内容变化时广播。
+  5. **I4 文件夹排除**：`predicate` 与 `RawQuery` 都无条件带 `kMDItemContentType != "public.folder"`（对齐 `FinderFilesOnly`），解析器把该子句识别为中性；文件夹/文件字典对 + RawQuery 一致性测试。
+  6. **I5 标题**：`SmartFolderDisplay.headerTitle` =「名称 · 智能」；面包屑 `setSmartFolder` 单段渲染，不再显示 `*.savedSearch`；标题字符串测试。
+  7. **I6 虚拟路径隔离**：`SmartFolderActionPolicy.directoryPath` + `.lastPathPersistence` / `.globalSearchRoot` 决策；上次路径持久化、⌘⇧F 全局搜索根、工具上下文（目录类工具显示「先进入文件夹」）均走真实目录；纯函数/工具可用性测试。
+  8. **I7 结果截取**：`NSMetadataQuery` 提取在 `maxResults` 处停止并携带 `truncated` 标志，纯映射 `entries(fromItems:truncated:)` 输出截断说明；纯截断测试。
+- **测试（2026-10-31 修复轮实测）**：`SmartFolderTests` **87 条 0 失败**、`FFSidebarB2Tests` **10 条 0 失败**、`PaneStateDeleteFilterTests` **7 条 0 失败**（合计 **104 条 0 失败**，命令见 `.superpowers/sdd/2026-10-30-b3-smart-folders/final-fix-report.md`）。全量未重跑；基线仍为 846/844（2 条既有失败）。
+- **计划勘误（2026-10-30 智能文件夹计划）**：Task 2 的 `init { reload() }` 会重入 `dispatch_once`（实际改为 init 只加载、`reload()` 广播）；`NSButton(image:)`/`representedObject` 不存在（改配置式按钮 + URL 子类）；Task 2 的「4 tests」已过时（实际 30→当前 87）；Task 4 的 `SmartFolderQueryController.entries(from:)` 仅测试用，生产走 `SmartFolderQueryItem`；RawQuery 扩展名必须括号 + `||`；Task 5 的 `make build` 本轮未执行（仅测试）。
+- **延后 minor（记录，未实现）**：M1 SMB 未索引卷检测（探针只看本地卷）；M3 应用内改名/删除已打开标签页的协调（标题/条件刷新）；M4 sidecar `name` 与文件名漂移（外部重命名后显示名）；M5 静默失败（删除/重命名错误仅日志/alert 覆盖不全）；M6 空态文案优先级（截断说明 vs 搜索/标签筛选）；M7 编辑器打磨（命中数单行截断、sheet 每次输入重设尺寸）；M8 分层/文件体积/dead `openInFinder`；M9 glob 特殊字符转义（`*?[]`）；M10/M11 筛选与 `allFiles` 边界（stale 路径、搜索重置）；M12 测试卫生（真实目录读取、全局通知观察）；M13 仪表盘漂移；M14 不可用页重试/索引状态缓存失效。
 
 ## 2. 产品定位
 

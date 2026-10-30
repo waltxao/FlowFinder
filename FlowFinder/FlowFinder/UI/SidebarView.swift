@@ -264,6 +264,16 @@ class SidebarView: NSView, FFRegionAware {
     var smartFolderEmptyStateForTesting: NSTextField? {
         smartFoldersStack.arrangedSubviews.compactMap { $0 as? NSTextField }.first
     }
+    /// B3 I3：无法读取的 `.savedSearch` 行（禁用），供测试断言
+    var smartFolderUnreadableRowsForTesting: [NSButton] {
+        smartFolderRowsForTesting.filter { !$0.isEnabled }
+    }
+    /// B3 I2：某智能文件夹行的右键菜单（断言「编辑条件…」的可用性/提示）
+    func smartFolderMenuForTesting(_ url: URL) -> NSMenu? {
+        smartFolderRowsForTesting.first { row in
+            (row as? FFSmartFolderRowButton)?.folderURL?.standardizedFileURL == url.standardizedFileURL
+        }?.menu
+    }
 
     /// v0.8.0 P1: 侧边栏滚动容器——品牌区与底部工具行固定，中间内容整体滚动
     /// （访达同构：工具栏与底部不动，中间滚动；收藏 20+ 项不再溢出重叠）
@@ -691,7 +701,8 @@ class SidebarView: NSView, FFRegionAware {
     private func rebuildSmartFolders() {
         smartFoldersStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let folders = smartFolderService.folders
-        guard !folders.isEmpty else {
+        let unreadable = smartFolderService.unreadableFolders
+        guard !folders.isEmpty || !unreadable.isEmpty else {
             let empty = NSTextField(labelWithString: "暂无智能文件夹")
             empty.font = NSFont.systemFont(ofSize: 11)
             empty.textColor = .tertiaryLabelColor
@@ -702,6 +713,12 @@ class SidebarView: NSView, FFRegionAware {
             let row = makeSmartFolderRow(folder)
             smartFoldersStack.addArrangedSubview(row)
             // 加进 stack 后再激活跨视图约束（否则两者还没有共同祖先）。
+            row.widthAnchor.constraint(equalTo: smartFoldersStack.widthAnchor).isActive = true
+        }
+        // I3：解析失败的外部 `.savedSearch` 也要可见（禁用行、只能去 Finder 查看）。
+        for url in unreadable {
+            let row = makeUnreadableSmartFolderRow(url)
+            smartFoldersStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: smartFoldersStack.widthAnchor).isActive = true
         }
     }
@@ -719,20 +736,55 @@ class SidebarView: NSView, FFRegionAware {
         button.imagePosition = .imageLeading
         button.toolTip = folder.url.path
         button.folderURL = folder.url
-        button.menu = makeSmartFolderMenu(for: folder.url)
+        button.menu = makeSmartFolderMenu(for: folder)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.heightAnchor.constraint(equalToConstant: 24).isActive = true
         return button
     }
 
-    private func makeSmartFolderMenu(for url: URL) -> NSMenu {
+    /// I3：无法解析的 `.savedSearch`：禁用行，右键只保留「在 Finder 中显示」，不提供删除。
+    private func makeUnreadableSmartFolderRow(_ url: URL) -> NSButton {
+        let name = url.deletingPathExtension().lastPathComponent
+        let button = FFSmartFolderRowButton(title: "\(name)（无法读取）", target: nil, action: nil)
+        button.bezelStyle = .inline
+        button.isBordered = false
+        button.alignment = .left
+        button.font = NSFont.systemFont(ofSize: 12)
+        button.contentTintColor = .tertiaryLabelColor
+        button.image = NSImage(systemSymbolName: "sparkle.magnifyingglass",
+                               accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.isEnabled = false
+        button.toolTip = "无法读取此智能文件夹的条件；可在 Finder 中打开或修改"
+        button.folderURL = url
         let menu = NSMenu()
-        menu.addItem(smartFolderMenuItem("打开", action: #selector(openSmartFolderMenu(_:)), url: url))
-        menu.addItem(smartFolderMenuItem("重命名…", action: #selector(renameSmartFolderMenu(_:)), url: url))
-        menu.addItem(smartFolderMenuItem("删除…", action: #selector(deleteSmartFolderMenu(_:)), url: url))
+        menu.addItem(smartFolderMenuItem("在 Finder 中显示",
+                                         action: #selector(revealSmartFolderURLMenu(_:)), url: url))
+        button.menu = menu
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        return button
+    }
+
+    private func makeSmartFolderMenu(for folder: SmartFolder) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(smartFolderMenuItem("打开", action: #selector(openSmartFolderMenu(_:)),
+                                         url: folder.url))
+        // I2：编辑器入口。非无损文件夹只能原样改名，不能改条件（置灰并说明原因）。
+        let edit = smartFolderMenuItem("编辑条件…", action: #selector(editSmartFolderMenu(_:)),
+                                       url: folder.url)
+        edit.isEnabled = folder.isLossless
+        edit.toolTip = folder.isLossless
+            ? "编辑名称与搜索条件"
+            : "该智能文件夹包含无法识别的条件，编辑会丢失这些条件"
+        menu.addItem(edit)
+        menu.addItem(smartFolderMenuItem("重命名…", action: #selector(renameSmartFolderMenu(_:)),
+                                         url: folder.url))
+        menu.addItem(smartFolderMenuItem("删除…", action: #selector(deleteSmartFolderMenu(_:)),
+                                         url: folder.url))
         menu.addItem(.separator())
         menu.addItem(smartFolderMenuItem("在 Finder 中显示",
-                                         action: #selector(revealSmartFolderMenu(_:)), url: url))
+                                         action: #selector(revealSmartFolderMenu(_:)), url: folder.url))
         return menu
     }
 
@@ -765,6 +817,20 @@ class SidebarView: NSView, FFRegionAware {
     @objc private func revealSmartFolderMenu(_ sender: NSMenuItem) {
         guard let folder = smartFolder(for: sender.representedObject) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([folder.url])
+    }
+
+    /// I3：无法读取行的「在 Finder 中显示」——只有 URL，没有可解析的 SmartFolder。
+    @objc private func revealSmartFolderURLMenu(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// I2：「编辑条件…」→ 只发意图（携带发起窗口与文件夹），编辑器由 MainWindowController 打开。
+    @objc private func editSmartFolderMenu(_ sender: NSMenuItem) {
+        guard let folder = smartFolder(for: sender.representedObject),
+              folder.isLossless else { return }
+        NotificationCenter.default.post(name: .editSmartFolderRequested, object: window,
+                                        userInfo: ["folder": folder])
     }
 
     @objc private func renameSmartFolderMenu(_ sender: NSMenuItem) {

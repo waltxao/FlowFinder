@@ -134,4 +134,111 @@ final class FFSidebarB2Tests: XCTestCase {
         XCTAssertEqual(received.name, folder.name)
         XCTAssertEqual(received.criteria, folder.criteria)
     }
+
+    // MARK: - I2 / I3：编辑条件入口与无法读取行
+
+    private func makeWindowSidebar(service: SmartFolderService) -> (NSWindow, SidebarView) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let sidebar = makeSidebar(service: service)
+        window.contentView = sidebar
+        sidebar.layoutSubtreeIfNeeded()
+        return (window, sidebar)
+    }
+
+    /// I2：右键「编辑条件…」只在无损文件夹上可用，点击后发出窗口作用域的
+    /// `.editSmartFolderRequested`，payload 携带同一个 SmartFolder。
+    func testSmartFolderEditMenuPostsWindowScopedRequestForLosslessFolder() throws {
+        let dir = try makeTempSmartFolderDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "报表",
+                                                  criteria: SmartFolderCriteria(nameContains: "报表")))
+        let (window, sidebar) = makeWindowSidebar(service: service)
+        defer { window.orderOut(nil) }
+
+        let menu = try XCTUnwrap(sidebar.smartFolderMenuForTesting(folder.url))
+        let edit = try XCTUnwrap(menu.items.first { $0.title == "编辑条件…" })
+        XCTAssertTrue(edit.isEnabled)
+        XCTAssertNotNil(edit.toolTip)
+
+        var captured: Notification?
+        let token = NotificationCenter.default.addObserver(
+            forName: .editSmartFolderRequested, object: nil, queue: nil
+        ) { captured = $0 }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        XCTAssertTrue(NSApp.sendAction(edit.action!, to: edit.target, from: edit))
+
+        let notification = try XCTUnwrap(captured)
+        XCTAssertTrue(notification.object as AnyObject? === window,
+                      "编辑请求必须携带发起窗口")
+        let received = try XCTUnwrap(notification.userInfo?["folder"] as? SmartFolder)
+        XCTAssertEqual(received.url.standardizedFileURL, folder.url.standardizedFileURL)
+        XCTAssertTrue(received.isLossless)
+    }
+
+    /// I2：非无损（外部混有条件）的文件夹不能编辑，菜单项置灰并说明原因。
+    func testSmartFolderEditMenuDisabledForNonLosslessFolder() throws {
+        let dir = try makeTempSmartFolderDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appendingPathComponent("外部.savedSearch")
+        let raw = "kMDItemFSName == \"*报表*\"cd && kMDItemContentType == \"com.adobe.pdf\""
+        let plist: [String: Any] = ["CompatibleVersion": 1, "RawQuery": raw,
+                                    "RawQueryDict": ["FinderFilesOnly": true, "RawQuery": raw]]
+        try PropertyListSerialization
+            .data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: url)
+
+        let service = SmartFolderService(directory: dir)
+        XCTAssertEqual(service.folders.count, 1)
+        let folder = try XCTUnwrap(service.folders.first)
+        XCTAssertFalse(folder.isLossless)
+
+        let (window, sidebar) = makeWindowSidebar(service: service)
+        defer { window.orderOut(nil) }
+
+        let menu = try XCTUnwrap(sidebar.smartFolderMenuForTesting(folder.url))
+        let edit = try XCTUnwrap(menu.items.first { $0.title == "编辑条件…" })
+        XCTAssertFalse(edit.isEnabled)
+        let tooltip = try XCTUnwrap(edit.toolTip)
+        XCTAssertTrue(tooltip.contains("无法识别"), tooltip)
+
+        var posted = false
+        let token = NotificationCenter.default.addObserver(
+            forName: .editSmartFolderRequested, object: nil, queue: nil) { _ in posted = true }
+        defer { NotificationCenter.default.removeObserver(token) }
+        // 即使被程序化触发，处理器也必须拦住非无损文件夹（不发编辑通知）。
+        _ = NSApp.sendAction(edit.action!, to: edit.target, from: edit)
+        XCTAssertFalse(posted)
+    }
+
+    /// I3：解析失败的 `.savedSearch` 渲染为禁用行，右键只有「在 Finder 中显示」，没有删除。
+    func testUnreadableSavedSearchesRenderDisabledRevealOnlyRows() throws {
+        let dir = try makeTempSmartFolderDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let good = try XCTUnwrap(
+            SmartFolderService(directory: dir).create(
+                name: "报表", criteria: SmartFolderCriteria(nameContains: "报表")))
+        let bad = dir.appendingPathComponent("坏.savedSearch")
+        try Data("not a plist".utf8).write(to: bad)
+
+        let service = SmartFolderService(directory: dir)
+        let sidebar = makeSidebar(service: service)
+
+        XCTAssertEqual(sidebar.smartFolderRowsForTesting.map(\.title), ["报表", "坏（无法读取）"])
+        let rows = sidebar.smartFolderRowsForTesting
+        XCTAssertTrue(rows[0].isEnabled)
+        XCTAssertFalse(rows[1].isEnabled, "无法读取的智能文件夹行必须禁用")
+
+        let menu = try XCTUnwrap(rows[1].menu)
+        XCTAssertEqual(menu.items.map(\.title), ["在 Finder 中显示"])
+        XCTAssertFalse(menu.items.contains { $0.title.contains("删除") })
+        XCTAssertTrue(rows[1].toolTip?.contains("无法读取") == true)
+        _ = good
+    }
 }

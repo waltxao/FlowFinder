@@ -93,6 +93,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // 测试宿主不注册——否则用例加载临时目录会按用户规则改写真实文件标签。
             TagRuleService.shared.start()
 
+            // B3 I3：监听 `~/Library/Saved Searches`，Finder 新建/改名/删除智能文件夹后
+            // 侧栏无需重启即可刷新（应用激活时还会再兜底 reload 一次）。
+            SmartFolderService.shared.startWatching()
+
             let controller = MainWindowController()
             controller.showWindow(nil)
             self.mainWindowController = controller
@@ -151,6 +155,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    /// B3 I3：切回应用时重新扫描 Saved Searches（FSEvents 不可用/测试沙箱时的兜底）。
+    /// `reload()` 只在内容变化时广播，不会每次激活都重建侧栏。
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+        guard !isRunningTests else { return }
+        SmartFolderService.shared.reload()
     }
 
     /// 同 Bundle ID 的另一个进程还在跑时，明确告诉用户“你打开的是哪一份”，

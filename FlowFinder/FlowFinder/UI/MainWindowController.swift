@@ -2303,6 +2303,11 @@ public class MainWindowController: NSWindowController {
             self, selector: #selector(handleOpenSmartFolderRequested(_:)),
             name: .openSmartFolderRequested, object: nil
         )
+        // B3 I2：侧栏右键「编辑条件…」→ 打开同一个编辑器（编辑已有条件）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleEditSmartFolderRequested(_:)),
+            name: .editSmartFolderRequested, object: nil
+        )
         // B7 #4：文件夹右键「在新标签页中打开」（当前面板组末尾新建并激活）
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleFileListOpenInNewTab(_:)),
@@ -2407,6 +2412,15 @@ public class MainWindowController: NSWindowController {
         guard let source = notification.object as? NSWindow, source === window,
               let folder = notification.userInfo?["folder"] as? SmartFolder else { return }
         openSmartFolder(folder)
+    }
+
+    /// B3 I2：侧栏右键「编辑条件…」→ 用同一个编辑器打开已有条件。
+    /// 只接受无损文件夹（非无损条件的重写在服务层被拒绝，这里提前拦下）。
+    @objc private func handleEditSmartFolderRequested(_ notification: Notification) {
+        guard let source = notification.object as? NSWindow, source === window,
+              let folder = notification.userInfo?["folder"] as? SmartFolder,
+              folder.isLossless else { return }
+        presentSmartFolderEditor(folder: folder, initialCriteria: nil)
     }
 
     /// 在当前活动面板新建（或复用同文件夹的）文件标签，内容为智能文件夹虚拟源。
@@ -2927,7 +2941,12 @@ public class MainWindowController: NSWindowController {
         let breadcrumbBar = side == .left ? leftBreadcrumbBar : rightBreadcrumbBar
         let fileListView = side == .left ? leftFileListView : rightFileListView
 
-        breadcrumbBar?.setPath(state.path)
+        // B3 I5：智能文件夹的面包屑显示「名称 · 智能」，不显示 `.savedSearch` 文件名。
+        if let folder = state.smartFolder {
+            breadcrumbBar?.setSmartFolder(folder)
+        } else {
+            breadcrumbBar?.setPath(state.path)
+        }
         toolbar?.setCanGoBack(state.historyIndex > 0)
         toolbar?.setCanGoForward(state.historyIndex < state.history.count - 1)
         toolbar?.setViewMode(state.viewMode)
@@ -3020,8 +3039,12 @@ public class MainWindowController: NSWindowController {
     /// 指定面板的工具上下文（底栏工具模块按面板各自取）。
     func toolContext(for side: PaneSide) -> FFToolContext {
         let viewModel = side == .left ? leftPaneViewModel : rightPaneViewModel
+        // B3 I6：`.savedSearch` 不是目录——目录类工具（查重/批量整理）看到空路径时
+        // 走「先进入文件夹」，而不是去扫描一个文件。
+        let directoryPath = SmartFolderActionPolicy.directoryPath(
+            viewModel.state.path, isSmartFolder: viewModel.isSmartFolder) ?? ""
         let context = toolCoordinator.context(activePane: side,
-                                              currentPath: viewModel.state.path,
+                                              currentPath: directoryPath,
                                               selection: viewModel.selectedFiles,
                                               window: self)
         context.hasTasks = FFTaskPresence.summary().hasTasks
@@ -3778,10 +3801,19 @@ public class MainWindowController: NSWindowController {
         if !MainWindowController.isRunningTests {
             for (vm, key) in [(leftPaneViewModel, FFStartupPath.lastLeftKey),
                               (rightPaneViewModel, FFStartupPath.lastRightKey)] {
-                vm.$state.map(\.path).removeDuplicates().sink { path in
-                    guard !path.isEmpty else { return }
-                    UserDefaults.standard.set(path, forKey: key)
-                }.store(in: &cancellables)
+                // B3 I6：智能文件夹的 `path` 是 `.savedSearch` 文件，记住它会在下次启动时
+                // 直接打开一个「目录不存在」的文件路径；只持久化真实目录。
+                vm.$state
+                    .removeDuplicates { lhs, rhs in
+                        lhs.path == rhs.path && lhs.isSmartFolder == rhs.isSmartFolder
+                    }
+                    .sink { state in
+                        guard let path = SmartFolderActionPolicy.directoryPath(
+                            state.path, isSmartFolder: state.isSmartFolder),
+                            !path.isEmpty else { return }
+                        UserDefaults.standard.set(path, forKey: key)
+                    }
+                    .store(in: &cancellables)
             }
         }
 

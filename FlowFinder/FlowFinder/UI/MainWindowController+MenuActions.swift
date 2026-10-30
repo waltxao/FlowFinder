@@ -1063,7 +1063,11 @@ extension MainWindowController: NSMenuItemValidation {
 
     /// Wave2 P1：全局搜索面板（⌘⇧F，原 ⌘F 行为）
     @objc func menuGlobalSearch(_ sender: Any?) {
-        let path = activePaneViewModel.currentPath
+        // B3 I6：智能文件夹的 currentPath 是 `.savedSearch` 文件，不是搜索根；
+        // 传空路径让搜索面板回到「全部范围」。
+        let path = SmartFolderActionPolicy.directoryPath(
+            activePaneViewModel.currentPath,
+            isSmartFolder: activePaneViewModel.isSmartFolder) ?? ""
         SearchPanelController.shared.onNavigateToPath = { [weak self] resultPath in
             self?.activePaneViewModel.navigate(to: (resultPath as NSString).deletingLastPathComponent,
                                                selecting: resultPath)

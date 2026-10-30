@@ -31,6 +31,13 @@ enum FFBreadcrumbSegments {
         return prefix + first
     }
 
+    /// 智能文件夹（虚拟源）的面包屑：单段「名称 · 智能」，绝不显示 `.savedSearch` 文件名（I5）。
+    /// 段路径仍是 `.savedSearch` 路径，仅用于点击回到同一唯一来源。
+    static func makeSmartFolder(name: String, path: String) -> [Segment] {
+        guard !path.isEmpty else { return [] }
+        return [Segment(name: SmartFolderDisplay.headerTitle(name: name), path: path)]
+    }
+
     /// - Parameters:
     ///   - absolutePath: 绝对路径
     ///   - volumeName: 给定挂载点返回显示名（注入以便单测，不必真的读盘）
@@ -76,12 +83,11 @@ class BreadcrumbBar: NSView, FFRegionAware {
     weak var delegate: BreadcrumbBarDelegate?
 
     /// 当前路径（绝对路径）。set 后触发重建分段。
-    private(set) var path: String = "" {
-        didSet {
-            guard oldValue != path else { return }
-            rebuildSegments()
-        }
-    }
+    private(set) var path: String = ""
+
+    /// 当前为智能文件夹结果页时的文件夹名（I5）。非 nil 时面包屑显示「名称 · 智能」，
+    /// 而不是 `.savedSearch` 路径。
+    private(set) var smartFolderName: String?
 
     // MARK: 视图层级
 
@@ -181,7 +187,18 @@ class BreadcrumbBar: NSView, FFRegionAware {
 
     /// 设置当前路径（绝对路径）。空字符串清空分段。
     func setPath(_ path: String) {
+        let changed = self.path != path || smartFolderName != nil
         self.path = path
+        smartFolderName = nil
+        if changed { rebuildSegments() }
+    }
+
+    /// 设置智能文件夹来源：面包屑显示「名称 · 智能」，路径仅作为会话标识。
+    func setSmartFolder(_ folder: SmartFolder) {
+        let changed = path != folder.url.path || smartFolderName != folder.name
+        path = folder.url.path
+        smartFolderName = folder.name
+        if changed { rebuildSegments() }
     }
 
     // MARK: - 路径分段构建
@@ -189,7 +206,12 @@ class BreadcrumbBar: NSView, FFRegionAware {
     /// 解析绝对路径为分段列表。
     /// 首段为路径所属的卷（根卷或挂载卷），每段 absolutePath 为该层级的绝对路径。
     private func parseSegments(from absolutePath: String) -> [(name: String, absolutePath: String)] {
-        FFBreadcrumbSegments
+        if let smartFolderName {
+            return FFBreadcrumbSegments
+                .makeSmartFolder(name: smartFolderName, path: absolutePath)
+                .map { (name: $0.name, absolutePath: $0.path) }
+        }
+        return FFBreadcrumbSegments
             .make(for: absolutePath, volumeName: { self.volumeName(at: $0) })
             .map { (name: $0.name, absolutePath: $0.path) }
     }

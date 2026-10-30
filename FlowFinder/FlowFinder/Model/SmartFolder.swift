@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import Darwin
 import Foundation
 
@@ -43,10 +44,46 @@ struct SmartFolder: Equatable {
     let url: URL
     var name: String
     var criteria: SmartFolderCriteria
+    /// 条件是否可无损回写。
+    ///
+    /// `true` = 本 App 写出的 sidecar 可读，或外部 `RawQuery` 的每个子句都被完整识别；
+    /// `false` = 只解析出部分条件（例如 Finder 文件里混有本 App 不支持的子句）。
+    /// 非无损文件夹只能原样搬动文件（重命名 = 字节级 move），不能走编辑/重写，
+    /// 否则未识别的条件会被静默丢弃（C1）。
+    let isLossless: Bool
+
+    init(url: URL, name: String, criteria: SmartFolderCriteria, isLossless: Bool = true) {
+        self.url = url
+        self.name = name
+        self.criteria = criteria
+        self.isLossless = isLossless
+    }
+}
+
+/// 智能文件夹的展示文案（纯函数，便于单测）。
+///
+/// 结果页/面包屑显示文件夹名与「智能」标记，绝不把 `.savedSearch` 文件名漏给用户（I5）。
+enum SmartFolderDisplay {
+    static let marker = "智能"
+
+    /// 面包屑/大标题：`报表 · 智能`。
+    static func headerTitle(_ folder: SmartFolder) -> String {
+        headerTitle(name: folder.name)
+    }
+
+    static func headerTitle(name: String) -> String {
+        "\(name) · \(marker)"
+    }
 }
 
 /// 条件 → Spotlight `NSPredicate` / Finder `RawQuery` 字符串。
 enum SmartFolderQuery {
+    /// 文件夹排除子句：Finder 的 `RawQueryDict.FinderFilesOnly` 只返回文件，
+    /// 本 App 的查询必须显式排除 `public.folder`（I4）。predicate 与 RawQuery 都无条件带上，
+    /// 而不是只在扩展名条件里——否则按名称/标签/大小的智能文件夹会把文件夹也列出来。
+    static let folderExclusionKey = "kMDItemContentType"
+    static let folderContentType = "public.folder"
+
     static func predicate(for criteria: SmartFolderCriteria) -> NSPredicate {
         var parts: [NSPredicate] = []
 
@@ -60,10 +97,7 @@ enum SmartFolderQuery {
             let matches = extensions.map {
                 NSPredicate(format: "kMDItemFSName ENDSWITH[cd] %@", ".\($0)")
             }
-            let anyExtension = NSCompoundPredicate(orPredicateWithSubpredicates: matches)
-            // 后缀匹配会命中同名文件夹；扩展名筛选只应返回文件。
-            let notFolder = NSPredicate(format: "kMDItemContentType != %@", "public.folder")
-            parts.append(NSCompoundPredicate(andPredicateWithSubpredicates: [anyExtension, notFolder]))
+            parts.append(NSCompoundPredicate(orPredicateWithSubpredicates: matches))
         }
 
         if let min = criteria.minSize {
@@ -84,15 +118,17 @@ enum SmartFolderQuery {
             parts.append(NSPredicate(format: "ANY kMDItemUserTags == %@", tag))
         }
 
-        return parts.isEmpty
-            ? NSPredicate(value: false)
-            : NSCompoundPredicate(andPredicateWithSubpredicates: parts)
+        // 空条件仍是「匹配不到任何文件」：不把排除文件夹当成唯一条件（那会列出全部文件）。
+        guard !parts.isEmpty else { return NSPredicate(value: false) }
+        parts.insert(NSPredicate(format: "%K != %@", folderExclusionKey, folderContentType), at: 0)
+        return NSCompoundPredicate(andPredicateWithSubpredicates: parts)
     }
 
     /// Finder/Spotlight 查询串（`.savedSearch` 的 `RawQuery`）。
     ///
     /// 引号字符串中的 `\` 与 `"` 会被转义；扩展名之间是 OR，必须用括号分组，
     /// 否则 `A == "*.png"cd && A == "*.pdf"cd` 永远匹配不到文件。
+    /// 文件夹排除子句放在最前，与 `predicate(for:)` / `FinderFilesOnly` 语义一致。
     static func rawQuery(for criteria: SmartFolderCriteria) -> String {
         var parts: [String] = []
 
@@ -117,7 +153,9 @@ enum SmartFolderQuery {
             parts.append("kMDItemUserTags == \"\(escaped(tag))\"")
         }
 
-        return parts.isEmpty ? "false" : parts.joined(separator: " && ")
+        guard !parts.isEmpty else { return "false" }
+        parts.insert("\(folderExclusionKey) != \"\(folderContentType)\"", at: 0)
+        return parts.joined(separator: " && ")
     }
 
     /// 转义 Spotlight 查询字符串字面量中的反斜杠与双引号。
@@ -133,11 +171,29 @@ enum SmartFolderQuery {
     /// - 空串与 `false` 都是合法的「空条件」（匹配不到任何文件）。
     /// - 非空但没有任何子句可识别时返回 `nil`（不支持），避免把未知查询退化成「匹配所有」。
     static func criteria(fromRawQuery raw: String) -> SmartFolderCriteria? {
+        parse(rawQuery: raw)?.criteria
+    }
+
+    /// RawQuery 解析结果的完整度。
+    struct RawQueryParse: Equatable {
+        let criteria: SmartFolderCriteria
+        /// 是否存在无法识别的子句：为 true 时条件不完整，重写会丢条件（C1）。
+        let hasUnrecognizedClauses: Bool
+
+        var isLossless: Bool { !hasUnrecognizedClauses }
+    }
+
+    /// 解析 RawQuery 并报告是否完整。`nil` = 完全不支持（一个可识别条件都没有）。
+    static func parse(rawQuery raw: String) -> RawQueryParse? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return SmartFolderCriteria() }
+        if trimmed.isEmpty {
+            return RawQueryParse(criteria: SmartFolderCriteria(), hasUnrecognizedClauses: false)
+        }
 
         let unwrapped = stripOuterParens(trimmed)
-        if unwrapped == "false" { return SmartFolderCriteria() }
+        if unwrapped == "false" {
+            return RawQueryParse(criteria: SmartFolderCriteria(), hasUnrecognizedClauses: false)
+        }
 
         let clauses = splitTopLevel(unwrapped, separator: "&&")
             .map { stripOuterParens($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -146,8 +202,11 @@ enum SmartFolderQuery {
 
         var criteria = SmartFolderCriteria()
         var recognized = 0
+        var unrecognized = 0
 
         for clause in clauses {
+            // 文件夹排除子句由 predicate/rawQuery 无条件生成，不是用户条件：识别并忽略。
+            if isFolderExclusionClause(clause) { continue }
             if let extensions = extensionValues(in: clause) {
                 criteria.extensions = (criteria.extensions ?? []) + extensions
                 recognized += 1
@@ -160,6 +219,8 @@ enum SmartFolderQuery {
                 } else if value.count > 2, value.hasPrefix("*.") {
                     criteria.extensions = (criteria.extensions ?? []) + [String(value.dropFirst(2))]
                     recognized += 1
+                } else {
+                    unrecognized += 1
                 }
                 continue
             }
@@ -188,9 +249,18 @@ enum SmartFolderQuery {
                 recognized += 1
                 continue
             }
+            unrecognized += 1
         }
 
-        return recognized > 0 ? criteria : nil
+        guard recognized > 0 else { return nil }
+        return RawQueryParse(criteria: criteria, hasUnrecognizedClauses: unrecognized > 0)
+    }
+
+    /// `kMDItemContentType != "public.folder"`（空格、单双引号容忍）。
+    private static func isFolderExclusionClause(_ clause: String) -> Bool {
+        let squashed = clause.filter { !$0.isWhitespace }
+        return squashed == "\(folderExclusionKey)!=\"\(folderContentType)\""
+            || squashed == "\(folderExclusionKey)!='\(folderContentType)'"
     }
 
     // MARK: - RawQuery parsing helpers
@@ -451,9 +521,11 @@ enum SavedSearchCodec {
         }
 
         // 外部 Finder 创建的智能文件夹（或 RawQuery 已被改写）：只能从 RawQuery 尽力恢复，
-        // 无法识别时返回 nil（不支持），不猜测条件。
-        guard let criteria = SmartFolderQuery.criteria(fromRawQuery: raw) else { return nil }
-        return SmartFolder(url: url, name: fallbackName, criteria: criteria)
+        // 无法识别时返回 nil（不支持），不猜测条件。混有无法识别子句时标为非无损（C1）：
+        // 侧栏只能原样改名，编辑器拒绝改写，避免静默丢条件。
+        guard let parsed = SmartFolderQuery.parse(rawQuery: raw) else { return nil }
+        return SmartFolder(url: url, name: fallbackName, criteria: parsed.criteria,
+                           isLossless: parsed.isLossless)
     }
 
     private static func sidecar(for folder: SmartFolder, rawQuery: String) -> [String: Any] {
@@ -485,6 +557,87 @@ enum SavedSearchCodec {
     }
 }
 
+/// 智能文件夹目录的变化来源（FSEvents 或测试注入的替身）。
+protocol SmartFolderChangeSource: AnyObject {
+    var onChange: (() -> Void)? { get set }
+    func start()
+    func stop()
+}
+
+/// `~/Library/Saved Searches` 的轻量 FSEvents 监听：Finder 新建/改名/删除智能文件夹后，
+/// 服务无需重启即可刷新侧栏（I3）。目录尚不存在时 `start()` 直接返回，由服务在
+/// 首次创建目录后再次调用。
+final class SmartFolderDirectoryWatcher: SmartFolderChangeSource {
+    var onChange: (() -> Void)?
+
+    private let directory: URL
+    private let queue = DispatchQueue(label: "com.flowfinder.fsevents.smartfolders")
+    private var stream: FSEventStreamRef?
+
+    init(directory: URL) {
+        self.directory = directory
+    }
+
+    func start() {
+        queue.sync {
+            guard stream == nil,
+                  FileManager.default.fileExists(atPath: directory.path) else { return }
+            var context = FSEventStreamContext(
+                version: 0,
+                info: Unmanaged.passUnretained(self).toOpaque(),
+                retain: nil,
+                release: nil,
+                copyDescription: nil
+            )
+            let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)
+            let created = FSEventStreamCreate(
+                kCFAllocatorDefault,
+                ffSmartFolderFSEventsCallback,
+                &context,
+                [directory.path] as CFArray,
+                FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                0.3,
+                flags
+            )
+            guard let created else { return }
+            FSEventStreamSetDispatchQueue(created, queue)
+            guard FSEventStreamStart(created) else {
+                FSEventStreamInvalidate(created)
+                FSEventStreamRelease(created)
+                return
+            }
+            stream = created
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            if let stream {
+                FSEventStreamStop(stream)
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+            }
+            stream = nil
+        }
+    }
+
+    fileprivate func deliver() {
+        onChange?()
+    }
+
+    deinit {
+        stop()
+    }
+}
+
+/// FSEvents 回调（C 函数指针；只关心「有变化」，不解析具体路径）。
+private let ffSmartFolderFSEventsCallback: FSEventStreamCallback = {
+    _, info, numEvents, _, _, _ in
+    guard let info, numEvents > 0 else { return }
+    let watcher = Unmanaged<SmartFolderDirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
+    watcher.deliver()
+}
+
 /// `~/Library/Saved Searches` 的智能文件夹服务：列表、创建、重命名、删除。
 ///
 /// 所有 UI 通过 `SmartFolderService.shared` 使用；`directory` 可注入，测试只操作临时目录，
@@ -495,20 +648,35 @@ enum SavedSearchCodec {
 final class SmartFolderService {
     static let shared = SmartFolderService()
     private(set) var folders: [SmartFolder] = []
+    /// 解析失败（非 plist / 无 RawQuery / 条件完全不支持）的 `.savedSearch`（I3）。
+    /// 侧栏以禁用的「无法读取」行展示，只允许「在 Finder 中显示」，不删除。
+    private(set) var unreadableFolders: [URL] = []
     private let directory: URL
     private let writer: SavedSearchWriter
+    private var changeSource: SmartFolderChangeSource?
+    /// 上一次成功加载的结果签名：目录监听/应用激活触发的 reload 只在内容变化时广播。
+    private var loadedSignature: String?
+    private var startedWatching = false
 
     /// 写入 `.savedSearch` 的注入点（默认 `SavedSearchCodec.write`）。
     /// 测试用它模拟 FinderInfo 失败，验证半成品的清理。
     typealias SavedSearchWriter = (SmartFolder, URL) throws -> Void
 
     init(directory: URL = SmartFolderService.defaultDirectory(),
-         writer: @escaping SavedSearchWriter = { try SavedSearchCodec.write($0, to: $1) }) {
+         writer: @escaping SavedSearchWriter = { try SavedSearchCodec.write($0, to: $1) },
+         changeSource: SmartFolderChangeSource? = nil) {
         self.directory = directory
         self.writer = writer
         // 只加载、不广播：`init` 期间 `shared` 仍在 dispatch_once 内，
         // 观察者若在回调里访问 `SmartFolderService.shared` 会重入静态初始化并崩溃。
         loadFolders()
+        if let changeSource {
+            self.changeSource = changeSource
+            wireChangeSource()
+            // 注入的替身由测试自动启动；真实 watcher 只由 `startWatching()` 启动
+            // （避免每个临时目录服务都开一条 FSEvents 流）。
+            changeSource.start()
+        }
     }
 
     static func defaultDirectory() -> URL {
@@ -516,9 +684,30 @@ final class SmartFolderService {
             .appendingPathComponent("Library/Saved Searches", isDirectory: true)
     }
 
+    /// 开始监听目录变化（应用启动时由 `AppDelegate` 调用；测试可注入替身并自动启动）。
+    /// 目录尚不存在时先记录意图，`create` 补建目录后会再次尝试。
+    func startWatching() {
+        startedWatching = true
+        if changeSource == nil {
+            changeSource = SmartFolderDirectoryWatcher(directory: directory)
+            wireChangeSource()
+        }
+        changeSource?.start()
+    }
+
+    private func wireChangeSource() {
+        changeSource?.onChange = { [weak self] in
+            // FSEvents 回调在私有队列：列表/通知都在主线程落地。
+            DispatchQueue.main.async { self?.reload() }
+        }
+    }
+
     /// 重新扫描目录并广播 `.smartFoldersDidChange`（侧栏据此重建行）。
+    /// 外部变化触发时内容未变则不广播，避免每次激活应用都重建侧栏。
     func reload() {
+        let previous = loadedSignature
         loadFolders()
+        guard loadedSignature != previous else { return }
         NotificationCenter.default.post(name: .smartFoldersDidChange, object: nil)
     }
 
@@ -526,15 +715,38 @@ final class SmartFolderService {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles])) ?? []
-        folders = urls.filter { $0.pathExtension == "savedSearch" }
-            .compactMap(SavedSearchCodec.read)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let candidates = urls.filter { $0.pathExtension == "savedSearch" }
+        var loaded: [SmartFolder] = []
+        var unreadable: [URL] = []
+        for url in candidates {
+            if let folder = SavedSearchCodec.read(url: url) {
+                loaded.append(folder)
+            } else {
+                unreadable.append(url)
+            }
+        }
+        folders = loaded.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        unreadableFolders = unreadable.sorted {
+            $0.deletingPathExtension().lastPathComponent
+                .localizedStandardCompare($1.deletingPathExtension().lastPathComponent) == .orderedAscending
+        }
+        loadedSignature = signature()
+    }
+
+    private func signature() -> String {
+        let readable = folders.map {
+            "\($0.url.standardizedFileURL.path)|\($0.name)|\($0.isLossless)|\($0.criteria)"
+        }
+        let broken = unreadableFolders.map { $0.standardizedFileURL.path }
+        return (readable + broken).joined(separator: "\n")
     }
 
     func create(name: String, criteria: SmartFolderCriteria) throws -> SmartFolder? {
         guard let trimmed = try validatedName(name) else { return nil }
         // 首次使用时 `~/Library/Saved Searches` 可能不存在；写入前先补建目录。
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // 目录此前不存在时 watcher 可能未启动成功：现在补一次（幂等）。
+        if startedWatching { changeSource?.start() }
         let url = uniqueURL(for: trimmed)
         guard isContainedInDirectory(url) else {
             throw SmartFolderServiceError.targetOutsideDirectory(url)
@@ -559,7 +771,35 @@ final class SmartFolderService {
         }
         // 同名（含大小写完全相同）为无操作：否则 uniqueURL 会把自身文件当作重名冲突。
         guard trimmed != folder.name else { return folder }
+        // C1：条件不完整的外部 `.savedSearch` 只能原样搬动文件（字节级），
+        // 绝不重新序列化——否则未识别的 RawQuery 子句会被丢掉。
+        guard folder.isLossless else {
+            return try moveVerbatim(folder, to: trimmed)
+        }
         return try update(folder, name: trimmed, criteria: folder.criteria)
+    }
+
+    /// 非无损文件夹的改名：`moveItem` 搬动原文件，内容与 FinderInfo 一个字节都不改。
+    private func moveVerbatim(_ folder: SmartFolder, to name: String) throws -> SmartFolder {
+        let url = uniqueURL(for: name, excluding: folder.url)
+        guard isContainedInDirectory(url) else {
+            throw SmartFolderServiceError.targetOutsideDirectory(url)
+        }
+        if isSameFile(url, folder.url) {
+            // 仅大小写不同（大小写不敏感卷）：先搬到临时名，再落到目标名。
+            let temporary = directory.appendingPathComponent(".rename-\(UUID().uuidString).savedSearch")
+            try FileManager.default.moveItem(at: folder.url, to: temporary)
+            do {
+                try FileManager.default.moveItem(at: temporary, to: url)
+            } catch {
+                try? FileManager.default.moveItem(at: temporary, to: folder.url)
+                throw error
+            }
+        } else {
+            try FileManager.default.moveItem(at: folder.url, to: url)
+        }
+        reload()
+        return SmartFolder(url: url, name: name, criteria: folder.criteria, isLossless: false)
     }
 
     /// 原地更新名称与条件（编辑器保存路径）。
@@ -569,6 +809,11 @@ final class SmartFolderService {
     func update(_ folder: SmartFolder, name: String,
                 criteria: SmartFolderCriteria) throws -> SmartFolder? {
         guard let trimmed = try validatedName(name) else { return nil }
+        // C1：非无损文件夹（外部创建、混有无法识别的条件）不得被编辑器重写，
+        // 否则写入的 RawQuery 会丢掉未识别的子句。只能原样改名或删除。
+        guard folder.isLossless else {
+            throw SmartFolderServiceError.notEditable(folder.url)
+        }
         // 源 URL 必须在服务目录内：否则删除源文件会波及用户的任意文件。
         guard isContainedInDirectory(folder.url) else {
             throw SmartFolderServiceError.folderOutsideDirectory(folder.url)
@@ -665,10 +910,20 @@ enum SmartFolderActionPolicy {
         /// 目录范围工具（重复文件扫描 / 批量整理 / 前往文件夹预填）：
         /// 智能文件夹的 `path` 只是 `.savedSearch` 文件，不是可扫描/整理的目录。
         case directoryTool
+        /// 记住上次打开的位置：不能把 `.savedSearch` 路径写进启动路径（I6）。
+        case lastPathPersistence
+        /// 全局搜索的起始目录：`.savedSearch` 不是目录（I6）。
+        case globalSearchRoot
     }
 
     static func isAllowed(_: Change, isSmartFolder: Bool) -> Bool {
         !isSmartFolder
+    }
+
+    /// 目录消费者可用的真实路径：智能文件夹没有目录身份，返回 `nil`。
+    /// `.savedSearch` 路径只保留为会话内部标识，不传给持久化/目录扫描/搜索根。
+    static func directoryPath(_ path: String, isSmartFolder: Bool) -> String? {
+        isSmartFolder ? nil : path
     }
 }
 
@@ -816,7 +1071,11 @@ final class SmartFolderQueryController: SmartFolderQueryDriving {
 
     /// Spotlight 元数据 → `FileEntry` 的纯映射（不触碰磁盘），并执行上限截断。
     /// 主线程完成 NSMetadataItem 属性提取后，本函数在后台队列执行。
-    static func entries(fromItems items: [SmartFolderQueryItem]) -> SmartFolderQueryResult {
+    ///
+    /// `truncated` 由提取阶段在达到 `maxResults` 时置位（I7）：此时 `items` 本身已被
+    /// 截到上限，不能再靠 `items.count` 判断是否溢出。
+    static func entries(fromItems items: [SmartFolderQueryItem],
+                        truncated: Bool = false) -> SmartFolderQueryResult {
         let capped = items.count > maxResults ? Array(items.prefix(maxResults)) : items
         let entries = capped.map { item in
             FileEntry(path: item.path,
@@ -829,9 +1088,10 @@ final class SmartFolderQueryController: SmartFolderQueryDriving {
                       modificationDate: item.modificationDate,
                       creationDate: item.creationDate)
         }
+        let wasTruncated = truncated || items.count > maxResults
         return SmartFolderQueryResult(
             entries: entries,
-            truncationMessage: items.count > maxResults ? truncationText : nil)
+            truncationMessage: wasTruncated ? truncationText : nil)
     }
 
     func start(criteria: SmartFolderCriteria,
@@ -877,8 +1137,14 @@ final class SmartFolderQueryController: SmartFolderQueryDriving {
         guard let query = note.object as? NSMetadataQuery, query === self.query else { return }
         query.disableUpdates()
         var items: [SmartFolderQueryItem] = []
-        items.reserveCapacity(query.resultCount)
+        items.reserveCapacity(min(query.resultCount, Self.maxResults))
+        // I7：达到上限立即停止逐条 KVC 提取——5 万条结果不能整表抄进内存。
+        var truncated = false
         for index in 0..<query.resultCount {
+            guard items.count < Self.maxResults else {
+                truncated = true
+                break
+            }
             guard let item = query.result(at: index) as? NSMetadataItem,
                   let snapshot = SmartFolderQueryItem(item: item) else { continue }
             items.append(snapshot)
@@ -887,7 +1153,7 @@ final class SmartFolderQueryController: SmartFolderQueryDriving {
 
         let generation = self.generation
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Self.entries(fromItems: items)
+            let result = Self.entries(fromItems: items, truncated: truncated)
             DispatchQueue.main.async {
                 guard let self, self.generation == generation, self.query != nil else { return }
                 self.handler?(result)
@@ -904,6 +1170,8 @@ enum SmartFolderServiceError: Error, Equatable, LocalizedError {
     case folderOutsideDirectory(URL)
     /// 目标 URL 不在服务目录内（拒绝写到目录之外）。
     case targetOutsideDirectory(URL)
+    /// 条件不完整的外部智能文件夹不能编辑（重写会丢条件）。
+    case notEditable(URL)
 
     var errorDescription: String? {
         switch self {
@@ -913,6 +1181,9 @@ enum SmartFolderServiceError: Error, Equatable, LocalizedError {
             return "智能文件夹不在应用管理目录内：\(url.path)"
         case .targetOutsideDirectory(let url):
             return "目标路径不在应用管理目录内：\(url.path)"
+        case .notEditable(let url):
+            return "「\(url.deletingPathExtension().lastPathComponent)」包含本应用无法识别的条件，"
+                + "编辑会丢失这些条件。只能重命名（原样移动）或在 Finder 中修改。"
         }
     }
 }
@@ -921,4 +1192,6 @@ extension Notification.Name {
     static let smartFoldersDidChange = Notification.Name("SmartFoldersDidChange")
     static let openSmartFolderRequested = Notification.Name("OpenSmartFolderRequested")
     static let createSmartFolderRequested = Notification.Name("CreateSmartFolderRequested")
+    /// 侧栏右键「编辑条件…」：object = 发起窗口，userInfo["folder"] = SmartFolder（I2）。
+    static let editSmartFolderRequested = Notification.Name("EditSmartFolderRequested")
 }
