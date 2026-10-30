@@ -760,12 +760,12 @@ extension FFPaneActionsController: NSMenuDelegate {
         return selected
     }
 
-    /// 创建带颜色的圆点 NSImage（用于标签子菜单项图标）
-    private func makeDotImage(colorHex: String) -> NSImage {
+    /// 创建带颜色的圆点 NSImage（用于标签子菜单项图标）；无色返回 nil（不画点）。
+    private func makeDotImage(colorHex: String) -> NSImage? {
+        guard let color = FFTagColorPalette.resolvedNSColor(forHex: colorHex) else { return nil }
         let size = NSSize(width: 12, height: 12)
         let image = NSImage(size: size)
         image.lockFocus()
-        let color = NSColor(hex: colorHex) ?? .systemBlue
         color.setFill()
         NSBezierPath(ovalIn: NSRect(x: 2, y: 2, width: 8, height: 8)).fill()
         image.unlockFocus()

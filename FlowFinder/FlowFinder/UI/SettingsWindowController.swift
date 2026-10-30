@@ -1422,7 +1422,10 @@ class TagManagementRowView: SettingsRowView {
 
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color) ?? .systemBlue).cgColor
+        // 空 hex = 无色：隐藏色点，禁止回退成 systemBlue。
+        let dotColor = FFTagColorPalette.resolvedNSColor(forHex: tag.color)
+        dot.isHidden = dotColor == nil
+        dot.layer?.backgroundColor = dotColor?.cgColor
         dot.layer?.cornerRadius = 7
         dot.translatesAutoresizingMaskIntoConstraints = false
 

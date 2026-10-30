@@ -294,14 +294,12 @@ class TagSelectorDialog: FFModalSheet {
         pill.squircleRadius = 11
         pill.translatesAutoresizingMaskIntoConstraints = false
 
-        // 空 hex = 无色（B3 Task 4）：不画色点，不能回退成 systemBlue。
-        let resolved = tag.colorIndex
+        // 空 hex = 无色（B3 Task 4）：不画色点；有彩色统一用解析后的 Finder 色。
+        let dotColor = FFTagColorPalette.resolvedNSColor(forHex: tag.color)
         let dot = NSView()
         dot.wantsLayer = true
-        dot.isHidden = resolved == .none
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color)
-                                      ?? FFTagColorPalette.nsColor(for: resolved)
-                                      ?? .systemBlue).cgColor
+        dot.isHidden = dotColor == nil
+        dot.layer?.backgroundColor = dotColor?.cgColor
         dot.layer?.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
 

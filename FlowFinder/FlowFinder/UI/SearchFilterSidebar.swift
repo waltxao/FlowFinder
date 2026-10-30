@@ -213,10 +213,12 @@ class SearchFilterSidebar: NSView {
             iconView.widthAnchor.constraint(equalToConstant: 14).isActive = true
             iconView.heightAnchor.constraint(equalToConstant: 14).isActive = true
             leftView = iconView
-        } else if let hex = colorHex {
+        } else if let hex = colorHex,
+                  let color = FFTagColorPalette.resolvedNSColor(forHex: hex) {
+            // 空 hex = 无色：不建色点；有彩色才画，禁止回退成 systemBlue。
             let dot = NSView()
             dot.wantsLayer = true
-            dot.layer?.backgroundColor = (NSColor(hex: hex) ?? .systemBlue).cgColor
+            dot.layer?.backgroundColor = color.cgColor
             dot.layer?.cornerRadius = 4
             dot.translatesAutoresizingMaskIntoConstraints = false
             dot.widthAnchor.constraint(equalToConstant: 8).isActive = true

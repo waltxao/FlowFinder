@@ -27,6 +27,14 @@ enum FFTagColorPalette {
     /// 任意来源 hex 归一到 Finder 7 色之一；空串 / 非法 hex 归为无色（空串）。
     static func normalizedHex(_ hex: String) -> String { TagColor.fromHex(hex).hex ?? "" }
 
+    /// 任意 hex -> 最近 Finder 色对应的 NSColor；空串 / 非法 hex（无色）返回 nil。
+    /// 所有「色点」渲染统一走这里：nil 时必须隐藏色点或改用中性底，
+    /// 禁止再回退成 `.systemBlue`（否则无色标签会被误读成蓝色标签）。
+    static func resolvedNSColor(forHex hex: String) -> NSColor? {
+        guard let canonical = TagColor.fromHex(hex).hex else { return nil }
+        return NSColor(hex: canonical)
+    }
+
     /// 色板对应的 NSColor 数组（7 项，不含无色）
     static var paletteColors: [NSColor] { hexes.compactMap { NSColor(hex: $0) } }
 

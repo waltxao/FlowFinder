@@ -507,7 +507,10 @@ private final class TagPillsContainerView: NSView {
 
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color) ?? .systemBlue).cgColor
+        // 空 hex = 无色：隐藏色点，禁止回退成 systemBlue。
+        let tagColor = FFTagColorPalette.resolvedNSColor(forHex: tag.color)
+        dot.isHidden = tagColor == nil
+        dot.layer?.backgroundColor = tagColor?.cgColor
         dot.layer?.cornerRadius = dotSize / 2
 
         let label = NSTextField(labelWithString: tag.name)

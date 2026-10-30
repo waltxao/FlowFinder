@@ -2998,14 +2998,17 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         let pillHeight: CGFloat = 16
         let pill = SquircleMaskedView()
         pill.wantsLayer = true
-        let tagColor = NSColor(hex: tag.color) ?? .systemBlue
-        pill.layer?.backgroundColor = tagColor.withAlphaComponent(0.15).cgColor
+        // 空 hex = 无色（B3 Task 4）：中性底、隐藏色点，不能回退成 systemBlue。
+        let tagColor = FFTagColorPalette.resolvedNSColor(forHex: tag.color)
+        pill.layer?.backgroundColor = tagColor?.withAlphaComponent(0.15).cgColor
+            ?? NSColor.quaternaryLabelColor.withAlphaComponent(0.12).cgColor
         pill.squircleRadius = pillHeight / 2
         pill.translatesAutoresizingMaskIntoConstraints = false
 
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = tagColor.cgColor
+        dot.isHidden = tagColor == nil
+        dot.layer?.backgroundColor = tagColor?.cgColor
         dot.layer?.cornerRadius = 3
         dot.translatesAutoresizingMaskIntoConstraints = false
 
@@ -3171,9 +3174,10 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         let pillHeight: CGFloat = 18
         let pill = SquircleMaskedView()
         pill.wantsLayer = true
-        // 标签色浅色背景，与文件列表药丸风格一致
-        let tagColor = NSColor(hex: tag.color) ?? .systemBlue
-        pill.layer?.backgroundColor = tagColor.withAlphaComponent(0.15).cgColor
+        // 标签色浅色背景，与文件列表药丸风格一致；空 hex = 无色用中性底 + 隐藏色点。
+        let tagColor = FFTagColorPalette.resolvedNSColor(forHex: tag.color)
+        pill.layer?.backgroundColor = tagColor?.withAlphaComponent(0.15).cgColor
+            ?? NSColor.quaternaryLabelColor.withAlphaComponent(0.12).cgColor
         pill.squircleRadius = pillHeight / 2
         pill.translatesAutoresizingMaskIntoConstraints = false
         // 存储标签名用于单击筛选
@@ -3181,7 +3185,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = tagColor.cgColor
+        dot.isHidden = tagColor == nil
+        dot.layer?.backgroundColor = tagColor?.cgColor
         dot.layer?.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
         pill.addSubview(dot)

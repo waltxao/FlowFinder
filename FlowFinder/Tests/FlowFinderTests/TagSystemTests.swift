@@ -346,6 +346,30 @@ final class TagSystemTests: XCTestCase {
         XCTAssertEqual(Set(FFTagColorPalette.hexes), Set(TagColor.allCases.compactMap(\.hex)))
     }
 
+    /// 共享色点解析：空串 / 非法 hex（无色）返回 nil，调用方必须隐藏色点，
+    /// 不得回退成 systemBlue；其余 hex 归一到最近的 Finder 色。
+    func testResolvedNSColorNilForNoneAndNearestFinderColor() throws {
+        XCTAssertNil(FFTagColorPalette.resolvedNSColor(forHex: ""))
+        XCTAssertNil(FFTagColorPalette.resolvedNSColor(forHex: "not-a-hex"))
+
+        func assertSameColor(_ lhs: NSColor, _ rhs: NSColor, line: UInt = #line) {
+            guard let l = lhs.usingColorSpace(.sRGB),
+                  let r = rhs.usingColorSpace(.sRGB) else {
+                return XCTFail("无法转换到 sRGB 色彩空间", line: line)
+            }
+            XCTAssertEqual(l.redComponent, r.redComponent, accuracy: 0.001, line: line)
+            XCTAssertEqual(l.greenComponent, r.greenComponent, accuracy: 0.001, line: line)
+            XCTAssertEqual(l.blueComponent, r.blueComponent, accuracy: 0.001, line: line)
+        }
+
+        let legacyRed = try XCTUnwrap(FFTagColorPalette.resolvedNSColor(forHex: "#FF453A"))
+        assertSameColor(legacyRed, try XCTUnwrap(NSColor(hex: TagColor.red.hex ?? "")))
+
+        // 非 Finder 色也按最近色解析，不做原样透传。
+        let arbitrary = try XCTUnwrap(FFTagColorPalette.resolvedNSColor(forHex: "#FF8C00"))
+        assertSameColor(arbitrary, try XCTUnwrap(NSColor(hex: TagColor.orange.hex ?? "")))
+    }
+
     /// 任意来源 hex 只能归一到 7 色之一；空串保持空串（无色）。
     func testPaletteNormalizesLegacyHexToFinderColors() {
         XCTAssertEqual(FFTagColorPalette.normalizedHex("#FF453A"), "#FF3B30")
