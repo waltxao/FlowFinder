@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// 智能文件夹的搜索条件集合。
@@ -186,6 +187,9 @@ enum SmartFolderQuery {
 /// `CompatibleVersion`(Int)、`RawQuery`(String)、`RawQueryDict`、`SearchCriteria`、
 /// `SuggestedAttributes`、`ViewSettings`。本 App 额外写入 `FlowFinderCriteria` sidecar
 /// （Finder 会忽略未知键），用于无损回读 `criteria` 与显示名。
+///
+/// Finder 真机验证（2026-10-30）：只有 **XML plist** + 32 字节 `com.apple.FinderInfo`
+/// （byte[9] = 0x10）才会被识别为智能文件夹；binary plist 或无 FinderInfo 会被当作普通文件。
 enum SavedSearchCodec {
     static let flowFinderCriteriaKey = "FlowFinderCriteria"
 
@@ -217,8 +221,20 @@ enum SavedSearchCodec {
             ],
             flowFinderCriteriaKey: sidecar(for: folder),
         ]
-        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        // Finder 真机验证：必须是 XML plist；binary plist 会被当作普通文件（标题带扩展名、0 项）。
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try data.write(to: url, options: .atomic)
+        applyFinderInfo(to: url)
+    }
+
+    /// Finder 用 32 字节 `com.apple.FinderInfo` 识别 `.savedSearch`（byte[9] = 0x10，即 kIsSavedSearch 位）。
+    /// 缺失时 Finder 会把文件当普通文档打开（标题带扩展名、0 项）。
+    private static func applyFinderInfo(to url: URL) {
+        var info = [UInt8](repeating: 0, count: 32)
+        info[9] = 0x10
+        info.withUnsafeBytes { buffer in
+            _ = setxattr(url.path, "com.apple.FinderInfo", buffer.baseAddress, buffer.count, 0, 0)
+        }
     }
 
     static func read(url: URL) -> SmartFolder? {

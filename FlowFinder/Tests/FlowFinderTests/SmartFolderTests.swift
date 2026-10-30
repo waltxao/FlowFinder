@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import FlowFinder
 
@@ -111,6 +112,23 @@ final class SmartFolderTests: XCTestCase {
 
     // MARK: - Codec
 
+    /// Finder 真机验证过的组合：XML plist + 32 字节 FinderInfo（byte[9] = 0x10）。
+    func testSavedSearchUsesXMLAndFinderInfo() throws {
+        let url = makeTempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let folder = SmartFolder(url: url, name: "报表",
+                                 criteria: SmartFolderCriteria(nameContains: "报表"))
+        try SavedSearchCodec.write(folder, to: url)
+
+        let head = try Data(contentsOf: url).prefix(5)
+        XCTAssertEqual(String(data: head, encoding: .utf8), "<?xml")
+
+        var info = [UInt8](repeating: 0, count: 32)
+        let length = getxattr(url.path, "com.apple.FinderInfo", &info, 32, 0, 0)
+        XCTAssertEqual(length, 32)
+        XCTAssertEqual(info[9], 0x10)
+    }
+
     func testSavedSearchRoundTrip() throws {
         let url = makeTempURL()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -153,11 +171,12 @@ final class SmartFolderTests: XCTestCase {
         try SavedSearchCodec.write(SmartFolder(url: url, name: "报表", criteria: criteria), to: url)
 
         let data = try Data(contentsOf: url)
-        var format = PropertyListSerialization.PropertyListFormat.xml
+        var format = PropertyListSerialization.PropertyListFormat.binary
         let plist = try XCTUnwrap(
             try PropertyListSerialization.propertyList(from: data, options: [], format: &format)
                 as? [String: Any])
-        XCTAssertEqual(format, .binary)
+        // Finder 真机验证：必须是 XML plist；binary 会被当作普通文件。
+        XCTAssertEqual(format, .xml)
         XCTAssertEqual(plist["CompatibleVersion"] as? Int, 1)
         // 真机 Finder 样本：RawQuery 是字符串，不是字典数组。
         let rawQuery = try XCTUnwrap(plist["RawQuery"] as? String)
