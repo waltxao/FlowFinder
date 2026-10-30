@@ -4,7 +4,7 @@
 
 **Goal:** 标准 `.savedSearch` 智能文件夹：侧栏区块、搜索一键保存、条件编辑、Spotlight 全局实时结果、以文件标签页打开（成员只读）。
 
-**Architecture:** `SmartFolder.swift` 承载条件模型、`.savedSearch` 编解码、文件列表与查询控制器；`FFSmartFolderSheets.swift` 承载新建/编辑 sheet；侧栏在 `SidebarView.swift` 增加区块；结果页复用现有文件列表，通过在 `PaneState` 中增加 `smartFolder` 虚拟源分支加载 Spotlight 结果，不新增标签内容类型。依赖 B3 标签计划中的 `TagColor`（标签胶囊渲染）。
+**Architecture:** 依赖标签计划 Task 5/8 的 `.paneDidFinishLoading` 通知（若标签计划尚未执行，先补该通知定义）。`SmartFolder.swift` 承载条件模型、`.savedSearch` 编解码、文件列表与查询控制器、`.openSmartFolderRequested`/`.createSmartFolderRequested` 通知；`FFSmartFolderSheets.swift` 承载新建/编辑 sheet；侧栏在 `SidebarView.swift` 增加区块；结果页复用现有文件列表，通过在 `PaneState` 中增加 `smartFolder` 虚拟源分支加载 Spotlight 结果，不新增标签内容类型。依赖 B3 标签计划中的 `TagColor`（标签胶囊渲染）。
 
 **Tech Stack:** Swift / AppKit / NSMetadataQuery / PropertyListSerialization / XCTest。
 
@@ -371,6 +371,8 @@ final class SmartFolderService {
 
 extension Notification.Name {
     static let smartFoldersDidChange = Notification.Name("SmartFoldersDidChange")
+    static let openSmartFolderRequested = Notification.Name("OpenSmartFolderRequested")
+    static let createSmartFolderRequested = Notification.Name("CreateSmartFolderRequested")
 }
 ```
 
