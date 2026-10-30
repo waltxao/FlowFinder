@@ -161,6 +161,8 @@ final class FFTagManagerViewController: NSViewController {
     private var countGeneration = 0
     private var selectedTag: Tag?
     private let coordinator = TagManagerCoordinator()
+    /// 删除前统计文件数期间置位，避免重复点击叠出多个确认框。
+    private var deleteCountInFlight = false
 
     private var tagTable: NSTableView!
     private var detailScrollView: NSScrollView!
@@ -587,17 +589,15 @@ final class FFTagManagerViewController: NSViewController {
         let editor = FFTagEditorSheetController(name: "",
                                                 color: FFTagColorPalette.defaultColor) { [weak self] name, color in
             guard let self else { return .rejected("页面已关闭") }
-            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return .rejected("标签名称不能为空") }
-            if let existing = TagLibraryStore.shared.tag(named: trimmed) {
-                return .rejected("标签「\(existing.name)」已存在")
+            switch self.coordinator.create(name: name, color: color) {
+            case .created(let tag):
+                self.selectSection(.tags)
+                self.selectTag(named: tag.name)
+                return .added(tag.name)
+            case .rejected(let reason):
+                // 空名 / 重名由 coordinator 判定，editor 只负责显示原因。
+                return .rejected(reason)
             }
-            guard let tag = self.coordinator.create(name: trimmed, color: color) else {
-                return .rejected("无法创建标签")
-            }
-            self.selectSection(.tags)
-            self.selectTag(named: tag.name)
-            return .added(tag.name)
         }
         presentSheet(editor)
     }
@@ -628,32 +628,38 @@ final class FFTagManagerViewController: NSViewController {
     }
 
     private func presentDeleteConfirmation() {
-        guard let tag = selectedTag, let window = view.window else { return }
+        guard let tag = selectedTag, view.window != nil else { return }
+        guard !deleteCountInFlight else { return }
+        deleteCountInFlight = true
         let ruleCount = rules(for: tag).count
-        // 同步展示索引内数量；真正删除仍走索引 ∪ Spotlight（TagIndexStore.mutateTag）。
-        let indexedFiles = TagIndexStore.shared.paths(forTagNamed: tag.name).count
-        FFTagDeleteConfirmation.present(from: window, tag: tag,
-                                        files: indexedFiles, rules: ruleCount) { [weak self] in
+        // 与合并 sheet 同一口径：后台统计「索引 ∪ Spotlight」并集，回来再弹确认；
+        // 不在主线程走 TagIndexStore.paths(forTagNamed:) 的 queue.sync。
+        TagAffectedFileCounter.live.count(forTagNamed: tag.name) { [weak self] fileCount in
             guard let self else { return }
-            _ = self.coordinator.delete(name: tag.name)
-            if self.mode == .narrow {
-                self.narrowShowsDetail = false
-                self.applyMode()
+            self.deleteCountInFlight = false
+            // 计数期间可能换选中标签/离开窗口：不弹针对旧标签的过期确认。
+            guard let window = self.view.window,
+                  let current = self.selectedTag,
+                  TagIndexStore.normalize(current.name) == TagIndexStore.normalize(tag.name)
+            else { return }
+            FFTagDeleteConfirmation.present(from: window, tag: tag,
+                                            files: fileCount, rules: ruleCount) { [weak self] in
+                guard let self else { return }
+                // 计数已由确认框算好，删除不再在主线程做同步索引估算。
+                _ = self.coordinator.delete(name: tag.name, affectedFiles: fileCount)
+                if self.mode == .narrow {
+                    self.narrowShowsDetail = false
+                    self.applyMode()
+                }
             }
         }
     }
 
-    /// 工具页是通过 `setToolContentView` 挂进宿主视图的，本控制器不在窗口的
-    /// view controller 层级里，直接 `presentAsSheet` 会静默失败；改由窗口的
-    /// contentViewController 呈现。
+    /// 工具页的视图由 `setToolContentView` 挂进宿主视图，但控制器仍持有
+    /// `view.window`，`presentAsSheet` 直接以该窗口为宿主呈现 sheet。
     private func presentSheet(_ controller: NSViewController) {
-        guard let window = view.window else { return }
-        let presenter = window.contentViewController
-        if let presenter, presenter !== self {
-            presenter.presentAsSheet(controller)
-        } else {
-            presentAsSheet(controller)
-        }
+        guard view.window != nil else { return }
+        presentAsSheet(controller)
     }
 
     private func presentInfoAlert(title: String, message: String) {

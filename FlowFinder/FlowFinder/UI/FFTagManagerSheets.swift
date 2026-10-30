@@ -8,9 +8,36 @@ enum TagMergeResult: Equatable {
     case rejected(String)
 }
 
+/// 新建标签的显式结果：页面只负责把 `rejected` 映射到 editor 提示。
+enum TagCreateResult: Equatable {
+    case created(Tag)
+    case rejected(String)
+}
+
 struct TagDeleteResult: Equatable {
     let filesChanged: Int
     let rulesRemoved: Int
+}
+
+/// 统计「带某标签的文件数」（索引 ∪ Spotlight）。
+/// 实现必须回调在主线程，调用方无需再切线程。
+protocol TagAffectedFileCounting {
+    func count(forTagNamed name: String, completion: @escaping (Int) -> Void)
+}
+
+struct TagAffectedFileCounter: TagAffectedFileCounting {
+    static let live = TagAffectedFileCounter()
+
+    /// 先切后台再查索引（`paths(forTagNamed:)` 内部是 `queue.sync`），
+    /// Spotlight 查询由 `collectPaths` 自行调度；结果回主线程。
+    func count(forTagNamed name: String, completion: @escaping (Int) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            TagIndexStore.shared.collectPaths(forTagNamed: name, includeSpotlight: true) { paths in
+                let count = paths.count
+                DispatchQueue.main.async { completion(count) }
+            }
+        }
+    }
 }
 
 /// 协调器对文件标签的副作用端口。
@@ -51,9 +78,18 @@ final class TagManagerCoordinator {
         self.fileEffects = fileEffects
     }
 
-    @discardableResult
-    func create(name: String, color: TagColor) -> Tag? {
-        library.add(name: name, color: color)
+    /// 新建标签：空名与重名（大小写/首尾空白归一后）都在这里拒绝，
+    /// 页面只把 rejection 映射到 editor 提示。重名不得复用已有项或顺手改色。
+    func create(name: String, color: TagColor) -> TagCreateResult {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .rejected("标签名称不能为空") }
+        if let existing = library.tag(named: trimmed) {
+            return .rejected("标签「\(existing.name)」已存在")
+        }
+        guard let tag = library.add(name: trimmed, color: color) else {
+            return .rejected("无法创建标签")
+        }
+        return .created(tag)
     }
 
     /// 改名；目标名已存在时标签库会合并到目标（`.merged`），
@@ -104,7 +140,10 @@ final class TagManagerCoordinator {
                        skippedDuplicates: outcome.skipped)
     }
 
-    func delete(name: String) -> TagDeleteResult {
+    /// 删除标签。`affectedFiles` 由调用方（确认框）用异步「索引 ∪ Spotlight」
+    /// 计数传入，避免在主线程走 `paths(forTagNamed:)` 的 `queue.sync`；
+    /// 未传时退回同步索引估算（仅作为 `filesChanged` 的近似值）。
+    func delete(name: String, affectedFiles: Int? = nil) -> TagDeleteResult {
         guard let tag = library.tag(named: name) else {
             return TagDeleteResult(filesChanged: 0, rulesRemoved: 0)
         }
@@ -112,15 +151,14 @@ final class TagManagerCoordinator {
         let removedRules = rules.rules.filter {
             TagIndexStore.normalize($0.tagName) == key
         }.count
-        // 同步结果只能给出索引内的数量；删除本身仍覆盖索引 ∪ Spotlight。
-        let indexedFiles = fileEffects.indexedFileCount(tag.name)
+        let filesChanged = affectedFiles ?? fileEffects.indexedFileCount(tag.name)
 
         rules.removeRules(forTag: tag.name)
         library.delete(named: tag.name)
         fileEffects.mutateTag(tag.name, nil, nil)
         NotificationCenter.default.post(name: .sidebarTagsDidRemoveTag, object: nil,
                                         userInfo: ["name": tag.name])
-        return TagDeleteResult(filesChanged: indexedFiles, rulesRemoved: removedRules)
+        return TagDeleteResult(filesChanged: filesChanged, rulesRemoved: removedRules)
     }
 
     /// 改色：标签库 + 所有带该标签的文件。无色写回空串（Finder 索引 0）。
@@ -319,22 +357,29 @@ final class FFTagEditorSheetController: NSViewController {
 // MARK: - 合并 sheet
 
 /// 选择目标标签后回调；来源标签自身不出现在候选里。
+/// 打开时异步统计来源标签会影响多少文件（索引 ∪ Spotlight），先显示「统计中…」。
 final class FFTagMergeSheetController: NSViewController {
 
     private let source: Tag
     private let targets: [Tag]
+    private let fileCounter: TagAffectedFileCounting
     private let onMerge: (String) -> Void
     private let popup = NSPopUpButton()
+    private let impactLabel = NSTextField(labelWithString: "统计中…")
 
-    init(source: Tag, candidates: [Tag], onMerge: @escaping (String) -> Void) {
+    init(source: Tag,
+         candidates: [Tag],
+         fileCounter: TagAffectedFileCounting = TagAffectedFileCounter.live,
+         onMerge: @escaping (String) -> Void) {
         self.source = source
         let sourceKey = TagIndexStore.normalize(source.name)
         self.targets = candidates.filter {
             TagIndexStore.normalize($0.name) != sourceKey
         }
+        self.fileCounter = fileCounter
         self.onMerge = onMerge
         super.init(nibName: nil, bundle: nil)
-        preferredContentSize = NSSize(width: 340, height: 150)
+        preferredContentSize = NSSize(width: 340, height: 174)
     }
 
     required init?(coder: NSCoder) {
@@ -352,6 +397,10 @@ final class FFTagMergeSheetController: NSViewController {
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
 
+        impactLabel.font = NSFont.systemFont(ofSize: 11)
+        impactLabel.textColor = .secondaryLabelColor
+        impactLabel.lineBreakMode = .byTruncatingTail
+
         popup.addItems(withTitles: targets.map(\.name))
         popup.setAccessibilityLabel("合并目标标签")
 
@@ -368,7 +417,7 @@ final class FFTagMergeSheetController: NSViewController {
         actions.spacing = 8
         actions.alignment = .centerY
 
-        let stack = NSStackView(views: [title, popup, actions])
+        let stack = NSStackView(views: [title, impactLabel, popup, actions])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -381,7 +430,31 @@ final class FFTagMergeSheetController: NSViewController {
             popup.widthAnchor.constraint(equalTo: stack.widthAnchor),
             title.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
         ])
+
+        startCountingAffectedFiles()
     }
+
+    /// 后台统计来源标签的文件数；结果回主线程再刷新文案。
+    private func startCountingAffectedFiles() {
+        fileCounter.count(forTagNamed: source.name) { [weak self] count in
+            guard let self else { return }
+            let text = Self.impactText(files: count)
+            if Thread.isMainThread {
+                self.impactLabel.stringValue = text
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.impactLabel.stringValue = text
+                }
+            }
+        }
+    }
+
+    static func impactText(files: Int) -> String {
+        "将影响 \(files) 个文件"
+    }
+
+    /// 测试读取计数文案（sheet 打开期间会从「统计中…」变成实际条数）。
+    var impactTextForTesting: String { impactLabel.stringValue }
 
     @objc private func mergeTapped() {
         let index = popup.indexOfSelectedItem
@@ -399,15 +472,20 @@ final class FFTagMergeSheetController: NSViewController {
 // MARK: - 删除确认
 
 enum FFTagDeleteConfirmation {
+    /// 确认文案：`files` 必须是主线程外算好的「索引 ∪ Spotlight」并集计数。
+    static func informativeText(files: Int, rules: Int) -> String {
+        if files > 0 {
+            return "索引与 Spotlight 内至少 \(files) 个文件带此标签；删除后将从这些文件上移除该标签，"
+                + "并删除 \(rules) 条相关规则。此操作不可撤销。"
+        }
+        return "未在索引或 Spotlight 中找到带该标签的文件；将删除标签定义与 \(rules) 条相关规则。此操作不可撤销。"
+    }
+
     static func present(from window: NSWindow, tag: Tag, files: Int, rules: Int,
                         onConfirm: @escaping () -> Void) {
         let alert = NSAlert()
         alert.messageText = "删除标签「\(tag.name)」？"
-        if files > 0 {
-            alert.informativeText = "将从 \(files) 个文件上移除该标签，并删除 \(rules) 条相关规则。此操作不可撤销。"
-        } else {
-            alert.informativeText = "没有在索引中找到带该标签的文件；将删除标签定义与 \(rules) 条相关规则。此操作不可撤销。"
-        }
+        alert.informativeText = informativeText(files: files, rules: rules)
         alert.alertStyle = .warning
         alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")

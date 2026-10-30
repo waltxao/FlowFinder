@@ -734,6 +734,61 @@ final class TagSystemTests: XCTestCase {
         XCTAssertEqual(fixture.recorder.mutations.last?.new, "私事")
         XCTAssertEqual(fixture.recorder.mutations.last?.color, TagColor.red.hex)
     }
+
+    /// 空名 / 重名（含首尾空白与大小写归一）在 coordinator 层直接拒绝，
+    /// 页面只负责把 rejection 映射到 editor 提示；被拒绝的请求不得落库。
+    func testCreateRejectsEmptyAndDuplicateNames() {
+        let fixture = TagManagerFixture()
+        defer { fixture.cleanup() }
+
+        XCTAssertEqual(fixture.coordinator.create(name: "   ", color: .blue),
+                       .rejected("标签名称不能为空"))
+        XCTAssertEqual(fixture.coordinator.create(name: "\n\t", color: .blue),
+                       .rejected("标签名称不能为空"))
+        XCTAssertTrue(fixture.library.tags.isEmpty)
+
+        guard case .created(let created) = fixture.coordinator.create(name: " 工作 ", color: .blue) else {
+            return XCTFail("合法名称应创建成功")
+        }
+        XCTAssertEqual(created.name, "工作")
+        XCTAssertEqual(created.colorIndex, .blue)
+
+        XCTAssertEqual(fixture.coordinator.create(name: "工作", color: .red),
+                       .rejected("标签「工作」已存在"))
+        XCTAssertEqual(fixture.coordinator.create(name: "  工作  ", color: .red),
+                       .rejected("标签「工作」已存在"))
+        XCTAssertEqual(fixture.library.tags.count, 1, "重名不得新增标签")
+        XCTAssertEqual(fixture.library.tag(named: "工作")?.colorIndex, .blue,
+                       "重名请求不得顺手改色")
+    }
+
+    /// 合并 sheet 打开后先显示「统计中…」，异步计数回来再显示将影响的文件数。
+    func testMergeSheetShowsAffectedFileCount() {
+        let source = Tag(name: "工作", colorIndex: .blue)
+        let target = Tag(name: "重要", colorIndex: .red)
+        let counter = TagAffectedFileCounterStub()
+        let sheet = FFTagMergeSheetController(source: source,
+                                              candidates: [source, target],
+                                              fileCounter: counter) { _ in }
+        sheet.loadViewIfNeeded()
+
+        XCTAssertEqual(counter.requestedName, "工作", "按来源标签统计受影响文件")
+        XCTAssertEqual(sheet.impactTextForTesting, "统计中…")
+
+        counter.complete(with: 9)
+        XCTAssertEqual(sheet.impactTextForTesting, "将影响 9 个文件")
+    }
+
+    /// 删除确认必须按「索引 ∪ Spotlight」的异步计数措辞展示，且 0 命中时如实说明。
+    func testDeleteConfirmationTextReportsUnionCount() {
+        let text = FFTagDeleteConfirmation.informativeText(files: 3, rules: 2)
+        XCTAssertTrue(text.contains("索引与 Spotlight 内至少 3 个"), text)
+        XCTAssertTrue(text.contains("2 条相关规则"), text)
+
+        let empty = FFTagDeleteConfirmation.informativeText(files: 0, rules: 1)
+        XCTAssertTrue(empty.contains("未在索引或 Spotlight 中找到"), empty)
+        XCTAssertTrue(empty.contains("1 条相关规则"), empty)
+    }
 }
 
 // MARK: - Task 7 测试夹具
@@ -780,5 +835,21 @@ private final class TagFileEffectRecorder {
                 self?.mutations.append(Mutation(old: old, new: new, color: color))
             },
             indexedFileCount: { [weak self] _ in self?.indexedCount ?? 0 })
+    }
+}
+
+/// 合并 sheet 的计数桩：挂起 completion，由测试决定何时、以多少数量回调。
+private final class TagAffectedFileCounterStub: TagAffectedFileCounting {
+    private(set) var requestedName: String?
+    private var pending: ((Int) -> Void)?
+
+    func count(forTagNamed name: String, completion: @escaping (Int) -> Void) {
+        requestedName = name
+        pending = completion
+    }
+
+    func complete(with count: Int) {
+        pending?(count)
+        pending = nil
     }
 }
