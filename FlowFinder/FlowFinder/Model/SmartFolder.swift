@@ -240,9 +240,10 @@ enum SmartFolderQuery {
                 recognized += 1
                 continue
             }
-            // C1：扩展名组之外还有顶层 `||`（例如名称 OR 组）时无法无损重写。
-            // 旧实现会把整组当成一个 `kMDItemFSName` 子句截断，重写后只剩一个条件。
-            if splitTopLevel(clause, separator: "||").count > 1 {
+            // C1：扩展名 OR 组之外仍带顶层 `&&`/`||` 的子句不是单条可重写的比较。
+            // 旧实现只挡住 `||`：括号内的名称/标签 AND 组去掉外层括号后残留
+            // `&& ...`，被 `stringValue` 吞进值里，产生垃圾条件却仍判为无损。
+            if containsTopLevelConnector(clause) {
                 unrecognized += 1
                 continue
             }
@@ -396,6 +397,15 @@ enum SmartFolderQuery {
         return result
     }
 
+    /// 子句在顶层（括号/引号外）是否还包含 `&&` / `||`。
+    ///
+    /// `extensionValues` 已经把「整组扩展名 OR」消费掉；其余子句只要还带连接符，
+    /// 就说明它不是一个完整的单条比较（例如括号内残留的 AND 组），必须按未识别处理。
+    private static func containsTopLevelConnector(_ clause: String) -> Bool {
+        splitTopLevel(clause, separator: "&&").count > 1
+            || splitTopLevel(clause, separator: "||").count > 1
+    }
+
     /// 按顶层分隔符切分：忽略括号内与引号内（含 `\` 转义）的分隔符。
     private static func splitTopLevel(_ input: String, separator: String) -> [String] {
         let chars = Array(input)
@@ -441,20 +451,51 @@ enum SmartFolderQuery {
         return parts
     }
 
-    /// 解析 `KEY == "value"cd` / `KEY == "value"`，返回去引号、去转义、去掉 `cd` 后缀的值。
+    /// 解析一条完整的 `KEY == "value"cd` / `KEY == "value"` 比较，返回去引号、去转义的值。
+    ///
+    /// 必须锚定到子句末尾：引号字面量之后只允许可选的 `cd` 与空白。旧实现接受任意
+    /// 尾随内容，括号内残留的 `&& ...` 会被吞进值里，产生垃圾条件却仍判为无损（C1 残留）。
     private static func stringValue(in clause: String, key: String) -> String? {
         let prefix = "\(key) == "
         guard clause.hasPrefix(prefix) else { return nil }
-        var value = String(clause.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-        if value.hasSuffix("\"cd") || value.hasSuffix("'cd") {
-            value = String(value.dropLast(2))
-        }
-        if value.count >= 2,
-           (value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")) {
-            value = String(value.dropFirst().dropLast())
-        }
-        value = unescape(value)
+        guard let literal = quotedLiteral(in: String(clause.dropFirst(prefix.count))),
+              isOnlyComparisonTail(literal.remainder)
+        else { return nil }
+        let value = unescape(literal.body)
         return value.isEmpty ? nil : value
+    }
+
+    /// 引号字面量扫描结果：引号内原文（保留 `\` 转义，交给 `unescape` 统一处理）与剩余文本。
+    private struct QuotedLiteral {
+        let body: String
+        let remainder: String
+    }
+
+    /// 扫描一个以引号开头的字面量并返回其内容与之后的所有文本；`\` 转义的引号不结束字面量。
+    private static func quotedLiteral(in text: String) -> QuotedLiteral? {
+        let chars = Array(text)
+        guard let quote = chars.first, quote == "\"" || quote == "'" else { return nil }
+        var index = 1
+        var escaped = false
+        while index < chars.count {
+            let char = chars[index]
+            if escaped {
+                escaped = false
+            } else if char == "\\" {
+                escaped = true
+            } else if char == quote {
+                return QuotedLiteral(body: String(chars[1..<index]),
+                                      remainder: String(chars[(index + 1)...]))
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    /// 引号后的合法尾部：空、纯空白，或 `cd`（大小写敏感，可带空白）。
+    private static func isOnlyComparisonTail(_ remainder: String) -> Bool {
+        let trimmed = remainder.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == "cd"
     }
 
     private static func unescape(_ value: String) -> String {
@@ -474,12 +515,16 @@ enum SmartFolderQuery {
         return result
     }
 
+    /// 解析 `KEY >= 100`。`UInt64(_:)` 只接受完整数字串，任何尾随内容（含 `&& ...`）都返回 nil。
     private static func numberValue(in clause: String, key: String, op: String) -> UInt64? {
         let prefix = "\(key) \(op) "
         guard clause.hasPrefix(prefix) else { return nil }
-        return UInt64(clause.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces))
+        let raw = clause.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+        return UInt64(raw)
     }
 
+    /// 解析 `kMDItemFSContentChangeDate >= $time.iso(...)`。`ISO8601DateFormatter` 只接受
+    /// 完整时间串，括号内的任何多余文本（含 `&&`/`||`）都会让整条子句解析失败。
     private static func dateValue(in clause: String, op: String) -> Date? {
         let prefix = "kMDItemFSContentChangeDate \(op) $time.iso("
         guard clause.hasPrefix(prefix), clause.hasSuffix(")") else { return nil }

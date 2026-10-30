@@ -1732,6 +1732,55 @@ final class SmartFolderTests: XCTestCase {
                        "非无损改名必须字节级移动，不得丢掉重复条件")
     }
 
+    /// C1 残留：括号内的 AND（名称组）整体不是本 App 能重写的条件。
+    /// 旧实现去掉外层括号后把组内 `&& ...` 留在同一个子句里，`stringValue` 把剩余内容
+    /// 吞进名称值（垃圾条件）却仍判为无损。必须是：名称条件为空、非无损、改名保留字节。
+    func testParenthesizedAndNameGroupIsNonLosslessAndRenamePreservesBytes() throws {
+        let raw = "kMDItemUserTags == \"工作\" "
+            + "&& (kMDItemFSName == \"*报表*\"cd && kMDItemFSName == \"*账单*\"cd)"
+        let parsed = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: raw))
+        XCTAssertFalse(parsed.isLossless, "括号内 AND 组不能被当作完整识别")
+        XCTAssertEqual(parsed.criteria.tags, ["工作"])
+        XCTAssertNil(parsed.criteria.nameContains, "组内剩余内容不得被吞进名称值")
+
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("括号名称与.savedSearch")
+        try writeExternalSavedSearch(rawQuery: raw, to: url)
+        let originalBytes = try Data(contentsOf: url)
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.folders.first)
+        XCTAssertFalse(folder.isLossless)
+        let renamed = try XCTUnwrap(service.rename(folder, to: "括号名称与改名"))
+        XCTAssertEqual(try Data(contentsOf: renamed.url), originalBytes,
+                       "非无损改名必须字节级移动，不得重写掉括号内 AND 组")
+    }
+
+    /// C1 残留：括号内的 AND（标签组）同样非无损，且不得产出拼接了组内文本的垃圾标签。
+    func testParenthesizedAndTagGroupIsNonLosslessAndRenamePreservesBytes() throws {
+        let raw = "(kMDItemFSName == \"*报表*\"cd "
+            + "&& (kMDItemUserTags == \"工作\" && kMDItemUserTags == \"账单\"))"
+        let parsed = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: raw))
+        XCTAssertFalse(parsed.isLossless, "括号内标签 AND 组不能被当作完整识别")
+        XCTAssertEqual(parsed.criteria.nameContains, "报表")
+        XCTAssertTrue(parsed.criteria.tags.isEmpty,
+                      "组内剩余内容不得被吞进标签值：\(parsed.criteria.tags)")
+
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("括号标签与.savedSearch")
+        try writeExternalSavedSearch(rawQuery: raw, to: url)
+        let originalBytes = try Data(contentsOf: url)
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.folders.first)
+        XCTAssertFalse(folder.isLossless)
+        let renamed = try XCTUnwrap(service.rename(folder, to: "括号标签与改名"))
+        XCTAssertEqual(try Data(contentsOf: renamed.url), originalBytes,
+                       "非无损改名必须字节级移动，不得重写掉括号内 AND 组")
+    }
+
     /// 控制级回归（I5）：设置智能文件夹状态后，大标题必须显示「名称 · 智能」；
     /// 旧实现按 `state.path.lastPathComponent` 会显示「报表.savedSearch」。
     /// 详情栏的当前目录必须是 `.savedSearch` 所在目录，而不是文件本身。
