@@ -96,7 +96,7 @@ window.DASHBOARD_DATA = {
         "容量告警显示橙色状态"
       ],
       states: ["默认", "标签筛选", "设备悬停", "容量告警", "空收藏"],
-      gaps: ["深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认"],
+      gaps: ["深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认", "智能文件夹区块已落地：.savedSearch 互操作 + Spotlight 只读结果页；真机 UI/深色/AX 走查待补"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/SidebarView.swift", symbol: "SidebarView" },
         { path: "FlowFinder/FlowFinder/UI/SidebarFavoritesStore.swift", symbol: "SidebarFavoritesStore" },
@@ -654,7 +654,7 @@ window.DASHBOARD_DATA = {
       id: "B3",
       title: "标签系统",
       status: "accepted",
-      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销（763/761，2 条既有失败；/Volumes watcher 已接入）",
+      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销、智能文件夹 .savedSearch/Spotlight 结果页（846/844，2 条既有失败；/Volumes watcher 已接入）",
       moduleIds: ["tag-manager"]
     },
     {
