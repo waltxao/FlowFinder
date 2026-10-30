@@ -385,7 +385,7 @@ window.DASHBOARD_DATA = {
         { label: "隔离真机 · 深色设置标签区（入口 + 标签列表）", path: "assets/evidence/tag-manager/2026-10-30-settings-dark.png", version: "26103002", date: "2026-10-30" },
         { label: "隔离真机 · 深色新建标签 sheet（7 色 + 无色）", path: "assets/evidence/tag-manager/2026-10-30-new-sheet-dark.png", version: "26103002", date: "2026-10-30" }
       ],
-      acceptance: { tests: "754 执行 / 752 通过（2 条既有失败）", screenshots: 4, docs: true, desktopVersion: "26103003" }
+      acceptance: { tests: "763 执行 / 761 通过（2 条既有失败）", screenshots: 4, docs: true, desktopVersion: "26103003" }
     },
     {
       id: "duplicate",
@@ -654,7 +654,7 @@ window.DASHBOARD_DATA = {
       id: "B3",
       title: "标签系统",
       status: "accepted",
-      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销（754/752，2 条既有失败；/Volumes watcher 已接入）",
+      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销（763/761，2 条既有失败；/Volumes watcher 已接入）",
       moduleIds: ["tag-manager"]
     },
     {
