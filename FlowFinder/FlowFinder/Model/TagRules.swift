@@ -175,15 +175,19 @@ enum TagRuleEngine {
 // MARK: - 规则存储
 
 /// 规则列表的落盘真值，与 `TagLibrary.json` 同目录的 `rules.json`。
+///
+/// 线程约定：所有读写都在同一把 `NSLock` 内完成；`rules` 返回快照副本，
+/// 调用方遍历时不会与并发的增删改互相踩踏（Task 8 自动运行 + UI 编辑）。
 final class TagRuleStore {
     static let shared = TagRuleStore()
 
-    private(set) var rules: [TagRule] = []
+    private var storage: [TagRule] = []
+    private let lock = NSLock()
     private let fileURL: URL
 
     init(fileURL: URL = TagRuleStore.defaultURL()) {
         self.fileURL = fileURL
-        load()
+        storage = Self.load(from: fileURL)
     }
 
     static func defaultURL() -> URL {
@@ -191,66 +195,91 @@ final class TagRuleStore {
             .appendingPathComponent("rules.json")
     }
 
+    /// 安全副本：拿到的是当前快照，后续写入不会影响它。
+    var rules: [TagRule] { locked { storage } }
+
     func save() {
-        guard let data = try? JSONEncoder().encode(rules) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        locked { saveLocked() }
     }
 
     func add(_ rule: TagRule) {
-        rules.append(rule)
-        normalize()
-        save()
+        locked {
+            storage.append(rule)
+            normalizeLocked()
+            saveLocked()
+        }
     }
 
     func update(_ rule: TagRule) {
-        guard let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
-        rules[index] = rule
-        normalize()
-        save()
+        locked {
+            guard let index = storage.firstIndex(where: { $0.id == rule.id }) else { return }
+            storage[index] = rule
+            normalizeLocked()
+            saveLocked()
+        }
     }
 
     func remove(id: UUID) {
-        rules.removeAll { $0.id == id }
-        normalize()
-        save()
+        locked {
+            storage.removeAll { $0.id == id }
+            normalizeLocked()
+            saveLocked()
+        }
     }
 
     /// 标签被删除时，连带删除引用它的规则。
     func removeRules(forTag name: String) {
-        rules.removeAll { TagIndexStore.normalize($0.tagName) == TagIndexStore.normalize(name) }
-        normalize()
-        save()
+        locked {
+            storage.removeAll { TagIndexStore.normalize($0.tagName) == TagIndexStore.normalize(name) }
+            normalizeLocked()
+            saveLocked()
+        }
     }
 
     /// 标签改名时，把规则里的目标标签一起改名（不新建规则）。
     func migrateRules(from: String, to: String) {
-        let key = TagIndexStore.normalize(from)
-        for index in rules.indices where TagIndexStore.normalize(rules[index].tagName) == key {
-            rules[index].tagName = to
+        locked {
+            let key = TagIndexStore.normalize(from)
+            for index in storage.indices where TagIndexStore.normalize(storage[index].tagName) == key {
+                storage[index].tagName = to
+            }
+            normalizeLocked()
+            saveLocked()
         }
-        normalize()
-        save()
     }
 
     /// 同标签 + 同动作 + 同条件 + 同范围视为重复规则。
     func duplicateExists(_ candidate: TagRule) -> Bool {
-        rules.contains {
-            $0.id != candidate.id
-                && TagIndexStore.normalize($0.tagName) == TagIndexStore.normalize(candidate.tagName)
-                && $0.action == candidate.action
-                && $0.conditions == candidate.conditions
-                && $0.targetFolders == candidate.targetFolders
+        locked {
+            storage.contains {
+                $0.id != candidate.id
+                    && TagIndexStore.normalize($0.tagName) == TagIndexStore.normalize(candidate.tagName)
+                    && $0.action == candidate.action
+                    && $0.conditions == candidate.conditions
+                    && $0.targetFolders == candidate.targetFolders
+            }
         }
     }
 
-    private func normalize() {
-        for index in rules.indices { rules[index].order = index }
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
     }
 
-    private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([TagRule].self, from: data) else { return }
-        rules = decoded
+    private func normalizeLocked() {
+        for index in storage.indices { storage[index].order = index }
+    }
+
+    private func saveLocked() {
+        guard let data = try? JSONEncoder().encode(storage) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    private static func load(from url: URL) -> [TagRule] {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([TagRule].self, from: data) else { return [] }
+        return decoded
     }
 }
 
@@ -291,16 +320,20 @@ enum TagUndoResult: Equatable {
 }
 
 /// 运行记录的落盘真值，只保留最近 20 次（新的在前），供「整批撤销」使用。
+///
+/// 线程约定：与 `TagRuleStore` 相同，所有读写都在同一把 `NSLock` 内完成，
+/// `records` 返回快照副本。
 final class TagRunLogStore {
     static let shared = TagRunLogStore()
     static let limit = 20
 
-    private(set) var records: [TagRunRecord] = []
+    private var storage: [TagRunRecord] = []
+    private let lock = NSLock()
     private let fileURL: URL
 
     init(fileURL: URL = TagRunLogStore.defaultURL()) {
         self.fileURL = fileURL
-        load()
+        storage = Self.load(from: fileURL)
     }
 
     static func defaultURL() -> URL {
@@ -308,31 +341,44 @@ final class TagRunLogStore {
             .appendingPathComponent("runs.json")
     }
 
+    /// 安全副本：撤销与 UI 读取到的是同一时刻的快照。
+    var records: [TagRunRecord] { locked { storage } }
+
     func append(_ record: TagRunRecord) {
-        records.insert(record, at: 0)
-        if records.count > Self.limit { records.removeLast(records.count - Self.limit) }
-        save()
+        locked {
+            storage.insert(record, at: 0)
+            if storage.count > Self.limit { storage.removeLast(storage.count - Self.limit) }
+            saveLocked()
+        }
     }
 
     func markUndone(id: UUID, conflicts: Int) {
-        var changed = false
-        for index in records.indices where records[index].id == id {
-            records[index].status = conflicts > 0 ? .partial : .undone
-            records[index].conflicts = conflicts
-            changed = true
+        locked {
+            var changed = false
+            for index in storage.indices where storage[index].id == id {
+                storage[index].status = conflicts > 0 ? .partial : .undone
+                storage[index].conflicts = conflicts
+                changed = true
+            }
+            if changed { saveLocked() }
         }
-        if changed { save() }
     }
 
-    private func save() {
-        guard let data = try? JSONEncoder().encode(records) else { return }
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
+    private func saveLocked() {
+        guard let data = try? JSONEncoder().encode(storage) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 
-    private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([TagRunRecord].self, from: data) else { return }
-        records = Array(decoded.prefix(Self.limit))
+    private static func load(from url: URL) -> [TagRunRecord] {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([TagRunRecord].self, from: data) else { return [] }
+        return Array(decoded.prefix(Self.limit))
     }
 }
 
@@ -342,6 +388,11 @@ final class TagRunLogStore {
 ///
 /// 读写闭包可注入，测试不触碰磁盘 xattr；默认实现走 `TagService` +
 /// `TagLibraryStore`（标签颜色跟随标签库，库中没有的颜色为「无色」）。
+///
+/// 线程约定：`run` / `undo` 各自整段串行（预览、逐条写、落记录是一个原子操作），
+/// 自动运行与 UI 撤销不会交错。`preview` 只读，不加锁。
+/// 用递归锁而非 `NSLock`：默认写入走 `TagService`，在主线程会同步广播
+/// `.fileTagsDidChange`，观察者若在同一线程回调 `run`/`undo` 不应自锁死。
 final class TagRuleService {
     static let shared = TagRuleService()
 
@@ -352,6 +403,7 @@ final class TagRuleService {
     private let store: TagRuleStore
     private let readTags: (String) -> Set<String>
     private let writeTags: ([String], String) -> TagWriteOutcome
+    private let lock = NSRecursiveLock()
 
     init(runLog: TagRunLogStore = .shared,
          store: TagRuleStore = .shared,
@@ -388,10 +440,22 @@ final class TagRuleService {
         }
     }
 
-    /// 执行规则并落一条运行记录；没有可写变更时返回 nil。
+    /// 执行规则并落一条运行记录；没有「真实写入」时返回 nil 且不落记录。
+    ///
+    /// 只为真正改了值的标签写 xattr：
+    /// - `before == after`（add+remove 折叠出的净零变更）直接跳过；
+    /// - 写前重读当前值，`currentlyHas == after` 说明预览之后已被改成目标值，跳过；
+    /// - 记录里的 `before` 用写前重读到的 `currentlyHas`，撤销只回滚自己真正写下的值。
     @discardableResult
     func run(folder: String, entries: [FileEntry], trigger: TagRunTrigger,
              rules: [TagRule]? = nil) -> TagRunRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        return performRun(folder: folder, entries: entries, trigger: trigger, rules: rules)
+    }
+
+    private func performRun(folder: String, entries: [FileEntry], trigger: TagRunTrigger,
+                            rules: [TagRule]?) -> TagRunRecord? {
         guard entries.count <= Self.maxEntriesPerRun else { return nil }
         let changes = preview(folder: folder, entries: entries, rules: rules)
         guard !changes.isEmpty else { return nil }
@@ -399,17 +463,25 @@ final class TagRuleService {
         var recorded: [TagRuleChange] = []
         var failed = 0
         for change in changes {
+            // 净零变更没有可写内容，也绝不能挤掉真实撤销历史。
+            guard change.before != change.after else { continue }
+
             var names = Set(readTags(change.path))
             let key = TagIndexStore.normalize(change.tag)
             let currentlyHas = names.contains { TagIndexStore.normalize($0) == key }
+            // 值已经是目标值：预览之后别人已经写过了，再写一遍只会误删/误报。
+            guard currentlyHas != change.after else { continue }
+
             if change.after {
-                if !currentlyHas { names.insert(change.tag) }
+                names.insert(change.tag)
             } else {
                 names = names.filter { TagIndexStore.normalize($0) != key }
             }
             switch writeTags(Array(names), change.path) {
             case .native, .session:
-                recorded.append(change)
+                recorded.append(TagRuleChange(path: change.path, tag: change.tag,
+                                              before: currentlyHas, after: change.after,
+                                              ruleID: change.ruleID))
             case .failed:
                 failed += 1
             }
@@ -428,6 +500,12 @@ final class TagRuleService {
     /// 整批撤销。只回滚「当前值仍等于当时写入值」的条目；
     /// 已被后续修改的条目跳过并在结果里报告，绝不覆盖用户的新选择。
     func undo(runID: UUID) -> TagUndoResult {
+        lock.lock()
+        defer { lock.unlock() }
+        return performUndo(runID: runID)
+    }
+
+    private func performUndo(runID: UUID) -> TagUndoResult {
         guard let run = runLog.records.first(where: { $0.id == runID }) else {
             return .failed("找不到该次运行")
         }

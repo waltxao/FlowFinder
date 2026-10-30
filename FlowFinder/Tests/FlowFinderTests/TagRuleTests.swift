@@ -124,4 +124,106 @@ final class TagRuleTests: XCTestCase {
         XCTAssertEqual(current["/tmp/报表.png"], ["工作"])
         XCTAssertEqual(service.recentRuns.count, 1)
     }
+
+    /// add+remove 净零变更（before == after）不写 xattr、不产生运行记录，
+    /// 否则每次运行都会把真实的撤销历史挤掉。
+    func testNetZeroChangeWritesNothingAndLogsNothing() {
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        var current: [String: Set<String>] = [:]
+        var writes = 0
+        let service = TagRuleService(runLog: log, store: store,
+                                     readTags: { current[$0] ?? [] },
+                                     writeTags: { tags, path in
+                                         writes += 1
+                                         current[path] = Set(tags)
+                                         return .native
+                                     })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+        let add = rule(name: "add", tag: "工作", action: .add, order: 0)
+        let remove = rule(name: "remove", tag: "工作", action: .remove, order: 1)
+
+        let preview = service.preview(folder: "/tmp", entries: [entry], rules: [add, remove])
+        XCTAssertEqual(preview.count, 1)
+        XCTAssertEqual(preview[0].before, false)
+        XCTAssertEqual(preview[0].after, false)
+
+        let record = service.run(folder: "/tmp", entries: [entry], trigger: .auto, rules: [add, remove])
+        XCTAssertNil(record)
+        XCTAssertEqual(writes, 0)
+        XCTAssertTrue(service.recentRuns.isEmpty)
+    }
+
+    /// 预览之后、写入之前被加上的标签不能被规则删掉：写前重读，值已等于目标就跳过。
+    func testWriteTimeReadSkipsTagAddedAfterPreview() {
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        var reads = 0
+        var writes = 0
+        // 第 1 次读（预览）看不到「工作」，之后（写入时）已经存在。
+        let service = TagRuleService(runLog: log, store: store,
+                                     readTags: { _ in
+                                         reads += 1
+                                         return reads == 1 ? [] : ["工作"]
+                                     },
+                                     writeTags: { _, _ in
+                                         writes += 1
+                                         return .native
+                                     })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+
+        let record = service.run(folder: "/tmp", entries: [entry], trigger: .auto, rules: [rule()])
+        XCTAssertNil(record)
+        XCTAssertEqual(writes, 0)
+        XCTAssertTrue(service.recentRuns.isEmpty)
+    }
+
+    /// 并发冒烟：多个 auto-run 同时打进来不能崩、不能把运行记录写爆。
+    func testConcurrentRunsAreSerialized() {
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", action: .add))
+
+        let dataLock = NSLock()
+        var current: [String: Set<String>] = [:]
+        var writes = 0
+        let service = TagRuleService(runLog: log, store: store,
+                                     readTags: { path in
+                                         dataLock.lock()
+                                         defer { dataLock.unlock() }
+                                         return current[path] ?? []
+                                     },
+                                     writeTags: { tags, path in
+                                         dataLock.lock()
+                                         current[path] = Set(tags)
+                                         writes += 1
+                                         dataLock.unlock()
+                                         return .native
+                                     })
+
+        let group = DispatchGroup()
+        for index in 0..<10 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let entry = FileEntry(path: "/tmp/\(index).png", name: "\(index).png",
+                                      isDirectory: false, size: 100,
+                                      modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+                _ = service.run(folder: "/tmp", entries: [entry], trigger: .auto)
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 30), .success)
+        XCTAssertEqual(writes, 10)
+        XCTAssertLessThanOrEqual(service.recentRuns.count, 20)
+        XCTAssertEqual(service.recentRuns.count, 10)
+        XCTAssertEqual(log.records.count, 10)
+        XCTAssertEqual(store.rules.count, 1)
+    }
+
+    private static func tempURL(_ prefix: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)-\(UUID()).json")
+    }
 }
