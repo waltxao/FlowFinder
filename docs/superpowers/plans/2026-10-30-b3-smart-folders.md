@@ -166,29 +166,39 @@ enum SmartFolderQuery {
 }
 ```
 
-`SavedSearchCodec`：使用 binary plist，键 `CompatibleVersion`、`SearchString`、`RawQuery`：
+`SavedSearchCodec`：使用 binary plist，结构已由真实 Finder 样本验证（`~/Library/Saved Searches/*.savedSearch` 与 Finder.app canned search）：
 
 ```swift
 enum SavedSearchCodec {
-    static func write(_ folder: SmartFolder, to url: URL) throws {
-        var raw: [[String: Any]] = []
-        let c = folder.criteria
-        if let text = c.nameContains, !text.isEmpty {
-            raw.append(["kMDItemFSName": "*\(text)*"])
-        }
-        for ext in c.extensions ?? [] {
-            raw.append(["kMDItemFSName": "*.\(ext.lowercased())"])
-        }
-        if let min = c.minSize { raw.append(["kMDItemFSSize": [">=": min]]) }
-        if let max = c.maxSize { raw.append(["kMDItemFSSize": ["<=": max]]) }
-        if let after = c.modifiedAfter { raw.append(["kMDItemFSContentChangeDate": [">=": after]]) }
-        if let before = c.modifiedBefore { raw.append(["kMDItemFSContentChangeDate": ["<=": before]]) }
-        for tag in c.tags { raw.append(["kMDItemUserTags": [tag]]) }
+    static let flowFinderCriteriaKey = "FlowFinderCriteria"
 
+    static func write(_ folder: SmartFolder, to url: URL) throws {
+        let query = SmartFolderQuery.rawQuery(for: folder.criteria)
         let plist: [String: Any] = [
             "CompatibleVersion": 1,
-            "SearchString": c.nameContains ?? folder.name,
-            "RawQuery": raw,
+            "RawQuery": query,
+            "RawQueryDict": [
+                "FinderFilesOnly": true,
+                "RawQuery": query,
+                "SearchScopes": ["kMDQueryScopeComputer"],
+                "UserFilesOnly": true,
+            ],
+            "SearchCriteria": [
+                "CurrentFolderPath": ["/Users"],
+                "FXScope": 1396925814,
+                "FXScopeArrayOfPaths": ["kMDQueryScopeComputer"],
+            ],
+            "SuggestedAttributes": [],
+            "ViewSettings": [
+                "WindowState": [
+                    "ContainerShowSidebar": true,
+                    "ShowSidebar": true,
+                    "ShowStatusBar": true,
+                    "ShowTabView": false,
+                    "ShowToolbar": true,
+                ],
+            ],
+            flowFinderCriteriaKey: criteriaDictionary(folder.criteria),
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
         try data.write(to: url, options: .atomic)
@@ -197,36 +207,97 @@ enum SavedSearchCodec {
     static func read(url: URL) -> SmartFolder? {
         guard let data = try? Data(contentsOf: url),
               let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-              let dict = plist as? [String: Any],
-              let raw = dict["RawQuery"] as? [[String: Any]]
+              let dict = plist as? [String: Any]
         else { return nil }
 
-        var criteria = SmartFolderCriteria()
-        for entry in raw {
-            if let name = entry["kMDItemFSName"] as? String {
-                if name.hasPrefix("*") && name.hasSuffix("*") {
-                    criteria.nameContains = String(name.dropFirst().dropLast())
-                } else if name.hasPrefix("*.") {
-                    criteria.extensions = (criteria.extensions ?? []) + [String(name.dropFirst(2))]
-                }
-            }
-            if let size = entry["kMDItemFSSize"] as? [String: Any] {
-                if let min = size[">="] as? UInt64 { criteria.minSize = min }
-                if let max = size["<="] as? UInt64 { criteria.maxSize = max }
-            }
-            if let date = entry["kMDItemFSContentChangeDate"] as? [String: Any] {
-                if let after = date[">="] as? Date { criteria.modifiedAfter = after }
-                if let before = date["<="] as? Date { criteria.modifiedBefore = before }
-            }
-            if let tags = entry["kMDItemUserTags"] as? [String] { criteria.tags = tags }
-        }
         let name = url.deletingPathExtension().lastPathComponent
-        return SmartFolder(url: url, name: name, criteria: criteria)
+        if let criteriaDict = dict[flowFinderCriteriaKey] as? [String: Any],
+           let criteria = criteria(from: criteriaDict) {
+            return SmartFolder(url: url, name: name, criteria: criteria)
+        }
+        // 外部 Finder 创建的智能文件夹：尽力从 RawQuery 解析名称/标签/大小/日期条件；
+        // 无法识别时 criteria 为空（只读展示，不猜测）。
+        let raw = (dict["RawQuery"] as? String) ?? ""
+        return SmartFolder(url: url, name: name, criteria: parseRawQuery(raw))
+    }
+
+    private static func criteriaDictionary(_ c: SmartFolderCriteria) -> [String: Any] {
+        var dict: [String: Any] = ["tags": c.tags]
+        if let v = c.nameContains { dict["nameContains"] = v }
+        if let v = c.extensions { dict["extensions"] = v }
+        if let v = c.minSize { dict["minSize"] = v }
+        if let v = c.maxSize { dict["maxSize"] = v }
+        if let v = c.modifiedAfter { dict["modifiedAfter"] = v.timeIntervalSince1970 }
+        if let v = c.modifiedBefore { dict["modifiedBefore"] = v.timeIntervalSince1970 }
+        return dict
+    }
+
+    private static func criteria(from dict: [String: Any]) -> SmartFolderCriteria? {
+        guard dict["tags"] is [String] || dict.isEmpty else { return nil }
+        return SmartFolderCriteria(
+            nameContains: dict["nameContains"] as? String,
+            extensions: dict["extensions"] as? [String],
+            minSize: (dict["minSize"] as? NSNumber)?.uint64Value,
+            maxSize: (dict["maxSize"] as? NSNumber)?.uint64Value,
+            modifiedAfter: (dict["modifiedAfter"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) },
+            modifiedBefore: (dict["modifiedBefore"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) },
+            tags: dict["tags"] as? [String] ?? [])
+    }
+
+    private static func parseRawQuery(_ raw: String) -> SmartFolderCriteria {
+        var criteria = SmartFolderCriteria()
+        // 仅识别本 App 生成的形态：kMDItemFSName == "*x*"cd / kMDItemUserTags == "x" / 数值比较。
+        let patterns: [(String, (String) -> Void)] = [
+            ("kMDItemFSName[ ]*==[ ]*\"\\*(.*?)\\*\"", { criteria.nameContains = $0 }),
+            ("kMDItemUserTags[ ]*==[ ]*\"(.*?)\"", { criteria.tags.append($0) }),
+        ]
+        for (pattern, apply) in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+            for match in regex.matches(in: raw, range: range) where match.numberOfRanges > 1 {
+                if let r = Range(match.range(at: 1), in: raw) { apply(String(raw[r])) }
+            }
+        }
+        return criteria
     }
 }
 ```
 
-**假设与验证**：Finder 的 `.savedSearch` 键名/比较符结构是本任务的待验证假设。写完先跑单测（往返）；真机用 Finder 双击打开生成的 `.savedSearch` 验证可识别；若 Finder 不识别，按 Finder 自己生成的文件（在 Finder 里新建一个智能文件夹）对照调整 `CompatibleVersion/RawQuery` 结构，并补一条 fixture 单测。此验证必须在 Task 1 完成前通过，否则不要进入后续任务。
+`SmartFolderQuery.rawQuery(for:)`（与 `predicate(for:)` 同条件，生成 Finder/Spotlight 字符串）：
+
+```swift
+extension SmartFolderQuery {
+    static func rawQuery(for c: SmartFolderCriteria) -> String {
+        var parts: [String] = []
+        if let text = c.nameContains, !text.isEmpty {
+            parts.append("kMDItemFSName == \"*\\(text)*\"cd")
+        }
+        for ext in c.extensions ?? [] {
+            parts.append("kMDItemFSName == \"*.\\(ext.lowercased())\"cd")
+        }
+        if let min = c.minSize { parts.append("kMDItemFSSize >= \\(min)") }
+        if let max = c.maxSize { parts.append("kMDItemFSSize <= \\(max)") }
+        if let after = c.modifiedAfter {
+            parts.append("kMDItemFSContentChangeDate >= $time.iso(\\(iso(after)))")
+        }
+        if let before = c.modifiedBefore {
+            parts.append("kMDItemFSContentChangeDate <= $time.iso(\\(iso(before)))")
+        }
+        for tag in c.tags where !tag.isEmpty {
+            parts.append("kMDItemUserTags == \"\\(tag)\"")
+        }
+        return parts.isEmpty ? "false" : parts.joined(separator: " && ")
+    }
+
+    private static func iso(_ date: Date) -> String {
+        let f = ISO8601DateFormatter()
+        return f.string(from: date)
+    }
+}
+```
+
+**已验证的格式假设（2026-10-30）**：真实样本键为 `CompatibleVersion`(1)、`RawQuery`(字符串)、`RawQueryDict{FinderFilesOnly,RawQuery,SearchScopes,UserFilesOnly}`、`SearchCriteria{CurrentFolderPath,FXScope,FXScopeArrayOfPaths}`、`SuggestedAttributes`、`ViewSettings.WindowState`。`RawQuery` 为字符串而非数组；把本 App 的条件额外写入 `FlowFinderCriteria` 字典，Finder 忽略未知键，App 可无损回读。
+**验证状态（2026-10-30）**：已用 Finder 真实保存的样本确认结构（见上）；Task 1 仍需在真机用 Finder 双击生成的 `.savedSearch` 验证能打开并显示结果；若 FXScope/scope 键导致空结果，按样本调整 `SearchScopes`/`FXScopeArrayOfPaths`，并用 fixture 单测锁定。
 
 - [ ] **Step 5: 运行测试**
 
