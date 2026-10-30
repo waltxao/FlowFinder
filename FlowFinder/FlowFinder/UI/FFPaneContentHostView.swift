@@ -38,7 +38,8 @@ final class FFPaneContentHostView: NSView {
             view.topAnchor.constraint(equalTo: topAnchor),
             view.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        view.isHidden = true
+        // 宿主可能已处于工具模式（例如换显示另一工具页）；此时新内容必须立即可见。
+        view.isHidden = !isShowingTool
     }
 
     /// 工具标签激活：隐藏文件 UI，显示工具页。

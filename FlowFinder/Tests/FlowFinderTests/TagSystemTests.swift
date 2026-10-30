@@ -497,6 +497,89 @@ final class TagSystemTests: XCTestCase {
         page.pendingSection = .tags
     }
 
+    /// C1 回归：宿主已经处于工具模式（isShowingTool）时再 attach 标签管理页，
+    /// 新装入的工具内容不能被 setToolContentView 无条件隐藏，否则面板全白。
+    func testAttachKeepsToolContentVisibleWhenHostAlreadyShowsTool() {
+        let page = FFTagManagerToolPage.shared
+        let host = FFPaneContentHostView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        host.showTool()
+        XCTAssertTrue(host.isShowingTool)
+
+        page.pendingSection = .tags
+        page.attach(to: host)
+
+        XCTAssertNotNil(host.toolContentView)
+        XCTAssertFalse(host.toolContentView?.isHidden ?? true, "宿主已在工具模式时，新工具页必须立即可见")
+        XCTAssertTrue(host.isShowingTool)
+
+        page.detach()
+        page.pendingSection = .tags
+    }
+
+    /// I1 回归：用户点击「全部规则」后，重新 attach 不得回退到打开入口时的分段。
+    func testSelectedSectionSurvivesReattach() {
+        let page = FFTagManagerToolPage.shared
+        let host = FFPaneContentHostView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        page.pendingSection = .tags
+        page.attach(to: host)
+        XCTAssertEqual(page.currentSection, .tags)
+
+        guard let content = host.toolContentView,
+              let segmented = firstSegmentedControl(in: content) else {
+            page.detach()
+            page.pendingSection = .tags
+            return XCTFail("缺少分段控件")
+        }
+        segmented.selectedSegment = 1
+        if let action = segmented.action {
+            NSApp.sendAction(action, to: segmented.target, from: segmented)
+        }
+        XCTAssertEqual(page.currentSection, .rules, "点击「全部规则」应切到规则")
+
+        page.attach(to: host)
+        XCTAssertEqual(page.currentSection, .rules, "重新 attach 不应把分段回退到 tags")
+
+        page.detach()
+        page.pendingSection = .tags
+    }
+
+    /// I2 回归：`.openTagManagerRequested` 是广播，只允许来源窗口自己响应；
+    /// 其它窗口不得跟着打开标签管理标签。
+    func testTagManagerNotificationOnlyOpensInOriginatingWindow() {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer {
+            controller.close()
+            FFTagManagerToolPage.shared.detach()
+        }
+        controller.activePane = .left
+
+        let otherWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
+                                   styleMask: [.titled],
+                                   backing: .buffered,
+                                   defer: false)
+        NotificationCenter.default.post(name: .openTagManagerRequested, object: otherWindow)
+        XCTAssertFalse(hasTagManagerTab(controller), "非来源窗口不得响应标签管理通知")
+
+        NotificationCenter.default.post(name: .openTagManagerRequested, object: controller.window)
+        XCTAssertTrue(hasTagManagerTab(controller), "来源窗口应打开标签管理标签")
+    }
+
+    private func hasTagManagerTab(_ controller: MainWindowController) -> Bool {
+        [controller.leftTabsStore, controller.rightTabsStore].contains { store in
+            store?.tabs.contains { $0.toolID == .tagManager } ?? false
+        }
+    }
+
+    private func firstSegmentedControl(in view: NSView) -> NSSegmentedControl? {
+        if let control = view as? NSSegmentedControl { return control }
+        for subview in view.subviews {
+            if let found = firstSegmentedControl(in: subview) { return found }
+        }
+        return nil
+    }
+
     /// 原生读取失败（ENOATTR 之外的错误）时无法确认原生内容，不得把旧自有标签
     /// 写回原生并删除旧 xattr；只做只读回退。
     func testNativeReadFailureDoesNotMigrateLegacy() {

@@ -2469,8 +2469,14 @@ private class TagFlowView: NSView {
     }
 
     /// B3 Task 6：标签区右键「管理标签…」→ 由主窗口打开标签管理工具标签页。
+    /// 必须带上来源窗口：通知是广播，各窗口只处理自己发出的请求。
     @objc private func handleManageTags(_ sender: NSMenuItem) {
-        NotificationCenter.default.post(name: .openTagManagerRequested, object: nil)
+        if let window = window {
+            NotificationCenter.default.post(name: .openTagManagerRequested, object: window)
+        } else {
+            // 无窗口上下文：退回跨窗口入口，行为与旧版一致。
+            MainWindowController.openTagManagerTabAcrossWindows(section: .tags)
+        }
     }
 
     @objc private func handleEditColor(_ sender: NSMenuItem) {

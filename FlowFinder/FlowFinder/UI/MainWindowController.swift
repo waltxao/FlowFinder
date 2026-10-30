@@ -1997,7 +1997,10 @@ public class MainWindowController: NSWindowController {
 
     /// B3 Task 6：侧栏标签区「管理标签…」请求。
     @objc private func handleOpenTagManager(_ notification: Notification) {
-        MainWindowController.openTagManagerTabAcrossWindows(section: .tags)
+        // 通知是广播：只处理来源窗口自己的请求，避免每个窗口都打开一份标签管理标签。
+        guard let source = notification.object as? NSWindow, source === window else { return }
+        FFTagManagerToolPage.shared.pendingSection = .tags
+        _ = openToolTab(.tagManager)
     }
 
     /// B7 #4：文件夹「在新标签页中打开」→ 当前面板组末尾新建并激活
