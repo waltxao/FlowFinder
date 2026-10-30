@@ -487,6 +487,20 @@ final class TagService {
         }
     }
 
+    /// `.fileTagsDidChange` 统一回主线程广播：已在主线程则同步发出，
+    /// 后台调用者改投 `DispatchQueue.main.async`，UI 观察者不会被动跨线程。
+    private static func postTagsDidChange(path: String, tags: [Tag]) {
+        let post = {
+            NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
+                                            userInfo: ["path": path, "tags": tags])
+        }
+        if Thread.isMainThread {
+            post()
+        } else {
+            DispatchQueue.main.async(execute: post)
+        }
+    }
+
     @discardableResult
     func setTags(_ tags: [Tag], for path: String) -> TagWriteOutcome {
         let normalized = NativeTagIO.dedupe(tags)
@@ -495,8 +509,7 @@ final class TagService {
             io.removeLegacy(path: path)
             cache.setObject(normalized as NSArray, forKey: path as NSString)
             TagIndexStore.shared.record(tags: normalized, path: path)
-            NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
-                                            userInfo: ["path": path, "tags": normalized])
+            Self.postTagsDidChange(path: path, tags: normalized)
             return .native
         } catch {
             // 旧缓存可能已过期；会话命中的路径由覆盖层优先返回。
@@ -509,8 +522,7 @@ final class TagService {
             }
             guard let reason else { return .failed }
             overlay.set(normalized, for: path, reason: reason)
-            NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
-                                            userInfo: ["path": path, "tags": normalized])
+            Self.postTagsDidChange(path: path, tags: normalized)
             return .session(reason: reason)
         }
     }

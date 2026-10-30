@@ -274,4 +274,35 @@ final class TagSystemTests: XCTestCase {
                        .failed)
         XCTAssertFalse(service.isSessionOnly(path: "/tmp/broken.txt"))
     }
+
+    /// 后台调用 setTags 时 `.fileTagsDidChange` 必须回到主线程广播，
+    /// 否则 UI 观察者会被动在后台线程刷新。
+    func testFileTagsDidChangePostsOnMainThreadForBackgroundCaller() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tag-notify-\(UUID().uuidString).txt")
+        try "x".write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let service = TagService(io: NativeTagIO(), overlay: SessionTagOverlay())
+        let didPost = expectation(description: "fileTagsDidChange on main thread")
+        // queue: nil 表示在 post 线程同步回调，正好用来验证广播线程。
+        let observer = NotificationCenter.default.addObserver(
+            forName: .fileTagsDidChange, object: nil, queue: nil
+        ) { note in
+            guard let changedPath = note.userInfo?["path"] as? String,
+                  changedPath == url.path else { return }
+            XCTAssertTrue(Thread.isMainThread,
+                          "后台调用 setTags 时 .fileTagsDidChange 必须在主线程广播")
+            didPost.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let backgroundDone = expectation(description: "background setTags finished")
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = service.setTags([Tag(name: "后台绿", colorIndex: .green)], for: url.path)
+            backgroundDone.fulfill()
+        }
+
+        wait(for: [backgroundDone, didPost], timeout: 5)
+    }
 }

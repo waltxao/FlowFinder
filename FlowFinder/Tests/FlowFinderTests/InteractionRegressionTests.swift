@@ -355,7 +355,8 @@ final class FFTagPhase5Tests: XCTestCase {
         for path in [p1, p2] {
             let tags = TagBridge.shared.getTags(path: path)
             XCTAssertEqual(tags.map(\.name), ["Gamma"])
-            XCTAssertEqual(tags.first?.color, "#30D158")
+            // B3 起颜色收敛到 Finder 7 色索引，#30D158 规范化为固定绿 #34C759。
+            XCTAssertEqual(tags.first?.colorIndex, .green)
         }
     }
 
