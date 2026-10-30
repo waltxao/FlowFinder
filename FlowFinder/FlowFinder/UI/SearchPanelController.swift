@@ -97,6 +97,8 @@ public class SearchPanelController: NSWindowController {
     private var progressIndicator: NSProgressIndicator!
     /// B3 SF-3：「保存为智能文件夹」入口（结果表头右侧；空查询时随表头一起隐藏）。
     private var saveAsSmartFolderButton: NSButton!
+    /// SF-3：sheet 会话期间由搜索面板持有编辑器；`onDismiss` 后释放（恰好一次）。
+    private var activeSmartFolderEditor: FFSmartFolderEditorSheetController?
     /// 搜索进行中标志（用于正确判断进度条状态，而非依赖 isDisplayedWhenStopped）
     private var isSearching: Bool = false
     /// D1: 搜索代次计数器。每次发起新搜索自增；回调校验代次一致才应用结果，
@@ -692,11 +694,20 @@ public class SearchPanelController: NSWindowController {
 
     /// 从当前搜索打开「新建智能文件夹」编辑器：关键词 → 名称包含，已选标签 → 标签条件。
     @objc private func saveAsSmartFolderTapped() {
-        guard let window else { return }
+        guard let window, window.attachedSheet == nil,
+              activeSmartFolderEditor == nil else { return }
         let criteria = SmartFolderCriteria.fromSearch(query: currentQuery,
                                                       tags: selectedSearchTags)
         let editor = FFSmartFolderEditorSheetController(folder: nil, initialCriteria: criteria)
-        editor.present(asSheetFor: window)
+        activeSmartFolderEditor = editor
+        editor.onDismiss = { [weak self, weak editor] in
+            guard let self, let editor, self.activeSmartFolderEditor === editor else { return }
+            self.activeSmartFolderEditor = nil
+        }
+        guard editor.present(asSheetFor: window) else {
+            activeSmartFolderEditor = nil
+            return
+        }
     }
 
     // MARK: - Search

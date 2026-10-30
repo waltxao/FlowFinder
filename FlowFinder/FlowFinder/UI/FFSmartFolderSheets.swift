@@ -83,12 +83,8 @@ struct SmartFolderEditorDraft: Equatable {
         if trimmedName.contains("/") || trimmedName.contains("..") {
             return "名称不能包含「/」或「..」"
         }
-        if Self.parseSize(minSizeText) == .invalid || Self.parseSize(maxSizeText) == .invalid {
-            return "大小必须是数字（字节），留空表示不限"
-        }
-        if let min = Self.parseSize(minSizeText).bytes,
-           let max = Self.parseSize(maxSizeText).bytes, min > max {
-            return "最小大小不能大于最大大小"
+        if let issue = hitCountIssue() {
+            return issue
         }
         if !isDateUnlimited, let after = modifiedAfter, let before = modifiedBefore,
            Self.startOfDay(after, calendar: calendar) > Self.startOfDay(before, calendar: calendar) {
@@ -96,6 +92,21 @@ struct SmartFolderEditorDraft: Equatable {
         }
         if Self.isEffectivelyEmpty(criteria) {
             return "请至少设置一个条件（空条件不会匹配任何文件）"
+        }
+        return nil
+    }
+
+    /// 阻止命中数统计的问题（与保存校验同口径）。
+    ///
+    /// 非法大小在 `criteria` 里会被解析成「不限」：若继续统计，界面会用一个
+    /// 被悄悄丢弃的边界给出错误数字。因此这两种情况直接不发起查询。
+    func hitCountIssue() -> String? {
+        if Self.parseSize(minSizeText) == .invalid || Self.parseSize(maxSizeText) == .invalid {
+            return "大小必须是数字（字节），留空表示不限"
+        }
+        if let min = Self.parseSize(minSizeText).bytes,
+           let max = Self.parseSize(maxSizeText).bytes, min > max {
+            return "最小大小不能大于最大大小"
         }
         return nil
     }
@@ -184,6 +195,8 @@ enum SmartFolderHitCountState: Equatable {
     case idle
     case counting
     case count(Int)
+    /// 只统计了已索引卷：数字有效，但需要说明覆盖范围。
+    case partialCount(Int, note: String)
     case tooMany(Int)
     case unavailable(String)
 
@@ -195,6 +208,8 @@ enum SmartFolderHitCountState: Equatable {
             return "正在统计命中数…"
         case .count(let value):
             return "预计命中 \(value) 个文件"
+        case .partialCount(let value, let note):
+            return "预计命中 \(value) 个文件（\(note)）"
         case .tooMany(let limit):
             return "命中超过 \(limit) 个文件，保存后可在结果页查看"
         case .unavailable(let reason):
@@ -215,6 +230,9 @@ final class SmartFolderHitCountModel {
     private let debounce: TimeInterval
     private var pending: DispatchWorkItem?
     private var generation = 0
+    /// 上一次真正进入统计的条件。名称/标签等字段编辑常常不改变 criteria，
+    /// 这类更新必须保持当前结果，而不是取消查询再重发。
+    private var lastCriteria: SmartFolderCriteria?
 
     var onChange: ((SmartFolderHitCountState) -> Void)?
 
@@ -223,8 +241,11 @@ final class SmartFolderHitCountModel {
         self.debounce = debounce
     }
 
-    /// 条件变化时调用。空条件不进入统计，立即回到 idle。
+    /// 条件变化时调用。条件未变时直接返回；空条件不进入统计，立即回到 idle。
     func update(criteria: SmartFolderCriteria) {
+        if criteria == lastCriteria { return }
+        lastCriteria = criteria
+
         generation += 1
         let generation = generation
         pending?.cancel()
@@ -252,11 +273,40 @@ final class SmartFolderHitCountModel {
         generation += 1
         pending?.cancel()
         pending = nil
+        lastCriteria = nil
         counter.cancel()
     }
 }
 
-/// Spotlight 计数实现：全本机范围，命中超过上限即收口；索引关闭的卷给出说明。
+/// 卷级 Spotlight 索引探测结果。
+///
+/// 只把「明确报告索引关闭」的本地卷排除出查询范围；其余卷照常统计。
+/// 这样部分卷未索引时仍能得到一个有效数字，并附上覆盖范围说明，
+/// 而不是像以前那样把整个计数禁用。
+struct SpotlightIndexStatus: Equatable {
+    /// 已建立索引、可加入 `NSMetadataQuery.searchScopes` 的本地卷。
+    var indexedScopes: [URL]
+    /// 明确报告索引关闭的卷显示名（不计入结果）。
+    var unindexedVolumes: [String]
+
+    /// 部分卷未索引时的说明；全部未索引由计数器改用 `.unavailable`。
+    var partialNote: String? {
+        guard !indexedScopes.isEmpty, !unindexedVolumes.isEmpty else { return nil }
+        return "部分卷未索引：\(unindexedVolumes.joined(separator: "、"))"
+    }
+
+    var isFullyUnindexed: Bool {
+        indexedScopes.isEmpty && !unindexedVolumes.isEmpty
+    }
+
+    /// 查询范围：优先只查已索引卷；探测不到任何卷信息时退回全本机范围。
+    var searchScopes: [Any] {
+        indexedScopes.isEmpty ? [NSMetadataQueryLocalComputerScope] : indexedScopes
+    }
+}
+
+/// Spotlight 计数实现：统计已索引的本地卷，命中超过上限即收口；
+/// 部分卷未索引时在数字后附说明（不再禁用计数）。
 final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
     /// 与结果页的显示上限一致；超过后不追求精确数。
     static let maxCount = 5000
@@ -265,10 +315,12 @@ final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
     private var completion: ((SmartFolderHitCountState) -> Void)?
     private var token = 0
     private var activeToken = 0
-    private let indexProbe: (@escaping (String?) -> Void) -> Void
+    /// 当前查询排除的未索引卷说明（nil = 覆盖全部本地卷）。
+    private var partialNote: String?
+    private let indexProbe: (@escaping (SpotlightIndexStatus) -> Void) -> Void
 
-    init(indexProbe: @escaping (@escaping (String?) -> Void) -> Void
-        = SpotlightIndexProbe.disabledReason) {
+    init(indexProbe: @escaping (@escaping (SpotlightIndexStatus) -> Void) -> Void
+        = SpotlightIndexProbe.status) {
         self.indexProbe = indexProbe
         super.init()
     }
@@ -286,13 +338,14 @@ final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
             finish(.idle, token: token)
             return
         }
-        indexProbe { [weak self] reason in
+        indexProbe { [weak self] status in
             DispatchQueue.main.async {
                 guard let self, self.activeToken == token else { return }
-                if let reason {
-                    self.finish(.unavailable(reason), token: token)
+                if status.isFullyUnindexed {
+                    self.finish(.unavailable("Spotlight 未对任何本地卷建立索引"),
+                                token: token)
                 } else {
-                    self.startQuery(criteria: criteria)
+                    self.startQuery(criteria: criteria, status: status)
                 }
             }
         }
@@ -304,11 +357,12 @@ final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
         stopQuery()
     }
 
-    private func startQuery(criteria: SmartFolderCriteria) {
+    private func startQuery(criteria: SmartFolderCriteria, status: SpotlightIndexStatus) {
         stopQuery()
+        partialNote = status.partialNote
         let query = NSMetadataQuery()
         query.predicate = SmartFolderQuery.predicate(for: criteria)
-        query.searchScopes = [NSMetadataQueryLocalComputerScope]
+        query.searchScopes = status.searchScopes
         query.notificationBatchingInterval = 0.2
         self.query = query
         NotificationCenter.default.addObserver(
@@ -330,9 +384,18 @@ final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
     @objc private func queryDidFinish(_ notification: Notification) {
         guard let query = notification.object as? NSMetadataQuery,
               query === self.query else { return }
-        let resultCount = query.resultCount
-        finish(resultCount > Self.maxCount ? .tooMany(Self.maxCount) : .count(resultCount),
-               token: activeToken)
+        finishCount(query.resultCount, token: activeToken)
+    }
+
+    private func finishCount(_ value: Int, token: Int) {
+        guard activeToken == token else { return }
+        if value > Self.maxCount {
+            finish(.tooMany(Self.maxCount), token: token)
+        } else if let note = partialNote {
+            finish(.partialCount(value, note: note), token: token)
+        } else {
+            finish(.count(value), token: token)
+        }
     }
 
     private func finish(_ state: SmartFolderHitCountState, token: Int) {
@@ -352,55 +415,72 @@ final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
                 self, name: .NSMetadataQueryDidFinishGathering, object: query)
         }
         query = nil
+        partialNote = nil
     }
 }
 
 /// 卷级 Spotlight 索引状态探测（`mdutil -s`，会话内缓存）。
 ///
-/// NSMetadataQuery 在没有索引的卷上只会返回 0 项；直接显示「0 个文件」是假象。
-/// 编辑器改用它给出的原因显示「无法统计：…」。`mdutil` 只在后台队列执行，且带超时。
+/// NSMetadataQuery 在没有索引的卷上只会返回 0 项；这些卷会被排除并显示说明。
+/// `mdutil` 只在后台队列执行，且带超时。缓存由 `resetCache()` 显式失效：
+/// 编辑器每次呈现前调用，用户在系统设置里启用索引后重新打开即可看到新结果。
 enum SpotlightIndexProbe {
     private static let queue = DispatchQueue(label: "FlowFinder.SpotlightIndexProbe")
-    private static var cachedReason: String??
+    private static var cachedStatus: SpotlightIndexStatus?
+    /// 失效代次：reset 之后才完成的旧探测不得把过期结果写回缓存。
+    private static var cacheGeneration = 0
     private static let lock = NSLock()
 
-    static func disabledReason(completion: @escaping (String?) -> Void) {
+    static func status(completion: @escaping (SpotlightIndexStatus) -> Void) {
         queue.async {
-            let reason: String?
             lock.lock()
-            let cached = cachedReason
+            let cached = cachedStatus
+            let generation = cacheGeneration
             lock.unlock()
+            let status: SpotlightIndexStatus
             if let cached {
-                reason = cached
+                status = cached
             } else {
-                reason = probeLocalVolumes()
+                status = probeLocalVolumes()
                 lock.lock()
-                cachedReason = .some(reason)
+                if cacheGeneration == generation {
+                    cachedStatus = status
+                }
                 lock.unlock()
             }
-            DispatchQueue.main.async { completion(reason) }
+            DispatchQueue.main.async { completion(status) }
         }
     }
 
-    /// 测试用：清空会话缓存。
+    /// 清空会话缓存。用户可能在系统设置里启用索引，重新打开编辑器时需要重新探测。
     static func resetCache() {
         lock.lock()
-        cachedReason = nil
+        cachedStatus = nil
+        cacheGeneration += 1
         lock.unlock()
     }
 
-    private static func probeLocalVolumes() -> String? {
+    private static func probeLocalVolumes() -> SpotlightIndexStatus {
         let keys: [URLResourceKey] = [.volumeIsLocalKey]
         let urls = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        var indexed: [URL] = []
+        var unindexed: [String] = []
         for url in urls {
-            guard (try? url.resourceValues(forKeys: Set(keys)).volumeIsLocal) == true,
-                  let output = mdutilStatus(for: url) else { continue }
+            guard (try? url.resourceValues(forKeys: Set(keys)).volumeIsLocal) == true else { continue }
+            guard let output = mdutilStatus(for: url) else {
+                // 探测失败（超时/无法执行）不应当禁用计数：按可查询处理。
+                indexed.append(url)
+                continue
+            }
             if output.localizedCaseInsensitiveContains("disabled") {
-                return "Spotlight 未对卷「\(url.lastPathComponent)」建立索引"
+                let name = url.lastPathComponent
+                if !unindexed.contains(name) { unindexed.append(name) }
+            } else {
+                indexed.append(url)
             }
         }
-        return nil
+        return SpotlightIndexStatus(indexedScopes: indexed, unindexedVolumes: unindexed)
     }
 
     private static func mdutilStatus(for volume: URL) -> String? {
@@ -447,6 +527,9 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     private let hitCountModel: SmartFolderHitCountModel
 
     var onSave: ((SmartFolder) -> Void)?
+    /// 会话结束回调（保存/取消/父窗口关闭）。发起方据此释放自己持有的编辑器；
+    /// 只会触发一次，且延后到下一个主队列周期，避免在编辑器方法栈内被释放。
+    var onDismiss: (() -> Void)?
 
     /// 字段状态的唯一真值。测试可直接改写；窗口已加载时同步刷新提示。
     var draft: SmartFolderEditorDraft {
@@ -477,8 +560,10 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     private var isSyncingDraft = false
     private var hasAttemptedSave = false
     private weak var sheetParent: NSWindow?
-    /// 呈现期间自持，避免 NSWindowController 在其窗口仍作为 sheet 时被释放。
-    private var presentationRetain: FFSmartFolderEditorSheetController?
+    /// 内容栈（校验消息显隐后按实际高度重设窗口）。
+    private var contentStack: NSStackView?
+    /// 结束回调已发出的标记：didEndSheet / willClose / endSheet 只允许释放一次。
+    private var hasFinishedPresentation = false
 
     init(folder: SmartFolder?,
          initialCriteria: SmartFolderCriteria?,
@@ -515,14 +600,23 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     // MARK: 呈现
 
     /// 以 sheet 形式挂在宿主窗口上。
-    func present(asSheetFor parent: NSWindow) {
-        guard parent.attachedSheet == nil else { return }
-        presentationRetain = self
+    ///
+    /// 编辑器不持有自身：由发起方（`MainWindowController` / `SearchPanelController`）
+    /// 在 `onDismiss` 前保持强引用，sheet 结束（含父窗口先关闭）后释放。
+    @discardableResult
+    func present(asSheetFor parent: NSWindow) -> Bool {
+        guard parent.attachedSheet == nil else { return false }
+        // 用户可能刚在系统设置里启用索引：每次打开编辑器重新探测卷状态。
+        SpotlightIndexProbe.resetCache()
         sheetParent = parent
         loadWindow()
-        guard let window else { return }
+        guard let window else {
+            sheetParent = nil
+            return false
+        }
         parent.beginSheet(window)
         window.makeFirstResponder(nameField)
+        return true
     }
 
     // MARK: 保存（测试直接调用，不要求窗口已加载）
@@ -585,10 +679,10 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
                        placeholder: "文件名包含…（留空 = 不限）")
         configureField(extensionsField, accessibility: "类型或扩展名",
                        placeholder: "png, jpg（逗号分隔，留空 = 不限）")
-        configureField(minSizeField, accessibility: "最小大小（字节）", placeholder: "字节")
-        configureField(maxSizeField, accessibility: "最大大小（字节）", placeholder: "字节")
-        minSizeField.widthAnchor.constraint(equalToConstant: 120).isActive = true
-        maxSizeField.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        configureField(minSizeField, accessibility: "最小大小（字节）",
+                       placeholder: "字节", width: 120)
+        configureField(maxSizeField, accessibility: "最大大小（字节）",
+                       placeholder: "字节", width: 120)
 
         unlimitedCheck.font = FFDesign.Text.caption
         unlimitedCheck.state = draft.isDateUnlimited ? .on : .off
@@ -657,6 +751,7 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         stack.alignment = .leading
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack = stack
 
         let content = NSView()
         content.addSubview(stack)
@@ -696,12 +791,13 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         if let before = draft.modifiedBefore { beforePicker.dateValue = before }
     }
 
-    private func configureField(_ field: NSTextField, accessibility: String, placeholder: String) {
+    private func configureField(_ field: NSTextField, accessibility: String,
+                                placeholder: String, width: CGFloat = 340) {
         field.delegate = self
         field.placeholderString = placeholder
         field.setAccessibilityLabel(accessibility)
         field.translatesAutoresizingMaskIntoConstraints = false
-        field.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
     }
 
     private func formRow(_ title: String, _ control: NSView) -> [NSView] {
@@ -816,6 +912,17 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         return true
     }
 
+    /// sheet 会话结束（包括宿主窗口先关闭）：通知发起方释放编辑器。
+    func windowDidEndSheet(_ notification: Notification) {
+        sheetParent = nil
+        finishPresentation()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        sheetParent = nil
+        finishPresentation()
+    }
+
     private func endSheet() {
         if let window, let parent = sheetParent, parent.attachedSheet === window {
             parent.endSheet(window)
@@ -823,7 +930,17 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
             window.close()
         }
         sheetParent = nil
-        presentationRetain = nil
+        finishPresentation()
+    }
+
+    /// 结束回调恰好一次；异步执行，避免在编辑器自己的调用栈里释放最后一个强引用。
+    private func finishPresentation() {
+        guard !hasFinishedPresentation else { return }
+        hasFinishedPresentation = true
+        let handler = onDismiss
+        onDismiss = nil
+        guard let handler else { return }
+        DispatchQueue.main.async(execute: handler)
     }
 
     // MARK: 状态刷新
@@ -836,6 +953,12 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     }
 
     private func scheduleHitCount() {
+        // 非法大小不能按「该边界不存在」统计：与保存校验保持同一口径。
+        if let issue = draft.hitCountIssue() {
+            hitCountModel.cancel()
+            applyHitCount(.unavailable(issue))
+            return
+        }
         hitCountModel.update(criteria: draft.criteria)
     }
 
@@ -861,10 +984,12 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         guard hasAttemptedSave, let message = draft.validationMessage() else {
             messageLabel.stringValue = ""
             messageLabel.isHidden = true
+            resizeWindowToFitContent()
             return
         }
         messageLabel.stringValue = message
         messageLabel.isHidden = false
+        resizeWindowToFitContent()
     }
 
     private func showValidation(_ message: String) {
@@ -872,6 +997,21 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         guard isWindowLoaded else { return }
         messageLabel.stringValue = message
         messageLabel.isHidden = false
+        resizeWindowToFitContent()
+    }
+
+    /// 按内容实际高度重设窗口（保持顶边不动）。
+    /// 初始高度是在校验消息隐藏时测得的；显示消息后必须重新测量，否则文本被裁切。
+    private func resizeWindowToFitContent() {
+        guard let window, let stack = contentStack, let contentView = window.contentView else { return }
+        contentView.layoutSubtreeIfNeeded()
+        let height = min(900, max(320, stack.fittingSize.height + 40))
+        let current = contentView.frame.height
+        guard abs(height - current) > 0.5 else { return }
+        var frame = window.frame
+        frame.origin.y += current - height
+        frame.size.height += height - current
+        window.setFrame(frame, display: true)
     }
 }
 

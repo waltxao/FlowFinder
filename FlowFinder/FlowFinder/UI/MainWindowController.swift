@@ -516,6 +516,8 @@ public class MainWindowController: NSWindowController {
     /// 有 sheet 占用窗口时排队的 SMB/只读卷提示：等 sheet 结束再弹。
     /// 排队期间不消耗 gate，避免退化成会被顶掉的 5s 状态后本会话再不提示。
     private var pendingSessionPrompts: [(volume: String, reason: TagSessionReason)] = []
+    /// SF-3：sheet 会话期间由发起窗口持有编辑器；`onDismiss` 后释放（恰好一次）。
+    private var activeSmartFolderEditor: FFSmartFolderEditorSheetController?
     /// 标签写入后合并刷新文件视图（外部改名/批量规则会连续广播）。
     private var fileTagsReloadWork: DispatchWorkItem?
     /// #7：每个操作区顶部标签条与标签集合
@@ -2394,10 +2396,19 @@ public class MainWindowController: NSWindowController {
 
     /// 打开智能文件夹编辑器（新建/编辑共用）。空条件由编辑器拒绝保存（I7）。
     func presentSmartFolderEditor(folder: SmartFolder?, initialCriteria: SmartFolderCriteria?) {
-        guard let window, window.attachedSheet == nil else { return }
+        guard let window, window.attachedSheet == nil,
+              activeSmartFolderEditor == nil else { return }
         let editor = FFSmartFolderEditorSheetController(
             folder: folder, initialCriteria: initialCriteria)
-        editor.present(asSheetFor: window)
+        activeSmartFolderEditor = editor
+        editor.onDismiss = { [weak self, weak editor] in
+            guard let self, let editor, self.activeSmartFolderEditor === editor else { return }
+            self.activeSmartFolderEditor = nil
+        }
+        guard editor.present(asSheetFor: window) else {
+            activeSmartFolderEditor = nil
+            return
+        }
     }
 
     /// B7 #4：文件夹「在新标签页中打开」→ 当前面板组末尾新建并激活

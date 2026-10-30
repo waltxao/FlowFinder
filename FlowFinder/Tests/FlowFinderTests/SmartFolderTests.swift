@@ -1018,6 +1018,205 @@ final class SmartFolderTests: XCTestCase {
         wait(for: [latest], timeout: 1)
         XCTAssertEqual(counts, [2], "旧条件的 99 不得覆盖新结果")
     }
+
+    // MARK: - Task 3 评审修复：条件缓存、非法大小、部分索引、生命周期
+
+    /// 只改名（或任何不影响 criteria 的编辑）不得取消/重发 Spotlight 查询。
+    func testHitCountModelSkipsUnchangedCriteria() {
+        let counter = FakeHitCounter()
+        counter.autoComplete = .count(7)
+        let model = SmartFolderHitCountModel(counter: counter, debounce: 0)
+        var states: [SmartFolderHitCountState] = []
+        let counted = expectation(description: "首次统计完成")
+        model.onChange = { state in
+            states.append(state)
+            if state == .count(7) { counted.fulfill() }
+        }
+        let criteria = SmartFolderCriteria(nameContains: "报表")
+        model.update(criteria: criteria)
+        wait(for: [counted], timeout: 1)
+        XCTAssertEqual(counter.counted, [criteria])
+
+        model.update(criteria: criteria)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(counter.counted, [criteria], "相同条件不得重启统计")
+        XCTAssertEqual(states, [.counting, .count(7)])
+    }
+
+    /// 编辑器里改名称也会触发 `draftDidChange`；命中数条件未变时不得重新查询。
+    func testEditorRenameKeepsExistingHitCount() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let counter = FakeHitCounter()
+        counter.autoComplete = .count(4)
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil,
+            initialCriteria: SmartFolderCriteria(nameContains: "报表"),
+            service: SmartFolderService(directory: dir),
+            hitCounter: counter,
+            availableTags: { [] },
+            debounce: 0)
+        editor.loadWindow()
+        defer { editor.window?.orderOut(nil) }
+
+        let deadline = Date().addingTimeInterval(1)
+        while editor.hitCountState != .count(4), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(editor.hitCountState, .count(4))
+        XCTAssertEqual(counter.counted.count, 1)
+
+        editor.draft.name = "报表（改名）"
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(counter.counted.count, 1, "改名不应重新查询 Spotlight")
+        XCTAssertEqual(editor.hitCountState, .count(4))
+    }
+
+    /// 非法大小不得在计数时被悄悄丢弃（否则会把「非法」当成「不限」）。
+    func testEditorDraftBlocksHitCountForInvalidOrInvertedSize() {
+        let invalid = makeDraft {
+            $0.name = "报表"
+            $0.nameContains = "报表"
+            $0.minSizeText = "12abc"
+        }
+        XCTAssertEqual(invalid.hitCountIssue(), "大小必须是数字（字节），留空表示不限")
+        XCTAssertEqual(invalid.validationMessage(), invalid.hitCountIssue())
+
+        let inverted = makeDraft {
+            $0.name = "报表"
+            $0.nameContains = "报表"
+            $0.minSizeText = "100"
+            $0.maxSizeText = "10"
+        }
+        XCTAssertEqual(inverted.hitCountIssue(), "最小大小不能大于最大大小")
+        XCTAssertEqual(inverted.validationMessage(), inverted.hitCountIssue())
+
+        let valid = makeDraft {
+            $0.nameContains = "报表"
+            $0.minSizeText = "100"
+        }
+        XCTAssertNil(valid.hitCountIssue())
+    }
+
+    /// 输入非法大小时停止计数并给出与保存校验一致的原因；修好后恢复统计。
+    func testEditorStopsHitCountForInvalidSize() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let counter = FakeHitCounter()
+        counter.autoComplete = .count(2)
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil,
+            initialCriteria: SmartFolderCriteria(nameContains: "报表"),
+            service: SmartFolderService(directory: dir),
+            hitCounter: counter,
+            availableTags: { [] },
+            debounce: 0)
+        editor.loadWindow()
+        defer { editor.window?.orderOut(nil) }
+
+        let deadline = Date().addingTimeInterval(1)
+        while editor.hitCountState != .count(2), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(editor.hitCountState, .count(2))
+        XCTAssertEqual(counter.counted.count, 1)
+
+        editor.draft.minSizeText = "oops"
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(counter.counted.count, 1, "非法大小不得当作「不限」继续统计")
+        XCTAssertEqual(editor.hitCountState,
+                       .unavailable("大小必须是数字（字节），留空表示不限"))
+
+        editor.draft.minSizeText = "100"
+        let requeryDeadline = Date().addingTimeInterval(1)
+        while counter.counted.count < 2, Date() < requeryDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(counter.counted.count, 2)
+        XCTAssertEqual(editor.hitCountState, .count(2))
+    }
+
+    /// 部分卷未索引：继续统计已索引卷，并用说明代替「禁用计数」。
+    func testSpotlightIndexStatusNotesPartialCoverage() {
+        let status = SpotlightIndexStatus(
+            indexedScopes: [URL(fileURLWithPath: "/")],
+            unindexedVolumes: ["数据"])
+        XCTAssertEqual(status.partialNote, "部分卷未索引：数据")
+        XCTAssertFalse(status.isFullyUnindexed)
+        XCTAssertEqual(status.searchScopes.count, 1)
+        XCTAssertEqual((status.searchScopes.first as? URL)?.path, "/")
+
+        let full = SpotlightIndexStatus(
+            indexedScopes: [URL(fileURLWithPath: "/")], unindexedVolumes: [])
+        XCTAssertNil(full.partialNote)
+        XCTAssertFalse(full.isFullyUnindexed)
+
+        let none = SpotlightIndexStatus(indexedScopes: [], unindexedVolumes: ["数据"])
+        XCTAssertTrue(none.isFullyUnindexed)
+        XCTAssertNil(none.partialNote, "全部未索引时应走 unavailable，而不是部分说明")
+    }
+
+    func testHitCountStateShowsPartialCoverageNote() {
+        let text = SmartFolderHitCountState.partialCount(9, note: "部分卷未索引：数据").displayText
+        XCTAssertTrue(text.contains("预计命中 9"), text)
+        XCTAssertTrue(text.contains("部分卷未索引"), text)
+        XCTAssertFalse(text.contains("无法统计"), "部分索引不应禁用计数：\(text)")
+    }
+
+    /// 显示校验消息后窗口必须变高，不能再用隐藏标签测出的高度裁切消息。
+    func testValidationMessageGrowsSheetInsteadOfClipping() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil,
+            initialCriteria: SmartFolderCriteria(nameContains: "报表"),
+            service: SmartFolderService(directory: dir),
+            hitCounter: FakeHitCounter(),
+            availableTags: { [] },
+            debounce: 0)
+        editor.loadWindow()
+        let window = try XCTUnwrap(editor.window)
+        defer { window.orderOut(nil) }
+        let initialHeight = try XCTUnwrap(window.contentView).frame.height
+
+        XCTAssertEqual(editor.save(), .invalid("请输入智能文件夹名称"))
+        let expanded = try XCTUnwrap(window.contentView).frame.height
+        XCTAssertGreaterThan(expanded, initialHeight,
+                             "显示校验消息后窗口必须变高，而不是裁切文本")
+    }
+
+    /// 编辑器不自持：结束回调恰好一次，重复的 didEndSheet / willClose 不得再触发。
+    func testEditorDismissCallbackFiresExactlyOnce() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil,
+            initialCriteria: SmartFolderCriteria(nameContains: "报表"),
+            service: SmartFolderService(directory: dir),
+            hitCounter: FakeHitCounter(),
+            availableTags: { [] },
+            debounce: 0)
+        editor.loadWindow()
+        let window = try XCTUnwrap(editor.window)
+        defer { window.orderOut(nil) }
+        editor.draft.name = "报表"
+        var dismissals = 0
+        editor.onDismiss = { dismissals += 1 }
+
+        guard case .saved = editor.save() else { return XCTFail("保存应成功") }
+        let deadline = Date().addingTimeInterval(1)
+        while dismissals == 0, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(dismissals, 1)
+
+        editor.windowDidEndSheet(Notification(name: NSWindow.didEndSheetNotification,
+                                              object: window))
+        editor.windowWillClose(Notification(name: NSWindow.willCloseNotification,
+                                            object: window))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(dismissals, 1, "完成回调必须恰好一次")
+    }
 }
 
 /// 命中数计数器替身：记录调用并允许测试手动完成。
