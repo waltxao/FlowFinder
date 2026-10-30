@@ -1838,6 +1838,15 @@ public class MainWindowController: NSWindowController {
 
     // MARK: - B3 Task 8：规则运行提示与撤销
 
+    /// C2：标签管理「全部规则 → 立即运行」的上下文（当前栏路径 + 未过滤文件）。
+    /// 上下文只在这里组装，规则视图通过注入的 provider 取用，不自行反查窗口。
+    func tagRulesRunContext(for side: PaneSide) -> TagRulesRunContext? {
+        let viewModel = viewModel(for: side)
+        let path = viewModel.currentPath
+        guard !path.isEmpty else { return nil }
+        return TagRulesRunContext(folder: path, entries: viewModel.unfilteredFiles)
+    }
+
     @objc private func handleTagRulesDidApply(_ note: Notification) {
         guard let runID = note.userInfo?["runID"] as? UUID,
               let count = note.userInfo?["count"] as? Int else { return }
@@ -1868,10 +1877,44 @@ public class MainWindowController: NSWindowController {
         showTagRuleToast(runID: runID, count: count, side: side)
     }
 
+    /// C1：目录过大跳过自动运行。仅当本窗口正打开该目录时提示；
+    /// 通知已由服务端按目录 ~10s 去重。
+    @objc private func handleTagRulesDidSkip(_ note: Notification) {
+        guard let folder = note.userInfo?["folder"] as? String,
+              let count = note.userInfo?["count"] as? Int, !folder.isEmpty else { return }
+        let leftMatches = leftPaneViewModel.currentPath == folder
+        let rightMatches = rightPaneViewModel.currentPath == folder
+        guard leftMatches || rightMatches else { return }
+        let side: PaneSide
+        if leftMatches && rightMatches {
+            side = activePane
+        } else if leftMatches {
+            side = .left
+        } else {
+            side = .right
+        }
+        showTagRuleSkipToast(count: count, side: side)
+    }
+
     private func showTagRuleToast(runID: UUID, count: Int, side: PaneSide) {
+        guard let toast = prepareTagRuleToast(side: side) else { return }
+        tagRuleToastRunID = runID
+        toast.configure(count: count)
+        scheduleTagRuleToastHide()
+    }
+
+    private func showTagRuleSkipToast(count: Int, side: PaneSide) {
+        guard let toast = prepareTagRuleToast(side: side) else { return }
+        tagRuleToastRunID = nil
+        toast.configureSkipped(count: count)
+        scheduleTagRuleToastHide()
+    }
+
+    /// 复用/创建 toast 并挂到对应栏顶部；调用方负责配置内容。
+    private func prepareTagRuleToast(side: PaneSide) -> FFTagRuleToast? {
         let wrapper = paneWrapper(for: side)
         guard let host = (wrapper?.isHidden == false ? wrapper : nil) ?? window?.contentView else {
-            return
+            return nil
         }
         tagRuleToastHideWork?.cancel()
 
@@ -1886,20 +1929,30 @@ public class MainWindowController: NSWindowController {
         } else {
             let created = FFTagRuleToast()
             created.onUndo = { [weak self] in self?.undoTagRuleRunFromToast() }
+            created.onOpenRules = { [weak self] in self?.openTagRulesForManualRun() }
             host.addSubview(created)
             installTagRuleToastConstraints(created, in: host)
             tagRuleToast = created
             toast = created
         }
-        tagRuleToastRunID = runID
         toast.translatesAutoresizingMaskIntoConstraints = false
-        toast.configure(count: count)
         toast.isHidden = false
         toast.alphaValue = 1
+        return toast
+    }
 
+    private func scheduleTagRuleToastHide() {
         let work = DispatchWorkItem { [weak self] in self?.tagRuleToast?.isHidden = true }
         tagRuleToastHideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
+
+    /// 超限 toast 的「查看规则」：跳到标签管理 → 全部规则，用户可在那里立即运行。
+    private func openTagRulesForManualRun() {
+        tagRuleToastHideWork?.cancel()
+        tagRuleToast?.isHidden = true
+        FFTagManagerToolPage.shared.pendingSection = .rules
+        _ = openToolTab(.tagManager)
     }
 
     private func installTagRuleToastConstraints(_ toast: FFTagRuleToast, in host: NSView) {
@@ -1908,6 +1961,7 @@ public class MainWindowController: NSWindowController {
             toast.centerXAnchor.constraint(equalTo: host.centerXAnchor),
             toast.topAnchor.constraint(equalTo: host.topAnchor, constant: 12),
             toast.heightAnchor.constraint(equalToConstant: FFTagRuleToast.preferredHeight),
+            toast.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
         ])
     }
 
@@ -2097,6 +2151,11 @@ public class MainWindowController: NSWindowController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleTagRulesDidApply(_:)),
             name: .tagRulesDidApply, object: nil
+        )
+        // C1：超大目录跳过自动运行 → 非撤销 toast 指向「全部规则 → 立即运行」。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleTagRulesDidSkip(_:)),
+            name: .tagRulesDidSkip, object: nil
         )
     }
 

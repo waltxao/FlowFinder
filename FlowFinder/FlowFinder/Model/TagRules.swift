@@ -209,15 +209,51 @@ enum TagRuleAvailability {
     }
 }
 
-/// 目录加载完成后的自动运行门控（纯函数，便于测试）：
-/// 上限 5000 项、至少一条启用且标签可用的规则命中该目录。
+/// 目录加载完成后的自动运行门控结果（纯函数，便于测试与提示）：
+/// - `.run`：条目数在上限内，且有启用 + 标签可用的规则命中该目录；
+/// - `.skipTooLarge`：条目数超上限，但确有规则会作用于该目录——
+///   必须提示用户去「全部规则 → 立即运行」，不能静默跳过；
+/// - `.skipNoRules`：空目录 / 无规则命中 / 规则停用 / 引用标签缺失（静默）。
+enum TagRuleAutoRunDecision: Equatable {
+    case run
+    case skipTooLarge
+    case skipNoRules
+}
+
 enum TagRuleAutoRunPolicy {
+    /// 一次运行或撤销之后，同一目录在该窗口内不再自动运行
+    /// （避免用户刚撤销，目录重载又立刻把规则贴回去）。
+    static let suppressionWindow: TimeInterval = 5
+
+    static func decision(rules: [TagRule], availableTags: Set<String>,
+                         folder: String, entryCount: Int) -> TagRuleAutoRunDecision {
+        let targeted = TagRuleAvailability.usable(rules, available: availableTags)
+            .contains { $0.isEnabled && TagRuleEngine.targets($0, folder: folder) }
+        guard targeted, entryCount > 0 else { return .skipNoRules }
+        return entryCount <= TagRuleService.maxEntriesPerRun ? .run : .skipTooLarge
+    }
+
     static func shouldRun(rules: [TagRule], availableTags: Set<String>,
                           folder: String, entryCount: Int) -> Bool {
-        guard entryCount > 0, entryCount <= TagRuleService.maxEntriesPerRun else { return false }
-        return TagRuleAvailability.usable(rules, available: availableTags)
-            .contains { $0.isEnabled && TagRuleEngine.targets($0, folder: folder) }
+        decision(rules: rules, availableTags: availableTags,
+                 folder: folder, entryCount: entryCount) == .run
     }
+
+    /// 目录在 `lastActivity` 之后 `window` 秒内发生过运行/撤销 → 抑制自动运行。
+    static func isSuppressed(lastActivity: Date?, now: Date,
+                             window: TimeInterval = suppressionWindow) -> Bool {
+        guard let lastActivity else { return false }
+        return now.timeIntervalSince(lastActivity) < window
+    }
+}
+
+/// 超限提示文案（自动运行 toast 与编辑 sheet 预览拒绝共用，避免两处口径漂移）。
+enum TagRuleAutoRunText {
+    /// 「目录过大（N 项）」
+    static func tooLarge(_ count: Int) -> String { "目录过大（\(count) 项）" }
+
+    /// 非撤销 toast：「目录过大（N 项），已跳过自动规则」
+    static func skipNotice(_ count: Int) -> String { "\(tooLarge(count))，已跳过自动规则" }
 }
 
 /// 撤销结果 → UI 动作（纯映射，便于测试与 toast/汇总页共用）。
@@ -360,6 +396,13 @@ enum TagRunTrigger: String, Codable {
     case manual
 }
 
+/// 「全部规则 → 立即运行」的上下文快照：当前栏路径 + 未过滤文件。
+/// 由 MainWindowController 组装并注入工具页，规则视图不自行反查窗口。
+struct TagRulesRunContext {
+    let folder: String
+    let entries: [FileEntry]
+}
+
 struct TagRunRecord: Codable, Identifiable, Equatable {
     let id: UUID
     let startedAt: Date
@@ -426,7 +469,9 @@ final class TagRunLogStore {
         locked {
             var changed = false
             for index in storage.indices where storage[index].id == id {
-                storage[index].status = conflicts > 0 ? .partial : .undone
+                // 撤销是终态：即使有跳过条目也标成 `.undone`（跳过数保留在 conflicts），
+                // 否则「撤销」按钮会重新可用、状态回退成「部分成功」。
+                storage[index].status = .undone
                 storage[index].conflicts = conflicts
                 changed = true
             }
@@ -466,7 +511,8 @@ final class TagRunLogStore {
 final class TagRuleService {
     static let shared = TagRuleService()
 
-    /// 单次运行的文件数上限，超出直接放弃（避免误扫大目录）。
+    /// 单次「自动」运行的文件数上限，超出放弃并提示用户手动运行。
+    /// 手动运行不受此限（C2 的「立即运行」是 C1 超限跳过的逃生口）。
     static let maxEntriesPerRun = 5000
 
     private let runLog: TagRunLogStore
@@ -474,7 +520,18 @@ final class TagRuleService {
     private let availableTags: () -> Set<String>
     private let readTags: (String) -> Set<String>
     private let writeTags: ([String], String) -> TagWriteOutcome
+    /// 时间源与抑制窗口可注入：测试不等待真实 5s/10s。
+    private let clock: () -> Date
+    private let suppressionWindow: TimeInterval
+    private let skipNoticeInterval: TimeInterval
+    /// 超限跳过提示的出口（默认发 `.tagRulesDidSkip`，测试注入记录器）。
+    private let didSkip: (String, Int) -> Void
     private let lock = NSRecursiveLock()
+    private let stateLock = NSLock()
+    /// 目录最近一次运行/撤销时间（自动运行抑制）。
+    private var lastActivity: [String: Date] = [:]
+    /// 目录最近一次超限提示时间（约 10s 内同目录只提示一次）。
+    private var lastSkipNotice: [String: Date] = [:]
     private var observer: NSObjectProtocol?
 
     init(runLog: TagRunLogStore = .shared,
@@ -492,12 +549,22 @@ final class TagRuleService {
                          colorIndex: TagColor.fromHex(TagLibraryStore.shared.tag(named: name)?.color))
                  },
                  for: path)
+         },
+         clock: @escaping () -> Date = Date.init,
+         suppressionWindow: TimeInterval = TagRuleAutoRunPolicy.suppressionWindow,
+         skipNoticeInterval: TimeInterval = 10,
+         didSkip: @escaping (String, Int) -> Void = { folder, count in
+             TagRuleService.postRulesDidSkip(folder: folder, count: count)
          }) {
         self.runLog = runLog
         self.store = store
         self.availableTags = availableTags
         self.readTags = readTags
         self.writeTags = writeTags
+        self.clock = clock
+        self.suppressionWindow = suppressionWindow
+        self.skipNoticeInterval = skipNoticeInterval
+        self.didSkip = didSkip
     }
 
     deinit {
@@ -508,23 +575,81 @@ final class TagRuleService {
 
     /// 订阅「目录加载完成」并自动运行规则。幂等：重复调用只保留一个观察者。
     ///
-    /// 通知在主线程发出；这里只做轻量门控（规则快照 + 标签库快照），
-    /// 真正的预览/写入派发到后台，避免 xattr I/O 阻塞目录渲染。
+    /// 通知在主线程发出：规则/标签库快照仍在主线程读取（与 UI 写入同线程），
+    /// 只有预览/写入（读 xattr）派发到后台，避免阻塞目录渲染。
     func start() {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(
             forName: .paneDidFinishLoading, object: nil, queue: .main) { [weak self] note in
                 guard let self,
                       let path = note.userInfo?["path"] as? String,
-                      let entries = note.userInfo?["entries"] as? [FileEntry],
-                      TagRuleAutoRunPolicy.shouldRun(rules: self.store.rules,
-                                                     availableTags: self.availableTags(),
-                                                     folder: path,
-                                                     entryCount: entries.count) else { return }
+                      let entries = note.userInfo?["entries"] as? [FileEntry] else { return }
+                let decision = self.autoRunDecision(path: path, entryCount: entries.count)
+                guard decision != .skipNoRules else { return }
                 DispatchQueue.global(qos: .utility).async {
-                    _ = self.run(folder: path, entries: entries, trigger: .auto)
+                    self.performAutoRun(decision: decision, path: path, entries: entries)
                 }
             }
+    }
+
+    /// 自动运行入口：门控 → 超限提示 / 运行（含撤销后的抑制窗口）。
+    ///
+    /// 同步执行（由观察者切到后台）；测试可直接调用并断言副作用。
+    func handlePaneDidFinishLoading(path: String, entries: [FileEntry]) {
+        performAutoRun(decision: autoRunDecision(path: path, entryCount: entries.count),
+                       path: path, entries: entries)
+    }
+
+    private func autoRunDecision(path: String, entryCount: Int) -> TagRuleAutoRunDecision {
+        TagRuleAutoRunPolicy.decision(rules: store.rules,
+                                      availableTags: availableTags(),
+                                      folder: path,
+                                      entryCount: entryCount)
+    }
+
+    private func performAutoRun(decision: TagRuleAutoRunDecision,
+                                path: String, entries: [FileEntry]) {
+        switch decision {
+        case .skipNoRules:
+            return
+        case .skipTooLarge:
+            // 有规则本会作用于该目录：跳过是用户可见的，必须提示（C1），
+            // 同目录约 10s 去重，避免连续重载刷屏。
+            notifyOversizedSkip(folder: path, count: entries.count)
+        case .run:
+            // 刚运行/撤销过该目录：短时间内不再自动贴回标签（I3）。
+            guard !isAutoRunSuppressed(folder: path) else { return }
+            _ = run(folder: path, entries: entries, trigger: .auto)
+        }
+    }
+
+    /// 记录目录活动时间；超过抑制窗口的旧记录顺手清理。
+    private func noteFolderActivity(_ folder: String) {
+        let now = clock()
+        stateLock.lock()
+        lastActivity[folder] = now
+        lastActivity = lastActivity.filter { now.timeIntervalSince($0.value) < 60 }
+        stateLock.unlock()
+    }
+
+    private func isAutoRunSuppressed(folder: String) -> Bool {
+        let now = clock()
+        stateLock.lock()
+        let last = lastActivity[folder]
+        stateLock.unlock()
+        return TagRuleAutoRunPolicy.isSuppressed(lastActivity: last, now: now,
+                                                 window: suppressionWindow)
+    }
+
+    private func notifyOversizedSkip(folder: String, count: Int) {
+        let now = clock()
+        stateLock.lock()
+        let previous = lastSkipNotice[folder]
+        let shouldNotify = previous.map { now.timeIntervalSince($0) >= skipNoticeInterval } ?? true
+        if shouldNotify { lastSkipNotice[folder] = now }
+        stateLock.unlock()
+        guard shouldNotify else { return }
+        didSkip(folder, count)
     }
 
     /// 只读预览：返回将会发生的变更，不写任何东西。
@@ -561,7 +686,9 @@ final class TagRuleService {
 
     private func performRun(folder: String, entries: [FileEntry], trigger: TagRunTrigger,
                             rules: [TagRule]?) -> TagRunRecord? {
-        guard entries.count <= Self.maxEntriesPerRun else { return nil }
+        // 自动运行有 5000 上限（防止切进超大目录即全量写 xattr）；
+        // 手动运行是用户显式动作，也是超限提示的逃生口，不套用该上限。
+        guard trigger == .manual || entries.count <= Self.maxEntriesPerRun else { return nil }
         let changes = preview(folder: folder, entries: entries, rules: rules)
         guard !changes.isEmpty else { return nil }
 
@@ -598,6 +725,8 @@ final class TagRuleService {
                                   status: failed == 0 ? .applied : .partial,
                                   conflicts: failed)
         runLog.append(record)
+        // I3：刚运行过的目录短时间内不再自动运行，避免与用户撤销互相拉扯。
+        noteFolderActivity(folder)
         Self.postRulesDidApply(recordID: record.id, count: recorded.count, folder: folder)
         return record
     }
@@ -640,6 +769,11 @@ final class TagRuleService {
             }
         }
         runLog.markUndone(id: runID, conflicts: skipped.count)
+        // I3：撤销后同样抑制自动运行，目录重载不得把规则贴回去。
+        noteFolderActivity(run.folder)
+        // I7：撤销没有运行记录可刷新，单独广播「规则状态已变」，
+        // 汇总页即使已在规则分段也能就地刷新。
+        Self.postRulesDidChange()
         return skipped.isEmpty ? .undone : .partial(skipped)
     }
 
@@ -648,11 +782,23 @@ final class TagRuleService {
     ///
     /// `folder` 供各窗口判断 toast 是否与当前打开的目录相关（多窗口去噪）。
     private static func postRulesDidApply(recordID: UUID, count: Int, folder: String) {
-        let post = {
-            NotificationCenter.default.post(name: .tagRulesDidApply, object: nil,
-                                            userInfo: ["runID": recordID, "count": count,
-                                                       "folder": folder])
-        }
+        postOnMain(name: .tagRulesDidApply,
+                   userInfo: ["runID": recordID, "count": count, "folder": folder])
+    }
+
+    /// I7：撤销完成后广播（无 userInfo），汇总页监听后刷新运行列表与撤销态。
+    private static func postRulesDidChange() {
+        postOnMain(name: .tagRulesDidChange, userInfo: nil)
+    }
+
+    /// C1：超限跳过自动运行的通知出口（folder + count，由 MainWindowController 提示）。
+    static func postRulesDidSkip(folder: String, count: Int) {
+        postOnMain(name: .tagRulesDidSkip, userInfo: ["folder": folder, "count": count])
+    }
+
+    /// 非主线程调用改投主线程，UI 观察者不会被动跨线程刷新。
+    private static func postOnMain(name: Notification.Name, userInfo: [AnyHashable: Any]?) {
+        let post = { NotificationCenter.default.post(name: name, object: nil, userInfo: userInfo) }
         if Thread.isMainThread {
             post()
         } else {
@@ -668,4 +814,8 @@ extension Notification.Name {
     static let tagRulesDidApply = Notification.Name("TagRulesDidApply")
     /// 分栏一次目录加载结束（Task 8 自动运行规则的触发点）。
     static let paneDidFinishLoading = Notification.Name("PaneDidFinishLoading")
+    /// 目录过大跳过自动运行（userInfo: folder / count），toast 指向「全部规则 → 立即运行」。
+    static let tagRulesDidSkip = Notification.Name("TagRulesDidSkip")
+    /// 规则状态已变（撤销完成等），供汇总页就地刷新。
+    static let tagRulesDidChange = Notification.Name("TagRulesDidChange")
 }

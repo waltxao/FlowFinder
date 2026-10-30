@@ -238,8 +238,12 @@ struct TagRuleDraft: Equatable {
     var missingTag: String = ""
     var targetFolders: [String] = []
 
-    init(rule: TagRule?) {
-        guard let rule else { return }
+    init(rule: TagRule?, preselectedTag: String? = nil) {
+        guard let rule else {
+            // 新建规则时默认选中当前标签（从标签详情进入），而不是库中第一项。
+            tagName = preselectedTag ?? ""
+            return
+        }
         name = rule.name
         tagName = rule.tagName
         action = rule.action
@@ -305,6 +309,13 @@ struct TagRuleDraft: Equatable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// 标签下拉的初始选中项：按归一化名称匹配，找不到返回 nil（调用方回落第一项）。
+    static func tagIndex(for tagName: String, in names: [String]) -> Int? {
+        let key = TagIndexStore.normalize(tagName)
+        guard !key.isEmpty else { return nil }
+        return names.firstIndex { TagIndexStore.normalize($0) == key }
+    }
+
     private static func byteCount(_ value: String) -> UInt64? {
         UInt64(value.trimmingCharacters(in: .whitespacesAndNewlines))
     }
@@ -318,6 +329,11 @@ enum TagRulePreviewText {
 
     static func changeLabel(_ change: TagRuleChange) -> String {
         change.after ? "加 \(change.tag)" : "移除 \(change.tag)"
+    }
+
+    /// 预览拒绝超限目录时的提示（与自动运行 toast 共用「目录过大（N 项）」口径）。
+    static func tooLargeNotice(count: Int) -> String {
+        "\(TagRuleAutoRunText.tooLarge(count))，预览已跳过（上限 \(TagRuleService.maxEntriesPerRun) 项）"
     }
 }
 
@@ -333,6 +349,7 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
     private let originalID: UUID?
     private let originalOrder: Int
     private let availableTags: Set<String>
+    private let preselectedTag: String?
 
     private let nameField = NSTextField()
     private let tagPopup = NSPopUpButton()
@@ -354,19 +371,25 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
     private let folderLabel = NSTextField(labelWithString: "目标：全部已浏览目录")
     private let warningLabel = NSTextField(wrappingLabelWithString: "")
     private let previewStatusLabel = NSTextField(labelWithString: "点击「预览命中」查看当前目录")
+    private let previewButton = NSButton(title: "预览命中", target: nil, action: nil)
     private let previewTable = NSTableView()
     private var targetFolders: [String] = []
     private var previewChanges: [TagRuleChange] = []
+    /// 草稿代次：预览在后台求值时，任何编辑都会自增，旧结果回来必须丢弃（I5）。
+    private var draftRevision = 0
+    private var isPreviewing = false
     var currentEntriesProvider: () -> [FileEntry] = { [] }
     var currentFolderProvider: () -> String = { NSHomeDirectory() }
     /// 预览求值注入点（默认走 TagRuleService.shared；便于测试/复用替换）。
     var onPreview: ((TagRule, String, [FileEntry]) -> [TagRuleChange])?
     private let onSave: (TagRule) -> Void
 
-    init(rule: TagRule?, tags: [Tag], onSave: @escaping (TagRule) -> Void) {
+    init(rule: TagRule?, tags: [Tag], preselectedTag: String? = nil,
+         onSave: @escaping (TagRule) -> Void) {
         self.originalID = rule?.id
         self.originalOrder = rule?.order ?? 0
         self.availableTags = Set(tags.map(\.name))
+        self.preselectedTag = preselectedTag
         self.onSave = onSave
         super.init(nibName: nil, bundle: nil)
         preferredContentSize = NSSize(width: 560, height: 760)
@@ -392,11 +415,9 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
         tagPopup.addItems(withTitles: names)
         actionPopup.addItems(withTitles: ["加标签", "移除标签"])
 
-        let draft = TagRuleDraft(rule: rule)
+        let draft = TagRuleDraft(rule: rule, preselectedTag: preselectedTag)
         nameField.stringValue = draft.name
-        if let index = names.firstIndex(where: {
-            TagIndexStore.normalize($0) == TagIndexStore.normalize(draft.tagName)
-        }) {
+        if let index = TagRuleDraft.tagIndex(for: draft.tagName, in: names) {
             tagPopup.selectItem(at: index)
         } else if !names.isEmpty {
             tagPopup.selectItem(at: 0)
@@ -467,6 +488,8 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
             picker.datePickerStyle = .textFieldAndStepper
             picker.datePickerElements = .yearMonthDay
             picker.translatesAutoresizingMaskIntoConstraints = false
+            picker.target = self
+            picker.action = #selector(draftControlChanged)
         }
         modifiedAfterCheck.target = self
         modifiedAfterCheck.action = #selector(dateCheckChanged)
@@ -532,8 +555,10 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
         let cancelButton = NSButton(title: "取消", target: self, action: #selector(cancelTapped))
         cancelButton.bezelStyle = .rounded
         cancelButton.keyEquivalent = "\u{1b}"
-        let previewButton = NSButton(title: "预览命中", target: self, action: #selector(previewTapped))
         previewButton.bezelStyle = .rounded
+        previewButton.target = self
+        previewButton.action = #selector(previewTapped)
+        previewButton.setAccessibilityLabel("预览规则命中")
         let saveButton = NSButton(title: "保存", target: self, action: #selector(saveTapped))
         saveButton.bezelStyle = .rounded
         saveButton.keyEquivalent = "\r"
@@ -659,11 +684,28 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
         warningLabel.isHidden = warnings.isEmpty
     }
 
-    @objc private func draftControlChanged() { refreshWarnings() }
+    /// I5：任何草稿修改都让预览失效，避免拿旧结果做保存决策。
+    private func invalidatePreview() {
+        clearPreviewResults()
+        previewStatusLabel.stringValue = "条件已修改，请重新预览"
+    }
+
+    /// 只清空结果、不覆盖状态文案（超限拒绝需要保留自己的提示）。
+    private func clearPreviewResults() {
+        draftRevision += 1
+        previewChanges = []
+        previewTable.reloadData()
+    }
+
+    @objc private func draftControlChanged() {
+        invalidatePreview()
+        refreshWarnings()
+    }
 
     @objc private func dateCheckChanged() {
         modifiedAfterPicker.isEnabled = modifiedAfterCheck.state == .on
         modifiedBeforePicker.isEnabled = modifiedBeforeCheck.state == .on
+        invalidatePreview()
         refreshWarnings()
     }
 
@@ -674,6 +716,7 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
         } else {
             maxSizeField.stringValue = text
         }
+        invalidatePreview()
         refreshWarnings()
     }
 
@@ -687,6 +730,7 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
                 maxSizeStepper.doubleValue = Double(min(value, UInt64(1_000_000_000_000)))
             }
         }
+        invalidatePreview()
         refreshWarnings()
     }
 
@@ -702,6 +746,7 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
         targetFolders = Array(Set(targetFolders + panel.urls.map(\.path))).sorted()
         folderLabel.stringValue = Self.folderText(targetFolders)
         folderLabel.toolTip = targetFolders.joined(separator: "\n")
+        invalidatePreview()
         refreshWarnings()
     }
 
@@ -709,21 +754,48 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
         targetFolders = []
         folderLabel.stringValue = Self.folderText(targetFolders)
         folderLabel.toolTip = nil
+        invalidatePreview()
         refreshWarnings()
     }
 
+    /// I6：预览在后台求值（xattr 读取不得卡主线程），条目快照 + 5000 上限；
+    /// 后台期间禁用按钮，草稿变化则丢弃过期结果（I5）。
     @objc private func previewTapped() {
+        guard !isPreviewing else { return }
         let draft = currentDraft()
         let rule = draft.makeRule(id: originalID ?? UUID(), order: originalOrder)
         let entries = currentEntriesProvider()
+        guard entries.count <= TagRuleService.maxEntriesPerRun else {
+            clearPreviewResults()
+            previewStatusLabel.stringValue = TagRulePreviewText.tooLargeNotice(count: entries.count)
+            return
+        }
+
+        isPreviewing = true
+        previewButton.isEnabled = false
+        previewStatusLabel.stringValue = "预览中…"
+        let revision = draftRevision
         let folder = currentFolderProvider()
-        previewChanges = onPreview?(rule, folder, entries)
-            ?? TagRuleService.shared.preview(folder: folder, entries: entries, rules: [rule])
-        previewTable.reloadData()
-        previewStatusLabel.stringValue = previewChanges.isEmpty
-            ? "没有命中文件"
-            : "命中 \(previewChanges.count) 项"
-        refreshWarnings()
+        let evaluator = onPreview
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let changes = evaluator?(rule, folder, entries)
+                ?? TagRuleService.shared.preview(folder: folder, entries: entries, rules: [rule])
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isPreviewing = false
+                self.previewButton.isEnabled = true
+                guard self.draftRevision == revision else {
+                    self.previewStatusLabel.stringValue = "条件已修改，请重新预览"
+                    return
+                }
+                self.previewChanges = changes
+                self.previewTable.reloadData()
+                self.previewStatusLabel.stringValue = changes.isEmpty
+                    ? "没有命中文件"
+                    : "命中 \(changes.count) 项"
+                self.refreshWarnings()
+            }
+        }
     }
 
     @objc private func saveTapped() {

@@ -54,8 +54,12 @@ final class TagRuleTests: XCTestCase {
         let service = TagRuleService(runLog: log,
                                      readTags: { current[$0] ?? [] },
                                      writeTags: { tags, path in current[path] = Set(tags); return .native })
+        let changed = expectation(forNotification: .tagRulesDidChange, object: nil)
         XCTAssertEqual(service.undo(runID: run.id), .undone)
+        wait(for: [changed], timeout: 1)
         XCTAssertEqual(current["/tmp/a.txt"], [])
+        XCTAssertEqual(log.records.first?.status, .undone)
+        XCTAssertEqual(log.records.first?.conflicts, 0)
 
         log.append(run)
         current["/tmp/a.txt"] = []
@@ -64,6 +68,10 @@ final class TagRuleTests: XCTestCase {
         } else {
             XCTFail("应部分撤销")
         }
+        // I7：有跳过条目也必须是「已撤销」终态（conflicts 保留跳过数），
+        // 不能退回「部分成功」让撤销按钮再次可用。
+        XCTAssertEqual(log.records.first?.status, .undone)
+        XCTAssertEqual(log.records.first?.conflicts, 1)
     }
 
     func testRunLogKeepsTwenty() {
@@ -390,5 +398,275 @@ final class TagRuleTests: XCTestCase {
                        .showError("找不到该次运行"))
         XCTAssertEqual(TagRuleUndoPresentation.conflictLines([skip]),
                        ["/tmp/a.txt · 工作 · 值已被后续修改"])
+    }
+
+    // MARK: - Task 8 fix C1：门控原因与超限提示
+
+    /// C1：门控要区分「运行 / 超限 / 无规则」；只有确有规则命中超大目录才提示。
+    func testAutoRunPolicyReportsReasonForOversizedAndUnrelatedFolders() {
+        let targeted = rule(targets: ["/tmp"])
+        XCTAssertEqual(TagRuleAutoRunPolicy.decision(rules: [targeted], availableTags: ["工作"],
+                                                     folder: "/tmp/a", entryCount: 10), .run)
+        XCTAssertEqual(TagRuleAutoRunPolicy.decision(rules: [targeted], availableTags: ["工作"],
+                                                     folder: "/tmp/a", entryCount: 5001),
+                       .skipTooLarge)
+        XCTAssertEqual(TagRuleAutoRunPolicy.decision(rules: [], availableTags: ["工作"],
+                                                     folder: "/tmp/a", entryCount: 5001),
+                       .skipNoRules)
+        XCTAssertEqual(TagRuleAutoRunPolicy.decision(rules: [targeted], availableTags: ["工作"],
+                                                     folder: "/Users/a", entryCount: 1),
+                       .skipNoRules)
+        var disabled = targeted
+        disabled.isEnabled = false
+        XCTAssertEqual(TagRuleAutoRunPolicy.decision(rules: [disabled], availableTags: ["工作"],
+                                                     folder: "/tmp/a", entryCount: 5001),
+                       .skipNoRules)
+    }
+
+    /// C1：超限提示按目录 ~10s 去重，count 是目录条目数，由注入 handler 接收。
+    func testOversizedSkipNotifiesOncePerFolderWithinDedupeWindow() {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        var skipped: [(folder: String, count: Int)] = []
+        let service = TagRuleService(runLog: TagRunLogStore(fileURL: Self.tempURL("runs")),
+                                     store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { _ in [] },
+                                     writeTags: { _, _ in .native },
+                                     clock: { clock },
+                                     skipNoticeInterval: 10,
+                                     didSkip: { folder, count in skipped.append((folder, count)) })
+        let entries = (0...5000).map {
+            FileEntry(path: "/tmp/f\($0).png", name: "f\($0).png", isDirectory: false)
+        }
+
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: entries)
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: entries)
+        XCTAssertEqual(skipped.count, 1, "同目录 10s 内只能提示一次")
+        XCTAssertEqual(skipped.first?.folder, "/tmp")
+        XCTAssertEqual(skipped.first?.count, 5001)
+
+        clock = clock.addingTimeInterval(11)
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: entries)
+        XCTAssertEqual(skipped.count, 2, "超过去重窗口应再次提示")
+    }
+
+    /// C1 默认出口：不注入 handler 时必须真正发 `.tagRulesDidSkip`（folder + count）。
+    func testOversizedSkipPostsNotificationWithFolderAndCount() {
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        let service = TagRuleService(runLog: TagRunLogStore(fileURL: Self.tempURL("runs")),
+                                     store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { _ in [] },
+                                     writeTags: { _, _ in .native })
+        let entries = (0...5000).map {
+            FileEntry(path: "/tmp/f\($0).png", name: "f\($0).png", isDirectory: false)
+        }
+        let notified = expectation(forNotification: .tagRulesDidSkip, object: nil) { note in
+            note.userInfo?["folder"] as? String == "/tmp"
+                && note.userInfo?["count"] as? Int == 5001
+        }
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: entries)
+        wait(for: [notified], timeout: 2)
+    }
+
+    // MARK: - Task 8 fix I3：运行/撤销后抑制自动运行
+
+    func testAutoRunSuppressionPolicyWindow() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        XCTAssertFalse(TagRuleAutoRunPolicy.isSuppressed(lastActivity: nil, now: now))
+        XCTAssertTrue(TagRuleAutoRunPolicy.isSuppressed(
+            lastActivity: now.addingTimeInterval(-4.9), now: now))
+        XCTAssertFalse(TagRuleAutoRunPolicy.isSuppressed(
+            lastActivity: now.addingTimeInterval(-5), now: now))
+    }
+
+    /// 运行后 5s 内同目录再加载不得再跑；窗口过后恢复。
+    func testAutoRunIsSuppressedAfterRunForSameFolder() {
+        var clock = Date(timeIntervalSince1970: 2_000)
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        var current: [String: Set<String>] = [:]
+        var writes = 0
+        let service = TagRuleService(runLog: log, store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { current[$0] ?? [] },
+                                     writeTags: { tags, path in
+                                         writes += 1
+                                         current[path] = Set(tags)
+                                         return .native
+                                     },
+                                     clock: { clock })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+        XCTAssertEqual(writes, 1)
+        current["/tmp/报表.png"] = []   // 让规则再次有活可干，才能暴露抑制是否生效
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+        XCTAssertEqual(writes, 1, "运行后 5s 内不得再次自动运行")
+
+        clock = clock.addingTimeInterval(6)
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+        XCTAssertEqual(writes, 2, "抑制窗口过后应恢复自动运行")
+    }
+
+    /// 撤销后同样要抑制：目录重载不得把用户刚撤销的标签贴回去。
+    func testUndoSuppressesAutoRunForFolder() throws {
+        var clock = Date(timeIntervalSince1970: 3_000)
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        var current: [String: Set<String>] = [:]
+        let service = TagRuleService(runLog: log, store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { current[$0] ?? [] },
+                                     writeTags: { tags, path in
+                                         current[path] = Set(tags)
+                                         return .native
+                                     },
+                                     clock: { clock })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+
+        let record = try XCTUnwrap(service.run(folder: "/tmp", entries: [entry], trigger: .manual))
+        XCTAssertEqual(current["/tmp/报表.png"], ["工作"])
+
+        clock = clock.addingTimeInterval(6)  // 已超出运行本身的抑制窗口
+        XCTAssertEqual(service.undo(runID: record.id), .undone)
+        XCTAssertEqual(current["/tmp/报表.png"], [])
+
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+        XCTAssertEqual(current["/tmp/报表.png"], [],
+                       "撤销后 5s 内目录重载不得把标签贴回")
+        XCTAssertEqual(log.records.count, 1)
+
+        clock = clock.addingTimeInterval(6)
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+        XCTAssertEqual(current["/tmp/报表.png"], ["工作"], "抑制窗口过后应恢复自动运行")
+        XCTAssertEqual(log.records.count, 2)
+    }
+
+    // MARK: - Task 8 fix I8：自动运行接线
+
+    func testHandlePaneDidFinishLoadingAppliesMatchingRulesOnly() {
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        var current: [String: Set<String>] = [:]
+        var skipped: [(folder: String, count: Int)] = []
+        let service = TagRuleService(runLog: log, store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { current[$0] ?? [] },
+                                     writeTags: { tags, path in
+                                         current[path] = Set(tags)
+                                         return .native
+                                     },
+                                     didSkip: { folder, count in skipped.append((folder, count)) })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+
+        let applied = expectation(forNotification: .tagRulesDidApply, object: nil) { note in
+            note.userInfo?["folder"] as? String == "/tmp"
+        }
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [entry])
+        wait(for: [applied], timeout: 2)
+        XCTAssertEqual(log.records.count, 1)
+        XCTAssertEqual(current["/tmp/报表.png"], ["工作"])
+
+        var applyCount = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: .tagRulesDidApply, object: nil, queue: nil) { _ in applyCount += 1 }
+        service.handlePaneDidFinishLoading(path: "/Users/a", entries: [entry])
+        XCTAssertEqual(applyCount, 0, "无关目录不得运行规则")
+        XCTAssertEqual(log.records.count, 1)
+        NotificationCenter.default.removeObserver(token)
+
+        let oversized = (0...5000).map {
+            FileEntry(path: "/tmp/f\($0).png", name: "f\($0).png", isDirectory: false)
+        }
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: oversized)
+        XCTAssertEqual(skipped.count, 1)
+        XCTAssertEqual(skipped.first?.count, 5001)
+        XCTAssertEqual(log.records.count, 1, "超限目录不得写入运行记录")
+    }
+
+    /// C2 逃生口：手动运行不受自动运行的 5000 项上限约束。
+    func testManualRunBypassesAutoEntryCap() {
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作"))
+        let service = TagRuleService(runLog: log, store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { _ in [] },
+                                     writeTags: { _, _ in .native })
+        let entries = (0...5000).map {
+            FileEntry(path: "/tmp/f\($0).png", name: "f\($0).png", isDirectory: false)
+        }
+        let record = service.run(folder: "/tmp", entries: entries, trigger: .manual)
+        XCTAssertEqual(record?.changes.count, 5001)
+        XCTAssertEqual(record?.trigger, .manual)
+    }
+
+    // MARK: - Task 8 fix I4：新建规则预选当前标签
+
+    func testNewRuleDraftPreselectsCurrentTagOnlyForNewRules() {
+        XCTAssertEqual(TagRuleDraft(rule: nil, preselectedTag: "重要").tagName, "重要")
+        XCTAssertEqual(TagRuleDraft(rule: nil).tagName, "")
+        XCTAssertEqual(TagRuleDraft.tagIndex(for: "重要", in: ["工作", "重要"]), 1)
+        XCTAssertNil(TagRuleDraft.tagIndex(for: "工作", in: ["重要"]))
+
+        // 编辑既有规则时保留规则自己的标签，不能被当前标签覆盖。
+        let existing = rule(tag: "工作")
+        XCTAssertEqual(TagRuleDraft(rule: existing, preselectedTag: "重要").tagName, "工作")
+    }
+
+    // MARK: - Task 8 fix I6 / I7：预览上限文案 / 撤销终态
+
+    func testOversizedPreviewNoticeReusesCapWording() {
+        XCTAssertEqual(TagRuleAutoRunText.skipNotice(6000),
+                       "目录过大（6000 项），已跳过自动规则")
+        XCTAssertEqual(TagRulePreviewText.tooLargeNotice(count: 6000),
+                       "目录过大（6000 项），预览已跳过（上限 5000 项）")
+    }
+
+    func testUndoneStatusKeepsSkippedCountAndDisablesUndo() {
+        let skipped = TagRunRecord(id: UUID(), startedAt: Date(), folder: "/tmp",
+                                   trigger: .manual, changes: [], status: .undone, conflicts: 2)
+        XCTAssertEqual(FFTagRunRowView.statusText(skipped), "已撤销（跳过 2 项）")
+        XCTAssertEqual(FFTagRunRowView.statusText(TagRunRecord(
+            id: UUID(), startedAt: Date(), folder: "/tmp", trigger: .manual,
+            changes: [], status: .undone, conflicts: 0)), "已撤销")
+        XCTAssertEqual(FFTagRunRowView.statusText(TagRunRecord(
+            id: UUID(), startedAt: Date(), folder: "/tmp", trigger: .manual,
+            changes: [], status: .partial, conflicts: 1)), "部分成功")
+
+        let row = FFTagRunRowView(run: skipped)
+        var buttons: [NSButton] = []
+        func walk(_ view: NSView) {
+            if let button = view as? NSButton { buttons.append(button) }
+            view.subviews.forEach(walk)
+        }
+        walk(row)
+        let undo = buttons.first { $0.title == "撤销" }
+        XCTAssertEqual(undo?.isEnabled, false, "已撤销的运行不得再次撤销")
+    }
+
+    // MARK: - Task 8 fix C2：立即运行按钮
+
+    func testRulesSummaryRunButtonRequiresInjectedContext() {
+        let summary = FFTagRulesSummaryView()
+        XCTAssertFalse(summary.isRunNowEnabledForTesting, "无上下文时按钮必须置灰")
+
+        summary.runContextProvider = {
+            TagRulesRunContext(folder: "/tmp", entries: [])
+        }
+        XCTAssertTrue(summary.isRunNowEnabledForTesting)
+
+        summary.runContextProvider = { nil }
+        XCTAssertFalse(summary.isRunNowEnabledForTesting)
     }
 }

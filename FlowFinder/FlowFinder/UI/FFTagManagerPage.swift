@@ -152,6 +152,21 @@ final class FFTagManagerToolPage {
         controller.folderProvider = { [weak self] in
             self?.currentPaneViewModel()?.currentPath ?? NSHomeDirectory()
         }
+        // C2：「全部规则 → 立即运行」的上下文由 MainWindowController 组装；
+        // 工具页只负责按当前宿主栏取用（未 attach/不可用时返回 nil）。
+        controller.runContextProvider = { [weak self] in
+            self?.currentRulesRunContext()
+        }
+    }
+
+    /// 当前工具页所在栏的规则运行上下文；未 attach 或宿主不在主窗口时返回 nil。
+    private func currentRulesRunContext() -> TagRulesRunContext? {
+        guard let host,
+              let windowController = host.window?.windowController as? MainWindowController,
+              windowController.leftContentHost === host || windowController.rightContentHost === host
+        else { return nil }
+        let side: PaneSide = windowController.leftContentHost === host ? .left : .right
+        return windowController.tagRulesRunContext(for: side)
     }
 
     /// 当前工具页所在栏的文件视图模型；未 attach 或宿主不在主窗口时返回 nil。
@@ -192,6 +207,8 @@ final class FFTagManagerToolPage {
         self.host = host
         isAttached = true
         host.setToolContentView(controller.view)
+        // C2：换宿主后「立即运行」的上下文可能从不可用变为可用（或反之）。
+        controller.refreshRunContextAvailability()
     }
 
     func detach() {
@@ -199,6 +216,7 @@ final class FFTagManagerToolPage {
         isAttached = false
         host = nil
         controller.view.removeFromSuperview()
+        controller.refreshRunContextAvailability()
     }
 }
 
@@ -230,6 +248,9 @@ final class FFTagManagerViewController: NSViewController {
     /// 规则编辑器预览用的当前栏数据（由工具页按宿主栏注入）。
     var fileEntriesProvider: () -> [FileEntry] = { [] }
     var folderProvider: () -> String = { NSHomeDirectory() }
+    /// 「全部规则 → 立即运行」的上下文（来自 MainWindowController 的注入；
+    /// 不可用时返回 nil，按钮置灰）。
+    var runContextProvider: () -> TagRulesRunContext? = { nil }
 
     private var tags: [Tag] = []
     private var counts: [String: Int] = [:]
@@ -455,6 +476,7 @@ final class FFTagManagerViewController: NSViewController {
 
     private func buildRulesSection() {
         rulesSummary = FFTagRulesSummaryView()
+        rulesSummary.runContextProvider = { [weak self] in self?.runContextProvider() }
         rulesSummary.translatesAutoresizingMaskIntoConstraints = false
         rulesSummary.isHidden = true
         bodyContainer.addSubview(rulesSummary)
@@ -489,6 +511,12 @@ final class FFTagManagerViewController: NSViewController {
         } else if !showingTags {
             rulesSummary.reload()
         }
+    }
+
+    /// 宿主/栏变化后刷新「立即运行」按钮（provider 动态求值，不缓存上下文）。
+    func refreshRunContextAvailability() {
+        guard isViewLoaded else { return }
+        rulesSummary?.refreshRunContextAvailability()
     }
 
     // MARK: 布局模式
@@ -725,8 +753,11 @@ final class FFTagManagerViewController: NSViewController {
     /// 新建（rule == nil）或编辑规则。保存后立即刷新详情与汇总页。
     private func presentRuleEditor(rule: TagRule?) {
         guard view.window != nil else { return }
+        // I4：新建规则时默认选中当前详情里的标签，而不是库中第一项。
+        let preselected = rule == nil ? selectedTag?.name : nil
         let editor = FFTagRuleEditorSheetController(
-            rule: rule, tags: TagLibraryStore.shared.tags) { [weak self] saved in
+            rule: rule, tags: TagLibraryStore.shared.tags,
+            preselectedTag: preselected) { [weak self] saved in
                 guard let self else { return }
                 if rule == nil {
                     TagRuleStore.shared.add(saved)
@@ -1214,6 +1245,8 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
     private let rulesTitle = NSTextField(labelWithString: "全部规则")
     private let rulesCountLabel = NSTextField(labelWithString: "")
     private let hintLabel = NSTextField(labelWithString: "在标签详情中新建或编辑规则")
+    private let runButton = NSButton(title: "立即运行", target: nil, action: nil)
+    private let runStatusLabel = NSTextField(labelWithString: "")
     private let rulesTable = NSTableView()
     private let rulesEmptyLabel = NSTextField(labelWithString: "暂无规则")
     private let rulesContainer = NSView()
@@ -1226,12 +1259,21 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
     private(set) var runs: [TagRunRecord] = []
     private var availableTags: Set<String> = []
     private var isUndoing = false
+    private var isRunningNow = false
+
+    /// C2：立即运行的上下文（当前栏路径 + 未过滤文件）。由 MainWindowController
+    /// 经工具页注入；nil 表示没有可用栏（按钮置灰，避免假按钮）。
+    var runContextProvider: (() -> TagRulesRunContext?)? {
+        didSet { refreshRunAvailability() }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         build()
         NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
                                                name: .tagRulesDidApply, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
+                                               name: .tagRulesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
                                                name: .sidebarTagsDidRefresh, object: nil)
         reload()
@@ -1255,6 +1297,15 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
         hintLabel.textColor = .tertiaryLabelColor
         runsTitle.font = FFDesign.Text.captionEmphasis
         runsTitle.textColor = .secondaryLabelColor
+        runStatusLabel.font = FFDesign.Text.sm
+        runStatusLabel.textColor = .secondaryLabelColor
+        runStatusLabel.lineBreakMode = .byTruncatingTail
+        runButton.bezelStyle = .rounded
+        runButton.controlSize = .small
+        runButton.target = self
+        runButton.action = #selector(runNowTapped)
+        runButton.toolTip = "按规则处理当前目录（手动运行不受自动运行 5000 项上限限制）"
+        runButton.setAccessibilityLabel("立即运行规则")
         for label in [rulesEmptyLabel, runsEmptyLabel] {
             label.font = FFDesign.Text.caption
             label.textColor = .tertiaryLabelColor
@@ -1321,10 +1372,15 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
             runsStack.bottomAnchor.constraint(equalTo: runsDocument.bottomAnchor),
         ])
 
-        let header = NSStackView(views: [rulesTitle, rulesCountLabel, hintLabel])
+        let header = NSStackView(views: [rulesTitle, rulesCountLabel, hintLabel,
+                                         runStatusLabel, runButton])
         header.orientation = .horizontal
-        header.alignment = .firstBaseline
+        header.alignment = .centerY
         header.spacing = 8
+        rulesTitle.setContentHuggingPriority(.required, for: .horizontal)
+        runButton.setContentHuggingPriority(.required, for: .horizontal)
+        hintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        runStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let stack = NSStackView(views: [header, rulesContainer, runsTitle, runsContainer])
         stack.orientation = .vertical
@@ -1346,6 +1402,7 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
             runsContainer.heightAnchor.constraint(equalToConstant: 190),
             rulesContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
         ])
+        refreshRunAvailability()
     }
 
     // MARK: 数据
@@ -1358,7 +1415,43 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
         rulesEmptyLabel.isHidden = !rules.isEmpty
         rulesTable.reloadData()
         rebuildRuns()
+        refreshRunAvailability()
     }
+
+    /// 有可用上下文且没有在途运行才能点「立即运行」。
+    private func refreshRunAvailability() {
+        runButton.isEnabled = !isRunningNow && (runContextProvider?() != nil)
+    }
+
+    /// 宿主/栏变化后由页面转发，重新求值 provider（可能从 nil 变为可用）。
+    func refreshRunContextAvailability() {
+        refreshRunAvailability()
+    }
+
+    /// C2：手动运行（后台执行，完成后刷新最近运行）。手动触发不受自动运行
+    /// 的 5000 项上限约束——这也是 C1 超限跳过 toast 指向的逃生口。
+    @objc private func runNowTapped() {
+        guard !isRunningNow, let context = runContextProvider?() else { return }
+        isRunningNow = true
+        runButton.isEnabled = false
+        runStatusLabel.stringValue = "运行中…（\(context.entries.count) 项）"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let record = TagRuleService.shared.run(folder: context.folder,
+                                                   entries: context.entries, trigger: .manual)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isRunningNow = false
+                self.reload()
+                self.runStatusLabel.stringValue = record.map { "已更新 \($0.changes.count) 项" }
+                    ?? "没有需要变更的文件"
+            }
+        }
+    }
+
+    /// 测试钩子：注入上下文后按钮是否可用。
+    var isRunNowEnabledForTesting: Bool { runButton.isEnabled }
+    /// 测试钩子：当前运行状态文案。
+    var runStatusForTesting: String { runStatusLabel.stringValue }
 
     private func rebuildRuns() {
         for view in runsStack.arrangedSubviews {
@@ -1511,11 +1604,12 @@ final class FFTagRunRowView: NSView {
         count.translatesAutoresizingMaskIntoConstraints = false
         count.widthAnchor.constraint(equalToConstant: 56).isActive = true
 
-        let status = NSTextField(labelWithString: Self.statusText(run.status))
+        let status = NSTextField(labelWithString: Self.statusText(run))
         status.font = FFDesign.Text.sm
         status.textColor = Self.statusColor(run.status)
+        status.lineBreakMode = .byTruncatingTail
         status.translatesAutoresizingMaskIntoConstraints = false
-        status.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        status.widthAnchor.constraint(equalToConstant: 120).isActive = true
 
         let undo = NSButton(title: "撤销", target: self, action: #selector(undoTapped))
         undo.bezelStyle = .rounded
@@ -1543,11 +1637,14 @@ final class FFTagRunRowView: NSView {
         fatalError("FFTagRunRowView 不支持从 XIB/Storyboard 加载")
     }
 
-    static func statusText(_ status: TagRunRecord.TagRunStatus) -> String {
-        switch status {
+    /// I7：撤销是终态。即使撤销时跳过了 N 项，也显示「已撤销（跳过 N 项）」，
+    /// 不能退回「部分成功」——那会让用户以为还能再撤销一次。
+    static func statusText(_ run: TagRunRecord) -> String {
+        switch run.status {
         case .applied: return "已应用"
         case .partial: return "部分成功"
-        case .undone: return "已撤销"
+        case .undone:
+            return run.conflicts > 0 ? "已撤销（跳过 \(run.conflicts) 项）" : "已撤销"
         }
     }
 
@@ -1566,13 +1663,22 @@ final class FFTagRunRowView: NSView {
 
 /// 文件区顶部提示：「已按规则更新 N 项 · 撤销」。
 /// 6 秒自动消失；撤销按钮回调由 MainWindowController 注入（后台执行 undo）。
+/// 另有一种非撤销形态：目录超限跳过自动规则时提示去「全部规则 → 立即运行」。
 final class FFTagRuleToast: FFDynamicBackgroundView {
 
     static let preferredHeight: CGFloat = 34
 
+    enum Mode {
+        case applied
+        case skippedTooLarge
+    }
+
     private let label = NSTextField(labelWithString: "")
-    private let undoButton = NSButton(title: "撤销", target: nil, action: nil)
+    private let actionButton = NSButton(title: "撤销", target: nil, action: nil)
+    private(set) var mode: Mode = .applied
     var onUndo: (() -> Void)?
+    /// 超限形态的按钮回调：跳到「标签管理 → 全部规则」。
+    var onOpenRules: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1583,22 +1689,25 @@ final class FFTagRuleToast: FFDynamicBackgroundView {
 
         label.font = FFDesign.Text.caption
         label.textColor = .labelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
-        undoButton.bezelStyle = .inline
-        undoButton.controlSize = .small
-        undoButton.contentTintColor = .controlAccentColor
-        undoButton.target = self
-        undoButton.action = #selector(undoTapped)
-        undoButton.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.bezelStyle = .inline
+        actionButton.controlSize = .small
+        actionButton.contentTintColor = .controlAccentColor
+        actionButton.target = self
+        actionButton.action = #selector(actionTapped)
+        actionButton.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(label)
-        addSubview(undoButton)
+        addSubview(actionButton)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            undoButton.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
-            undoButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            undoButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionButton.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor,
+                                                  constant: 10),
+            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            actionButton.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
@@ -1606,12 +1715,30 @@ final class FFTagRuleToast: FFDynamicBackgroundView {
         fatalError("FFTagRuleToast 不支持从 XIB/Storyboard 加载")
     }
 
+    /// 运行成功形态：可撤销。
     func configure(count: Int) {
+        mode = .applied
         label.stringValue = "已按规则更新 \(count) 项"
+        actionButton.title = "撤销"
+        actionButton.setAccessibilityLabel("撤销本次规则运行")
         setAccessibilityLabel("\(label.stringValue)，可撤销")
     }
 
-    @objc private func undoTapped() { onUndo?() }
+    /// 超限跳过形态：不提供撤销，按钮把用户带到「全部规则 → 立即运行」。
+    func configureSkipped(count: Int) {
+        mode = .skippedTooLarge
+        label.stringValue = TagRuleAutoRunText.skipNotice(count)
+        actionButton.title = "查看规则"
+        actionButton.setAccessibilityLabel("打开全部规则并立即运行")
+        setAccessibilityLabel("\(label.stringValue)，前往全部规则立即运行")
+    }
+
+    @objc private func actionTapped() {
+        switch mode {
+        case .applied: onUndo?()
+        case .skippedTooLarge: onOpenRules?()
+        }
+    }
 }
 
 // MARK: - 视图辅助
