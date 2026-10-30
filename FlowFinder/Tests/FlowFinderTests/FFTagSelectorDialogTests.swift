@@ -54,6 +54,27 @@ final class FFTagSelectorDialogTests: XCTestCase {
                                  "染色要保持浅淡，实心色块会盖过文字")
     }
 
+    // MARK: - 无色标签：中性样式（B3 Task 4）
+
+    /// 空 hex = 无色：推荐药丸必须用中性灰，不能回退成 systemBlue。
+    @MainActor
+    func testColorlessSuggestedChipUsesNeutralStyle() {
+        let dialog = TagSelectorDialog(paths: ["/tmp/ff-b3-colorless.bin"],
+                                       currentTags: [],
+                                       allTags: [Tag(id: "none", name: "无标签", color: "")])
+        defer { dialog.close() }
+
+        guard let layer = dialog.suggestedChipsForTesting.first?.layer else {
+            return XCTFail("无色标签也应出现在推荐区")
+        }
+        let border = layer.borderColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
+        let background = layer.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
+        XCTAssertLessThan(border.map(colorSpread) ?? 1, 0.05,
+                          "无色标签的描边必须是中性灰，不能是蓝色（systemBlue 回退）")
+        XCTAssertLessThanOrEqual(background?.alphaComponent ?? 1, 0.35,
+                                 "中性底色要保持浅淡")
+    }
+
     // MARK: - 药丸容器：高度必须贴合内容
 
     @MainActor

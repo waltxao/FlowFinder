@@ -2,79 +2,57 @@ import AppKit
 
 /// 标签选色器（统一入口）。
 ///
-/// 底层用 vendored 的 `macColorPicker`（MIT，`Libraries/macColorPicker/`），
-/// 提供「App 色板 + 任意色」两种选择：
-/// - 首行 8 个 App 标签色，点一下即选中
-/// - 末尾「自定义颜色」按钮打开系统色盘，可调任意色
+/// B3：标签颜色收敛到 Finder 原生 7 色 + 无色，不再提供自定义取色。
+/// - 7 色顺序与 Finder 标签面板一致（灰、绿、紫、蓝、黄、红、橙）
+/// - 无色写回空串（Finder 索引 0）
 ///
-/// 全应用三处入口（侧栏「+」、侧栏右键「编辑颜色」、文件右键标签）
+/// 全应用入口（侧栏「+」、侧栏右键「编辑颜色」、文件右键标签）
 /// 都必须走这里，否则同一标签在不同入口能选到不同色。
 enum FFTagColorPalette {
 
-    /// App 标签色板。
-    /// 蓝色取 `FFAccent.defaultHex`，其余与系统标签色同色系但由 App 定义，
-    /// 保证侧栏与文件列表读到的是同一份 hex。
-    static let paletteHexes: [String] = [
-        "#0a84ff",  // 蓝（App 强调色）
-        "#ff3b30",  // 红
-        "#ff9500",  // 橙
-        "#ffcc00",  // 黄
-        "#34c759",  // 绿
-        "#bf5af2",  // 紫
-        "#ff2d55",  // 粉
-        "#8e8e93",  // 灰
-    ]
+    /// Finder 标签面板的 7 色，顺序不可按视觉习惯重排（对应 Finder 索引 1…7）。
+    static let finderColors: [TagColor] = [.grey, .green, .purple, .blue, .yellow, .red, .orange]
 
-    /// 默认新标签色（色板第一项）
-    static let defaultHex = paletteHexes[0]
+    /// 新标签默认色（Finder 蓝）。
+    static let defaultColor: TagColor = .blue
 
-    /// 旧版内置色 → 现行色板。
-    /// v0.8 及之前侧栏内置标签用的是 iOS 色值，与文件里存的 hex 不是同一个来源；
-    /// 这里把存量数据一次性归到现行色板，避免「同一个标签两种蓝」。
-    private static let legacyMap: [String: String] = [
-        "#007aff": "#0a84ff",  // 旧蓝 → App 强调色
-        "#af52de": "#bf5af2",  // 旧紫
-        "#5856d6": "#5e5ce6",  // 旧靛蓝
-        "#ff9500": "#ff9500",
-        "#8e8e93": "#8e8e93",
-    ]
+    /// 可选颜色：7 色 + 无色（选色弹层与新建标签弹窗共用同一顺序）。
+    static let selectableColors: [TagColor] = finderColors + [.none]
 
-    /// 把任意来源的 hex 归一到现行色板（大小写不敏感）。未收录的原样返回。
-    static func normalizedHex(_ hex: String) -> String {
-        let key = hex.lowercased()
-        return legacyMap[key] ?? hex
+    /// 7 色 hex；不含无色（无色写回空串）。
+    static var hexes: [String] { finderColors.compactMap(\.hex) }
+
+    static var defaultHex: String { defaultColor.hex ?? "" }
+
+    /// 任意来源 hex 归一到 Finder 7 色之一；空串 / 非法 hex 归为无色（空串）。
+    static func normalizedHex(_ hex: String) -> String { TagColor.fromHex(hex).hex ?? "" }
+
+    /// 色板对应的 NSColor 数组（7 项，不含无色）
+    static var paletteColors: [NSColor] { hexes.compactMap { NSColor(hex: $0) } }
+
+    /// 单个颜色的 NSColor；无色返回 nil（调用方画空心圆 / 中性样式）。
+    static func nsColor(for color: TagColor) -> NSColor? {
+        guard let hex = color.hex else { return nil }
+        return NSColor(hex: hex)
     }
 
-    /// 色板对应的 NSColor 数组
-    static var paletteColors: [NSColor] {
-        paletteHexes.compactMap { NSColor(hex: $0) }
-    }
-
-    /// 把任意 NSColor 转成大写字 HEX（`#RRGGBB`），用于写进 `com.flowfinder.tags`
-    static func hexString(from color: NSColor) -> String {
-        guard let rgb = color.usingColorSpace(.sRGB) else { return defaultHex }
-        let r = Int((rgb.redComponent * 255).rounded())
-        let g = Int((rgb.greenComponent * 255).rounded())
-        let b = Int((rgb.blueComponent * 255).rounded())
-        return String(format: "#%02X%02X%02X", r, g, b)
-    }
-
-    /// 在某个视图下方弹出选色器。
+    /// 在某个视图下方弹出「7 色 + 无色」选择器。
     /// - Parameters:
     ///   - anchor: 弹层锚点视图（通常是点下去的色块/按钮）
-    ///   - currentHex: 当前颜色，用于高亮
-    ///   - onPick: 选中回调（回主线程），返回 `#RRGGBB`
+    ///   - currentColor: 当前颜色，用于高亮
+    ///   - onPick: 选中回调（回主线程），返回 `TagColor`
     /// - Returns: 已展示的 popover，调用方如需可持有关闭
     @discardableResult
     static func present(from anchor: NSView,
-                        currentHex: String,
-                        onPick: @escaping (String) -> Void) -> NSPopover {
-        let controller = FFTagPalettePopoverController(currentHex: currentHex, onPick: onPick)
+                        currentColor: TagColor,
+                        onPick: @escaping (TagColor) -> Void) -> NSPopover {
+        let controller = FFTagColorPopoverController(current: currentColor, onPick: onPick)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
         popover.contentViewController = controller
-        popover.contentSize = NSSize(width: 232, height: 128)
+        controller.popover = popover
+        popover.contentSize = controller.preferredContentSize
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         return popover
     }
@@ -82,68 +60,124 @@ enum FFTagColorPalette {
 
 // MARK: - 弹层内容
 
-/// 包装 macColorPicker 的 `ColorPickerViewController`：
-/// 固定使用 App 色板 + 显示自定义色入口，选中后回调并关闭。
-private final class FFTagPalettePopoverController: NSViewController, ColorPickerViewControllerDelegate {
+/// 7 色 + 无色选色弹层：8 个圆形按钮，无色用细描边空心圆表示。
+/// 点击后 `onPick(color)` 并关闭；不再有「自定义颜色」入口。
+final class FFTagColorPopoverController: NSViewController {
 
-    private let currentHex: String
-    private let onPick: (String) -> Void
-    private let picker = ColorPickerViewController()
+    private let current: TagColor
+    private let onPick: (TagColor) -> Void
 
-    init(currentHex: String, onPick: @escaping (String) -> Void) {
-        self.currentHex = currentHex
+    /// 由 `FFTagColorPalette.present` 注入，用于选完立即收起弹层。
+    weak var popover: NSPopover?
+
+    private(set) var colorButtons: [NSButton] = []
+
+    /// 色块直径与间距：8 个色块 + 7 段间距必须放进 232pt 宽。
+    private let dotSize: CGFloat = 22
+    private let spacing: CGFloat = 6
+
+    init(current: TagColor, onPick: @escaping (TagColor) -> Void) {
+        self.current = current
         self.onPick = onPick
         super.init(nibName: nil, bundle: nil)
+        preferredContentSize = NSSize(width: 232, height: 104)
     }
 
     required init?(coder: NSCoder) {
-        fatalError("FFTagPalettePopoverController 不支持从 XIB/Storyboard 加载")
+        fatalError("FFTagColorPopoverController 不支持从 XIB/Storyboard 加载")
     }
 
+    /// 测试：本弹层提供的颜色（7 色 + 无色）。
+    var colorsForTesting: [TagColor] { colorButtons.compactMap { TagColor(rawValue: $0.tag) } }
+    /// 测试：色块按钮本身（可 performClick 验证回调）。
+    var buttonsForTesting: [NSButton] { colorButtons }
+
     override func loadView() {
-        // 宿主视图只做容器；真正的色块由 picker 铺满
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 232, height: 128))
+        let container = FFTagColorPopoverBackgroundView(frame: NSRect(origin: .zero, size: preferredContentSize))
         container.wantsLayer = true
-        self.view = container
+        view = container
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        // macColorPicker 的 `hideCustomColorButton` 命名与实际语义相反：
-        // 为 true 时才显示「自定义颜色」按钮（见 numberOfSections 的实现）。
-        // 这里要的正是「色板 + 任意色」，所以保持 true。
-        picker.hideCustomColorButton = true
-        picker.customColorButtonTitle = "自定义颜色…"
-        picker.colors = FFTagColorPalette.paletteColors
-        picker.selectedColor = NSColor(hex: currentHex)
-        picker.colorCellCornerRadius = 5
-        picker.delegate = self
+        (view as? FFTagColorPopoverBackgroundView)?.onAppearanceChange = { [weak self] in
+            self?.applyAppearance()
+        }
 
-        // 固定 7 列布局，与 232pt 宽度匹配
-        let layout = NSCollectionViewFlowLayout()
-        layout.minimumInteritemSpacing = 8
-        layout.minimumLineSpacing = 10
-        layout.sectionInset = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
-        picker.collectionViewLayout = layout
+        let title = NSTextField(labelWithString: "标签颜色")
+        title.font = .systemFont(ofSize: 11)
+        title.textColor = .secondaryLabelColor
+        title.frame = NSRect(x: 12, y: 76, width: 208, height: 14)
+        view.addSubview(title)
 
-        addChild(picker)
-        picker.view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(picker.view)
-        NSLayoutConstraint.activate([
-            picker.view.topAnchor.constraint(equalTo: view.topAnchor),
-            picker.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            picker.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            picker.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        let count = CGFloat(FFTagColorPalette.selectableColors.count)
+        let totalWidth = count * dotSize + (count - 1) * spacing
+        var x = (preferredContentSize.width - totalWidth) / 2
+        for color in FFTagColorPalette.selectableColors {
+            let button = makeColorButton(color)
+            button.frame = NSRect(x: x, y: 40, width: dotSize, height: dotSize)
+            view.addSubview(button)
+            colorButtons.append(button)
+            x += dotSize + spacing
+        }
+        applyAppearance()
     }
 
-    func didSelectColor(_ color: NSColor) {
-        let hex = FFTagColorPalette.hexString(from: color)
-        onPick(hex)
-        // 瞬时弹层在点击外部才关；选完主动收起，避免挡住下一处操作
-        DispatchQueue.main.async { [weak self] in
-            self?.dismiss(nil)
+    private func makeColorButton(_ color: TagColor) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.wantsLayer = true
+        button.isBordered = false
+        button.title = ""
+        button.imagePosition = .noImage
+        button.layer?.cornerRadius = dotSize / 2
+        button.tag = color.rawValue
+        button.toolTip = color.displayName
+        button.setAccessibilityLabel(color.displayName)
+        button.target = self
+        button.action = #selector(pickColor(_:))
+        return button
+    }
+
+    private func applyAppearance() {
+        guard isViewLoaded else { return }
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            for button in colorButtons {
+                guard let color = TagColor(rawValue: button.tag), let layer = button.layer else { continue }
+                let selected = color == current
+                if color == .none {
+                    // 无色：空心圆，细描边；选中时加粗描边。
+                    layer.backgroundColor = NSColor.clear.cgColor
+                    layer.borderWidth = selected ? 2 : 1
+                    layer.borderColor = (selected ? NSColor.labelColor : NSColor.tertiaryLabelColor).cgColor
+                } else {
+                    layer.backgroundColor = FFTagColorPalette.nsColor(for: color)?.cgColor
+                    layer.borderWidth = selected ? 2 : 0
+                    layer.borderColor = NSColor.labelColor.cgColor
+                }
+            }
         }
+    }
+
+    @objc private func pickColor(_ sender: NSButton) {
+        guard let color = TagColor(rawValue: sender.tag) else { return }
+        onPick(color)
+        // 瞬时弹层在点击外部才关；选完主动收起，避免挡住下一处操作。
+        if let popover {
+            popover.performClose(nil)
+        } else {
+            dismiss(nil)
+        }
+    }
+}
+
+/// 弹层容器：只负责在深浅色切换时通知控制器重画色块
+/// （NSViewController 没有 viewDidChangeEffectiveAppearance）。
+private final class FFTagColorPopoverBackgroundView: NSView {
+    var onAppearanceChange: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChange?()
     }
 }

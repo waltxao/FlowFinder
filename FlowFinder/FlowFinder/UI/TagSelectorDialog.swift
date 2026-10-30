@@ -294,9 +294,14 @@ class TagSelectorDialog: FFModalSheet {
         pill.squircleRadius = 11
         pill.translatesAutoresizingMaskIntoConstraints = false
 
+        // 空 hex = 无色（B3 Task 4）：不画色点，不能回退成 systemBlue。
+        let resolved = tag.colorIndex
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color) ?? .systemBlue).cgColor
+        dot.isHidden = resolved == .none
+        dot.layer?.backgroundColor = (NSColor(hex: tag.color)
+                                      ?? FFTagColorPalette.nsColor(for: resolved)
+                                      ?? .systemBlue).cgColor
         dot.layer?.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
 
@@ -339,18 +344,22 @@ class TagSelectorDialog: FFModalSheet {
 
     /// 推荐药丸：圆点 + 名（点击添加）
     private func makeSuggestedPill(tag: Tag) -> NSView {
-        let base = NSColor(hex: tag.color) ?? .systemBlue
+        // 空 hex = 无色（B3 Task 4）：中性描边、空心圆，不回退成 systemBlue。
+        let resolved = tag.colorIndex
+        let isColorless = resolved == .none
+        let base = NSColor(hex: tag.color) ?? FFTagColorPalette.nsColor(for: resolved) ?? NSColor.secondaryLabelColor
         let pill = NSButton()
         pill.wantsLayer = true
         // 描边 + 标签色浅淡染色（R4-31）：
         // 此前只有近透明的 controlBackgroundColor 底色，推荐项读起来像图例而不是可点选项。
-        pill.layer?.backgroundColor = base.withAlphaComponent(0.10).cgColor
+        pill.layer?.backgroundColor = (isColorless ? NSColor.quaternaryLabelColor : base)
+            .withAlphaComponent(isColorless ? 0.12 : 0.10).cgColor
         pill.layer?.borderWidth = 1
-        pill.layer?.borderColor = base.withAlphaComponent(0.55).cgColor
+        pill.layer?.borderColor = base.withAlphaComponent(isColorless ? 0.35 : 0.55).cgColor
         pill.applySquircleCornerRadius(11)
         pill.isBordered = false
         pill.font = .systemFont(ofSize: 11)
-        pill.title = "  • \(tag.name)"
+        pill.title = "  \(isColorless ? "○" : "•") \(tag.name)"
         pill.target = self
         pill.action = #selector(addPill(_:))
         pill.toolTip = tag.name
@@ -358,8 +367,10 @@ class TagSelectorDialog: FFModalSheet {
         pill.translatesAutoresizingMaskIntoConstraints = false
         pill.heightAnchor.constraint(equalToConstant: 22).isActive = true
         // 添加左侧彩色圆点（通过 attribute title）
-        let attrString = NSMutableAttributedString(string: "● \(tag.name)")
-        attrString.addAttribute(.foregroundColor, value: NSColor(hex: tag.color) ?? .systemBlue, range: NSRange(location: 0, length: 1))
+        let bullet = isColorless ? "○" : "●"
+        let attrString = NSMutableAttributedString(string: "\(bullet) \(tag.name)")
+        attrString.addAttribute(.foregroundColor, value: isColorless ? NSColor.secondaryLabelColor : base,
+                                range: NSRange(location: 0, length: 1))
         attrString.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 1, length: attrString.length - 1))
         attrString.addAttribute(.font, value: NSFont.systemFont(ofSize: 11), range: NSRange(location: 0, length: attrString.length))
         pill.attributedTitle = attrString

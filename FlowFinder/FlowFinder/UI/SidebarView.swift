@@ -1219,10 +1219,12 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
         pillContainer.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(pillContainer)
 
-        // 圆点（8x8）
+        // 圆点（8x8）：空 hex = 无色，用中性灰而不是回退成蓝色。
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color) ?? .systemBlue).cgColor
+        dot.layer?.backgroundColor = (NSColor(hex: tag.color)
+                                      ?? FFTagColorPalette.nsColor(for: tag.colorIndex)
+                                      ?? NSColor.secondaryLabelColor).cgColor
         dot.layer?.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
         pillContainer.addSubview(dot)
@@ -2366,7 +2368,10 @@ private class TagFlowView: NSView {
     /// 常态透明，悬停 6% 底，筛选态 15% 强调色底 + 名称加粗（不再使用药丸底）
     private func makeTagRow(tag: Tag) -> NSView {
         let isHighlighted = highlightedTagIds.contains(tag.id)
-        let tagColor = NSColor(hex: tag.color) ?? .systemBlue
+        // 空 hex = 无色（B3 Task 4）：中性文字/底色，不回退成 systemBlue。
+        let tagColor = NSColor(hex: tag.color)
+            ?? FFTagColorPalette.nsColor(for: tag.colorIndex)
+            ?? NSColor.secondaryLabelColor
 
         let row = TagRowView()
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -2422,6 +2427,10 @@ private class TagFlowView: NSView {
         mi.representedObject = tag.id
         menu.addItem(mi)
         row.menu = menu
+        // 名称/计数子视图几乎铺满整行；NSView 的右键菜单不会从子视图冒泡到行，
+        // 必须显式挂同一份菜单，否则「编辑颜色…」「删除标签」在行内无法呼出。
+        label.menu = menu
+        countLabel.menu = menu
         rowViews[tag.id] = row
 
         // 点击选择（整行可点）
@@ -2460,8 +2469,9 @@ private class TagFlowView: NSView {
         guard let tagId = sender.representedObject as? String,
               let tag = tags.first(where: { $0.id == tagId }) else { return }
         let anchor = rowViews[tagId] ?? self
-        FFTagColorPalette.present(from: anchor, currentHex: tag.color) { [weak self] hex in
-            self?.onTagColorChanged?(tagId, hex)
+        // B3 Task 4：只提供 7 色 + 无色；无色写回空串（Finder 索引 0）。
+        FFTagColorPalette.present(from: anchor, currentColor: tag.colorIndex) { [weak self] color in
+            self?.onTagColorChanged?(tagId, color.hex ?? "")
         }
     }
 

@@ -53,14 +53,30 @@ final class FFTagChipView: NSView {
     }
 
     var tagNameForTesting: String { label.stringValue }
+    /// 原始 hex 对应的 NSColor；空 hex（无色）返回 nil。
     var tagColorForTesting: NSColor? { NSColor(hex: tagItem.color) }
+    var isDotVisibleForTesting: Bool { !dot.isHidden }
+    var backgroundColorForTesting: NSColor? {
+        layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }
+    }
 
     private func applyColors() {
-        let color = NSColor(hex: tagItem.color) ?? .systemBlue
+        let resolved = TagColor.fromHex(tagItem.color)
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            if resolved == .none {
+                // 空 hex = 无色：中性底、不画色点，不能回退成 systemBlue。
+                dot.isHidden = true
+                layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.12).cgColor
+                layer?.borderColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.35).cgColor
+                label.textColor = .labelColor
+                return
+            }
+            dot.isHidden = false
+            let color = NSColor(hex: tagItem.color) ?? FFTagColorPalette.nsColor(for: resolved) ?? .systemBlue
             layer?.backgroundColor = color.withAlphaComponent(0.15).cgColor
             layer?.borderColor = color.withAlphaComponent(0.25).cgColor
             dot.layer?.backgroundColor = color.cgColor
+            label.textColor = .labelColor
         }
     }
 }

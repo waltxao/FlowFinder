@@ -337,6 +337,44 @@ final class TagSystemTests: XCTestCase {
         XCTAssertFalse(service.isSessionOnly(path: path))
     }
 
+    // MARK: - B3 Task 4：7 色 UI 落地
+
+    func testPaletteExposesOnlyFinderColors() {
+        XCTAssertEqual(FFTagColorPalette.finderColors.map(\.rawValue), [1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(FFTagColorPalette.defaultColor, .blue)
+        XCTAssertFalse(FFTagColorPalette.hexes.contains(""))
+        XCTAssertEqual(Set(FFTagColorPalette.hexes), Set(TagColor.allCases.compactMap(\.hex)))
+    }
+
+    /// 任意来源 hex 只能归一到 7 色之一；空串保持空串（无色）。
+    func testPaletteNormalizesLegacyHexToFinderColors() {
+        XCTAssertEqual(FFTagColorPalette.normalizedHex("#FF453A"), "#FF3B30")
+        XCTAssertEqual(FFTagColorPalette.normalizedHex("#0A84FF"), "#0A84FF")
+        XCTAssertEqual(FFTagColorPalette.normalizedHex(""), "")
+        XCTAssertEqual(FFTagColorPalette.defaultHex, "#0A84FF")
+    }
+
+    /// 选色弹层只提供 7 色 + 无色，不再有自定义取色入口。
+    func testColorPopoverOffersSevenFinderColorsPlusNone() {
+        let controller = FFTagColorPopoverController(current: .blue) { _ in }
+        controller.loadViewIfNeeded()
+        XCTAssertEqual(controller.colorsForTesting.map(\.rawValue), [1, 2, 3, 4, 5, 6, 7, 0])
+        XCTAssertEqual(controller.buttonsForTesting.count, 8)
+        XCTAssertTrue(controller.buttonsForTesting.allSatisfy { !($0.toolTip ?? "").isEmpty },
+                      "每个色块都要有可读提示，尤其是无色（空心圆）")
+    }
+
+    /// 点无色块必须回调 `.none`（写回时 hex 为空串）。
+    func testColorPopoverPicksNone() throws {
+        var picked: TagColor?
+        let controller = FFTagColorPopoverController(current: .blue) { picked = $0 }
+        controller.loadViewIfNeeded()
+        let noneButton = try XCTUnwrap(controller.buttonsForTesting.first { $0.tag == TagColor.none.rawValue })
+        noneButton.performClick(nil)
+        XCTAssertEqual(picked, TagColor.none)
+        XCTAssertEqual(picked?.hex ?? "", "")
+    }
+
     /// 原生读取失败（ENOATTR 之外的错误）时无法确认原生内容，不得把旧自有标签
     /// 写回原生并删除旧 xattr；只做只读回退。
     func testNativeReadFailureDoesNotMigrateLegacy() {
