@@ -117,4 +117,29 @@ final class TagSystemTests: XCTestCase {
         let reloaded = TagLibraryStore(fileURL: url)
         XCTAssertEqual(reloaded.entries.map(\.name), store.entries.map(\.name))
     }
+
+    /// 迁移只认「标签库文件尚不存在」：用户删光标签（文件落盘为 `[]`）后
+    /// 重新启动不得再补种默认三标签。
+    func testMigrateSeedsDefaultsOnlyWhenLibraryFileIsMissing() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-\(UUID().uuidString).json")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "TagLibraryTests-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        // (a) 新库（无文件）→ 迁移写入默认标签
+        let fresh = TagLibraryStore(fileURL: url)
+        fresh.migrateLegacyDefaultsIfNeeded(defaults: defaults)
+        XCTAssertEqual(fresh.entries.map(\.name), ["重要", "工作", "个人"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "迁移后应落盘")
+
+        // (b) 删光全部标签（文件为 []）→ 新实例迁移不得回填
+        for name in ["重要", "工作", "个人"] { fresh.delete(named: name) }
+        XCTAssertTrue(fresh.entries.isEmpty)
+
+        let reopened = TagLibraryStore(fileURL: url)
+        XCTAssertTrue(reopened.entries.isEmpty, "重载后应读到空库")
+        reopened.migrateLegacyDefaultsIfNeeded(defaults: defaults)
+        XCTAssertTrue(reopened.entries.isEmpty, "标签库文件已存在（[]）时不得补种默认标签")
+    }
 }

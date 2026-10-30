@@ -339,7 +339,10 @@ extension TagIndexStore {
 /// 新代码应直接使用 `TagLibraryStore`（Task 3 起为 `TagService`）。
 final class TagCatalog {
     static let shared = TagCatalog()
-    private var store: TagLibraryStore { .shared }
+
+    /// 标签库真值。生产固定为 `TagLibraryStore.shared`；测试可注入临时库，
+    /// 避免读写真实用户数据。
+    var store: TagLibraryStore = .shared
 
     /// 首次访问时迁移旧 UserDefaults / 补齐默认标签，保持旧 `init(reload)` 行为
     private init() { store.migrateLegacyDefaultsIfNeeded() }
@@ -368,8 +371,11 @@ final class TagCatalog {
                                     newColor: nil, includeSpotlight: includeSpotlight)
             return store.tag(named: to)
         case .merged(let into):
+            // 合并到已存在标签时，文件应改用目标标签的颜色；目标无色（空 hex）
+            // 才保留来源色，避免把文件标签刷成无色。
+            let targetHex = store.tag(named: into).flatMap { $0.color.isEmpty ? nil : $0.color }
             TagIndexStore.mutateTag(oldName: current.name, newName: into,
-                                    newColor: nil, includeSpotlight: includeSpotlight)
+                                    newColor: targetHex, includeSpotlight: includeSpotlight)
             return store.tag(named: into)
         case .added, .rejected:
             return nil

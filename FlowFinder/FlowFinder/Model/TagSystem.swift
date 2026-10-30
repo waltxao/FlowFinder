@@ -206,31 +206,32 @@ final class TagLibraryStore {
         postChange()
     }
 
+    /// 仅在标签库文件尚不存在时迁移旧 UserDefaults / 补种默认标签。
+    /// 文件一旦存在（包括用户删光标签后落盘的 `[]`）即视为已初始化，
+    /// 绝不再回填，避免删除全部标签后重启被「复活」。
     func migrateLegacyDefaultsIfNeeded(defaults: UserDefaults = .standard) {
-        guard entries.isEmpty,
-              let data = defaults.data(forKey: FFUserDefaultsKeys.sidebarTags),
-              let legacy = try? JSONDecoder().decode([Tag].self, from: data),
-              !legacy.isEmpty
-        else {
-            if entries.isEmpty {
-                entries = [TagLibraryEntry(name: "重要", colorIndex: .red, order: 0),
-                           TagLibraryEntry(name: "工作", colorIndex: .blue, order: 1),
-                           TagLibraryEntry(name: "个人", colorIndex: .green, order: 2)]
-                save()
+        guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
+
+        if let data = defaults.data(forKey: FFUserDefaultsKeys.sidebarTags),
+           let legacy = try? JSONDecoder().decode([Tag].self, from: data),
+           !legacy.isEmpty {
+            var seen = Set<String>()
+            entries = legacy.compactMap { tag in
+                let key = TagIndexStore.normalize(tag.name)
+                guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+                return TagLibraryEntry(id: tag.id,
+                                       name: tag.name,
+                                       colorIndex: tag.colorIndex,
+                                       order: seen.count - 1)
             }
-            return
+            save()
+            postChange()
+        } else {
+            entries = [TagLibraryEntry(name: "重要", colorIndex: .red, order: 0),
+                       TagLibraryEntry(name: "工作", colorIndex: .blue, order: 1),
+                       TagLibraryEntry(name: "个人", colorIndex: .green, order: 2)]
+            save()
         }
-        var seen = Set<String>()
-        entries = legacy.compactMap { tag in
-            let key = TagIndexStore.normalize(tag.name)
-            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
-            return TagLibraryEntry(id: tag.id,
-                                   name: tag.name,
-                                   colorIndex: tag.colorIndex,
-                                   order: seen.count - 1)
-        }
-        save()
-        postChange()
     }
 
     private func tag(from entry: TagLibraryEntry) -> Tag {

@@ -388,20 +388,51 @@ final class FFTagPhase5Tests: XCTestCase {
         XCTAssertEqual(TagBridge.shared.getTags(path: p2).map(\.name), ["批量"])
     }
 
-    func testCatalogRenameMergesIntoExistingDefinition() {
-        let old = UserDefaults.standard.object(forKey: "SidebarTags")
+    func testCatalogRenameMergesIntoExistingDefinition() throws {
+        // B3 起 JSON 标签库是唯一真值；注入临时库，不再依赖 UserDefaults。
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-phase5-\(UUID().uuidString).json")
+        let store = TagLibraryStore(fileURL: url)
+        TagCatalog.shared.store = store
         defer {
-            if let old { UserDefaults.standard.set(old, forKey: "SidebarTags") }
-            else { UserDefaults.standard.removeObject(forKey: "SidebarTags") }
-            TagCatalog.shared.reload()
+            TagCatalog.shared.store = .shared
+            try? FileManager.default.removeItem(at: url)
         }
-        let a = Tag(name: "Alpha", color: "#FF453A")
-        let b = Tag(name: "Beta", color: "#0A84FF")
-        UserDefaults.standard.set(try? JSONEncoder().encode([a, b]), forKey: "SidebarTags")
-        TagCatalog.shared.reload()
-        _ = TagCatalog.shared.rename(id: a.id, to: "Beta", includeSpotlight: false)
+
+        let alpha = try XCTUnwrap(store.add(name: "Alpha", color: .red))
+        let beta = try XCTUnwrap(store.add(name: "Beta", color: .blue))
+
+        _ = TagCatalog.shared.rename(id: alpha.id, to: "Beta", includeSpotlight: false)
+
         XCTAssertEqual(TagCatalog.shared.tags.map(\.name), ["Beta"])
-        XCTAssertEqual(TagCatalog.shared.tags.first?.id, b.id)
+        XCTAssertEqual(TagCatalog.shared.tags.first?.id, beta.id, "合并后保留目标标签的稳定 id")
+    }
+
+    /// 合并（改名撞上已有标签）后，文件上的标签必须改成目标标签的颜色，
+    /// 而不是保留来源标签的旧色。
+    func testCatalogMergePropagatesTargetColorToFiles() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-merge-\(UUID().uuidString).json")
+        let store = TagLibraryStore(fileURL: url)
+        TagCatalog.shared.store = store
+        defer {
+            TagCatalog.shared.store = .shared
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        let alpha = try XCTUnwrap(store.add(name: "MergeRed-\(UUID().uuidString)", color: .red))
+        let beta = try XCTUnwrap(store.add(name: "MergeBlue-\(UUID().uuidString)", color: .blue))
+        let path = makeFile("merge-color.txt")
+        XCTAssertTrue(TagBridge.shared.setTags([alpha], path: path))
+
+        let fileChanged = expectation(forNotification: .fileTagsDidChange, object: nil)
+        _ = TagCatalog.shared.rename(id: alpha.id, to: beta.name, includeSpotlight: false)
+        wait(for: [fileChanged], timeout: 5)
+
+        let tags = TagBridge.shared.getTags(path: path)
+        XCTAssertEqual(tags.map(\.name), [beta.name])
+        XCTAssertEqual(tags.first.map { TagColor.fromHex($0.color) }, .blue,
+                       "合并后文件标签必须采用目标标签颜色，实际 hex: \(tags.first?.color ?? "nil")")
     }
 }
 
