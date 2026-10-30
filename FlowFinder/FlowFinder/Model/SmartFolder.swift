@@ -74,6 +74,27 @@ enum SmartFolderDisplay {
     static func headerTitle(name: String) -> String {
         "\(name) · \(marker)"
     }
+
+    /// 面板大标题的唯一入口：智能文件夹用「名称 · 智能」，普通路径沿用卷名/末级目录名。
+    ///
+    /// `updatePaneUI` 不能直接按 `state.path.lastPathComponent` 取名——智能文件夹的
+    /// `path` 是 `.savedSearch` 文件，会显示「报表.savedSearch」。纯函数便于回归。
+    static func paneTitle(path: String, smartFolder: SmartFolder?) -> String {
+        if let smartFolder {
+            return headerTitle(smartFolder)
+        }
+        return path == "/" ? "Macintosh HD" : {
+            let name = (path as NSString).lastPathComponent
+            return name.isEmpty ? path : name
+        }()
+    }
+
+    /// 详情栏等「目录消费者」的当前目录：智能文件夹的 `path` 是文件，
+    /// 只能给出它所在的真实目录（图标/统计），绝不能把 `.savedSearch` 当目录传下去。
+    static func detailsDirectoryPath(path: String, smartFolder: SmartFolder?) -> String {
+        guard let smartFolder else { return path }
+        return smartFolder.url.deletingLastPathComponent().path
+    }
 }
 
 /// 条件 → Spotlight `NSPredicate` / Finder `RawQuery` 字符串。
@@ -203,20 +224,41 @@ enum SmartFolderQuery {
         var criteria = SmartFolderCriteria()
         var recognized = 0
         var unrecognized = 0
+        // C1：单值条件键（名称/大小/日期）只能出现一次，重复会互相覆盖，必须按非无损处理。
+        // 扩展名与标签本身可累加（OR / AND），重复不丢条件，仍可无损重写。
+        var consumedSlots: Set<String> = []
 
         for clause in clauses {
             // 文件夹排除子句由 predicate/rawQuery 无条件生成，不是用户条件：识别并忽略。
             if isFolderExclusionClause(clause) { continue }
             if let extensions = extensionValues(in: clause) {
+                guard consumedSlots.insert("extensions").inserted else {
+                    unrecognized += 1
+                    continue
+                }
                 criteria.extensions = (criteria.extensions ?? []) + extensions
                 recognized += 1
                 continue
             }
+            // C1：扩展名组之外还有顶层 `||`（例如名称 OR 组）时无法无损重写。
+            // 旧实现会把整组当成一个 `kMDItemFSName` 子句截断，重写后只剩一个条件。
+            if splitTopLevel(clause, separator: "||").count > 1 {
+                unrecognized += 1
+                continue
+            }
             if let value = stringValue(in: clause, key: "kMDItemFSName") {
                 if value.count > 2, value.hasPrefix("*"), value.hasSuffix("*") {
+                    guard consumedSlots.insert("nameContains").inserted else {
+                        unrecognized += 1
+                        continue
+                    }
                     criteria.nameContains = String(value.dropFirst().dropLast())
                     recognized += 1
                 } else if value.count > 2, value.hasPrefix("*.") {
+                    guard consumedSlots.insert("extensions").inserted else {
+                        unrecognized += 1
+                        continue
+                    }
                     criteria.extensions = (criteria.extensions ?? []) + [String(value.dropFirst(2))]
                     recognized += 1
                 } else {
@@ -230,21 +272,37 @@ enum SmartFolderQuery {
                 continue
             }
             if let number = numberValue(in: clause, key: "kMDItemFSSize", op: ">=") {
+                guard consumedSlots.insert("minSize").inserted else {
+                    unrecognized += 1
+                    continue
+                }
                 criteria.minSize = number
                 recognized += 1
                 continue
             }
             if let number = numberValue(in: clause, key: "kMDItemFSSize", op: "<=") {
+                guard consumedSlots.insert("maxSize").inserted else {
+                    unrecognized += 1
+                    continue
+                }
                 criteria.maxSize = number
                 recognized += 1
                 continue
             }
             if let date = dateValue(in: clause, op: ">=") {
+                guard consumedSlots.insert("modifiedAfter").inserted else {
+                    unrecognized += 1
+                    continue
+                }
                 criteria.modifiedAfter = date
                 recognized += 1
                 continue
             }
             if let date = dateValue(in: clause, op: "<=") {
+                guard consumedSlots.insert("modifiedBefore").inserted else {
+                    unrecognized += 1
+                    continue
+                }
                 criteria.modifiedBefore = date
                 recognized += 1
                 continue
@@ -508,9 +566,12 @@ enum SavedSearchCodec {
         else { return nil }
 
         let fallbackName = url.deletingPathExtension().lastPathComponent
-        let raw = (dict["RawQuery"] as? String)
+        // 终审修复：没有字符串 `RawQuery` 的 plist 不是「空条件」智能文件夹。
+        // 把它当正常空文件夹会让侧栏显示一个永远 0 项的无损条目；这里按不可读处理
+        // （返回 nil → `unreadableFolders` → 侧栏「无法读取」）。
+        guard let raw = (dict["RawQuery"] as? String)
             ?? ((dict["RawQueryDict"] as? [String: Any])?["RawQuery"] as? String)
-            ?? ""
+        else { return nil }
 
         // sidecar 只在它记录的 RawQuery 与 plist 完全一致时才可信：
         // Finder 或其他工具改写 RawQuery 后，sidecar 已经过期。

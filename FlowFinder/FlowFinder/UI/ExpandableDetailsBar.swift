@@ -828,6 +828,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     /// setupUI 阶段就执行过，那时回调尚未注入。
     var currentHeight: CGFloat { heightConstraint?.constant ?? collapsedHeight }
     var isExpandedForTesting: Bool { isExpanded }
+    /// B3 I5：详情栏记录的「当前目录」必须始终是真实目录（智能文件夹不得传 `.savedSearch`）。
+    var currentDirectoryPathForTesting: String? { currentDirectoryPath }
     var cornerRadiusForTesting: CGFloat { layer?.cornerRadius ?? 0 }
     var compactContentFrameForTesting: NSRect { compactView.frame }
     var statusLabelHiddenForTesting: Bool { statusLabel?.isHidden ?? true }

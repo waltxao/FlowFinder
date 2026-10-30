@@ -10,6 +10,17 @@ final class SmartFolderTests: XCTestCase {
             .appendingPathExtension(String(suffix.dropFirst()))
     }
 
+    /// 自旋 RunLoop 直到条件成立（异步加载 / Combine sink 落地）。
+    private func waitUntil(timeout: TimeInterval = 5,
+                           _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        return condition()
+    }
+
     // MARK: - Predicate
 
     func testPredicateBuildsAllConditions() {
@@ -355,14 +366,28 @@ final class SmartFolderTests: XCTestCase {
         XCTAssertNil(SavedSearchCodec.read(url: makeTempURL()))
     }
 
-    func testPlistWithoutAnyCriteriaReadsAsEmptyCriteria() throws {
-        let url = makeTempURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let data = try PropertyListSerialization.data(
-            fromPropertyList: ["CompatibleVersion": 1], format: .binary, options: 0)
-        try data.write(to: url, options: .atomic)
-        let read = try XCTUnwrap(SavedSearchCodec.read(url: url))
-        XCTAssertEqual(read.criteria, SmartFolderCriteria())
+    /// 终审修复：没有字符串 `RawQuery` 的 plist 不是「空条件、无损」的智能文件夹，
+    /// 而是无法读取——否则侧栏会把它当正常空文件夹，用户看不到「无法读取」。
+    func testPlistWithoutStringRawQueryIsUnreadable() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let plists: [[String: Any]] = [
+            ["CompatibleVersion": 1],
+            ["CompatibleVersion": 1, "RawQuery": 42],
+            ["CompatibleVersion": 1, "RawQueryDict": ["FinderFilesOnly": true]],
+        ]
+        for (index, plist) in plists.enumerated() {
+            let url = dir.appendingPathComponent("无查询\(index).savedSearch")
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: url, options: .atomic)
+            XCTAssertNil(SavedSearchCodec.read(url: url), "缺少字符串 RawQuery 必须不可读：\(plist)")
+        }
+
+        // 服务层：进入 unreadable 列表（侧栏「无法读取」），而不是 folders 里的空条件项。
+        let service = SmartFolderService(directory: dir)
+        XCTAssertTrue(service.folders.isEmpty)
+        XCTAssertEqual(service.unreadableFolders.count, plists.count)
     }
 
     /// 幂等：write → read → write 后 sidecar 与条件一致（避免读回后丢键）。
@@ -1659,6 +1684,98 @@ final class SmartFolderTests: XCTestCase {
         XCTAssertTrue(message.contains("无法识别的条件"), message)
     }
 
+    /// C1 终审加固：非扩展名的 OR 组（例如两个名称子串）不是本 App 能无损重写的条件。
+    /// 旧实现会把它误读成一个 nameContains 子句并当作已识别。
+    func testNonExtensionOrGroupIsNonLosslessAndRenamePreservesBytes() throws {
+        let raw = "kMDItemUserTags == \"工作\" "
+            + "&& (kMDItemFSName == \"*报表*\"cd || kMDItemFSName == \"*账单*\"cd)"
+        let parsed = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: raw))
+        XCTAssertFalse(parsed.isLossless, "非扩展名 OR 组不能被当作完整识别")
+        XCTAssertEqual(parsed.criteria.tags, ["工作"])
+        XCTAssertNil(parsed.criteria.nameContains, "OR 组不得被截断成单个名称条件")
+
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("名称或.savedSearch")
+        try writeExternalSavedSearch(rawQuery: raw, to: url)
+        let originalBytes = try Data(contentsOf: url)
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.folders.first)
+        XCTAssertFalse(folder.isLossless)
+        let renamed = try XCTUnwrap(service.rename(folder, to: "名称或改名"))
+        XCTAssertEqual(try Data(contentsOf: renamed.url), originalBytes,
+                       "非无损改名必须字节级移动，不得重写掉 OR 组")
+    }
+
+    /// C1 终审加固：重复的已识别条件键（两条 `kMDItemFSName`）会互相覆盖，
+    /// 必须标为非无损；改名同样保留原始字节。
+    func testDuplicateFSNameClausesAreNonLosslessAndRenamePreservesBytes() throws {
+        let raw = "kMDItemFSName == \"*报表*\"cd && kMDItemFSName == \"*账单*\"cd "
+            + "&& kMDItemUserTags == \"工作\""
+        let parsed = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: raw))
+        XCTAssertFalse(parsed.isLossless, "重复条件键必须标为非无损")
+        XCTAssertEqual(parsed.criteria.nameContains, "报表", "第一条仍然可读，但不完整")
+        XCTAssertEqual(parsed.criteria.tags, ["工作"])
+
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("重复名称.savedSearch")
+        try writeExternalSavedSearch(rawQuery: raw, to: url)
+        let originalBytes = try Data(contentsOf: url)
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.folders.first)
+        XCTAssertFalse(folder.isLossless)
+        let renamed = try XCTUnwrap(service.rename(folder, to: "重复名称改名"))
+        XCTAssertEqual(try Data(contentsOf: renamed.url), originalBytes,
+                       "非无损改名必须字节级移动，不得丢掉重复条件")
+    }
+
+    /// 控制级回归（I5）：设置智能文件夹状态后，大标题必须显示「名称 · 智能」；
+    /// 旧实现按 `state.path.lastPathComponent` 会显示「报表.savedSearch」。
+    /// 详情栏的当前目录必须是 `.savedSearch` 所在目录，而不是文件本身。
+    func testControllerTitleHeaderUsesSmartFolderNameNotSavedSearch() throws {
+        let controller = MainWindowController(startsWithSinglePane: true,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        controller.leftPaneViewModel.navigate(to: dir.path)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            !controller.leftPaneViewModel.state.isLoading
+                && controller.leftPaneViewModel.state.path == dir.path
+        }, "初始目录未加载完成")
+
+        let folder = SmartFolder(url: dir.appendingPathComponent("报表.savedSearch"),
+                                 name: "报表",
+                                 criteria: SmartFolderCriteria(nameContains: "报表"))
+        var state = controller.leftPaneViewModel.state
+        state.smartFolder = folder
+        state.path = folder.url.path
+        state.files = []
+        controller.leftPaneViewModel.state = state
+
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            controller.titleHeader(for: .left)?.titleForTesting == "报表 · 智能"
+        }, "大标题仍是路径式标题：\(controller.titleHeader(for: .left)?.titleForTesting ?? "nil")")
+        XCTAssertFalse(controller.titleHeader(for: .left)?.titleForTesting.contains("savedSearch") ?? true)
+        XCTAssertEqual(controller.leftDetailsBarForTesting?.currentDirectoryPathForTesting,
+                       dir.standardizedFileURL.path)
+    }
+
+    private func writeExternalSavedSearch(rawQuery: String, to url: URL) throws {
+        let plist: [String: Any] = [
+            "CompatibleVersion": 1,
+            "RawQuery": rawQuery,
+            "RawQueryDict": ["FinderFilesOnly": true, "RawQuery": rawQuery],
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: url, options: .atomic)
+    }
+
     /// I1：后退/前进经过 `.savedSearch` 路径时重新进入虚拟源，而不是当目录打开报错。
     func testBackAndForwardReenterSmartFolderInsteadOfDirectory() {
         let folder = makeQueryFolder()
@@ -1742,6 +1859,20 @@ final class SmartFolderTests: XCTestCase {
         XCTAssertEqual(segments.map(\.name), ["报表 · 智能"])
         XCTAssertFalse(segments.map(\.name).joined().contains(".savedSearch"))
         XCTAssertEqual(segments.first?.path, folder.url.path)
+
+        // 面板大标题走同一个纯函数：智能文件夹 → 「名称 · 智能」；普通路径沿用旧逻辑。
+        XCTAssertEqual(SmartFolderDisplay.paneTitle(path: folder.url.path, smartFolder: folder),
+                       "报表 · 智能")
+        XCTAssertEqual(SmartFolderDisplay.paneTitle(path: "/Users/me/文档", smartFolder: nil), "文档")
+        XCTAssertEqual(SmartFolderDisplay.paneTitle(path: "/", smartFolder: nil), "Macintosh HD")
+
+        // 详情栏只接受目录安全路径：智能文件夹给 `.savedSearch` 所在目录。
+        XCTAssertEqual(SmartFolderDisplay.detailsDirectoryPath(path: folder.url.path,
+                                                                smartFolder: folder),
+                       "/tmp")
+        XCTAssertEqual(SmartFolderDisplay.detailsDirectoryPath(path: "/Users/me/文档",
+                                                                smartFolder: nil),
+                       "/Users/me/文档")
     }
 
     /// I6：目录消费者（上次路径持久化 / 全局搜索根 / 目录工具）不得使用虚拟路径。

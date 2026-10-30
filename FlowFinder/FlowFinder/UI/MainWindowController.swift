@@ -2999,10 +2999,10 @@ public class MainWindowController: NSWindowController {
         }
 
         // B2：标题区（每栏独立）
-        let title = state.path == "/" ? "Macintosh HD" : {
-            let name = (state.path as NSString).lastPathComponent
-            return name.isEmpty ? state.path : name
-        }()
+        // B3 I5：标题走同一展示入口——智能文件夹显示「名称 · 智能」，
+        // 不能按 `state.path` 的末级名（会显示「报表.savedSearch」）。
+        let title = SmartFolderDisplay.paneTitle(path: state.path,
+                                                 smartFolder: state.smartFolder)
         titleHeader(for: side)?.update(title: title, count: state.files.count)
         refreshTitleHeaderMode(side: side)
 
@@ -3010,9 +3010,13 @@ public class MainWindowController: NSWindowController {
         // 磁盘空间走缓存 + 后台读取，不在每次状态发射时同步 statfs。
         let detailsBar = side == .left ? leftDetailsBar : rightDetailsBar
         let itemCount = state.files.count
-        let diskFree = diskFreeText(for: state.path)
+        // 详情栏只接受目录路径：智能文件夹给 `.savedSearch` 所在目录（I5）。
+        let detailsDirectoryPath = SmartFolderDisplay.detailsDirectoryPath(
+            path: state.path, smartFolder: state.smartFolder)
+        let diskFree = diskFreeText(for: detailsDirectoryPath)
         // v0.7.4 修订 4：传入当前目录路径（未选中时详情栏显示该文件夹图标）
-        detailsBar?.updateStatus(itemCount: itemCount, diskFree: diskFree, currentDirectoryPath: state.path)
+        detailsBar?.updateStatus(itemCount: itemCount, diskFree: diskFree,
+                                 currentDirectoryPath: detailsDirectoryPath)
 
         // 任务 F11-8: 状态变化时同步侧边栏标签高亮（导航清除 tagFilter / 切换活动面板时高亮需跟随）
         if side == activePane {
@@ -3133,12 +3137,17 @@ public class MainWindowController: NSWindowController {
 
     private func refreshStatusBars(for path: String) {
         let text = diskFreeCache[path]
-        if leftPaneViewModel.state.path == path {
+        // 智能文件夹的磁盘空间按 `.savedSearch` 所在目录缓存/匹配（I5）。
+        let leftDirectoryPath = SmartFolderDisplay.detailsDirectoryPath(
+            path: leftPaneViewModel.state.path, smartFolder: leftPaneViewModel.state.smartFolder)
+        if leftDirectoryPath == path {
             leftDetailsBar?.updateStatus(itemCount: leftPaneViewModel.state.files.count,
                                          diskFree: text,
                                          currentDirectoryPath: path)
         }
-        if rightPaneViewModel.state.path == path {
+        let rightDirectoryPath = SmartFolderDisplay.detailsDirectoryPath(
+            path: rightPaneViewModel.state.path, smartFolder: rightPaneViewModel.state.smartFolder)
+        if rightDirectoryPath == path {
             rightDetailsBar?.updateStatus(itemCount: rightPaneViewModel.state.files.count,
                                           diskFree: text,
                                           currentDirectoryPath: path)
