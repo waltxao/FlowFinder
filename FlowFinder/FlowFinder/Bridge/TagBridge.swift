@@ -6,7 +6,7 @@ import Foundation
 /// - `com.flowfinder.tags`：自有格式，JSON 数组（含 id 与任意 hex 颜色），App 内以此为准
 /// - `com.apple.metadata:_kMDItemUserTags`：macOS 原生标签，Finder 可见
 ///   **必须是 binary plist 的字符串数组**，每项为 "标签名\n颜色索引"
-///   （颜色索引 0=无色, 1=红, 2=橙, 3=黄, 4=绿, 5=蓝, 6=紫, 7=灰）
+///   （颜色索引 0=无色, 1=灰, 2=绿, 3=紫, 4=蓝, 5=黄, 6=红, 7=橙，见 TagColor）
 ///   写成纯文本换行串时 Finder 不显示、Spotlight 也不索引，因此写入只能走 plist。
 public final class TagBridge {
     public static let shared = TagBridge()
@@ -192,7 +192,7 @@ public final class TagBridge {
                         break
                     }
                 }
-                return Tag(name: name, color: macOSColorIndexToHex(colorIndex))
+                return Tag(name: name, color: Self.hexForFinderIndex(colorIndex))
             }
         }
 
@@ -236,7 +236,7 @@ public final class TagBridge {
                 i += 1
             }
 
-            let hex = macOSColorIndexToHex(colorIndex)
+            let hex = Self.hexForFinderIndex(colorIndex)
             tags.append(Tag(name: name, color: hex))
         }
         return tags
@@ -252,7 +252,7 @@ public final class TagBridge {
         }
 
         let entries: [String] = tags.map { tag in
-            "\(tag.name)\n\(hexToMacOSColorIndex(tag.color))"
+            "\(tag.name)\n\(Self.finderIndex(forHex: tag.color))"
         }
         guard let data = try? PropertyListSerialization.data(fromPropertyList: entries,
                                                              format: .binary,
@@ -264,64 +264,15 @@ public final class TagBridge {
 
     // MARK: - 颜色映射（hex <-> macOS 颜色索引）
 
-    /// macOS 原生标签颜色索引：1=红 2=橙 3=黄 4=绿 5=蓝 6=紫 7=灰，0=无色
-    /// 与 FlowFinder 默认调色板（DesignTokens.tagColors / TagSelectorDialog）对应
-    private static let hexToIndexMap: [String: Int] = [
-        "#ff453a": 1, "#ff9f0a": 2, "#ffd60a": 3,
-        "#30d158": 4, "#0a84ff": 5, "#bf5af2": 6, "#8e8e93": 7,
-    ]
-
-    private static let indexToHexMap: [Int: String] = [
-        0: "#8E8E93", // 无色 -> 默认灰
-        1: "#FF453A", 2: "#FF9F0A", 3: "#FFD60A",
-        4: "#30D158", 5: "#0A84FF", 6: "#BF5AF2", 7: "#8E8E93",
-    ]
-
-    /// hex 颜色字符串 -> macOS 颜色索引（1–7）
-    /// App 允许任意色，原生只认 7 种，取最接近的一个；无法解析时回退蓝色（5）
-    private func hexToMacOSColorIndex(_ hex: String) -> Int {
-        let cleaned = Self.normalizedHex(hex)
-        if let exact = Self.hexToIndexMap[cleaned] { return exact }
-
-        guard let target = Self.rgbComponents(cleaned) else { return 5 }
-        var bestIndex = 5
-        var bestDistance = Double.greatestFiniteMagnitude
-        for (index, hexText) in Self.indexToHexMap where index != 0 {
-            guard let candidate = Self.rgbComponents(Self.normalizedHex(hexText)) else { continue }
-            // 按人眼敏感度加权，避免橙色被误判成红色
-            let dr = target.r - candidate.r
-            let dg = target.g - candidate.g
-            let db = target.b - candidate.b
-            let distance = 0.30 * dr * dr + 0.59 * dg * dg + 0.11 * db * db
-            if distance < bestDistance {
-                bestDistance = distance
-                bestIndex = index
-            }
-        }
-        return bestIndex
+    /// 索引 -> hex。0（无色）返回空串：Tag.color 为空即表示不指定颜色。
+    /// 唯一真源是 TagColor 的 rawValue 顺序，禁止在此另立映射表。
+    private static func hexForFinderIndex(_ index: Int) -> String {
+        TagColor.fromFinderIndex(index).hex ?? ""
     }
 
-    /// 统一为 "#rrggbb" 小写形式，支持 #abc / abc / #AABBCC
-    private static func normalizedHex(_ hex: String) -> String {
-        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if s.hasPrefix("0x") { s.removeFirst(2) }
-        if s.hasPrefix("#") { s.removeFirst() }
-        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
-        return "#" + s
-    }
-
-    private static func rgbComponents(_ hex: String) -> (r: Double, g: Double, b: Double)? {
-        var s = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
-        guard s.count == 6, let value = UInt32(s, radix: 16) else { return nil }
-        return (Double((value >> 16) & 0xFF) / 255,
-                Double((value >> 8) & 0xFF) / 255,
-                Double(value & 0xFF) / 255)
-    }
-
-    /// macOS 颜色索引 -> hex 颜色字符串
-    private func macOSColorIndexToHex(_ index: Int) -> String {
-        return Self.indexToHexMap[index] ?? "#8E8E93"
+    /// hex -> 索引。任意 hex 归一为最接近的系统标签色索引；无色 / 不可解析 -> 0
+    private static func finderIndex(forHex hex: String) -> Int {
+        TagColor.fromHex(hex).rawValue
     }
 
     // MARK: - xattr helpers
