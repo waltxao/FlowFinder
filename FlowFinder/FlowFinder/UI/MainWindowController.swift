@@ -2295,6 +2295,11 @@ public class MainWindowController: NSWindowController {
             self, selector: #selector(handleCreateSmartFolderRequested(_:)),
             name: .createSmartFolderRequested, object: nil
         )
+        // B3 SF-4：侧栏智能文件夹行/「打开」→ 在当前活动栏打开虚拟源文件标签。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleOpenSmartFolderRequested(_:)),
+            name: .openSmartFolderRequested, object: nil
+        )
         // B7 #4：文件夹右键「在新标签页中打开」（当前面板组末尾新建并激活）
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleFileListOpenInNewTab(_:)),
@@ -2392,6 +2397,43 @@ public class MainWindowController: NSWindowController {
     @objc private func handleCreateSmartFolderRequested(_ notification: Notification) {
         guard let source = notification.object as? NSWindow, source === window else { return }
         presentSmartFolderEditor(folder: nil, initialCriteria: nil)
+    }
+
+    /// B3 SF-4：侧栏智能文件夹行/「打开」菜单 → 在当前活动栏打开结果页。
+    @objc private func handleOpenSmartFolderRequested(_ notification: Notification) {
+        guard let source = notification.object as? NSWindow, source === window,
+              let folder = notification.userInfo?["folder"] as? SmartFolder else { return }
+        openSmartFolder(folder)
+    }
+
+    /// 在当前活动面板新建（或复用同文件夹的）文件标签，内容为智能文件夹虚拟源。
+    /// 不新增 tab-content 枚举：仍走 `PaneTabSession` + `loadActiveTab` 的文件路径。
+    func openSmartFolder(_ folder: SmartFolder) {
+        let side = activePane
+        guard let store = tabsStore(for: side) else { return }
+        store.updateActiveState(viewModel(for: side).captureSession())
+
+        // 同一栏已有该智能文件夹标签：选中并刷新（编辑器改名/改条件后复用最新对象）。
+        if let index = store.tabs.firstIndex(where: {
+            !$0.isPlaceholder && $0.state.smartFolder?.url == folder.url
+        }) {
+            var session = store.tabs[index]
+            session.state.smartFolder = folder
+            store.updateState(at: index, session.state)
+            if store.select(index) || store.activeIndex == index {
+                loadActiveTab(side: side)
+                return
+            }
+        }
+
+        var state = PaneState()
+        state.smartFolder = folder
+        state.path = folder.url.path
+        state.history = [folder.url.path]
+        state.historyIndex = 0
+        state.isLoading = true
+        store.add(PaneTabSession(state: state))
+        loadActiveTab(side: side)
     }
 
     /// 打开智能文件夹编辑器（新建/编辑共用）。空条件由编辑器拒绝保存（I7）。
@@ -2750,6 +2792,9 @@ public class MainWindowController: NSWindowController {
     func duplicateSelected() {
         let selected = activePaneViewModel.selectedFiles
         guard !selected.isEmpty else { return }
+        // B3 SF-4：副本会写进「当前目录」；智能文件夹是只读虚拟目录，拒绝。
+        guard SmartFolderActionPolicy.isAllowed(
+            .duplicate, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
 
         let destPath = activePaneViewModel.currentPath
 

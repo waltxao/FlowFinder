@@ -560,6 +560,9 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     private var isSyncingDraft = false
     private var hasAttemptedSave = false
     private weak var sheetParent: NSWindow?
+    /// 宿主窗口关闭观察。sheet 代理只收到自己窗口的 `willClose`；宿主先关闭时
+    /// 编辑器不会收到任何代理回调（SF-3 遗留的死代码），必须直接观察宿主。
+    private var parentCloseObserver: NSObjectProtocol?
     /// 内容栈（校验消息显隐后按实际高度重设窗口）。
     private var contentStack: NSStackView?
     /// 结束回调已发出的标记：didEndSheet / willClose / endSheet 只允许释放一次。
@@ -595,6 +598,7 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
 
     deinit {
         hitCountModel.cancel()
+        removeParentCloseObserver()
     }
 
     // MARK: 呈现
@@ -609,9 +613,17 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         // 用户可能刚在系统设置里启用索引：每次打开编辑器重新探测卷状态。
         SpotlightIndexProbe.resetCache()
         sheetParent = parent
+        parentCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: parent, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.sheetParent === parent else { return }
+            self.sheetParent = nil
+            self.finishPresentation()
+        }
         loadWindow()
         guard let window else {
             sheetParent = nil
+            removeParentCloseObserver()
             return false
         }
         parent.beginSheet(window)
@@ -937,10 +949,18 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     private func finishPresentation() {
         guard !hasFinishedPresentation else { return }
         hasFinishedPresentation = true
+        removeParentCloseObserver()
         let handler = onDismiss
         onDismiss = nil
         guard let handler else { return }
         DispatchQueue.main.async(execute: handler)
+    }
+
+    private func removeParentCloseObserver() {
+        if let parentCloseObserver {
+            NotificationCenter.default.removeObserver(parentCloseObserver)
+        }
+        parentCloseObserver = nil
     }
 
     // MARK: 状态刷新

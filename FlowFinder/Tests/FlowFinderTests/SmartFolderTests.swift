@@ -1217,6 +1217,104 @@ final class SmartFolderTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(dismissals, 1, "完成回调必须恰好一次")
     }
+
+    // MARK: - Task 4：结果页（Spotlight 路径 → FileEntry）
+
+    func testEntriesBuiltFromSpotlightPaths() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("smartq-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("报表.png")
+        try Data().write(to: url)
+
+        let entries = SmartFolderQueryController.entries(from: [url.path])
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].name, "报表.png")
+        XCTAssertFalse(entries[0].isDirectory)
+    }
+
+    /// 查询结果里可能有已被删除/移走的 stale 路径：必须跳过，且保持 Spotlight 顺序。
+    func testEntriesSkipMissingPathsAndKeepSpotlightOrder() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("smartq-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("b.pdf")
+        try Data(repeating: 0x41, count: 12).write(to: file)
+        let subdir = dir.appendingPathComponent("子目录", isDirectory: true)
+        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+        let missing = dir.appendingPathComponent("missing.txt")
+
+        let entries = SmartFolderQueryController.entries(
+            from: [subdir.path, missing.path, file.path])
+        XCTAssertEqual(entries.map(\.name), ["子目录", "b.pdf"])
+        XCTAssertTrue(entries[0].isDirectory)
+        XCTAssertFalse(entries[0].isFile)
+        XCTAssertFalse(entries[1].isDirectory)
+        XCTAssertTrue(entries[1].isFile)
+        XCTAssertEqual(entries[1].size, 12)
+        XCTAssertLessThan(abs(entries[1].modificationDate.timeIntervalSinceNow), 60)
+    }
+
+    /// 智能文件夹是虚拟目录：新建/粘贴/拖入都必须被纯策略拒绝；普通目录全部放行。
+    func testReadOnlyPolicyBlocksOnlyWriteActionsInSmartFolder() {
+        let changes: [SmartFolderActionPolicy.Change] = [.newFolder, .paste, .dropIn, .duplicate]
+        for change in changes {
+            XCTAssertFalse(SmartFolderActionPolicy.isAllowed(change, isSmartFolder: true),
+                           "\(change) 不应写入智能文件夹")
+            XCTAssertTrue(SmartFolderActionPolicy.isAllowed(change, isSmartFolder: false))
+        }
+    }
+
+    func testSmartFolderTabSessionTitleUsesSmartFolderName() {
+        let folder = SmartFolder(url: URL(fileURLWithPath: "/tmp/报表.savedSearch"),
+                                 name: "报表",
+                                 criteria: SmartFolderCriteria(nameContains: "报表"))
+        var state = PaneState()
+        state.path = folder.url.path
+        state.smartFolder = folder
+
+        XCTAssertTrue(state.isSmartFolder)
+        XCTAssertEqual(PaneTabSession(state: state).title, "报表")
+
+        state.smartFolder = nil
+        XCTAssertFalse(state.isSmartFolder)
+    }
+
+    /// SF-3 遗留：父窗口关闭时，sheet 代理的 willClose 不会送达编辑器；
+    /// 必须观察宿主窗口的 willCloseNotification 才能释放编辑器（否则发起方永远持有它）。
+    func testEditorDismissesWhenPresentingWindowCloses() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil,
+            initialCriteria: SmartFolderCriteria(nameContains: "报表"),
+            service: SmartFolderService(directory: dir),
+            hitCounter: FakeHitCounter(),
+            availableTags: { [] },
+            debounce: 0)
+        editor.loadWindow()
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled, .closable],
+                              backing: .buffered, defer: false)
+        defer {
+            parent.orderOut(nil)
+            editor.window?.orderOut(nil)
+        }
+        var dismissals = 0
+        editor.onDismiss = { dismissals += 1 }
+
+        XCTAssertTrue(editor.present(asSheetFor: parent))
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: parent)
+        let deadline = Date().addingTimeInterval(1)
+        while dismissals == 0, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(dismissals, 1, "父窗口关闭后必须释放编辑器")
+
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: parent)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(dismissals, 1, "完成回调必须恰好一次")
+    }
 }
 
 /// 命中数计数器替身：记录调用并允许测试手动完成。

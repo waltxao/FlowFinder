@@ -93,6 +93,9 @@ extension MainWindowController: PaneTabStripDelegate {
 
         var state = vm.captureSession()
         if let path = path, !path.isEmpty {
+            // B3 SF-4：从智能文件夹结果页「在新标签页中打开」真实目录时，
+            // 新标签必须离开虚拟源，否则标题/加载仍指向智能文件夹。
+            state.smartFolder = nil
             state.path = path
             state.history = [path]
             state.historyIndex = 0

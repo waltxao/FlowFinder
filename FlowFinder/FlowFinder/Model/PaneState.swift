@@ -66,6 +66,9 @@ struct PaneState: Equatable {
     var history: [String] = []
     var historyIndex: Int = 0
     var files: [FileEntry] = []
+    /// B3 SF-4：当前面板是智能文件夹结果页（Spotlight 虚拟源）。
+    /// 非 nil 时 `path` 只是 `.savedSearch` 的会话标识，列表来自查询而非目录枚举。
+    var smartFolder: SmartFolder?
     var selectedFiles: [FileEntry] = []  // 有序数组，支持 Shift/Cmd 选择
     var isLoading: Bool = false
     var error: String?
@@ -88,6 +91,9 @@ struct PaneState: Equatable {
     /// 任务 T10: 最近一次删除/恢复失败的路径列表（typed 结构化失败文件名列表）。
     /// 空数组表示无失败。供 Wave4 T12 UI 统一展示失败详情。
     var deleteFailedPaths: [String] = []
+
+    /// B3 SF-4：智能文件夹结果页是只读虚拟目录（不允许向其中写入）。
+    var isSmartFolder: Bool { smartFolder != nil }
 }
 
 // MARK: - PaneViewModel
@@ -128,6 +134,11 @@ public class PaneViewModel: ObservableObject {
     /// 已被缩小为子集，导致用户删字回退搜索时无法恢复被过滤掉的项目。
     /// 引入 allFiles 保存原始列表，applyFilter 始终从 allFiles 过滤到 state.files。
     private var allFiles: [FileEntry] = []
+    /// B3 SF-4：智能文件夹结果页的 Spotlight 查询（每个面板同一时刻最多一个）。
+    private var smartFolderQuery: SmartFolderQueryController?
+
+    /// 当前面板是否为智能文件夹结果页。
+    var isSmartFolder: Bool { state.smartFolder != nil }
 
     /// 当前目录原始列表的只读视图（未经过搜索/标签/显示过滤）。
     /// 标签计数需要这个基数：用 `state.files` 会让「筛选中某标签」时
@@ -179,11 +190,21 @@ public class PaneViewModel: ObservableObject {
         loadDirectory()
     }
 
+    deinit {
+        smartFolderQuery?.stop()
+    }
+
     // MARK: - Navigation
 
     func navigate(to path: String, selecting itemPath: String? = nil) {
         // 防重复：导航到当前路径时不产生新历史条目
         if path == state.path {
+            if state.smartFolder != nil {
+                // 智能文件夹的 path 是 `.savedSearch` 文件：同路径「导航」= 重新查询，
+                // 不能按目录枚举（会对文件路径读目录而报错）。
+                reloadSmartFolder()
+                return
+            }
             state.searchQuery = ""
             state.tagFilter = nil  // 任务 F11-8: 导航时清除标签筛选（与 searchQuery 一致）
             state.error = nil
@@ -204,6 +225,8 @@ public class PaneViewModel: ObservableObject {
             }
             return
         }
+        // 离开智能文件夹：清空虚拟源并停止查询，后续按真实目录加载。
+        clearSmartFolderSource()
         pendingSelectionPath = itemPath
         if state.historyIndex < state.history.count - 1 {
             state.history = Array(state.history.prefix(state.historyIndex + 1))
@@ -224,6 +247,7 @@ public class PaneViewModel: ObservableObject {
 
     func goBack() -> Bool {
         guard state.historyIndex > 0 else { return false }
+        clearSmartFolderSource()
         state.historyIndex -= 1
         state.path = state.history[state.historyIndex]
         state.selectedFiles.removeAll()
@@ -236,6 +260,7 @@ public class PaneViewModel: ObservableObject {
 
     func goForward() -> Bool {
         guard state.historyIndex < state.history.count - 1 else { return false }
+        clearSmartFolderSource()
         state.historyIndex += 1
         state.path = state.history[state.historyIndex]
         state.selectedFiles.removeAll()
@@ -254,6 +279,11 @@ public class PaneViewModel: ObservableObject {
     }
 
     func refresh() {
+        // B3 SF-4：智能文件夹没有真实目录可刷新——重跑 Spotlight 查询。
+        if state.smartFolder != nil {
+            reloadSmartFolder()
+            return
+        }
         // 批次 1 B1-02：刷新保持选中（默认关）。关闭时刷新即清空选中；
         // 打开时先记下路径，加载完成后只恢复仍然存在的项。
         if FFAppSettings.keepSelectionPosition() {
@@ -268,6 +298,66 @@ public class PaneViewModel: ObservableObject {
         CoreBridge.shared.invalidateCacheAsync(path: path) { [weak self] in
             self?.loadDirectory()
         }
+    }
+
+    // MARK: - B3 SF-4 智能文件夹结果页（虚拟源）
+
+    /// 以智能文件夹作为当前面板来源：条件交给 `SmartFolderQueryController` 查询 Spotlight，
+    /// 结果按当前排序落为文件列表。`state.path` 只是 `.savedSearch` 的会话标识，
+    /// 不进行目录枚举；`captureSession()` 会带上 `smartFolder`，切标签不丢。
+    func loadSmartFolder(_ folder: SmartFolder) {
+        state.smartFolder = folder
+        state.path = folder.url.path
+        state.searchQuery = ""
+        state.tagFilters = []
+        state.isLoading = true
+        state.error = nil
+        // 放弃可能在途的目录加载/分页：它们的迟到结果不能覆盖查询结果。
+        cancelPagination()
+        loadTask?.cancel()
+        loadGeneration += 1
+        stopSmartFolderQuery()
+
+        let selectedPaths = Set(state.selectedFiles.map(\.path))
+        let controller = SmartFolderQueryController()
+        smartFolderQuery = controller
+        controller.start(criteria: folder.criteria) { [weak self] entries in
+            guard let self, self.state.smartFolder?.url == folder.url else { return }
+            let sorted = self.sortEntries(entries,
+                                          field: self.state.sortField,
+                                          ascending: self.state.sortAscending)
+            self.allFiles = sorted
+            self.applyFilter()
+            // 重跑查询（刷新/标签操作后）尽量保留仍然存在的选中项。
+            self.state.selectedFiles = sorted.filter { selectedPaths.contains($0.path) }
+            self.state.isLoading = false
+            let warmPaths = Array(sorted.prefix(500).map(\.path))
+            TagBridge.shared.warmCache(paths: warmPaths) {
+                NotificationCenter.default.post(name: .ffTagCacheWarmed, object: nil,
+                                                userInfo: ["paths": warmPaths])
+            }
+            NotificationCenter.default.post(name: .paneDidFinishLoading, object: nil,
+                                            userInfo: ["path": folder.url.path,
+                                                       "entries": sorted])
+        }
+    }
+
+    /// 重新执行当前智能文件夹的查询（操作完成/刷新/标签变化后）。
+    func reloadSmartFolder() {
+        guard let folder = state.smartFolder else { return }
+        loadSmartFolder(folder)
+    }
+
+    private func stopSmartFolderQuery() {
+        smartFolderQuery?.stop()
+        smartFolderQuery = nil
+    }
+
+    /// 离开虚拟源：清掉 `smartFolder` 并停止查询（随后按真实目录加载）。
+    private func clearSmartFolderSource() {
+        guard state.smartFolder != nil else { return }
+        state.smartFolder = nil
+        stopSmartFolderQuery()
     }
 
     // MARK: - 标签页会话（2026-10-18 #7）
@@ -1018,6 +1108,10 @@ public class PaneViewModel: ObservableObject {
     /// 旧行为只创建+刷新：焦点回不到列表、新项也没选中，用户还得自己再按一次 F2
     /// 才能改名。回调在视图完成 reload 之后派发到主线程，视图层据此滚到新行并进入内联重命名。
     func createDirectoryThenRenaming(_ readyForRename: @escaping (String) -> Void) {
+        // 智能文件夹是只读虚拟目录：没有真实目标目录可写入。
+        guard SmartFolderActionPolicy.isAllowed(.newFolder, isSmartFolder: isSmartFolder) else {
+            return
+        }
         let newPath = (state.path as NSString)
             .appendingPathComponent(Self.untitledFolderName(in: state.path))
         do {
@@ -1082,6 +1176,9 @@ public class PaneViewModel: ObservableObject {
     /// - Returns: 是否启动了操作（无选中项返回 false；I/O 已后台化，完成经主线程回调）
     @discardableResult
     func createFolderFromSelection(window: NSWindow?) -> Bool {
+        guard SmartFolderActionPolicy.isAllowed(.newFolder, isSmartFolder: isSmartFolder) else {
+            return false
+        }
         let items = state.selectedFiles
         guard !items.isEmpty else { return false }
 
@@ -1317,6 +1414,12 @@ public class PaneViewModel: ObservableObject {
     // MARK: - Private
 
     private func loadDirectory() {
+        // B3 SF-4：智能文件夹的「目录」是虚拟源，改走 Spotlight 查询。
+        if let folder = state.smartFolder {
+            loadSmartFolder(folder)
+            return
+        }
+        stopSmartFolderQuery()
         guard !state.path.isEmpty else {
             // 空路径不会有任何加载完成回调，钩子留着会在下一次真实加载时误触发
             afterLoadReady = nil

@@ -31,6 +31,8 @@ struct PaneTabSession {
     /// 标签标题：工具标签取工具名；文件标签根路径显示卷名，其余取最后一段
     var title: String {
         if let toolID { return toolID.title }
+        // B3 SF-4：智能文件夹标签显示文件夹名，而不是 `.savedSearch` 文件名。
+        if let smart = state.smartFolder { return smart.name }
         if state.path == "/" { return "Macintosh HD" }
         let name = (state.path as NSString).lastPathComponent
         if !name.isEmpty { return name }
@@ -51,6 +53,12 @@ final class PaneTabsStore {
     var count: Int { tabs.count }
     var canClose: Bool { tabs.count > 1 }
     var active: PaneTabSession { tabs[activeIndex] }
+
+    /// B3 SF-4：按索引替换某个标签的浏览状态（复用智能文件夹标签时同步最新条件）。
+    func updateState(at index: Int, _ state: PaneState) {
+        guard tabs.indices.contains(index) else { return }
+        tabs[index].state = state
+    }
 
     /// 把当前面板状态写回激活标签（导航 / 换排序 / 切视图后调用）
     func updateActiveState(_ state: PaneState) {

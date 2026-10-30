@@ -16,6 +16,9 @@ import Cocoa
 /// 导致无选中时剪切/复制/粘贴照样可点（R4-20 的真实根因）。
 extension MainWindowController: NSMenuItemValidation {
     @objc func menuNewFolder(_ sender: Any?) {
+        // B3 SF-4：智能文件夹是只读虚拟目录，禁止新建文件夹。
+        guard SmartFolderActionPolicy.isAllowed(
+            .newFolder, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
         // R4-18：新建文件夹走「创建 → 选中 → 内联重命名」，由活动面板视图的执行，
         // 与右键菜单同一入口（旧的 createDirectory 只建不管，焦点回不到列表）。
         let isGrid = activePaneViewModel.state.viewMode == .grid
@@ -207,6 +210,9 @@ extension MainWindowController: NSMenuItemValidation {
     /// - srcs: 源路径列表（内部剪贴板项或系统剪贴板 fileURL）
     /// - operation: .copy 复制 / .cut 移动（外部文件一律 .copy）
     private func performPasteOperation(srcs: [String], operation: ClipboardOperation) {
+        // B3 SF-4：智能文件夹是只读虚拟目录，没有真实目标目录可粘贴。
+        guard SmartFolderActionPolicy.isAllowed(
+            .paste, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
         let destPath = activePaneViewModel.currentPath
 
         // 任务 10：冲突预检与解决（替换/保留两者/跳过）
@@ -575,6 +581,10 @@ extension MainWindowController: NSMenuItemValidation {
     private func performCrossPaneOperation(side: String, isMove: Bool, clickedPath: String? = nil) {
         let sourceVM: PaneViewModel = side == "left" ? leftPaneViewModel : rightPaneViewModel
         let destVM: PaneViewModel = side == "left" ? rightPaneViewModel : leftPaneViewModel
+        // B3 SF-4：目标面板是智能文件夹（只读虚拟目录）时不能复制/移动进去。
+        guard SmartFolderActionPolicy.isAllowed(.paste, isSmartFolder: destVM.isSmartFolder) else {
+            return
+        }
         let destPath = destVM.currentPath
 
         // 问题12修复：同目录保护——源与目标为同一目录，操作无意义
@@ -859,8 +869,13 @@ extension MainWindowController: NSMenuItemValidation {
             item.toolTip = enough ? nil : FFNaming.batchRenameRequires
             return enough
         // R4-20：粘贴原先落到 default 恒为 true，空剪贴板也是亮的
+        // B3 SF-4：智能文件夹是只读虚拟目录，粘贴必须置灰。
         case #selector(NSText.paste(_:)):
+            guard !activePaneViewModel.isSmartFolder else { return false }
             return NSPasteboard.general.availableType(from: [.fileURL, .string]) != nil
+        // B3 SF-4：新建文件夹同理（⇧⌘N 与菜单）。
+        case #selector(menuNewFolder(_:)):
+            return !activePaneViewModel.isSmartFolder
         // R4-10：撤销/重做从右键菜单挪回 编辑 菜单后，这里补上状态校验——
         // 否则栈为空时菜单亮着、点了没反应。
         case NSSelectorFromString("undo:"):
@@ -873,7 +888,9 @@ extension MainWindowController: NSMenuItemValidation {
         // 原先的重复分组让后半条规则成了死代码。
         case #selector(menuCopyToOther(_:)),
              #selector(menuMoveToOther(_:)):
-            return !isSinglePaneMode && hasSelection
+            let otherVM = activePane == .left ? rightPaneViewModel : leftPaneViewModel
+            // B3 SF-4：目标面板是智能文件夹时无法写入。
+            return !isSinglePaneMode && hasSelection && !otherVM.isSmartFolder
         case #selector(menuOpenInOther(_:)):
             return !isSinglePaneMode && (activePaneViewModel.selectedFiles.first?.isDirectory ?? false)
         // Wave2 P0-4：「显示隐藏文件」菜单项展示当前开关状态（对勾）
@@ -888,9 +905,11 @@ extension MainWindowController: NSMenuItemValidation {
              #selector(NSText.copy(_:)),
              #selector(NSText.cut(_:)),
              #selector(menuCopyPaths(_:)),
-             #selector(menuEditTags(_:)),
-             #selector(menuDuplicateSelected(_:)):
+             #selector(menuEditTags(_:)):
             return hasSelection
+        // B3 SF-4：⌘D 会在「当前目录」写新文件；智能文件夹是虚拟目录，必须禁用。
+        case #selector(menuDuplicateSelected(_:)):
+            return hasSelection && !activePaneViewModel.isSmartFolder
         // 内联重命名仅支持单选，多选时菜单项应禁用（审查 Minor 1），
         // 与 menuRename action 内 count == 1 的前置校验保持一致
         case #selector(menuRename(_:)):

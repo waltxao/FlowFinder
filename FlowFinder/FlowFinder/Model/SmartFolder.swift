@@ -652,6 +652,107 @@ final class SmartFolderService {
     }
 }
 
+/// B3 SF-4：智能文件夹结果页的只读策略（纯函数，便于单测）。
+///
+/// 结果页是 Spotlight 的虚拟目录：打开/QuickLook/复制/移动/删除/标签都作用于真实文件，
+/// 但「往当前目录里写入」（新建文件夹、粘贴、拖入）没有真实目标目录，必须拒绝。
+enum SmartFolderActionPolicy {
+    enum Change: CaseIterable {
+        case newFolder
+        case paste
+        case dropIn
+        case duplicate
+    }
+
+    static func isAllowed(_: Change, isSmartFolder: Bool) -> Bool {
+        !isSmartFolder
+    }
+}
+
+/// B3 SF-4：`NSMetadataQuery` 实时结果 → `[FileEntry]` 的查询驱动。
+///
+/// `entries(from:)` 是纯路径映射（单测不依赖 Spotlight 索引状态）；
+/// `start/stop` 由 `PaneViewModel` 在进入/离开智能文件夹时管理。
+final class SmartFolderQueryController {
+    private var query: NSMetadataQuery?
+    private var handler: (([FileEntry]) -> Void)?
+    private var observations: [NSObjectProtocol] = []
+
+    /// 路径 → `FileEntry`：不存在的 stale 路径跳过，顺序保持 Spotlight 返回顺序。
+    static func entries(from paths: [String]) -> [FileEntry] {
+        let fileManager = FileManager.default
+        return paths.compactMap { path in
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: path, isDirectory: &isDirectory) else {
+                return nil
+            }
+            let attributes = try? fileManager.attributesOfItem(atPath: path)
+            let size = (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
+            let modified = (attributes?[.modificationDate] as? Date) ?? Date()
+            let creation = (attributes?[.creationDate] as? Date) ?? modified
+            let isSymlink = (attributes?[.type] as? FileAttributeType) == .typeSymbolicLink
+            let name = (path as NSString).lastPathComponent
+            return FileEntry(
+                path: path,
+                name: name,
+                isDirectory: isDirectory.boolValue,
+                isFile: !isDirectory.boolValue,
+                isSymlink: isSymlink,
+                isHidden: name.hasPrefix("."),
+                size: size,
+                modificationDate: modified,
+                creationDate: creation
+            )
+        }
+    }
+
+    func start(criteria: SmartFolderCriteria, handler: @escaping ([FileEntry]) -> Void) {
+        stop()
+        self.handler = handler
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryLocalComputerScope]
+        query.predicate = SmartFolderQuery.predicate(for: criteria)
+        query.notificationBatchingInterval = 0.5
+        let center = NotificationCenter.default
+        observations = [
+            center.addObserver(forName: .NSMetadataQueryDidFinishGathering,
+                               object: query, queue: .main) { [weak self] note in
+                self?.gather(note)
+            },
+            center.addObserver(forName: .NSMetadataQueryDidUpdate,
+                               object: query, queue: .main) { [weak self] note in
+                self?.gather(note)
+            },
+        ]
+        self.query = query
+        query.start()
+    }
+
+    func stop() {
+        if let query {
+            query.disableUpdates()
+            query.stop()
+        }
+        observations.forEach(NotificationCenter.default.removeObserver)
+        observations.removeAll()
+        query = nil
+        handler = nil
+    }
+
+    private func gather(_ note: Notification) {
+        guard let query = note.object as? NSMetadataQuery, query === self.query else { return }
+        query.disableUpdates()
+        var paths: [String] = []
+        for index in 0..<query.resultCount {
+            guard let item = query.result(at: index) as? NSMetadataItem,
+                  let path = item.value(forAttribute: "kMDItemPath") as? String else { continue }
+            paths.append(path)
+        }
+        query.enableUpdates()
+        handler?(Self.entries(from: paths))
+    }
+}
+
 /// `SmartFolderService` 的输入/包含性错误。
 enum SmartFolderServiceError: Error, Equatable, LocalizedError {
     /// 名称含 `/` 或 `..`（空名称由服务返回 `nil`，不抛错）。

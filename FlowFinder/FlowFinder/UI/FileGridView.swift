@@ -1605,6 +1605,11 @@ extension FileGridView {
     /// 捕获修饰键 + 更新 Drop 高亮 + Spring Loading 计时，返回操作掩码。
     /// 命中文件夹 item → 高亮该 item；空白区/文件项 → 高亮容器（表示落入当前目录）。
     private func handleGridDragging(_ sender: NSDraggingInfo) -> NSDragOperation {
+        // B3 SF-4：智能文件夹是只读虚拟目录，没有可拖入的真实目标目录。
+        if !SmartFolderActionPolicy.isAllowed(.dropIn, isSmartFolder: viewModel?.isSmartFolder == true) {
+            clearDropFeedback()
+            return []
+        }
         // 持续捕获修饰键，支持拖拽过程中实时切换 ⌘（问题 7 根因修复：回调中
         // 直接读 NSApp.currentEvent 判定不可靠，先存后用）
         if let event = NSApp.currentEvent {
@@ -1718,6 +1723,10 @@ extension FileGridView {
         }
         // Wave3 Task 1: 落包即清除 Drop 高亮（松手后无残留）
         clearDropFeedback()
+        // B3 SF-4：只读虚拟目录拒绝落包（防御式：validate 已返回 []）。
+        guard SmartFolderActionPolicy.isAllowed(.dropIn, isSmartFolder: viewModel?.isSmartFolder == true) else {
+            return false
+        }
         let pasteboard = sender.draggingPasteboard
 
         guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],

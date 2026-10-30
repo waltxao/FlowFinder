@@ -2345,6 +2345,11 @@ extension FileListView: NSTableViewDelegate {
     /// 替代被 tableView 子视图拦截、永不触发的 NSView 层
     /// draggingEntered/draggingUpdated/performDragOperation。
     public func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        // B3 SF-4：智能文件夹是只读虚拟目录，没有可拖入的真实目标目录。
+        if !SmartFolderActionPolicy.isAllowed(.dropIn, isSmartFolder: viewModel?.isSmartFolder == true) {
+            clearDragVisualState()
+            return []
+        }
         // 双保险：tableView 是实际注册的拖拽目标，validateDrop 回调的 NSApp.currentEvent
         // 通常就是拖拽事件，将其修饰键写入 lastDragModifierFlags（与 draggingUpdated 双写）
         if let event = NSApp.currentEvent {
@@ -2427,7 +2432,9 @@ extension FileListView: NSTableViewDelegate {
         }
         // Wave3 Task 1: 落包即清除 Drop 高亮等视觉状态（松手后无残留）
         clearDragVisualState()
-        guard let viewModel = viewModel else { return false }
+        guard let viewModel = viewModel,
+              SmartFolderActionPolicy.isAllowed(.dropIn, isSmartFolder: viewModel.isSmartFolder)
+        else { return false }
 
         // 解析拖拽的文件路径
         guard let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],

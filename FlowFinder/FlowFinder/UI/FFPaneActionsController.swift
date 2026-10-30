@@ -126,6 +126,10 @@ final class FFPaneActionsController: NSObject {
     }
 
     @objc func pasteSelected(_ sender: Any?) {
+        // B3 SF-4：智能文件夹是只读虚拟目录，不能把剪贴板内容粘贴进去。
+        guard SmartFolderActionPolicy.isAllowed(.paste,
+                                                isSmartFolder: host?.viewModel?.isSmartFolder == true)
+        else { return }
         NotificationCenter.default.post(name: .fileListDidPaste, object: host, userInfo: ["side": sideString()])
     }
 
@@ -170,6 +174,10 @@ final class FFPaneActionsController: NSObject {
             FFDebug.log("[RENAME-DIAG] createNewFolderAndRename: 跳过（无 viewModel, host=\(host == nil ? "nil" : "alive")）")
             return
         }
+        // B3 SF-4：智能文件夹是只读虚拟目录，禁止新建文件夹。
+        guard SmartFolderActionPolicy.isAllowed(.newFolder, isSmartFolder: viewModel.isSmartFolder) else {
+            return
+        }
         FFDebug.log("[RENAME-DIAG] createNewFolderAndRename: 调用 createDirectoryThenRenaming, path=\(viewModel.state.path)")
         viewModel.createDirectoryThenRenaming { [weak self] newPath in
             FFDebug.log("[RENAME-DIAG] createNewFolderAndRename 回调: newPath=\(newPath), self=\(self == nil ? "nil" : "alive"), host=\(self?.host == nil ? "nil" : "alive")")
@@ -190,7 +198,10 @@ final class FFPaneActionsController: NSObject {
 
     /// v0.7.4 项 6：用所选项目新建文件夹（创建新文件夹并把选中项移入，冲突弹窗询问）
     @objc func createFolderFromSelection(_ sender: Any?) {
-        guard let window = host?.hostWindow else { return }
+        guard let window = host?.hostWindow,
+              SmartFolderActionPolicy.isAllowed(.newFolder,
+                                                isSmartFolder: host?.viewModel?.isSmartFolder == true)
+        else { return }
         host?.viewModel?.createFolderFromSelection(window: window)
     }
 
@@ -610,13 +621,19 @@ extension FFPaneActionsController: NSMenuDelegate {
     private func updateMainMenu(_ menu: NSMenu) {
         // v0.7.4 修订 3：判断是否"空白处右键"（未点击任何文件且无选中项）
         let isBlankArea = host?.clickedEntry == nil && (host?.selectedEntries.isEmpty ?? true)
+        // B3 SF-4：智能文件夹是只读虚拟目录：粘贴/新建文件夹/用所选新建文件夹均不可用。
+        let isSmartFolder = host?.viewModel?.isSmartFolder == true
 
         // 空白处右键：精简菜单，只保留不需要选中文件的操作
         // 保留：粘贴 / 新建文件夹 / 重复文件扫描
         // 隐藏：打开 / 复制 / 剪切 / 移动与复制到另一面板 / 重命名 / 移动到废纸篓 /
         //       添加到收藏 / 标签 / AI打标 / 显示简介 / 用所选新建文件夹
         if isBlankArea {
-            let keepTitles: Set<String> = ["粘贴", "新建文件夹", FFNaming.duplicateScanBase]
+            var keepTitles: Set<String> = ["粘贴", "新建文件夹", FFNaming.duplicateScanBase]
+            if isSmartFolder {
+                keepTitles.remove("粘贴")
+                keepTitles.remove("新建文件夹")
+            }
             for item in menu.items {
                 if item.isSeparatorItem { continue }
                 item.isHidden = !keepTitles.contains(item.title)
@@ -628,6 +645,13 @@ extension FFPaneActionsController: NSMenuDelegate {
         for item in menu.items {
             if item.isSeparatorItem { continue }
             item.isHidden = false
+        }
+        if isSmartFolder {
+            // 写入型入口（粘贴 / 新建文件夹 / 用所选新建文件夹）在虚拟目录里隐藏。
+            for title in ["粘贴", "新建文件夹"] {
+                menu.items.first(where: { $0.title == title })?.isHidden = true
+            }
+            menu.items.first(where: { $0.title.contains("用所选") })?.isHidden = true
         }
 
         // "打开"项图标：文件夹用 folder，文件用 doc
@@ -660,10 +684,23 @@ extension FFPaneActionsController: NSMenuDelegate {
             openOtherItem.isHidden = !(host?.clickedEntry?.isDirectory ?? false)
         }
 
-        // B7 #6：单面板（另一面板收起）时隐藏全部跨面板项
-        let isSinglePane = (host?.hostWindow?.windowController as? MainWindowController)?.isSinglePaneMode ?? false
+        // B7 #6：单面板（另一面板收起）时隐藏全部跨面板项。
+        // B3 SF-4：对侧面板是智能文件夹（只读虚拟目录）时，写入型项也隐藏。
+        let windowController = host?.hostWindow?.windowController as? MainWindowController
+        let isSinglePane = windowController?.isSinglePaneMode ?? false
+        let otherIsSmartFolder: Bool
+        if host?.panelSide == .right {
+            otherIsSmartFolder = windowController?.leftPaneViewModel.isSmartFolder ?? false
+        } else {
+            otherIsSmartFolder = windowController?.rightPaneViewModel.isSmartFolder ?? false
+        }
         if isSinglePane {
             for title in ["移动到另一面板", "复制到另一面板", "在对侧面板打开"] {
+                menu.items.first(where: { $0.title == title })?.isHidden = true
+            }
+        }
+        if otherIsSmartFolder {
+            for title in ["移动到另一面板", "复制到另一面板"] {
                 menu.items.first(where: { $0.title == title })?.isHidden = true
             }
         }
@@ -675,10 +712,11 @@ extension FFPaneActionsController: NSMenuDelegate {
         }
 
         // v0.7.4 项 6："用所选 X 个项目新建文件夹" 动态标题与显隐
-        // 选中 1 个及以上项目时显示（spec: hidden unless items selected）
+        // 选中 1 个及以上项目时显示（spec: hidden unless items selected）；
+        // 智能文件夹（只读虚拟目录）里始终隐藏。
         if let folderFromSelItem = menu.items.first(where: { $0.title.contains("用所选") }) {
             let selectedCount = host?.selectedEntries.count ?? 0
-            if selectedCount >= 1 {
+            if selectedCount >= 1 && !isSmartFolder {
                 folderFromSelItem.title = selectedCount >= 2
                     ? "用所选 \(selectedCount) 个项目新建文件夹"
                     : "用所选项目新建文件夹"
