@@ -1084,6 +1084,226 @@ final class TagSystemTests: XCTestCase {
         XCTAssertTrue(empty.contains("未在索引或 Spotlight 中找到"), empty)
         XCTAssertTrue(empty.contains("1 条相关规则"), empty)
     }
+
+    // MARK: - B3 final review fixes
+
+    /// C1：并发读（规则/预览后台）与增删改（主线程 UI）不得崩溃，
+    /// 最终落盘仍是可解码的版本化信封。
+    func testTagLibraryStoreSurvivesConcurrentReadsAndWrites() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = TagLibraryStore(fileURL: url)
+        _ = store.add(name: "工作", color: .blue)
+
+        let group = DispatchGroup()
+        // 用独立并发队列而不是全局池：测试进程里其他 UI 用例可能占满全局线程。
+        let readersQueue = DispatchQueue(label: "taglib-concurrent-test", attributes: .concurrent)
+        for _ in 0..<20 {
+            group.enter()
+            readersQueue.async {
+                for _ in 0..<40 {
+                    _ = store.tags
+                    _ = store.tag(named: "工作")
+                    _ = store.entries
+                }
+                group.leave()
+            }
+        }
+        group.enter()
+        readersQueue.async {
+            for index in 0..<40 {
+                _ = store.add(name: "并发\(index)", color: .green)
+                _ = store.rename(named: "并发\(index)", to: "并发改名\(index)")
+                store.delete(named: "并发改名\(index)")
+            }
+            group.leave()
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 30), .success)
+
+        let data = try Data(contentsOf: url)
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(root["version"] as? Int, 1)
+        XCTAssertNotNil(root["tags"] as? [[String: Any]], "并发写后落盘必须是完整 JSON")
+        XCTAssertEqual(TagLibraryStore(fileURL: url).entries.count, store.entries.count,
+                       "重载结果必须与内存快照一致")
+    }
+
+    /// I3：截断的 rules.json 必须被隔离为 `.corrupt-<timestamp>` 备份，
+    /// 原内容不被覆盖；随后保存写入新的版本化信封。
+    func testCorruptRulesFileIsQuarantinedAndNotOverwritten() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rules-\(UUID().uuidString).json")
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            Self.corruptBackups(for: url).forEach { try? FileManager.default.removeItem(at: $0) }
+        }
+        let truncated = Data("[{\"id\":\"\(UUID().uuidString)\",\"name\":\"半截".utf8)
+        try truncated.write(to: url)
+
+        let store = TagRuleStore(fileURL: url)
+        XCTAssertTrue(store.rules.isEmpty, "损坏文件从空规则开始")
+
+        let backup = try XCTUnwrap(Self.corruptBackups(for: url).first,
+                                   "损坏文件必须被移到 .corrupt-<timestamp>")
+        XCTAssertEqual(try Data(contentsOf: backup), truncated, "备份必须是原始损坏内容")
+
+        store.add(TagRule(id: UUID(), name: "新规则", isEnabled: true, tagName: "工作",
+                          action: .add, targetFolders: [],
+                          conditions: TagRuleConditions(), order: 0))
+        XCTAssertEqual(try Data(contentsOf: backup), truncated, "保存不得覆盖损坏备份")
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(
+            with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(root["version"] as? Int, 1)
+        XCTAssertEqual((root["rules"] as? [[String: Any]])?.count, 1)
+    }
+
+    /// I3：旧版裸数组仍可读；首次保存后升级为带 version 的信封。
+    func testLegacyBareArraysStillLoadAndUpgradeToVersionedEnvelope() throws {
+        let libraryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-\(UUID().uuidString).json")
+        let rulesURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rules-\(UUID().uuidString).json")
+        defer {
+            try? FileManager.default.removeItem(at: libraryURL)
+            try? FileManager.default.removeItem(at: rulesURL)
+        }
+
+        try JSONEncoder().encode([TagLibraryEntry(name: "旧标签", colorIndex: .red, order: 0)])
+            .write(to: libraryURL)
+        let library = TagLibraryStore(fileURL: libraryURL)
+        XCTAssertEqual(library.tags.map(\.name), ["旧标签"])
+        XCTAssertTrue(Self.corruptBackups(for: libraryURL).isEmpty, "合法旧格式不得被隔离")
+
+        _ = library.add(name: "新标签", color: .blue)
+        let libraryRoot = try XCTUnwrap(try JSONSerialization.jsonObject(
+            with: Data(contentsOf: libraryURL)) as? [String: Any])
+        XCTAssertEqual(libraryRoot["version"] as? Int, 1, "新写入必须是版本化信封")
+
+        let legacyRule = TagRule(id: UUID(), name: "旧规则", isEnabled: true, tagName: "旧标签",
+                                 action: .add, targetFolders: [],
+                                 conditions: TagRuleConditions(), order: 0)
+        try JSONEncoder().encode([legacyRule]).write(to: rulesURL)
+        let rules = TagRuleStore(fileURL: rulesURL)
+        XCTAssertEqual(rules.rules.map(\.name), ["旧规则"])
+        XCTAssertTrue(Self.corruptBackups(for: rulesURL).isEmpty)
+    }
+
+    private static func corruptBackups(for url: URL) -> [URL] {
+        let prefix = url.lastPathComponent + ".corrupt-"
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+        return entries.filter { $0.lastPathComponent.hasPrefix(prefix) }
+    }
+
+    /// I4：删除按规范化名称命中并一次清掉 `" Work "` / `"Work"` 全部变体；
+    /// 改名同样按规范化名称匹配并去重。
+    func testMutateTagMatchesNormalizedNameVariants() {
+        let tags = [Tag(name: " Work ", colorIndex: .blue),
+                    Tag(name: "Work", colorIndex: .blue),
+                    Tag(name: "个人", colorIndex: .green)]
+        XCTAssertEqual(TagIndexStore.applyMutation(to: tags, oldName: "work",
+                                                   newName: nil, newColor: nil)?
+            .map(\.name), ["个人"], "删除必须清掉全部同义变体")
+
+        let renamed = TagIndexStore.applyMutation(to: tags, oldName: " WORK ",
+                                                  newName: "项目", newColor: nil)
+        XCTAssertEqual(renamed?.map(\.name), ["项目", "个人"], "改名后同名变体必须去重")
+    }
+
+    /// I1：同一批次 N 个文件一起被改成同一个新名时只提示一次；
+    /// 旧名持有者集合按批次整体扣减（多文件改名不再被误挡）。
+    func testSyncExternalChangesPromptsOnceForMultiFileRename() {
+        final class PerPathIO: TagIO {
+            private let lock = NSLock()
+            private var stored: [String: [Tag]] = [:]
+            func set(_ tags: [Tag], for path: String) {
+                lock.lock(); stored[path] = tags; lock.unlock()
+            }
+            func read(path: String) throws -> [Tag] {
+                lock.lock(); defer { lock.unlock() }
+                return stored[path] ?? []
+            }
+            func write(_ tags: [Tag], path: String) throws { set(tags, for: path) }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let io = PerPathIO()
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff-sync-\(UUID().uuidString)", isDirectory: true)
+        let pathA = folder.appendingPathComponent("a.txt").path
+        let pathB = folder.appendingPathComponent("b.txt").path
+        io.set([Tag(name: "工作", colorIndex: .blue)], for: pathA)
+        io.set([Tag(name: "工作", colorIndex: .blue)], for: pathB)
+
+        let service = TagService(io: io, overlay: SessionTagOverlay(),
+                                 libraryNames: { ["工作"] },
+                                 holderPaths: { _ in [pathA, pathB] })
+        _ = service.tags(for: pathA)
+        _ = service.tags(for: pathB)
+
+        io.set([Tag(name: "项目", colorIndex: .green)], for: pathA)
+        io.set([Tag(name: "项目", colorIndex: .green)], for: pathB)
+
+        var candidates: [TagRenameCandidate] = []
+        let notified = expectation(forNotification: .tagRenameCandidateDetected,
+                                   object: nil) { note in
+            if let candidate = note.userInfo?["candidate"] as? TagRenameCandidate {
+                candidates.append(candidate)
+            }
+            return true
+        }
+        notified.expectedFulfillmentCount = 1
+        notified.assertForOverFulfill = true
+        service.syncExternalChanges(paths: [pathA, pathB], folder: folder.path)
+        wait(for: [notified], timeout: 2)
+        XCTAssertEqual(candidates, [TagRenameCandidate(oldName: "工作", newName: "项目")],
+                       "同一改名的多文件候选必须去重为一次提示")
+    }
+
+    /// I8：合并完成后必须把「更新 / 不可达跳过」汇总回传给调用方。
+    func testMergeCompletionReportsUnreachableFileSummary() {
+        let fixture = TagManagerFixture()
+        defer { fixture.cleanup() }
+        _ = fixture.coordinator.create(name: "工作", color: .blue)
+        _ = fixture.coordinator.create(name: "重要", color: .red)
+        fixture.recorder.changedCount = 3
+        fixture.recorder.skippedPaths = ["/gone/a.txt", "/gone/b.txt"]
+
+        var summary: TagMutationSummary?
+        let done = expectation(description: "merge file completion")
+        _ = fixture.coordinator.merge(source: "工作", into: "重要") {
+            summary = $0
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        XCTAssertEqual(summary, TagMutationSummary(changed: 3,
+                                                   skippedPaths: ["/gone/a.txt", "/gone/b.txt"]))
+        XCTAssertEqual(TagMutationSummaryText.describe(summary!),
+                       "3 个文件已更新 / 2 个不可达已跳过")
+    }
+
+    /// I2：规则一次运行的逐文件写入合并为一次 `.fileTagsDidChange` 广播。
+    func testTagServiceBatchesChangeNotifications() {
+        final class SilentIO: TagIO {
+            func read(path: String) throws -> [Tag] { [] }
+            func write(_ tags: [Tag], path: String) throws {}
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let service = TagService(io: SilentIO(), overlay: SessionTagOverlay())
+        var count = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: .fileTagsDidChange, object: nil, queue: nil) { _ in count += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        service.beginChangeBatch()
+        _ = service.setTags([Tag(name: "甲", colorIndex: .blue)], for: "/tmp/ff-batch-a")
+        _ = service.setTags([Tag(name: "乙", colorIndex: .red)], for: "/tmp/ff-batch-b")
+        XCTAssertEqual(count, 0, "批次内不得逐文件广播")
+        service.endChangeBatch()
+        XCTAssertEqual(count, 1, "批次结束只广播一次")
+    }
 }
 
 // MARK: - Task 7 测试夹具
@@ -1123,11 +1343,16 @@ private final class TagFileEffectRecorder {
 
     private(set) var mutations: [Mutation] = []
     var indexedCount = 0
+    /// 完成回调回传的汇总（I8 测试注入不可达路径）。
+    var changedCount = 0
+    var skippedPaths: [String] = []
 
     var effects: TagFileSideEffects {
         TagFileSideEffects(
-            mutateTag: { [weak self] old, new, color in
+            mutateTag: { [weak self] old, new, color, completion in
                 self?.mutations.append(Mutation(old: old, new: new, color: color))
+                completion?(TagMutationSummary(changed: self?.changedCount ?? 0,
+                                               skippedPaths: self?.skippedPaths ?? []))
             },
             indexedFileCount: { [weak self] _ in self?.indexedCount ?? 0 })
     }

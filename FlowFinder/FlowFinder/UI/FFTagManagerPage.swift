@@ -704,14 +704,27 @@ final class FFTagManagerViewController: NSViewController {
         guard let tag = selectedTag, tags.count > 1, view.window != nil else { return }
         let sheet = FFTagMergeSheetController(source: tag, candidates: tags) { [weak self] target in
             guard let self else { return }
-            switch self.coordinator.merge(source: tag.name, into: target) {
+            var ruleMessage: String?
+            let result = self.coordinator.merge(source: tag.name, into: target) { summary in
+                // I8：文件改写完成后再汇总一次，把不可达跳过数一并告诉用户。
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    var parts: [String] = []
+                    if let ruleMessage { parts.append(ruleMessage) }
+                    if summary.skippedCount > 0 {
+                        parts.append(TagMutationSummaryText.describe(summary))
+                    }
+                    guard !parts.isEmpty else { return }
+                    self.presentInfoAlert(title: "合并完成",
+                                          message: parts.joined(separator: "\n"))
+                }
+            }
+            switch result {
             case .merged(let into, let moved, let skipped):
                 self.selectSection(.tags)
                 self.selectTag(named: into)
                 if skipped > 0 {
-                    self.presentInfoAlert(
-                        title: "合并完成",
-                        message: "已合并到「\(into)」，迁移 \(moved) 条规则，跳过 \(skipped) 条重复规则。")
+                    ruleMessage = "已合并到「\(into)」，迁移 \(moved) 条规则，跳过 \(skipped) 条重复规则。"
                 }
             case .rejected(let reason):
                 self.presentInfoAlert(title: "无法合并", message: reason)
@@ -739,7 +752,12 @@ final class FFTagManagerViewController: NSViewController {
                                             files: fileCount, rules: ruleCount) { [weak self] in
                 guard let self else { return }
                 // 计数已由确认框算好，删除不再在主线程做同步索引估算。
-                _ = self.coordinator.delete(name: tag.name, affectedFiles: fileCount)
+                _ = self.coordinator.delete(name: tag.name, affectedFiles: fileCount) { summary in
+                    // I8：删除同样汇总不可达跳过数，避免「静默成功」。
+                    guard summary.skippedCount > 0 else { return }
+                    self.presentInfoAlert(title: "删除完成",
+                                          message: TagMutationSummaryText.describe(summary))
+                }
                 if self.mode == .narrow {
                     self.narrowShowsDetail = false
                     self.applyMode()
@@ -1435,9 +1453,12 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
         isRunningNow = true
         runButton.isEnabled = false
         runStatusLabel.stringValue = "运行中…（\(context.entries.count) 项）"
+        // C1：规则求值在后台，标签库快照必须先在此（主线程）取好。
+        let availableTagSnapshot = Set(TagLibraryStore.shared.tags.map(\.name))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let record = TagRuleService.shared.run(folder: context.folder,
-                                                   entries: context.entries, trigger: .manual)
+                                                   entries: context.entries, trigger: .manual,
+                                                   availableTags: availableTagSnapshot)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isRunningNow = false

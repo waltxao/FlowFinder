@@ -212,6 +212,23 @@ final class TagIndexStore {
 
 // MARK: - 批量移除
 
+/// 一次跨文件标签改写的汇总：成功写入的文件数 + 不可达（已删除/卸载）路径。
+struct TagMutationSummary: Equatable {
+    let changed: Int
+    let skippedPaths: [String]
+
+    var skippedCount: Int { skippedPaths.count }
+    static let empty = TagMutationSummary(changed: 0, skippedPaths: [])
+}
+
+/// 合并/删除/改名完成后的统一文案（sheet 完成提示与测试共用）。
+enum TagMutationSummaryText {
+    /// 「N 个文件已更新 / M 个不可达已跳过」
+    static func describe(_ summary: TagMutationSummary) -> String {
+        "\(summary.changed) 个文件已更新 / \(summary.skippedCount) 个不可达已跳过"
+    }
+}
+
 /// 一次「从所有文件移除某标签」的任务句柄，支持取消。
 final class TagRemovalTask {
     private let lock = NSLock()
@@ -464,33 +481,62 @@ final class TagCatalog {
 extension TagIndexStore {
     /// 跨文件改名/改色/删除。newName=nil 表示删除；
     /// newColor=nil 表示保留原色，newColor="" 表示改成无色（Finder 索引 0）。
+    ///
+    /// 匹配一律走 `TagIndexStore.normalize`：文件上可能有 `" Work "`、`"Work"`
+    /// 这类同义变体，精确字符串比较会让它们残留在文件上。
     static func mutateTag(oldName: String,
                           newName: String?,
                           newColor: String?,
                           includeSpotlight: Bool = true,
-                          completion: ((Int) -> Void)? = nil) {
+                          completion: ((TagMutationSummary) -> Void)? = nil) {
         shared.collectPaths(forTagNamed: oldName, includeSpotlight: includeSpotlight) { paths in
             DispatchQueue.global(qos: .userInitiated).async {
                 var changed = 0
-                for path in paths {
-                    guard FileManager.default.fileExists(atPath: path) else { continue }
-                    var tags = TagBridge.shared.getTags(path: path)
-                    guard let index = tags.firstIndex(where: { $0.name == oldName }) else { continue }
-                    if let newName, !newName.isEmpty {
-                        tags[index].name = newName
-                        if let newColor { tags[index].color = newColor }
-                        var seen = Set<String>()
-                        tags = tags.filter { seen.insert($0.name).inserted }
-                    } else {
-                        tags.remove(at: index)
+                var skipped: [String] = []
+                for path in paths.sorted() {
+                    guard FileManager.default.fileExists(atPath: path) else {
+                        skipped.append(path)
+                        continue
                     }
-                    if TagBridge.shared.setTags(tags, path: path) { changed += 1 }
+                    let existing = TagBridge.shared.getTags(path: path)
+                    guard let mutated = applyMutation(to: existing, oldName: oldName,
+                                                      newName: newName, newColor: newColor)
+                    else { continue }
+                    if TagBridge.shared.setTags(mutated, path: path) { changed += 1 }
                 }
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: .fileTagsDidChange, object: nil)
-                    completion?(changed)
+                    completion?(TagMutationSummary(changed: changed, skippedPaths: skipped.sorted()))
                 }
             }
         }
+    }
+
+    /// 单文件标签集上的改名/删除（纯函数，便于单测）。
+    /// 返回 nil 表示该文件没有匹配的标签；改名后按规范化名称去重。
+    static func applyMutation(to tags: [Tag], oldName: String,
+                              newName: String?, newColor: String?) -> [Tag]? {
+        let oldKey = normalize(oldName)
+        guard !oldKey.isEmpty else { return nil }
+        let matches = tags.indices.filter { normalize(tags[$0].name) == oldKey }
+        guard !matches.isEmpty else { return nil }
+
+        var result = tags
+        if let newName, !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            for index in matches {
+                result[index].name = newName
+                if let newColor { result[index].color = newColor }
+            }
+            var seen = Set<String>()
+            result = result.filter { tag in
+                let key = normalize(tag.name)
+                return key.isEmpty || seen.insert(key).inserted
+            }
+        } else {
+            // 删除要清掉全部同义变体（" Work " / "Work" / "work"），
+            // 只删 firstIndex 会把其它大小写/空白变体留在文件上。
+            result.removeAll { normalize($0.name) == oldKey }
+        }
+        return result
     }
 }

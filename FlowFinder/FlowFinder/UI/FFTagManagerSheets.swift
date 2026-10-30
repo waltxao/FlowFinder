@@ -46,20 +46,23 @@ struct TagAffectedFileCounter: TagAffectedFileCounting {
 /// 避免用临时标签库去枚举/改写真实用户文件。
 struct TagFileSideEffects {
     /// oldName → newName（nil = 删除）；newColor nil = 保留原色，"" = 改成无色。
-    let mutateTag: (_ oldName: String, _ newName: String?, _ newColor: String?) -> Void
+    /// completion 回传成功写入文件数与不可达路径，供完成提示汇总（I8）。
+    let mutateTag: (_ oldName: String, _ newName: String?, _ newColor: String?,
+                    _ completion: ((TagMutationSummary) -> Void)?) -> Void
     /// 同步估算受影响文件数（删除结果用；真实删除仍走索引 ∪ Spotlight）。
     let indexedFileCount: (_ name: String) -> Int
 
     static let live = TagFileSideEffects(
-        mutateTag: { oldName, newName, newColor in
-            TagIndexStore.mutateTag(oldName: oldName, newName: newName, newColor: newColor)
+        mutateTag: { oldName, newName, newColor, completion in
+            TagIndexStore.mutateTag(oldName: oldName, newName: newName,
+                                    newColor: newColor, completion: completion)
         },
         indexedFileCount: { name in
             TagIndexStore.shared.paths(forTagNamed: name).count
         })
 
     static let noop = TagFileSideEffects(
-        mutateTag: { _, _, _ in },
+        mutateTag: { _, _, _, completion in completion?(.empty) },
         indexedFileCount: { _ in 0 })
 }
 
@@ -95,27 +98,29 @@ final class TagManagerCoordinator {
     /// 改名；目标名已存在时标签库会合并到目标（`.merged`），
     /// 两条分支都要迁移规则并改写文件上的标签名。
     @discardableResult
-    func rename(_ source: String, to target: String) -> TagLibraryMutation {
+    func rename(_ source: String, to target: String,
+                fileCompletion: ((TagMutationSummary) -> Void)? = nil) -> TagLibraryMutation {
         let sourceTag = library.tag(named: source)
         let mutation = library.rename(named: source, to: target)
         switch mutation {
         case .renamed(let from, let to):
             rules.migrateRules(from: from, to: to)
-            fileEffects.mutateTag(from, to, nil)
+            fileEffects.mutateTag(from, to, nil, fileCompletion)
         case .merged(let into):
             let sourceName = sourceTag?.name ?? source
             _ = migrateRulesSkippingDuplicates(from: sourceName, to: into)
             // 合并到目标标签后文件必须采用目标色（含无色 ""），
             // 传 nil 会把来源色错误留在文件上。
             let targetColor = library.tag(named: into)?.color ?? ""
-            fileEffects.mutateTag(sourceName, into, targetColor)
+            fileEffects.mutateTag(sourceName, into, targetColor, fileCompletion)
         case .added, .rejected:
             break
         }
         return mutation
     }
 
-    func merge(source: String, into target: String) -> TagMergeResult {
+    func merge(source: String, into target: String,
+               fileCompletion: ((TagMutationSummary) -> Void)? = nil) -> TagMergeResult {
         let sourceKey = TagIndexStore.normalize(source)
         let targetKey = TagIndexStore.normalize(target)
         guard !sourceKey.isEmpty, !targetKey.isEmpty else {
@@ -134,7 +139,7 @@ final class TagManagerCoordinator {
         }
         let outcome = migrateRulesSkippingDuplicates(from: sourceTag.name, to: into)
         let targetColor = library.tag(named: into)?.color ?? ""
-        fileEffects.mutateTag(sourceTag.name, into, targetColor)
+        fileEffects.mutateTag(sourceTag.name, into, targetColor, fileCompletion)
         return .merged(into: into,
                        movedRules: outcome.moved,
                        skippedDuplicates: outcome.skipped)
@@ -143,7 +148,8 @@ final class TagManagerCoordinator {
     /// 删除标签。`affectedFiles` 由调用方（确认框）用异步「索引 ∪ Spotlight」
     /// 计数传入，避免在主线程走 `paths(forTagNamed:)` 的 `queue.sync`；
     /// 未传时退回同步索引估算（仅作为 `filesChanged` 的近似值）。
-    func delete(name: String, affectedFiles: Int? = nil) -> TagDeleteResult {
+    func delete(name: String, affectedFiles: Int? = nil,
+                fileCompletion: ((TagMutationSummary) -> Void)? = nil) -> TagDeleteResult {
         guard let tag = library.tag(named: name) else {
             return TagDeleteResult(filesChanged: 0, rulesRemoved: 0)
         }
@@ -155,7 +161,7 @@ final class TagManagerCoordinator {
 
         rules.removeRules(forTag: tag.name)
         library.delete(named: tag.name)
-        fileEffects.mutateTag(tag.name, nil, nil)
+        fileEffects.mutateTag(tag.name, nil, nil, fileCompletion)
         NotificationCenter.default.post(name: .sidebarTagsDidRemoveTag, object: nil,
                                         userInfo: ["name": tag.name])
         return TagDeleteResult(filesChanged: filesChanged, rulesRemoved: removedRules)
@@ -163,11 +169,12 @@ final class TagManagerCoordinator {
 
     /// 改色：标签库 + 所有带该标签的文件。无色写回空串（Finder 索引 0）。
     @discardableResult
-    func recolor(_ name: String, to color: TagColor) -> Bool {
+    func recolor(_ name: String, to color: TagColor,
+                 fileCompletion: ((TagMutationSummary) -> Void)? = nil) -> Bool {
         guard let tag = library.tag(named: name) else { return false }
         guard tag.colorIndex != color else { return true }
         library.setColor(named: tag.name, color: color)
-        fileEffects.mutateTag(tag.name, tag.name, color.hex ?? "")
+        fileEffects.mutateTag(tag.name, tag.name, color.hex ?? "", fileCompletion)
         return true
     }
 
@@ -777,9 +784,12 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
         let revision = draftRevision
         let folder = currentFolderProvider()
         let evaluator = onPreview
+        // C1：标签库快照必须在主线程抓取；后台求值绝不访问 TagLibraryStore。
+        let availableTagSnapshot = Set(TagLibraryStore.shared.tags.map(\.name))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let changes = evaluator?(rule, folder, entries)
-                ?? TagRuleService.shared.preview(folder: folder, entries: entries, rules: [rule])
+                ?? TagRuleService.shared.preview(folder: folder, entries: entries, rules: [rule],
+                                                 availableTags: availableTagSnapshot)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isPreviewing = false

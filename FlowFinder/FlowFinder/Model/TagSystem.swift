@@ -105,15 +105,59 @@ enum TagLibraryMutation: Equatable {
     case rejected(String)
 }
 
+/// 标签数据文件（TagLibrary / rules / runs）的损坏隔离。
+///
+/// 解码失败时绝不覆盖原文件，而是把它移到同目录的
+/// `<name>.corrupt-<timestamp>`，让下一次保存写入新文件；
+/// 用户仍可从备份里抢救手工编辑过的数据。
+enum TagStoreFile {
+    static func quarantineCorruptStore(at url: URL,
+                                       fileManager: FileManager = .default,
+                                       now: Date = Date()) -> URL? {
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let base = "\(url.lastPathComponent).corrupt-\(formatter.string(from: now))"
+        let directory = url.deletingLastPathComponent()
+        var destination = directory.appendingPathComponent(base)
+        var suffix = 2
+        while fileManager.fileExists(atPath: destination.path) {
+            destination = directory.appendingPathComponent("\(base)-\(suffix)")
+            suffix += 1
+        }
+        do {
+            try fileManager.moveItem(at: url, to: destination)
+            return destination
+        } catch {
+            NSLog("[TagStore] 无法隔离损坏文件 %@: %@", url.path, error.localizedDescription)
+            return nil
+        }
+    }
+}
+
 /// 标签定义的唯一真值，落盘到
 /// `~/Library/Application Support/FlowFinder/Tags/TagLibrary.json`。
 /// 首次使用且本地无库时从旧 UserDefaults 键迁移，再回落默认三标签。
+///
+/// 线程约定：UI（主线程）写、规则/预览（后台）读，因此所有读写都在同一把
+/// 递归锁内完成；`entries` / `tags` / `tag(named:)` 返回快照，调用方遍历时
+/// 不会与并发的增删改互相踩踏（规则预览读到的永远是某个完整状态）。
 final class TagLibraryStore {
     static let shared = TagLibraryStore()
 
-    private(set) var entries: [TagLibraryEntry] = []
+    /// 落盘信封版本；当前只读 `tags`，未来结构变更靠它迁移。
+    private static let schemaVersion = 1
+
+    private struct Envelope: Codable {
+        var version: Int
+        var tags: [TagLibraryEntry]
+    }
+
+    private var storage: [TagLibraryEntry] = []
+    private let lock = NSRecursiveLock()
     private let fileURL: URL
-    private let queue = DispatchQueue(label: "com.flowfinder.taglibrary")
 
     init(fileURL: URL = TagLibraryStore.defaultURL()) {
         self.fileURL = fileURL
@@ -129,25 +173,38 @@ final class TagLibraryStore {
         return dir.appendingPathComponent("TagLibrary.json")
     }
 
+    /// 安全快照：拿到的是当前状态，后续写入不会影响它。
+    var entries: [TagLibraryEntry] {
+        lock.lock(); defer { lock.unlock() }
+        return storage
+    }
+
     var tags: [Tag] {
-        entries.sorted { $0.order < $1.order }
-            .map { tag(from: $0) }
+        lock.lock(); defer { lock.unlock() }
+        return storage.sorted { $0.order < $1.order }.map { tag(from: $0) }
     }
 
     func tag(named name: String) -> Tag? {
         let key = TagIndexStore.normalize(name)
-        return entries.first { TagIndexStore.normalize($0.name) == key }
-            .map { tag(from: $0) }
+        lock.lock(); defer { lock.unlock() }
+        return storage.first { TagIndexStore.normalize($0.name) == key }.map { tag(from: $0) }
     }
 
     @discardableResult
     func add(name: String, color: TagColor) -> Tag? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let existing = tag(named: trimmed) { return existing }
-        let entry = TagLibraryEntry(name: trimmed, colorIndex: color, order: entries.count)
-        entries.append(entry)
-        save()
+        let key = TagIndexStore.normalize(trimmed)
+
+        lock.lock()
+        if let existing = storage.first(where: { TagIndexStore.normalize($0.name) == key }) {
+            defer { lock.unlock() }
+            return tag(from: existing)
+        }
+        let entry = TagLibraryEntry(name: trimmed, colorIndex: color, order: storage.count)
+        storage.append(entry)
+        saveLocked()
+        lock.unlock()
         postChange()
         return tag(from: entry)
     }
@@ -155,55 +212,75 @@ final class TagLibraryStore {
     @discardableResult
     func rename(named oldName: String, to newName: String) -> TagLibraryMutation {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = entries.firstIndex(where: {
-                  TagIndexStore.normalize($0.name) == TagIndexStore.normalize(oldName)
-              })
-        else { return .rejected("名称为空或标签不存在") }
+        guard !trimmed.isEmpty else { return .rejected("名称为空或标签不存在") }
+        let oldKey = TagIndexStore.normalize(oldName)
+        let newKey = TagIndexStore.normalize(trimmed)
 
-        if let target = entries.firstIndex(where: {
-            $0.order != entries[index].order
-                && TagIndexStore.normalize($0.name) == TagIndexStore.normalize(trimmed)
+        lock.lock()
+        guard let index = storage.firstIndex(where: { TagIndexStore.normalize($0.name) == oldKey }) else {
+            lock.unlock()
+            return .rejected("名称为空或标签不存在")
+        }
+
+        if let target = storage.firstIndex(where: {
+            TagIndexStore.normalize($0.name) == newKey && $0.id != storage[index].id
         }) {
-            let targetName = entries[target].name
-            entries.remove(at: index)
-            normalizeOrders()
-            save()
+            let targetName = storage[target].name
+            storage.remove(at: index)
+            normalizeOrdersLocked()
+            saveLocked()
+            lock.unlock()
             postChange()
             return .merged(into: targetName)
         }
 
-        let previous = entries[index].name
-        entries[index].name = trimmed
-        save()
+        let previous = storage[index].name
+        storage[index].name = trimmed
+        saveLocked()
+        lock.unlock()
         postChange()
         return .renamed(from: previous, to: trimmed)
     }
 
     func setColor(named name: String, color: TagColor) {
-        guard let index = entries.firstIndex(where: {
-            TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name)
-        }) else { return }
-        entries[index].colorIndex = color
-        save()
+        let key = TagIndexStore.normalize(name)
+        lock.lock()
+        guard let index = storage.firstIndex(where: {
+            TagIndexStore.normalize($0.name) == key
+        }) else {
+            lock.unlock()
+            return
+        }
+        storage[index].colorIndex = color
+        saveLocked()
+        lock.unlock()
         postChange()
     }
 
     func delete(named name: String) {
-        entries.removeAll { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name) }
-        normalizeOrders()
-        save()
+        let key = TagIndexStore.normalize(name)
+        lock.lock()
+        storage.removeAll { TagIndexStore.normalize($0.name) == key }
+        normalizeOrdersLocked()
+        saveLocked()
+        lock.unlock()
         postChange()
     }
 
     func move(named name: String, to destination: Int) {
-        guard let index = entries.firstIndex(where: {
-            TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name)
-        }) else { return }
-        let entry = entries.remove(at: index)
-        entries.insert(entry, at: min(max(destination, 0), entries.count))
-        normalizeOrders()
-        save()
+        let key = TagIndexStore.normalize(name)
+        lock.lock()
+        guard let index = storage.firstIndex(where: {
+            TagIndexStore.normalize($0.name) == key
+        }) else {
+            lock.unlock()
+            return
+        }
+        let entry = storage.remove(at: index)
+        storage.insert(entry, at: min(max(destination, 0), storage.count))
+        normalizeOrdersLocked()
+        saveLocked()
+        lock.unlock()
         postChange()
     }
 
@@ -213,55 +290,79 @@ final class TagLibraryStore {
     func migrateLegacyDefaultsIfNeeded(defaults: UserDefaults = .standard) {
         guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
 
+        var changed = false
+        var seeded = false
+        lock.lock()
         // 区分「键不存在」与「键存在但为空数组」两种来源状态：
         // - 键不存在 = 首次安装，补种默认三标签；
         // - 键存在（哪怕解码结果是 []）= 用户曾明确清空过标签，迁成空库并落盘，
         //   绝不能把空数组当成缺失去复活默认标签。
-        guard defaults.object(forKey: FFUserDefaultsKeys.sidebarTags) != nil else {
-            entries = [TagLibraryEntry(name: "重要", colorIndex: .red, order: 0),
+        if defaults.object(forKey: FFUserDefaultsKeys.sidebarTags) == nil {
+            storage = [TagLibraryEntry(name: "重要", colorIndex: .red, order: 0),
                        TagLibraryEntry(name: "工作", colorIndex: .blue, order: 1),
                        TagLibraryEntry(name: "个人", colorIndex: .green, order: 2)]
-            save()
-            return
+            seeded = true
+            changed = true
+        } else {
+            let legacy = defaults.data(forKey: FFUserDefaultsKeys.sidebarTags)
+                .flatMap { try? JSONDecoder().decode([Tag].self, from: $0) } ?? []
+            var seen = Set<String>()
+            storage = legacy.compactMap { tag in
+                let key = TagIndexStore.normalize(tag.name)
+                guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+                return TagLibraryEntry(id: tag.id,
+                                       name: tag.name,
+                                       colorIndex: tag.colorIndex,
+                                       order: seen.count - 1)
+            }
+            changed = !storage.isEmpty
         }
-
-        let legacy = defaults.data(forKey: FFUserDefaultsKeys.sidebarTags)
-            .flatMap { try? JSONDecoder().decode([Tag].self, from: $0) } ?? []
-        var seen = Set<String>()
-        entries = legacy.compactMap { tag in
-            let key = TagIndexStore.normalize(tag.name)
-            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
-            return TagLibraryEntry(id: tag.id,
-                                   name: tag.name,
-                                   colorIndex: tag.colorIndex,
-                                   order: seen.count - 1)
-        }
-        save()
-        if !entries.isEmpty { postChange() }
+        saveLocked()
+        lock.unlock()
+        if changed && !seeded { postChange() }
     }
 
     private func tag(from entry: TagLibraryEntry) -> Tag {
         Tag(id: entry.id, name: entry.name, colorIndex: entry.colorIndex)
     }
 
-    private func normalizeOrders() {
-        for index in entries.indices { entries[index].order = index }
+    private func normalizeOrdersLocked() {
+        for index in storage.indices { storage[index].order = index }
     }
 
-    private func reload() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([TagLibraryEntry].self, from: data)
-        else { return }
-        entries = decoded
-    }
-
-    private func save() {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
+    /// 新版写入带 `version` 信封；旧版裸数组仍可读（见 reload）。
+    private func saveLocked() {
+        guard let data = try? JSONEncoder().encode(Envelope(version: Self.schemaVersion,
+                                                            tags: storage)) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 
+    private func reload() {
+        guard FileManager.default.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL) else { return }
+        let decoder = JSONDecoder()
+        if let envelope = try? decoder.decode(Envelope.self, from: data) {
+            lock.lock(); storage = envelope.tags; lock.unlock()
+            return
+        }
+        // 旧版本落盘的是裸 `[TagLibraryEntry]`，必须继续可读。
+        if let legacy = try? decoder.decode([TagLibraryEntry].self, from: data) {
+            lock.lock(); storage = legacy; lock.unlock()
+            return
+        }
+        // 损坏：先隔离到 `.corrupt-<timestamp>`，绝不覆盖原文件，再从空库开始。
+        _ = TagStoreFile.quarantineCorruptStore(at: fileURL)
+    }
+
     private func postChange() {
-        NotificationCenter.default.post(name: .sidebarTagsDidRefresh, object: nil)
+        // UI 观察者（侧栏/管理页）必须在主线程收到；后台测试/迁移写库时不能
+        // 在写线程同步回调 AppKit，否则观察者里的 main.sync 会把写线程卡死。
+        let post = { NotificationCenter.default.post(name: .sidebarTagsDidRefresh, object: nil) }
+        if Thread.isMainThread {
+            post()
+        } else {
+            DispatchQueue.main.async(execute: post)
+        }
     }
 }
 
@@ -510,6 +611,13 @@ final class TagService {
     /// 最近一次读/写观察到的规范化标签名（按路径）。外部改名检测用它对比
     /// FSEvents 之后的当前值；NSCache 线程安全，随浏览规模自然有界。
     private let observedTags = NSCache<NSString, NSArray>()
+    /// 批量写入通知合并：规则一次运行会逐文件写 xattr，不能每文件广播一次。
+    private let batchLock = NSLock()
+    private var batchDepth = 0
+    private var batchDidChange = false
+    /// FSEvents 同步专用串行队列：不与其他后台任务抢全局线程池，
+    /// 大目录同步时也不会与规则/计数互相排队。
+    private let syncQueue = DispatchQueue(label: "com.flowfinder.tagsync", qos: .utility)
     /// 标签库当前名称（规范化前）；测试注入固定集合，生产读 TagLibraryStore。
     private let libraryNames: () -> Set<String>
     /// 某标签名在索引里的全部持有路径；提示前用它确认旧名没有残留在别的文件上。
@@ -590,10 +698,40 @@ final class TagService {
 
     /// `.fileTagsDidChange` 统一回主线程广播：已在主线程则同步发出，
     /// 后台调用者改投 `DispatchQueue.main.async`，UI 观察者不会被动跨线程。
-    private static func postTagsDidChange(path: String, tags: [Tag]) {
+    /// 批量期间只记脏，批次结束时合并成一次广播（I2：规则运行不逐文件刷 UI）。
+    private func postTagsDidChange(path: String, tags: [Tag]) {
+        batchLock.lock()
+        if batchDepth > 0 {
+            batchDidChange = true
+            batchLock.unlock()
+            return
+        }
+        batchLock.unlock()
+        Self.postTagsDidChangeNotification(path: path, tags: tags)
+    }
+
+    /// 开始一次批量写入：期间所有 `.fileTagsDidChange` 合并为批次结束时的一次。
+    func beginChangeBatch() {
+        batchLock.lock()
+        batchDepth += 1
+        batchLock.unlock()
+    }
+
+    /// 结束批量写入；最外层结束时若有变化则只广播一次。
+    func endChangeBatch() {
+        batchLock.lock()
+        if batchDepth > 0 { batchDepth -= 1 }
+        let shouldPost = batchDepth == 0 && batchDidChange
+        if shouldPost { batchDidChange = false }
+        batchLock.unlock()
+        if shouldPost { Self.postTagsDidChangeNotification(path: "", tags: []) }
+    }
+
+    private static func postTagsDidChangeNotification(path: String, tags: [Tag]) {
+        let userInfo: [AnyHashable: Any]? = path.isEmpty ? nil : ["path": path, "tags": tags]
         let post = {
             NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
-                                            userInfo: ["path": path, "tags": tags])
+                                            userInfo: userInfo)
         }
         if Thread.isMainThread {
             post()
@@ -614,7 +752,7 @@ final class TagService {
             cache.setObject(normalized as NSArray, forKey: path as NSString)
             noteObservedTags(path: path, tags: normalized)
             TagIndexStore.shared.record(tags: normalized, path: path)
-            Self.postTagsDidChange(path: path, tags: normalized)
+            postTagsDidChange(path: path, tags: normalized)
             return .native
         } catch {
             // 旧缓存与旧会话值都可能已过期，先清掉再按错误类型决定是否重建会话。
@@ -629,7 +767,7 @@ final class TagService {
             guard let reason else { return .failed }
             let volumeRoot = overlay.set(normalized, for: path, reason: reason)
             noteObservedTags(path: path, tags: normalized)
-            Self.postTagsDidChange(path: path, tags: normalized)
+            postTagsDidChange(path: path, tags: normalized)
             // 会话覆盖层只在内存：通知窗口层按卷提示「仅本会话可见」。
             Self.postSessionOnlyDetected(path: path, volumeRoot: volumeRoot, reason: reason)
             return .session(reason: reason)
@@ -670,7 +808,7 @@ final class TagService {
         // 后台只读 xattr，不跨线程访问 TagLibraryStore.entries（无锁数组）。
         let library = Set(libraryNames().map(TagIndexStore.normalize))
 
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        syncQueue.async { [weak self] in
             guard let self else { return }
             var candidates: [(path: String, candidate: TagRenameCandidate)] = []
             for path in uniquePaths.sorted() {
@@ -697,14 +835,25 @@ final class TagService {
             }
 
             DispatchQueue.main.async {
-                // 提示前确认旧名已无其它持有者：仍挂在别的索引文件上时静默放弃
-                // （更可能只是这个文件移除了标签，而不是整体改名）。
+                // I1：同一批次里 N 个文件一起改名时，候选按 (oldName, newName) 去重，
+                // 只弹一次；旧名是否仍在别处持有按批次整体判断——把整个批次路径
+                // 从持有者集合里减掉，而不是只减当前候选路径，否则多文件改名
+                // 永远会被「别的文件还带旧名」误挡。
+                let batchPaths = Set(uniquePaths)
+                var seenKeys = Set<String>()
+                var uniqueCandidates: [TagRenameCandidate] = []
                 for entry in candidates {
-                    let remaining = self.holderPaths(entry.candidate.oldName)
-                        .subtracting([entry.path])
+                    let key = TagIndexStore.normalize(entry.candidate.oldName)
+                        + "\u{0}" + TagIndexStore.normalize(entry.candidate.newName)
+                    guard seenKeys.insert(key).inserted else { continue }
+                    uniqueCandidates.append(entry.candidate)
+                }
+                for candidate in uniqueCandidates {
+                    let remaining = self.holderPaths(candidate.oldName)
+                        .subtracting(batchPaths)
                     guard remaining.isEmpty else { continue }
                     NotificationCenter.default.post(name: .tagRenameCandidateDetected, object: nil,
-                                                    userInfo: ["candidate": entry.candidate,
+                                                    userInfo: ["candidate": candidate,
                                                                "folder": folder])
                 }
                 // sync 重读了标签：用既有刷新通道让文件视图重绘标签点，

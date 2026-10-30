@@ -1351,18 +1351,22 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 
 - **范围**：B3 计划 Task 1–10。标签颜色改为 Finder 7 色 + 无色并修正索引映射（`TagColor`）；标签库落到 `~/Library/Application Support/FlowFinder/Tags/TagLibrary.json`（`TagLibraryStore`，旧 `sidebarTags` 迁移）；文件侧只读写 `com.apple.metadata:_kMDItemUserTags`（`TagService` + `NativeTagIO`，旧 `com.flowfinder.tags` 仅迁移来源）；`TagIndexStore` 全库计数（索引 ∪ Spotlight，异步）；标签管理工具标签页（`FFTagManagerPage`，窄 416 / 宽 800×560）含列表/详情/新建/合并/删除（`FFTagManagerSheets`、`TagManagerCoordinator`）；规则模型/引擎/运行记录/历史撤销（`TagRules.swift`、`TagRuleService`，保留 20 次，逐项校验后回滚，冲突 sheet）；目录加载自动运行（`.paneDidFinishLoading`，单次 ≤5000 项超限跳过并提示）；FSEvents 外部标签改名检测（按路径配对：恰好 1 个库标签消失 + 1 个库外新名出现）与「改名为/合并到/忽略」提示；SMB/只读卷会话覆盖层（每卷每会话提示一次，`TagSessionPromptGate`）；设置「标签」组直达标签管理器/标签规则；侧栏与文件右键「管理标签…」入口。
 - **裁定 R9（本轮新增）**：进程级 FSEvents 原先只监听 `NSHomeDirectory()`，`/Volumes/...` 上的外部标签改名收不到事件。新增自包含 `Service/FFVolumesFSEventsWatcher.swift`（`FSEventStreamCreate` + `FileEvents` + 0.3s 延迟，私有串行队列；不改 Rust），在 `AppDelegate` 启动后监听 `/Volumes`，与主目录 watcher 共用 `deliverFileSystemChange` 投递同一 `.fileSystemDidChange`；`FFPathDeliveryDeduplicator` 按「路径 + 0.5s 窗口」跨 watcher 去重（主目录 watcher 的风暴批次也会被合并）。`FFVolumeWatchPolicy` 为纯函数（路径段匹配 `/Volumes2` 不算 `/Volumes`、根去重、规范化），可单测。
+- **终审修复（2026-10-30，base `73b232b`）**：整分支评审 C1/I1/I2/I3/I4/I7/I8 已修——标签库全读写加锁并只在主线程广播、规则预览/运行改在派发线程快照标签可用集、外部同步改用独立串行队列（C1）；多文件外部改名按 `(旧名,新名)` 去重且 holder 检查扣减整批路径，只提示一次（I1）；目录加载自动运行加 1s/目录 trailing 防抖 + 在途合并，任何评估后记录目录活动，规则逐文件写入合并为一次 `.fileTagsDidChange`（I2）；TagLibrary/rules/runs 解码失败先隔离为 `<name>.corrupt-<timestamp>`，落盘升级为带 `version` 的信封并继续读旧裸数组（I3）；`mutateTag` 匹配/去重统一走 `normalize`，删除会清掉 `" Work "`/`"Work"` 全部变体（I4）；撤销仅在至少一项真正回滚时标 `.undone`，全部冲突保持 `.partial` 可重试（I7）；合并/删除完成提示回传 `N 个文件已更新 / M 个不可达已跳过`（I8）。本轮聚焦 `TagSystemTests + TagRuleTests + FFVolumesWatcherTests` **108/108**（`FFTagPhase5Tests` 8/8），未重跑全量。
 - **测试（本轮实测）**：全量 **754 条执行 / 752 通过 / 2 条既有失败**（`FFDetailsBarTypeRowsFlowTests.testTypeSpecificRowsSurviveRepeatedRearrange`、`FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows`；两者在 `3665842` 起即失败，非 B3 引入；日志 `/tmp/b3-t10-full.log`）。按任务书跳过 `FFBatch2IntegrationTests`、`FFChromeIconTests/testNavigationCallSitesUseResolver`、`FFBatchRenameTests/testBottomBarControlsArePainted`。B3 累计新增 **91 条**（基线 663 → 754），其中本轮新增 `FFVolumesWatcherTests` **13 条**（12 条纯函数 + 1 条 start 前置条件），聚焦运行 13/13 通过（`/tmp/b3-t10-focused.log`）。
 - **真机（隔离 `com.flowfinder.b3`，`CFFIXED_USER_HOME=/tmp/ff-b3final/home`，同源码构建 26103002）**：启动日志 `FSEvents 文件系统监控已启动，监控路径: /Volumes` 与主目录 watcher 同时出现，证明 `/Volumes` watcher 进入 running（`/tmp/ff-debug.log`）；去重日志在风暴批次中触发（同一路径 0.5s 内只投递一次）。深色（系统深色，走查后已恢复浅色）已截图：主窗口、设置「标签管理」区（标签管理器/标签规则入口 + 标签列表与 7 色点）、新建标签 sheet（7 色 + 无色）、文件简介标签点；证据 `docs/images/audit-2026-10-30-b3-final/`。浅色标签管理宽/窄、规则编辑、合并、删除 sheet 证据沿用 `docs/images/audit-2026-10-30-b3-tag-manager/`（Task 6/7 真机）。
 - **未验 / 已知限制**（诚实口径）：
   1. **TCC 可移除卷**：隔离副本与桌面副本均未代用户点击系统授权；`/Volumes` watcher 能启动，但卷内逐文件事件是否全部送达取决于「可移除宗卷」授权。未能在真机验证「外部卷上 Finder 改名 → 提示」端到端链路。
-  2. **多文件 Finder 改名保守漏报**：Task 9 的 holder check 只减去候选路径本身；同批多个文件同时改名时旧名仍被其它文件持有 → 静默不提示（有意保守，未重新设计）。
+  2. **多文件 Finder 改名**已修（终审 I1）：同批候选按 `(旧名, 新名)` 去重、holder 检查扣减整批路径，只提示一次；检测范围仍只覆盖 App 已浏览过的目录。
   3. **SMB / 只读卷真机降级**未验：仅有注入失败的单测与提示策略单测；无真实 SMB 卷截图。
   4. **深色/AX 覆盖不完整**：标签管理页本体的深色、规则编辑/预览、全部规则 + 运行历史、toast、SMB 提示未在本轮重新截图；AX 键盘可达性仅由既有 `FFAccessibilityTests` 与视图测试覆盖，未做逐控件 VoiceOver 走查。手工清单见 `docs/superpowers/specs/2026-10-30-b3-tags-design.md` §12.4。
   5. **智能文件夹**不在 B3 实现范围，转独立计划 `docs/superpowers/plans/2026-10-30-b3-smart-folders.md`。
   6. **会话覆盖层不进入索引/计数**：SMB/只读卷的标签仅内存可见，`TagCountService` 跳过 session-only 路径，全库计数不含这些文件；重启即失。
   7. 规则条件字段实现名为 `minSize/maxSize`（规格写作 `sizeMin/sizeMax`）；`pathContains` 为路径子串（大小写不敏感）；未设置任何条件的规则在编辑器中警告但允许保存。
+  8. **I5 多窗口工具页单实例（控制器裁定延后）**：标签管理工具页仍是单例共享视图，第二个窗口打开该页可能显示空白；留待「工具标签架构」专项处理（README/台账已记）。
+  9. **I6 `/Volumes` watcher 范围（控制器裁定延后）**：watcher 监听整个 `/Volumes`（含所有外接卷），没有按卷开关；卷多时开销偏高，且受「可移除宗卷」TCC 授权约束。
+  10. **已接受的用户可见小问题**：多窗口下同一标签变更可能各窗各弹一次提示/重复 toast；来自 Finder 的未知标签在 App 首次改写时会按标签库预期颜色重写（规格 §8 已声明）；EACCES 与只读卷在提示上都归为「只读」；覆盖层归属卷查询失败时回退到父目录。其余内部项（movePath、isDirectory、counts fan-out、holder check 在主线程同步、死代码、sheet 尺寸、重复 run id、测试卫生）已记录为延后 minor。
 - **部署**：`make build` → **0.8.0-26103003**，桌面副本 `~/Desktop/FlowFinder.app` 已覆盖并重启；旧版备份在 `/tmp/ff-desktop-backup/`（备份 26103002）。首启仍可能弹出「可移除宗卷」TCC 提示，**未代用户授权**。
-- **提交**：B3 功能链 `9aba2e8..fb4faa6`（12 个本地提交）+ 本轮收口提交（`/Volumes` watcher、文档、仪表盘、证据）；未 push。
+- **提交**：B3 功能链 `9aba2e8..fb4faa6`（12 个本地提交）+ 收口提交 + 终审修复提交（C1/I1/I2/I3/I4/I7/I8 与文档）；未 push。
 
 ## 2. 产品定位
 

@@ -68,10 +68,13 @@ final class TagRuleTests: XCTestCase {
         } else {
             XCTFail("应部分撤销")
         }
-        // I7：有跳过条目也必须是「已撤销」终态（conflicts 保留跳过数），
-        // 不能退回「部分成功」让撤销按钮再次可用。
-        XCTAssertEqual(log.records.first?.status, .undone)
+        // I7：全部条目都冲突时一个也没回滚，必须保持「部分成功」并记录冲突数，
+        // 让用户在修正冲突后还能重试，而不是把入口关死。
+        XCTAssertEqual(log.records.first?.status, .partial)
         XCTAssertEqual(log.records.first?.conflicts, 1)
+        XCTAssertEqual(service.undo(runID: run.id), .partial([
+            TagUndoSkip(path: "/tmp/a.txt", tag: "工作", reason: "值已被后续修改")
+        ]), "全冲突的运行不得被标成已撤销，必须可重试")
     }
 
     func testRunLogKeepsTwenty() {
@@ -792,5 +795,54 @@ final class TagRuleTests: XCTestCase {
 
         summary.runContextProvider = { nil }
         XCTAssertFalse(summary.isRunNowEnabledForTesting)
+    }
+
+    // MARK: - B3 final review fixes（I2 / I7）
+
+    /// I2：在途合并状态机——同目录运行中再来事件只记 trailing，
+    /// 结束补跑一次；没有 trailing 时不重复运行。
+    func testAutoRunCoalescerQueuesTrailingRunWhileInFlight() {
+        var coalescer = TagRuleAutoRunCoalescer()
+        XCTAssertEqual(coalescer.begin(folder: "/tmp"), .start)
+        XCTAssertEqual(coalescer.begin(folder: "/tmp"), .queued)
+        XCTAssertEqual(coalescer.begin(folder: "/other"), .start, "不同目录互不阻塞")
+        XCTAssertTrue(coalescer.finish(folder: "/tmp"), "在途期间的新事件应补跑一次")
+        XCTAssertFalse(coalescer.finish(folder: "/tmp"))
+        XCTAssertEqual(coalescer.begin(folder: "/tmp"), .start, "补跑后恢复可运行")
+    }
+
+    /// I2：观察者入口按目录 trailing 防抖——连续加载只保留最新一条，
+    /// 1 个防抖窗口后只真正运行一次。
+    func testScheduleAutoRunDebouncesRapidPaneLoads() {
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "PNG", tag: "工作", targets: ["/tmp"]))
+        let dataLock = NSLock()
+        var writes = 0
+        let service = TagRuleService(
+            runLog: TagRunLogStore(fileURL: Self.tempURL("runs")),
+            store: store,
+            availableTags: { ["工作"] },
+            readTags: { _ in [] },
+            writeTags: { _, _ in
+                dataLock.lock(); writes += 1; dataLock.unlock()
+                return .native
+            },
+            autoRunDebounce: 0.05)
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+
+        let applied = expectation(forNotification: .tagRulesDidApply, object: nil)
+        service.scheduleAutoRun(path: "/tmp", entries: [entry],
+                                rules: store.rules, availableTags: ["工作"])
+        service.scheduleAutoRun(path: "/tmp", entries: [entry],
+                                rules: store.rules, availableTags: ["工作"])
+        XCTAssertEqual(service.pendingAutoRunCount, 1, "同目录连续加载只保留一条待运行")
+        wait(for: [applied], timeout: 2)
+        usleep(150_000)
+        dataLock.lock()
+        let count = writes
+        dataLock.unlock()
+        XCTAssertEqual(count, 1, "防抖后只运行一次")
+        XCTAssertEqual(service.pendingAutoRunCount, 0)
     }
 }

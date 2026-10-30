@@ -247,6 +247,34 @@ enum TagRuleAutoRunPolicy {
     }
 }
 
+/// 「目录加载完成」自动运行的合并状态机（纯函数，便于测试）：
+/// 同目录运行中再来事件不并发跑，只记一次 trailing；结束后补跑一次。
+struct TagRuleAutoRunCoalescer {
+    enum Begin: Equatable {
+        case start
+        /// 已有在途运行：记 trailing，结束补跑。
+        case queued
+    }
+
+    private(set) var inFlight: Set<String> = []
+    private(set) var trailing: Set<String> = []
+
+    mutating func begin(folder: String) -> Begin {
+        if inFlight.contains(folder) {
+            trailing.insert(folder)
+            return .queued
+        }
+        inFlight.insert(folder)
+        return .start
+    }
+
+    /// 结束后返回 true 表示需要立即补跑一次 trailing。
+    mutating func finish(folder: String) -> Bool {
+        inFlight.remove(folder)
+        return trailing.remove(folder) != nil
+    }
+}
+
 /// 超限提示文案（自动运行 toast 与编辑 sheet 预览拒绝共用，避免两处口径漂移）。
 enum TagRuleAutoRunText {
     /// 「目录过大（N 项）」
@@ -305,6 +333,14 @@ enum TagRuleUndoPresentation {
 /// 调用方遍历时不会与并发的增删改互相踩踏（Task 8 自动运行 + UI 编辑）。
 final class TagRuleStore {
     static let shared = TagRuleStore()
+
+    /// 落盘信封版本；旧版裸数组仍可读（见 load）。
+    private static let schemaVersion = 1
+
+    private struct Envelope: Codable {
+        var version: Int
+        var rules: [TagRule]
+    }
 
     private var storage: [TagRule] = []
     private let lock = NSLock()
@@ -397,14 +433,24 @@ final class TagRuleStore {
     }
 
     private func saveLocked() {
-        guard let data = try? JSONEncoder().encode(storage) else { return }
+        guard let data = try? JSONEncoder().encode(Envelope(version: Self.schemaVersion,
+                                                            rules: storage)) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 
     private static func load(from url: URL) -> [TagRule] {
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([TagRule].self, from: data) else { return [] }
-        return decoded
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        if let envelope = try? decoder.decode(Envelope.self, from: data) {
+            return envelope.rules
+        }
+        if let legacy = try? decoder.decode([TagRule].self, from: data) {
+            return legacy
+        }
+        // 损坏（截断/半截 JSON）：先隔离备份，绝不在下次保存时覆盖原文件。
+        _ = TagStoreFile.quarantineCorruptStore(at: url)
+        return []
     }
 }
 
@@ -459,6 +505,14 @@ final class TagRunLogStore {
     static let shared = TagRunLogStore()
     static let limit = 20
 
+    /// 落盘信封版本；旧版裸数组仍可读（见 load）。
+    private static let schemaVersion = 1
+
+    private struct Envelope: Codable {
+        var version: Int
+        var runs: [TagRunRecord]
+    }
+
     private var storage: [TagRunRecord] = []
     private let lock = NSLock()
     private let fileURL: URL
@@ -488,9 +542,21 @@ final class TagRunLogStore {
         locked {
             var changed = false
             for index in storage.indices where storage[index].id == id {
-                // 撤销是终态：即使有跳过条目也标成 `.undone`（跳过数保留在 conflicts），
-                // 否则「撤销」按钮会重新可用、状态回退成「部分成功」。
                 storage[index].status = .undone
+                storage[index].conflicts = conflicts
+                changed = true
+            }
+            if changed { saveLocked() }
+        }
+    }
+
+    /// I7：撤销时「所有条目都冲突、一个也没回滚」不得标成已撤销——
+    /// 保持 `.partial` 并记录冲突数，让用户修正后还能重试这次撤销。
+    func markPartial(id: UUID, conflicts: Int) {
+        locked {
+            var changed = false
+            for index in storage.indices where storage[index].id == id {
+                storage[index].status = .partial
                 storage[index].conflicts = conflicts
                 changed = true
             }
@@ -505,14 +571,23 @@ final class TagRunLogStore {
     }
 
     private func saveLocked() {
-        guard let data = try? JSONEncoder().encode(storage) else { return }
+        guard let data = try? JSONEncoder().encode(Envelope(version: Self.schemaVersion,
+                                                            runs: storage)) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 
     private static func load(from url: URL) -> [TagRunRecord] {
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([TagRunRecord].self, from: data) else { return [] }
-        return Array(decoded.prefix(Self.limit))
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        if let envelope = try? decoder.decode(Envelope.self, from: data) {
+            return Array(envelope.runs.prefix(Self.limit))
+        }
+        if let legacy = try? decoder.decode([TagRunRecord].self, from: data) {
+            return Array(legacy.prefix(Self.limit))
+        }
+        _ = TagStoreFile.quarantineCorruptStore(at: url)
+        return []
     }
 }
 
@@ -543,6 +618,11 @@ final class TagRuleService {
     private let clock: () -> Date
     private let suppressionWindow: TimeInterval
     private let skipNoticeInterval: TimeInterval
+    /// 自动运行观察者的 trailing 防抖（默认 1s；测试可调小/置 0）。
+    private let autoRunDebounce: TimeInterval
+    /// 规则批量写入的通知合并钩子（默认包住 `TagService` 的批量广播）。
+    private let beginWriteBatch: () -> Void
+    private let endWriteBatch: () -> Void
     /// 超限跳过提示的出口（默认发 `.tagRulesDidSkip`，测试注入记录器）。
     private let didSkip: (String, Int) -> Void
     private let lock = NSRecursiveLock()
@@ -551,6 +631,13 @@ final class TagRuleService {
     private var lastActivity: [String: Date] = [:]
     /// 目录最近一次超限提示时间（约 10s 内同目录只提示一次）。
     private var lastSkipNotice: [String: Date] = [:]
+    /// 防抖 + 在途合并（只由 `scheduleAutoRun` / `beginAutoRun` 在锁内读写）。
+    private let autoRunLock = NSLock()
+    private let autoRunScheduler = DispatchQueue(label: "com.flowfinder.tagrules.debounce")
+    private var pendingAutoRuns: [String: DispatchWorkItem] = [:]
+    private var coalescer = TagRuleAutoRunCoalescer()
+    private var trailingAutoRuns: [String: (entries: [FileEntry], rules: [TagRule],
+                                           availableTags: Set<String>)] = [:]
     private var observer: NSObjectProtocol?
 
     init(runLog: TagRunLogStore = .shared,
@@ -572,6 +659,9 @@ final class TagRuleService {
          clock: @escaping () -> Date = Date.init,
          suppressionWindow: TimeInterval = TagRuleAutoRunPolicy.suppressionWindow,
          skipNoticeInterval: TimeInterval = 10,
+         autoRunDebounce: TimeInterval = 1,
+         beginWriteBatch: @escaping () -> Void = { TagService.shared.beginChangeBatch() },
+         endWriteBatch: @escaping () -> Void = { TagService.shared.endChangeBatch() },
          didSkip: @escaping (String, Int) -> Void = { folder, count in
              TagRuleService.postRulesDidSkip(folder: folder, count: count)
          }) {
@@ -583,6 +673,9 @@ final class TagRuleService {
         self.clock = clock
         self.suppressionWindow = suppressionWindow
         self.skipNoticeInterval = skipNoticeInterval
+        self.autoRunDebounce = autoRunDebounce
+        self.beginWriteBatch = beginWriteBatch
+        self.endWriteBatch = endWriteBatch
         self.didSkip = didSkip
     }
 
@@ -595,7 +688,8 @@ final class TagRuleService {
     /// 订阅「目录加载完成」并自动运行规则。幂等：重复调用只保留一个观察者。
     ///
     /// 通知在主线程发出：规则/标签库快照仍在主线程读取（与 UI 写入同线程），
-    /// 只有预览/写入（读 xattr）派发到后台，避免阻塞目录渲染。
+    /// 之后按目录做 trailing 防抖（默认 1s）再切后台，FSEvents 刷新不会
+    /// 每 0.3s 重跑一次完整预览；后台只使用快照，永远不再碰标签库存储。
     func start() {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(
@@ -603,31 +697,95 @@ final class TagRuleService {
                 guard let self,
                       let path = note.userInfo?["path"] as? String,
                       let entries = note.userInfo?["entries"] as? [FileEntry] else { return }
-                let decision = self.autoRunDecision(path: path, entryCount: entries.count)
-                guard decision != .skipNoRules else { return }
-                DispatchQueue.global(qos: .utility).async {
-                    self.performAutoRun(decision: decision, path: path, entries: entries)
-                }
+                self.scheduleAutoRun(path: path, entries: entries)
             }
+    }
+
+    /// 观察者入口（主线程）：抓取规则 + 标签库快照，按目录 trailing 防抖。
+    /// 快照必须在调用线程完成，后台运行不得读取 `TagLibraryStore`。
+    func scheduleAutoRun(path: String, entries: [FileEntry],
+                         rules: [TagRule]? = nil,
+                         availableTags: Set<String>? = nil) {
+        guard !path.isEmpty else { return }
+        let snapshotRules = rules ?? store.rules
+        let snapshotTags = availableTags ?? self.availableTags()
+        let work = DispatchWorkItem { [weak self] in
+            self?.beginAutoRun(path: path, entries: entries,
+                               rules: snapshotRules, availableTags: snapshotTags)
+        }
+        autoRunLock.lock()
+        pendingAutoRuns[path]?.cancel()
+        pendingAutoRuns[path] = work
+        autoRunLock.unlock()
+        autoRunScheduler.asyncAfter(deadline: .now() + autoRunDebounce, execute: work)
+    }
+
+    /// 测试钩子：仍在防抖队列里等待的目录数（同目录只保留最新一条）。
+    var pendingAutoRunCount: Int {
+        autoRunLock.lock(); defer { autoRunLock.unlock() }
+        return pendingAutoRuns.count
+    }
+
+    /// 测试钩子：正在后台运行规则的目录数。
+    var inFlightAutoRunCount: Int {
+        autoRunLock.lock(); defer { autoRunLock.unlock() }
+        return coalescer.inFlight.count
+    }
+
+    private func beginAutoRun(path: String, entries: [FileEntry],
+                              rules: [TagRule], availableTags: Set<String>) {
+        autoRunLock.lock()
+        pendingAutoRuns.removeValue(forKey: path)
+        let begin = coalescer.begin(folder: path)
+        guard begin == .start else {
+            // 已有在途运行：只保留最新一次 trailing，结束后补跑。
+            trailingAutoRuns[path] = (entries, rules, availableTags)
+            autoRunLock.unlock()
+            return
+        }
+        autoRunLock.unlock()
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            let decision = TagRuleAutoRunPolicy.decision(rules: rules,
+                                                         availableTags: availableTags,
+                                                         folder: path,
+                                                         entryCount: entries.count)
+            self.performAutoRun(decision: decision, path: path, entries: entries, rules: rules,
+                                availableTags: availableTags)
+            self.finishAutoRun(path: path)
+        }
+    }
+
+    private func finishAutoRun(path: String) {
+        autoRunLock.lock()
+        let needsTrailing = coalescer.finish(folder: path)
+        let trailing = trailingAutoRuns.removeValue(forKey: path)
+        autoRunLock.unlock()
+        guard needsTrailing, let trailing else { return }
+        beginAutoRun(path: path, entries: trailing.entries,
+                     rules: trailing.rules, availableTags: trailing.availableTags)
     }
 
     /// 自动运行入口：门控 → 超限提示 / 运行（含撤销后的抑制窗口）。
     ///
     /// 同步执行（由观察者切到后台）；测试可直接调用并断言副作用。
+    /// 规则/标签库快照在调用线程抓取，避免后台访问存储。
     func handlePaneDidFinishLoading(path: String, entries: [FileEntry]) {
-        performAutoRun(decision: autoRunDecision(path: path, entryCount: entries.count),
-                       path: path, entries: entries)
-    }
-
-    private func autoRunDecision(path: String, entryCount: Int) -> TagRuleAutoRunDecision {
-        TagRuleAutoRunPolicy.decision(rules: store.rules,
-                                      availableTags: availableTags(),
-                                      folder: path,
-                                      entryCount: entryCount)
+        let rules = store.rules
+        let tags = availableTags()
+        let decision = TagRuleAutoRunPolicy.decision(rules: rules, availableTags: tags,
+                                                     folder: path, entryCount: entries.count)
+        performAutoRun(decision: decision, path: path, entries: entries, rules: rules,
+                       availableTags: tags)
     }
 
     private func performAutoRun(decision: TagRuleAutoRunDecision,
-                                path: String, entries: [FileEntry]) {
+                                path: String, entries: [FileEntry], rules: [TagRule],
+                                availableTags: Set<String>) {
+        // I2：无论本次是运行、超限还是无规则，评估之后都记录目录活动。
+        // 否则 FSEvents 刷新每 0.3s 一次就会把整目录预览反复重放。
+        defer { noteFolderActivity(path) }
         switch decision {
         case .skipNoRules:
             return
@@ -646,7 +804,8 @@ final class TagRuleService {
             lock.lock()
             defer { lock.unlock() }
             guard !isAutoRunSuppressed(folder: path) else { return }
-            _ = performRun(folder: path, entries: entries, trigger: .auto, rules: nil)
+            _ = performRun(folder: path, entries: entries, trigger: .auto, rules: rules,
+                           availableTags: availableTags)
         }
     }
 
@@ -685,11 +844,14 @@ final class TagRuleService {
 
     /// 只读预览：返回将会发生的变更，不写任何东西。
     ///
+    /// `availableTags` 由调用方在派发线程快照后传入；传 nil 时才回退读取
+    /// `TagLibraryStore`（该回退只允许在主线程发生）。
     /// 引用标签缺失的规则在这里统一停用（R8）：missingTag 引用不存在的标签
     /// 会命中全部文件，若照常执行会把标签从整目录删光。
-    func preview(folder: String, entries: [FileEntry], rules: [TagRule]? = nil) -> [TagRuleChange] {
+    func preview(folder: String, entries: [FileEntry], rules: [TagRule]? = nil,
+                 availableTags: Set<String>? = nil) -> [TagRuleChange] {
         let active = TagRuleAvailability.usable(rules ?? store.rules,
-                                                available: availableTags())
+                                                available: availableTags ?? self.availableTags())
         guard !active.isEmpty else { return [] }
         return entries.flatMap { entry in
             TagRuleEngine.evaluate(
@@ -709,22 +871,27 @@ final class TagRuleService {
     /// - 记录里的 `before` 用写前重读到的 `currentlyHas`，撤销只回滚自己真正写下的值。
     @discardableResult
     func run(folder: String, entries: [FileEntry], trigger: TagRunTrigger,
-             rules: [TagRule]? = nil) -> TagRunRecord? {
+             rules: [TagRule]? = nil, availableTags: Set<String>? = nil) -> TagRunRecord? {
         lock.lock()
         defer { lock.unlock() }
-        return performRun(folder: folder, entries: entries, trigger: trigger, rules: rules)
+        return performRun(folder: folder, entries: entries, trigger: trigger, rules: rules,
+                          availableTags: availableTags)
     }
 
     private func performRun(folder: String, entries: [FileEntry], trigger: TagRunTrigger,
-                            rules: [TagRule]?) -> TagRunRecord? {
+                            rules: [TagRule]?, availableTags: Set<String>? = nil) -> TagRunRecord? {
         // 自动运行有 5000 上限（防止切进超大目录即全量写 xattr）；
         // 手动运行是用户显式动作，也是超限提示的逃生口，不套用该上限。
         guard trigger == .manual || entries.count <= Self.maxEntriesPerRun else { return nil }
-        let changes = preview(folder: folder, entries: entries, rules: rules)
+        let changes = preview(folder: folder, entries: entries, rules: rules,
+                              availableTags: availableTags)
         guard !changes.isEmpty else { return nil }
 
         var recorded: [TagRuleChange] = []
         var failed = 0
+        // I2：一次运行内逐文件写 xattr，`.fileTagsDidChange` 合并到批次结束时广播一次。
+        beginWriteBatch()
+        defer { endWriteBatch() }
         for change in changes {
             // 净零变更没有可写内容，也绝不能挤掉真实撤销历史。
             guard change.before != change.after else { continue }
@@ -777,6 +944,7 @@ final class TagRuleService {
         guard run.status != .undone else { return .failed("该次运行已撤销") }
 
         var skipped: [TagUndoSkip] = []
+        var rolledBack = 0
         for change in run.changes {
             // 净零变更（add 后 remove）没有可回滚的内容。
             guard change.before != change.after else { continue }
@@ -797,9 +965,17 @@ final class TagRuleService {
             if case .failed = writeTags(Array(names), change.path) {
                 skipped.append(TagUndoSkip(path: change.path, tag: change.tag,
                                            reason: "写入失败"))
+            } else {
+                rolledBack += 1
             }
         }
-        runLog.markUndone(id: runID, conflicts: skipped.count)
+        // I7：只有真的回滚了至少一项才算「已撤销」。全部冲突时保持 `.partial`
+        // 并记录冲突数——用户修正冲突后还能重试这次撤销，不能把入口关死。
+        if skipped.isEmpty || rolledBack > 0 {
+            runLog.markUndone(id: runID, conflicts: skipped.count)
+        } else {
+            runLog.markPartial(id: runID, conflicts: skipped.count)
+        }
         // I3：撤销后同样抑制自动运行，目录重载不得把规则贴回去。
         noteFolderActivity(run.folder)
         // I7：撤销没有运行记录可刷新，单独广播「规则状态已变」，
