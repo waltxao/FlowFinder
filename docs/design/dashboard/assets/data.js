@@ -252,14 +252,14 @@ window.DASHBOARD_DATA = {
         "拖入文件到文件夹"
       ],
       states: ["默认", "选中", "多选", "空文件夹"],
-      gaps: ["无独立确认稿；沿用 B2 112×124/16/13，后续如需改再开决策"],
+      gaps: ["无独立确认稿；沿用 B2 112×124/16/13，后续如需改再开决策", "深色隔离走查通过（26103002，选中描边/标签胶囊正常）"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FileGridView.swift", symbol: "FileGridView" },
         { path: "FlowFinder/FlowFinder/UI/FFMainWindowMetrics.swift", symbol: "FFMainWindowMetrics.Grid" }
       ],
       ledgerTags: ["网格", "112", "124", "间距", "缩略图"],
-      evidence: [],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      evidence: [{ label: "2026-10-30 隔离真机 · 深色网格", path: "assets/evidence/grid/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
+      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "dock",
@@ -338,15 +338,15 @@ window.DASHBOARD_DATA = {
         "修改外观与工具栏即时生效"
       ],
       states: ["外观", "通用", "快捷键", "高级"],
-      gaps: ["未开始"],
+      gaps: ["未开始（B5 重设计）", "旧设置页深色稳态通过（26103002）：7 个子页均深底白字；系统外观切换瞬间有短暂浅色过渡", "旧设置页存在控件压住说明的布局问题（默认操作/默认域/恢复默认快捷键），随 B5 重设计修复"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/SettingsWindowController.swift", symbol: "SettingsWindowController" },
         { path: "FlowFinder/FlowFinder/UI/FFSettingsToolPage.swift", symbol: "FFSettingsToolPage" },
         { path: "FlowFinder/FlowFinder/UI/AppearanceSettingsView.swift", symbol: "AppearanceSettingsView" }
       ],
       ledgerTags: ["设置"],
-      evidence: [],
-      acceptance: { tests: "—", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      evidence: [{ label: "2026-10-30 隔离真机 · 深色通用设置", path: "assets/evidence/settings/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
+      acceptance: { tests: "—", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "tag-manager",
