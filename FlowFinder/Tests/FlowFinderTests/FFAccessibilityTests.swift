@@ -12,6 +12,34 @@ final class FFAccessibilityTests: XCTestCase {
         XCTAssertFalse(toolbar.displaySettingsButton.isHidden)
     }
 
+    func testDetailsCardDarkPaletteMeetsContrast() {
+        let palette = FFDetailsCardPalette.palette(isDark: true)
+        XCTAssertGreaterThanOrEqual(FFContrast.ratio(palette.text, palette.background), 4.5)
+        XCTAssertGreaterThanOrEqual(FFContrast.ratio(palette.secondary, palette.background), 3.0)
+
+        let rgb = palette.background.usingColorSpace(.deviceRGB)
+        XCTAssertLessThan(rgb?.brightnessComponent ?? 1, 0.35, "深色卡片必须是深底")
+    }
+
+    func testDetailsCardDarkUsesSubtleInputBorderAndHairline() {
+        let dark = FFDetailsCardPalette.palette(isDark: true)
+        XCTAssertLessThanOrEqual(dark.inputBorder.alphaComponent, 0.15)
+        XCTAssertLessThanOrEqual(dark.hairline.alphaComponent, 0.13)
+
+        let light = FFDetailsCardPalette.palette(isDark: false)
+        XCTAssertGreaterThan(light.inputBorder.alphaComponent, 0.3)
+        XCTAssertGreaterThan(light.hairline.alphaComponent, 0.3)
+
+        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: 240))
+        bar.appearance = NSAppearance(named: .darkAqua)
+        bar.update(with: [FileEntry(path: "/tmp/a.txt", name: "a.txt", isDirectory: false)])
+        bar.setTierForTesting(.large)
+        bar.refreshThemeColors()
+
+        XCTAssertEqual(bar.largeHandleHairlineAlphaForTesting, 0.12, accuracy: 0.02)
+        XCTAssertEqual(bar.largeDescBorderAlphaForTesting, 0.14, accuracy: 0.02)
+    }
+
     func testHitTargetsMeetDesktopMinimum() {
         XCTAssertGreaterThanOrEqual(FFVisualTokens.rowHeight, 24)
         XCTAssertGreaterThanOrEqual(FFVisualTokens.statusBarHeight, 24)

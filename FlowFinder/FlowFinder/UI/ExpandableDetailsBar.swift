@@ -177,11 +177,23 @@ final class FFDetailsGripHandle: NSView {
         addCursorRect(bounds, cursor: .resizeUpDown)
     }
 
+    func refreshAppearance() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let palette = FFDetailsCardPalette.palette(isDark: isDark)
+        capsule.backgroundColor = palette.handleFill.cgColor
+        capsule.borderColor = (isDark ? NSColor.white.withAlphaComponent(0.12)
+                                      : NSColor.black.withAlphaComponent(0.14)).cgColor
+        capsule.shadowOpacity = isDark ? 0.35 : 0.22
+    }
+
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         isHovering = true
         NSCursor.resizeUpDown.set()
-        capsule.backgroundColor = NSColor.white.cgColor
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let palette = FFDetailsCardPalette.palette(isDark: isDark)
+        capsule.backgroundColor = palette.handleFill.blended(withFraction: 0.12, of: .white)?.cgColor
+            ?? palette.handleFill.cgColor
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -189,7 +201,7 @@ final class FFDetailsGripHandle: NSView {
         guard !isDragging else { return }
         isHovering = false
         NSCursor.arrow.set()
-        capsule.backgroundColor = NSColor.white.withAlphaComponent(0.94).cgColor
+        refreshAppearance()
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -258,6 +270,13 @@ final class FFIconResizeHandle: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("FFIconResizeHandle 不支持 IB 初始化") }
+
+    func refreshAppearance() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let palette = FFDetailsCardPalette.palette(isDark: isDark)
+        layer?.backgroundColor = palette.handleFill.cgColor
+        layer?.borderColor = palette.border.cgColor
+    }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
@@ -610,6 +629,8 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private var gripHandle: FFDetailsGripHandle!
     /// 玻璃背景（macOS 26 NSGlassEffectView；旧系统 NSVisualEffectView）
     private var glassBackgroundView: NSView?
+    /// 深色玻璃染色层（确认稿 A：深玻璃，白字）
+    private var cardTintView: NSView?
     /// 玻璃描边（0.5pt separator）
     private var glassBorderView: NSView?
     /// 图标区容器（图标 + 右下角缩放手柄）
@@ -692,6 +713,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     private let largeHandleName = NSTextField(labelWithString: "")
     private let largeHandleSub = NSTextField(labelWithString: "")
     private let largeHandleChevron = NSImageView()
+    private var largeHandleHairline: NSView?
     private var largeHandleLeadingC: NSLayoutConstraint!
     private var largeHandleTrailingC: NSLayoutConstraint!
     private var expandedTopC: NSLayoutConstraint!
@@ -935,9 +957,18 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     // MARK: - Setup
 
     @objc func refreshThemeColors() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let palette = FFDetailsCardPalette.palette(isDark: isDark)
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            glassBorderView?.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.65).cgColor
+            cardTintView?.layer?.backgroundColor = palette.tint.cgColor
+            cardTintView?.isHidden = !isDark
+            glassBorderView?.layer?.borderColor = palette.border.cgColor
+            largeBody?.descBox.layer?.backgroundColor = palette.inputFill.cgColor
+            largeBody?.descBox.layer?.borderColor = palette.inputBorder.cgColor
+            largeHandleHairline?.layer?.backgroundColor = palette.hairline.cgColor
         }
+        gripHandle?.refreshAppearance()
+        iconResizeHandle?.refreshAppearance()
         needsDisplay = true
     }
 
@@ -983,6 +1014,20 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             ])
         }
 
+        let tint = NSView()
+        tint.translatesAutoresizingMaskIntoConstraints = false
+        tint.wantsLayer = true
+        tint.layer?.backgroundColor = NSColor.clear.cgColor
+        tint.isHidden = true
+        host.addSubview(tint)
+        cardTintView = tint
+        NSLayoutConstraint.activate([
+            tint.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            tint.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            tint.topAnchor.constraint(equalTo: host.topAnchor),
+            tint.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+
         let border = NSView()
         border.translatesAutoresizingMaskIntoConstraints = false
         border.wantsLayer = true
@@ -1021,6 +1066,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         // 玻璃作为**最底层兄弟视图**，内容在上方；避免玻璃直接作为容器拦截鼠标事件
         // （窗口级同款问题见 MainWindowController Bug 1 修复）。
         installGlassBackground()
+        refreshThemeColors()
         NotificationCenter.default.addObserver(
             self, selector: #selector(refreshThemeColors),
             name: .appearanceChanged, object: nil
@@ -1564,6 +1610,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         observeLayoutChanged()
         observePreviewSizeChanged()
         refresh()
+        refreshThemeColors()
     }
 
     /// 图标边长：设定值 / 列宽上限 / 当前内容高上限三者取小（D-04a）。
@@ -2174,6 +2221,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         hairline.wantsLayer = true
         hairline.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
         largeBottomHandle.addSubview(hairline)
+        largeHandleHairline = hairline
 
         largeHandleName.font = FFDesign.Text.baseSemibold
         largeHandleName.textColor = NSColor.labelColor
@@ -2599,6 +2647,14 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     var standardActionRowForTesting: NSStackView { standardActionRow }
     var largeTagsHostForTesting: NSView? { largeBody?.tagsHost }
     var largeDescBoxForTesting: NSView? { largeBody?.descBox }
+    var largeDescBorderAlphaForTesting: CGFloat {
+        guard let color = largeBody?.descBox.layer?.borderColor else { return 1 }
+        return NSColor(cgColor: color)?.alphaComponent ?? 1
+    }
+    var largeHandleHairlineAlphaForTesting: CGFloat {
+        guard let color = largeHandleHairline?.layer?.backgroundColor else { return 1 }
+        return NSColor(cgColor: color)?.alphaComponent ?? 1
+    }
     var tagsValueSuperviewForTesting: NSView? { tagsValueViewRef?.superview }
     var descriptionSuperviewForTesting: NSView? { descriptionField.superview }
     var tagsRowSuperviewForTesting: NSView? { tagsRowView }

@@ -1,6 +1,6 @@
 // 项目页数据：以 docs/HANDOVER.md 为当前真相，旧 handover HTML 仅补遗。
 window.DASHBOARD_PROJECT = {
-  generatedAt: '2026-10-28',
+  generatedAt: '2026-10-30',
   source: 'docs/HANDOVER.md + flowfinder-handover/flowfinder-handover.html（补遗）',
   note: '旧 handover HTML 已于 2026-10-28 归档；本页只保留仍有效的架构、技术栈与版本信息。',
   architecture: [
@@ -11,7 +11,7 @@ window.DASHBOARD_PROJECT = {
   stack: ['Swift / AppKit（部署目标 macOS 26.0）', 'Rust core + C ABI FFI', 'XCTest（Swift）+ cargo test（Rust）', 'Makefile + xcodebuild + 桌面副本自动部署'],
   versions: [
     { version: '0.8.0-b2 · 26102601', note: '最近 GitHub Release' },
-    { version: '0.8.0 · 26102804', note: '当前桌面副本（落后设计仪表盘工作区）' },
+    { version: '0.8.0 · 26103002', note: '当前桌面副本（设计仪表盘工作区）' },
     { version: 'docs/design-dashboard', note: '设计仪表盘分支（本地，未 push）' }
   ],
   features: [
@@ -21,7 +21,7 @@ window.DASHBOARD_PROJECT = {
     '保真轮：240 卡 A、主窗口三件套（密度/玻璃/侧栏）'
   ],
   todos: [
-    'B2 余项：深色逐屏验收（含底坞深色玻璃）',
+    'B2 余项：底坞深色 A 深玻璃已验，其余 15 模块深色逐屏验收待做',
     'B3 标签系统：标签管理页、规则面板、Finder 同步与 SMB 降级',
     'B4 查重页 + 任务中心标签页',
     'B5 设置/欢迎/预览/Sheets/五状态/批量压缩',
