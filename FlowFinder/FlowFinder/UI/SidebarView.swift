@@ -46,12 +46,14 @@ enum SidebarSectionKind {
     case favorites
     case places
     case tags
+    case smartFolders
 
     var title: String {
         switch self {
         case .favorites: return "个人收藏"
         case .places: return "位置"
         case .tags: return "标签"
+        case .smartFolders: return "智能文件夹"
         }
     }
 }
@@ -213,6 +215,11 @@ private class FFSidebarRowView: NSTableRowView, FFRegionAware {
     }
 }
 
+/// 智能文件夹行按钮：NSButton 没有 `representedObject`，用子类携带 `.savedSearch` 的 URL。
+private final class FFSmartFolderRowButton: NSButton {
+    var folderURL: URL?
+}
+
 // MARK: - SidebarView
 
 class SidebarView: NSView, FFRegionAware {
@@ -257,6 +264,10 @@ class SidebarView: NSView, FFRegionAware {
     private var scrollContentStack: NSStackView!
     /// 标签分区标题行（标题 + "+" 按钮）；P2 标签并入 outline 后整体移除
     private var tagsHeaderView: NSView!
+    /// B3 SF-2：智能文件夹分区（`~/Library/Saved Searches` 里的 `.savedSearch`）
+    private var smartFoldersSectionView: NSStackView!
+    /// 智能文件夹行容器（标题下方，随 `.smartFoldersDidChange` 重建）
+    private let smartFoldersStack = NSStackView()
 
     private var favoritesOutlineView: FFFNoDisclosureOutlineView!
     /// 任务 F10-5: 标签视图（垂直纵向排列：圆点 + 完整标签名，每行一个）（v0.6.6）
@@ -342,6 +353,14 @@ class SidebarView: NSView, FFRegionAware {
         tagsHeaderView = makeSidebarSectionHeader(SidebarSectionKind.tags.title, accessory: tagsAddButton)
         tagsTitleLabel = tagsHeaderView.subviews.compactMap { $0 as? NSTextField }.first
 
+        // B3 SF-2：智能文件夹分区。`+` 只发 `.createSmartFolderRequested`（编辑器由 Task 3 接管），
+        // 行点击只发 `.openSmartFolderRequested`（结果页由 Task 4 接管）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleSmartFoldersDidChange(_:)),
+            name: .smartFoldersDidChange, object: nil
+        )
+        smartFoldersSectionView = makeSmartFoldersSection()
+
         // 位置分区：标题 + 设备行（设备数据由 DeviceSidebarDataSource 后台加载）
         placesRowsStack = NSStackView()
         placesRowsStack.orientation = .vertical
@@ -424,15 +443,17 @@ class SidebarView: NSView, FFRegionAware {
         sidebarScrollView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(sidebarScrollView)
 
-        scrollContentStack = NSStackView(views: [favoritesOutlineView, placesSectionView, tagsHeaderView, tagFlowView])
+        scrollContentStack = NSStackView(views: [favoritesOutlineView, placesSectionView, tagsHeaderView,
+                                                tagFlowView, smartFoldersSectionView])
         scrollContentStack.orientation = .vertical
         scrollContentStack.alignment = .leading
         scrollContentStack.distribution = .fill
         scrollContentStack.spacing = 0
         scrollContentStack.translatesAutoresizingMaskIntoConstraints = false
-        // 三个分区之间留 16pt 区块间距（收藏 → 位置 → 标签），访达同构
+        // 分区之间留 16pt 区块间距（收藏 → 位置 → 标签 → 智能文件夹），访达同构
         scrollContentStack.setCustomSpacing(16, after: favoritesOutlineView)
         scrollContentStack.setCustomSpacing(16, after: placesSectionView)
+        scrollContentStack.setCustomSpacing(16, after: tagFlowView)
 
         // 滚动文档视图：isFlipped=true，内容天然贴顶（非 flipped 会导致内容贴底/顶部空白）
         let scrollContainer = FlippedSidebarContainer()
@@ -608,6 +629,195 @@ class SidebarView: NSView, FFRegionAware {
         ov.addTableColumn(column)
         ov.outlineTableColumn = column
         return ov
+    }
+
+    // MARK: - 智能文件夹分区（B3 SF-2）
+
+    /// 标题（右上「+」）+ 行栈。行只发意图通知，不直接打开编辑器/结果页。
+    private func makeSmartFoldersSection() -> NSStackView {
+        let addButton = NSButton()
+        addButton.bezelStyle = .inline
+        addButton.image = FFChromeIcon.image(.plus, size: 11)
+        addButton.imagePosition = .imageOnly
+        addButton.isBordered = false
+        addButton.contentTintColor = NSColor.secondaryLabelColor
+        addButton.target = self
+        addButton.action = #selector(addSmartFolderTapped)
+        addButton.toolTip = "新建智能文件夹"
+
+        let header = makeSidebarSectionHeader(SidebarSectionKind.smartFolders.title,
+                                              accessory: addButton)
+        smartFoldersStack.orientation = .vertical
+        smartFoldersStack.alignment = .leading
+        smartFoldersStack.spacing = 2
+        smartFoldersStack.translatesAutoresizingMaskIntoConstraints = false
+        rebuildSmartFolders()
+
+        let section = NSStackView(views: [header, smartFoldersStack])
+        section.orientation = .vertical
+        section.alignment = .leading
+        section.spacing = 6
+        section.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: section.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: section.trailingAnchor),
+            // 行与分区标题的 6pt 文字缩进对齐
+            smartFoldersStack.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 6),
+            smartFoldersStack.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -6),
+        ])
+        return section
+    }
+
+    private func rebuildSmartFolders() {
+        smartFoldersStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let folders = SmartFolderService.shared.folders
+        guard !folders.isEmpty else {
+            let empty = NSTextField(labelWithString: "暂无智能文件夹")
+            empty.font = NSFont.systemFont(ofSize: 11)
+            empty.textColor = .tertiaryLabelColor
+            smartFoldersStack.addArrangedSubview(empty)
+            return
+        }
+        for folder in folders {
+            let row = makeSmartFolderRow(folder)
+            smartFoldersStack.addArrangedSubview(row)
+            // 加进 stack 后再激活跨视图约束（否则两者还没有共同祖先）。
+            row.widthAnchor.constraint(equalTo: smartFoldersStack.widthAnchor).isActive = true
+        }
+    }
+
+    private func makeSmartFolderRow(_ folder: SmartFolder) -> NSButton {
+        let button = FFSmartFolderRowButton(title: folder.name, target: self,
+                                            action: #selector(smartFolderTapped(_:)))
+        button.bezelStyle = .inline
+        button.isBordered = false
+        button.alignment = .left
+        button.font = NSFont.systemFont(ofSize: 12)
+        // 智能文件夹行图标（SF Symbol，未登记在 FFChromeIcon 的导航图标表中）
+        button.image = NSImage(systemSymbolName: "sparkle.magnifyingglass",
+                               accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.toolTip = folder.url.path
+        button.folderURL = folder.url
+        button.menu = makeSmartFolderMenu(for: folder.url)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        return button
+    }
+
+    private func makeSmartFolderMenu(for url: URL) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(smartFolderMenuItem("打开", action: #selector(openSmartFolderMenu(_:)), url: url))
+        menu.addItem(smartFolderMenuItem("重命名…", action: #selector(renameSmartFolderMenu(_:)), url: url))
+        menu.addItem(smartFolderMenuItem("删除…", action: #selector(deleteSmartFolderMenu(_:)), url: url))
+        menu.addItem(.separator())
+        menu.addItem(smartFolderMenuItem("在 Finder 中显示",
+                                         action: #selector(revealSmartFolderMenu(_:)), url: url))
+        return menu
+    }
+
+    private func smartFolderMenuItem(_ title: String, action: Selector, url: URL) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = url
+        return item
+    }
+
+    /// 菜单项与行按钮只携带 URL；每次动作都从 service 的最新列表取对象，避免持有过期副本。
+    private func smartFolder(for represented: Any?) -> SmartFolder? {
+        guard let url = represented as? URL else { return nil }
+        return SmartFolderService.shared.folders.first {
+            $0.url.standardizedFileURL == url.standardizedFileURL
+        }
+    }
+
+    @objc private func smartFolderTapped(_ sender: NSButton) {
+        guard let button = sender as? FFSmartFolderRowButton,
+              let folder = smartFolder(for: button.folderURL) else { return }
+        requestOpenSmartFolder(folder)
+    }
+
+    @objc private func openSmartFolderMenu(_ sender: NSMenuItem) {
+        guard let folder = smartFolder(for: sender.representedObject) else { return }
+        requestOpenSmartFolder(folder)
+    }
+
+    @objc private func revealSmartFolderMenu(_ sender: NSMenuItem) {
+        guard let folder = smartFolder(for: sender.representedObject) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([folder.url])
+    }
+
+    @objc private func renameSmartFolderMenu(_ sender: NSMenuItem) {
+        guard let folder = smartFolder(for: sender.representedObject) else { return }
+        let alert = NSAlert()
+        alert.messageText = "重命名智能文件夹"
+        alert.informativeText = "为「\(folder.name)」输入新名称。"
+        alert.addButton(withTitle: "重命名")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = folder.name
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        runSmartFolderAlert(alert) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            do {
+                _ = try SmartFolderService.shared.rename(folder, to: field.stringValue)
+            } catch {
+                self?.presentSmartFolderError("无法重命名智能文件夹", error: error)
+            }
+        }
+    }
+
+    @objc private func deleteSmartFolderMenu(_ sender: NSMenuItem) {
+        guard let folder = smartFolder(for: sender.representedObject) else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "删除「\(folder.name)」？"
+        alert.informativeText = "仅从侧栏移除这个智能文件夹，不会删除任何文件。"
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
+        alert.buttons.first?.hasDestructiveAction = true
+        runSmartFolderAlert(alert) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            SmartFolderService.shared.delete(folder)
+        }
+    }
+
+    /// 行点击/「打开」菜单：只发意图；object 携带发起窗口，后续任务可据此做窗口级作用域。
+    private func requestOpenSmartFolder(_ folder: SmartFolder) {
+        NotificationCenter.default.post(name: .openSmartFolderRequested, object: window,
+                                        userInfo: ["folder": folder])
+    }
+
+    @objc private func addSmartFolderTapped() {
+        // 编辑器由 Task 3 的 MainWindowController 打开；这里只发意图。
+        NotificationCenter.default.post(name: .createSmartFolderRequested, object: window)
+    }
+
+    @objc private func handleSmartFoldersDidChange(_ notification: Notification) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.rebuildSmartFolders() }
+            return
+        }
+        rebuildSmartFolders()
+    }
+
+    private func runSmartFolderAlert(_ alert: NSAlert,
+                                     completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(alert.runModal())
+        }
+    }
+
+    private func presentSmartFolderError(_ message: String, error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "好")
+        runSmartFolderAlert(alert) { _ in }
     }
 
     // 任务 F10-3: 设备区域已迁移至 MainWindowController，SidebarView 不再监听卷挂载/卸载通知（v0.6.6）

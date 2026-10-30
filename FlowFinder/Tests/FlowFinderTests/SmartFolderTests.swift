@@ -380,6 +380,100 @@ final class SmartFolderTests: XCTestCase {
         XCTAssertEqual(final.criteria, criteria)
     }
 
+    // MARK: - Service（Task 2）
+
+    private func makeTempDirectory() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("smarts-\(UUID())", isDirectory: true)
+    }
+
+    func testServiceCreatesRenamesAndDeletesSavedSearch() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "报表", criteria: SmartFolderCriteria(nameContains: "报表")))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.url.path))
+        XCTAssertEqual(service.folders.map(\.name), ["报表"])
+
+        let renamed = try XCTUnwrap(service.rename(folder, to: "月度报表"))
+        XCTAssertEqual(renamed.name, "月度报表")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: renamed.url.path))
+
+        service.delete(renamed)
+        XCTAssertTrue(service.folders.isEmpty)
+    }
+
+    /// 规格：服务写入 `~/Library/Saved Searches`，目录缺失时必须先创建。
+    /// 判据：目录不存在时 `create` 必须落盘；只 `write` 不建目录的实现会抛错。
+    func testServiceCreatesSavedSearchesDirectoryWhenMissing() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "报表", criteria: SmartFolderCriteria(nameContains: "报表")))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.url.path))
+        XCTAssertEqual(service.folders.map(\.name), ["报表"])
+    }
+
+    /// 判据：重命名为原名必须是无操作。把自身文件当作重名冲突的实现会生成「报表 2.savedSearch」。
+    func testServiceRenameToSameNameKeepsSingleFile() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "报表", criteria: SmartFolderCriteria(nameContains: "报表")))
+        let renamed = try XCTUnwrap(service.rename(folder, to: "报表"))
+        // 临时目录在 /var 下，目录枚举返回 /private/var：同一文件按标准化路径比较。
+        XCTAssertEqual(renamed.url.standardizedFileURL, folder.url.standardizedFileURL)
+        XCTAssertEqual(service.folders.map { $0.url.standardizedFileURL },
+                       [folder.url.standardizedFileURL])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["报表.savedSearch"])
+    }
+
+    /// 判据：每次增删改都必须发 `.smartFoldersDidChange`（侧栏据此重建行）。
+    func testServicePostsSmartFoldersDidChangeOnMutations() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SmartFolderService(directory: dir)
+        var posts = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: .smartFoldersDidChange, object: nil, queue: nil
+        ) { _ in posts += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let folder = try XCTUnwrap(service.create(name: "报表", criteria: SmartFolderCriteria(nameContains: "报表")))
+        XCTAssertEqual(posts, 1, "create 后应发一次变更通知")
+        let renamed = try XCTUnwrap(service.rename(folder, to: "月度报表"))
+        XCTAssertEqual(posts, 2, "rename 后应发一次变更通知")
+        service.delete(renamed)
+        XCTAssertEqual(posts, 3, "delete 后应发一次变更通知")
+    }
+
+    /// 判据：构造服务只加载、不广播。计划代码在 `init` 里 `reload()`（会 post）；
+    /// 观察者若在回调里访问 `SmartFolderService.shared`，会重入 `dispatch_once` 静态初始化
+    /// （独立探针实测：`_dispatch_once_wait` 后 SIGTRAP，exit 133）。
+    func testServiceInitialLoadDoesNotPostChangeNotification() throws {
+        let dir = makeTempDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var posts = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: .smartFoldersDidChange, object: nil, queue: nil
+        ) { _ in posts += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        _ = SmartFolderService(directory: dir)
+        XCTAssertEqual(posts, 0, "构造时只加载，不应广播变更通知")
+    }
+
     /// 人工 Finder 探针夹具：固定路径，供 Step 6 用 `open` 打开（不弹任何授权对话框）。
     func testWritesProbeFixtureForFinderGate() throws {
         let url = URL(fileURLWithPath: "/tmp/ff-smartfolder-probe.savedSearch")

@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 
@@ -482,4 +483,92 @@ enum SavedSearchCodec {
             tags: dict["tags"] as? [String] ?? []
         )
     }
+}
+
+/// `~/Library/Saved Searches` 的智能文件夹服务：列表、创建、重命名、删除。
+///
+/// 所有 UI 通过 `SmartFolderService.shared` 使用；`directory` 可注入，测试只操作临时目录，
+/// 不会读写用户真实的 Saved Searches。每次列表变化都广播 `.smartFoldersDidChange`。
+final class SmartFolderService {
+    static let shared = SmartFolderService()
+    private(set) var folders: [SmartFolder] = []
+    private let directory: URL
+
+    init(directory: URL = SmartFolderService.defaultDirectory()) {
+        self.directory = directory
+        // 只加载、不广播：`init` 期间 `shared` 仍在 dispatch_once 内，
+        // 观察者若在回调里访问 `SmartFolderService.shared` 会重入静态初始化并崩溃。
+        loadFolders()
+    }
+
+    static func defaultDirectory() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Saved Searches", isDirectory: true)
+    }
+
+    /// 重新扫描目录并广播 `.smartFoldersDidChange`（侧栏据此重建行）。
+    func reload() {
+        loadFolders()
+        NotificationCenter.default.post(name: .smartFoldersDidChange, object: nil)
+    }
+
+    private func loadFolders() {
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles])) ?? []
+        folders = urls.filter { $0.pathExtension == "savedSearch" }
+            .compactMap(SavedSearchCodec.read)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func create(name: String, criteria: SmartFolderCriteria) throws -> SmartFolder? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        // 首次使用时 `~/Library/Saved Searches` 可能不存在；写入前先补建目录。
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = uniqueURL(for: trimmed)
+        let folder = SmartFolder(url: url, name: trimmed, criteria: criteria)
+        try SavedSearchCodec.write(folder, to: url)
+        reload()
+        return folder
+    }
+
+    func rename(_ folder: SmartFolder, to newName: String) throws -> SmartFolder? {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        // 同名为无操作：否则 uniqueURL 会把自身文件当作重名冲突，产生「名字 2」副本。
+        guard trimmed != folder.name else { return folder }
+        let url = uniqueURL(for: trimmed)
+        let updated = SmartFolder(url: url, name: trimmed, criteria: folder.criteria)
+        try SavedSearchCodec.write(updated, to: url)
+        try? FileManager.default.removeItem(at: folder.url)
+        reload()
+        return updated
+    }
+
+    func delete(_ folder: SmartFolder) {
+        try? FileManager.default.removeItem(at: folder.url)
+        reload()
+    }
+
+    /// 在 Finder 中打开智能文件夹（打开 `.savedSearch` 即显示其搜索结果）。
+    func openInFinder(_ folder: SmartFolder) {
+        NSWorkspace.shared.open(folder.url)
+    }
+
+    private func uniqueURL(for name: String) -> URL {
+        var candidate = directory.appendingPathComponent("\(name).savedSearch")
+        var index = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = directory.appendingPathComponent("\(name) \(index).savedSearch")
+            index += 1
+        }
+        return candidate
+    }
+}
+
+extension Notification.Name {
+    static let smartFoldersDidChange = Notification.Name("SmartFoldersDidChange")
+    static let openSmartFolderRequested = Notification.Name("OpenSmartFolderRequested")
+    static let createSmartFolderRequested = Notification.Name("CreateSmartFolderRequested")
 }
