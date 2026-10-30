@@ -33,4 +33,43 @@ final class TagSystemTests: XCTestCase {
         XCTAssertEqual(tag.colorIndex, .blue)
         XCTAssertEqual(tag.color, TagColor.blue.hex)
     }
+
+    /// 真实桥接边界：临时文件走一遍 setTags -> 原生 xattr -> getTags，
+    /// 锁死 Finder 索引（红=6）。若 TagBridge 内部再引入本地映射表，本测试必须失败。
+    func testBridgeWritesFinderRedIndex6AndReadsBackRed() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff-tagbridge-\(UUID().uuidString).txt")
+        try "x".write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        XCTAssertTrue(TagBridge.shared.setTags([Tag(name: "回归红", color: "#FF3B30")], path: url.path),
+                      "setTags 应成功写入临时文件")
+
+        // 绕过 TagBridge 直接读原生 xattr，验证真正落盘的内容
+        let data = try XCTUnwrap(xattrData(path: url.path, name: "com.apple.metadata:_kMDItemUserTags"),
+                                 "应写入 Finder 原生标签 xattr")
+        var format = PropertyListSerialization.PropertyListFormat.xml
+        let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: &format)
+        XCTAssertEqual(format, .binary, "Finder 原生标签必须是 binary plist")
+        let array = try XCTUnwrap(plist as? [String])
+        XCTAssertEqual(array, ["回归红\n6"],
+                       "红色必须写成 Finder 索引 6（0=无色,1=灰,2=绿,3=紫,4=蓝,5=黄,6=红,7=橙），实际: \(array)")
+
+        let readBack = try XCTUnwrap(TagBridge.shared.getTags(path: url.path).first { $0.name == "回归红" })
+        XCTAssertEqual(readBack.colorIndex, .red)
+
+        // 移除自有 xattr 后仅凭 Finder 原生标签读回，锁死读方向的索引映射
+        removexattr(url.path, "com.flowfinder.tags", 0)
+        TagBridge.shared.invalidateCache(path: url.path)
+        let nativeOnly = try XCTUnwrap(TagBridge.shared.getTags(path: url.path).first { $0.name == "回归红" })
+        XCTAssertEqual(nativeOnly.colorIndex, .red, "仅凭 Finder 原生索引 6 也必须读回红色")
+    }
+
+    private func xattrData(path: String, name: String) -> Data? {
+        let length = getxattr(path, name, nil, 0, 0, 0)
+        guard length > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: length)
+        guard getxattr(path, name, &buffer, length, 0, 0) == length else { return nil }
+        return Data(buffer)
+    }
 }
