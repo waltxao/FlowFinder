@@ -73,3 +73,187 @@ public enum TagColor: Int, CaseIterable, Codable, Equatable {
         return best?.0 ?? .grey
     }
 }
+
+// MARK: - 标签库
+
+/// 标签库的落盘条目。
+///
+/// 身份仍是规范化名称；`id` 只用于 UI 侧引用（设置页先取快照、
+/// 之后按 id 改色/排序/删除），必须跨读取稳定，否则那些操作会静默失配。
+struct TagLibraryEntry: Codable, Equatable {
+    var id: String
+    var name: String
+    var colorIndex: TagColor
+    var order: Int
+
+    init(id: String = UUID().uuidString,
+         name: String,
+         colorIndex: TagColor,
+         order: Int) {
+        self.id = id
+        self.name = name
+        self.colorIndex = colorIndex
+        self.order = order
+    }
+}
+
+enum TagLibraryMutation: Equatable {
+    case added(String)
+    case renamed(from: String, to: String)
+    case merged(into: String)
+    case rejected(String)
+}
+
+/// 标签定义的唯一真值，落盘到
+/// `~/Library/Application Support/FlowFinder/Tags/TagLibrary.json`。
+/// 首次使用且本地无库时从旧 UserDefaults 键迁移，再回落默认三标签。
+final class TagLibraryStore {
+    static let shared = TagLibraryStore()
+
+    private(set) var entries: [TagLibraryEntry] = []
+    private let fileURL: URL
+    private let queue = DispatchQueue(label: "com.flowfinder.taglibrary")
+
+    init(fileURL: URL = TagLibraryStore.defaultURL()) {
+        self.fileURL = fileURL
+        reload()
+    }
+
+    static func defaultURL() -> URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory,
+                                               in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let dir = support.appendingPathComponent("FlowFinder/Tags", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("TagLibrary.json")
+    }
+
+    var tags: [Tag] {
+        entries.sorted { $0.order < $1.order }
+            .map { tag(from: $0) }
+    }
+
+    func tag(named name: String) -> Tag? {
+        let key = TagIndexStore.normalize(name)
+        return entries.first { TagIndexStore.normalize($0.name) == key }
+            .map { tag(from: $0) }
+    }
+
+    @discardableResult
+    func add(name: String, color: TagColor) -> Tag? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let existing = tag(named: trimmed) { return existing }
+        let entry = TagLibraryEntry(name: trimmed, colorIndex: color, order: entries.count)
+        entries.append(entry)
+        save()
+        postChange()
+        return tag(from: entry)
+    }
+
+    @discardableResult
+    func rename(named oldName: String, to newName: String) -> TagLibraryMutation {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = entries.firstIndex(where: {
+                  TagIndexStore.normalize($0.name) == TagIndexStore.normalize(oldName)
+              })
+        else { return .rejected("名称为空或标签不存在") }
+
+        if let target = entries.firstIndex(where: {
+            $0.order != entries[index].order
+                && TagIndexStore.normalize($0.name) == TagIndexStore.normalize(trimmed)
+        }) {
+            let targetName = entries[target].name
+            entries.remove(at: index)
+            normalizeOrders()
+            save()
+            postChange()
+            return .merged(into: targetName)
+        }
+
+        let previous = entries[index].name
+        entries[index].name = trimmed
+        save()
+        postChange()
+        return .renamed(from: previous, to: trimmed)
+    }
+
+    func setColor(named name: String, color: TagColor) {
+        guard let index = entries.firstIndex(where: {
+            TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name)
+        }) else { return }
+        entries[index].colorIndex = color
+        save()
+        postChange()
+    }
+
+    func delete(named name: String) {
+        entries.removeAll { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name) }
+        normalizeOrders()
+        save()
+        postChange()
+    }
+
+    func move(named name: String, to destination: Int) {
+        guard let index = entries.firstIndex(where: {
+            TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name)
+        }) else { return }
+        let entry = entries.remove(at: index)
+        entries.insert(entry, at: min(max(destination, 0), entries.count))
+        normalizeOrders()
+        save()
+        postChange()
+    }
+
+    func migrateLegacyDefaultsIfNeeded(defaults: UserDefaults = .standard) {
+        guard entries.isEmpty,
+              let data = defaults.data(forKey: FFUserDefaultsKeys.sidebarTags),
+              let legacy = try? JSONDecoder().decode([Tag].self, from: data),
+              !legacy.isEmpty
+        else {
+            if entries.isEmpty {
+                entries = [TagLibraryEntry(name: "重要", colorIndex: .red, order: 0),
+                           TagLibraryEntry(name: "工作", colorIndex: .blue, order: 1),
+                           TagLibraryEntry(name: "个人", colorIndex: .green, order: 2)]
+                save()
+            }
+            return
+        }
+        var seen = Set<String>()
+        entries = legacy.compactMap { tag in
+            let key = TagIndexStore.normalize(tag.name)
+            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+            return TagLibraryEntry(id: tag.id,
+                                   name: tag.name,
+                                   colorIndex: tag.colorIndex,
+                                   order: seen.count - 1)
+        }
+        save()
+        postChange()
+    }
+
+    private func tag(from entry: TagLibraryEntry) -> Tag {
+        Tag(id: entry.id, name: entry.name, colorIndex: entry.colorIndex)
+    }
+
+    private func normalizeOrders() {
+        for index in entries.indices { entries[index].order = index }
+    }
+
+    private func reload() {
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode([TagLibraryEntry].self, from: data)
+        else { return }
+        entries = decoded
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    private func postChange() {
+        NotificationCenter.default.post(name: .sidebarTagsDidRefresh, object: nil)
+    }
+}

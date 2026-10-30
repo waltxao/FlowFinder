@@ -72,4 +72,49 @@ final class TagSystemTests: XCTestCase {
         guard getxattr(path, name, &buffer, length, 0, 0) == length else { return nil }
         return Data(buffer)
     }
+
+    func testTagLibraryCRUDAndMerge() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-\(UUID().uuidString).json")
+        let store = TagLibraryStore(fileURL: url)
+        XCTAssertNil(store.tag(named: "工作"))
+        XCTAssertEqual(store.add(name: "工作", color: .blue)?.name, "工作")
+        XCTAssertEqual(store.add(name: "工作", color: .red)?.colorIndex, .blue, "重名返回已有项，不改变颜色")
+
+        _ = store.add(name: "重要", color: .red)
+        let merged = store.rename(named: "工作", to: "重要")
+        XCTAssertEqual(merged, .merged(into: "重要"))
+        XCTAssertNil(store.tag(named: "工作"))
+        XCTAssertEqual(store.entries.count, 1)
+
+        let renamed = store.rename(named: "重要", to: "紧急")
+        XCTAssertEqual(renamed, .renamed(from: "重要", to: "紧急"))
+        XCTAssertEqual(store.tag(named: "紧急")?.colorIndex, .red)
+
+        store.setColor(named: "紧急", color: .green)
+        XCTAssertEqual(store.tag(named: "紧急")?.colorIndex, .green)
+
+        store.delete(named: "紧急")
+        XCTAssertTrue(store.entries.isEmpty)
+    }
+
+    func testTagLibraryPersistsAndMigratesLegacyDefaults() throws {
+        let suite = "TagLibraryTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(try JSONEncoder().encode([Tag(name: "旧蓝", color: "#007AFF"),
+                                              Tag(name: "自定义", color: "#FF00AA")]),
+                     forKey: FFUserDefaultsKeys.sidebarTags)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-\(UUID().uuidString).json")
+        let store = TagLibraryStore(fileURL: url)
+        store.migrateLegacyDefaultsIfNeeded(defaults: defaults)
+        XCTAssertEqual(store.tag(named: "旧蓝")?.colorIndex, .blue)
+        // #FF00AA 到紫 #BF5AF2 的 RGB 距离平方为 17380，到红 #FF3B30 为 18365，
+        // 最近色按定义是紫（brief 原写 .red，经 fromHex 实测为 .purple）
+        XCTAssertEqual(store.tag(named: "自定义")?.colorIndex, .purple)
+
+        let reloaded = TagLibraryStore(fileURL: url)
+        XCTAssertEqual(reloaded.entries.map(\.name), store.entries.map(\.name))
+    }
 }
