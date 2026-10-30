@@ -695,10 +695,23 @@ final class TagRuleService {
         observer = NotificationCenter.default.addObserver(
             forName: .paneDidFinishLoading, object: nil, queue: .main) { [weak self] note in
                 guard let self,
+                      Self.shouldScheduleAutoRun(userInfo: note.userInfo),
                       let path = note.userInfo?["path"] as? String,
                       let entries = note.userInfo?["entries"] as? [FileEntry] else { return }
                 self.scheduleAutoRun(path: path, entries: entries)
             }
+    }
+
+    /// 是否应针对这次「加载完成」自动运行规则。
+    ///
+    /// 智能文件夹结果来自 Spotlight 虚拟源，不是真实目录；把虚拟路径当成目录跑规则
+    /// 既没有意义（会尝试给真实文件打标签但目录上下文是 `.savedSearch`），
+    /// 也会在实时更新时反复触发。PaneState 会在 userInfo 里带 `isSmartFolder: true`。
+    static func shouldScheduleAutoRun(userInfo: [AnyHashable: Any]?) -> Bool {
+        guard let userInfo,
+              userInfo["path"] is String,
+              userInfo["entries"] is [FileEntry] else { return false }
+        return (userInfo["isSmartFolder"] as? Bool) != true
     }
 
     /// 观察者入口（主线程）：抓取规则 + 标签库快照，按目录 trailing 防抖。

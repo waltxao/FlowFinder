@@ -65,6 +65,8 @@ extension MainWindowController: PaneTabStripDelegate {
             } else if store.active.toolID == .tagManager {
                 FFTagManagerToolPage.shared.attach(to: host)
             }
+            // review I2：工具标签激活时面板不可见，停止智能文件夹查询。
+            viewModel(for: side).suspendSmartFolderQuery()
             host.showTool()
         }
         refreshTitleHeaderMode(side: side)
@@ -89,7 +91,10 @@ extension MainWindowController: PaneTabStripDelegate {
     func newTab(in side: PaneSide, path: String? = nil) -> Bool {
         guard let store = tabsStore(for: side) else { return false }
         let vm = viewModel(for: side)
-        store.updateActiveState(vm.captureSession())
+        // review I3：工具标签激活时不能把文件面板状态写进工具标签。
+        if store.active.isFileTab {
+            store.updateActiveState(vm.captureSession())
+        }
 
         var state = vm.captureSession()
         if let path = path, !path.isEmpty {
@@ -367,10 +372,21 @@ extension MainWindowController: PaneTabStripDelegate {
         let vm = viewModel(for: side)
         // 工具标签不恢复文件会话，避免打开设置时触发无关目录加载。
         if store.active.toolID == nil {
+            // restoreSession → refresh 会按重载语义重启智能文件夹查询（review I2/I5）。
             vm.restoreSession(store.active.state)
+            vm.resumeSmartFolderQueryIfNeeded()
+        } else {
+            // review I2：切到工具标签后停止智能文件夹查询（保留虚拟源与结果）。
+            vm.suspendSmartFolderQuery()
         }
         applyActiveTabContent(side: side)
         refreshTabStrip(side: side)
+    }
+
+    /// review I2：某一侧重新可见时，仅在激活的是文件标签时重启被暂停的智能文件夹查询。
+    func resumeSmartFolderQueryIfVisible(side: PaneSide) {
+        guard let store = tabsStore(for: side), store.active.isFileTab else { return }
+        viewModel(for: side).resumeSmartFolderQueryIfNeeded()
     }
 
     // MARK: - 双栏 → 单栏标签合并（2026-10-27 B0）
@@ -408,6 +424,8 @@ extension MainWindowController: PaneTabStripDelegate {
             unusedAutoIDs: unusedAutoIDs)
         visibleStore.replaceAll(result.tabs, activeIndex: result.activeIndex)
 
+        // review I2：隐藏侧不可见 → 停止其智能文件夹查询（保留虚拟源与结果）。
+        viewModel(for: hiddenSide).suspendSmartFolderQuery()
         var defaultSession = PaneTabSession(state: viewModel(for: hiddenSide).captureSession())
         defaultSession.isAutoCreatedDefault = true
         hiddenStore.replaceAll([defaultSession])

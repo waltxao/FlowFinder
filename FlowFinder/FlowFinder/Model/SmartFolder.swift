@@ -662,6 +662,9 @@ enum SmartFolderActionPolicy {
         case paste
         case dropIn
         case duplicate
+        /// 目录范围工具（重复文件扫描 / 批量整理 / 前往文件夹预填）：
+        /// 智能文件夹的 `path` 只是 `.savedSearch` 文件，不是可扫描/整理的目录。
+        case directoryTool
     }
 
     static func isAllowed(_: Change, isSmartFolder: Bool) -> Bool {
@@ -669,16 +672,121 @@ enum SmartFolderActionPolicy {
     }
 }
 
+/// B3 SF-4 review C1：Spotlight 索引状态 → 智能文件夹能否打开 / 查询范围。
+///
+/// 全部本地卷都未建立索引时不能「查询后显示 0 项」——那会把不可用伪装成空结果。
+/// 部分卷未索引时只用已索引卷作为 `searchScopes`，并把说明作为非阻塞状态带出去。
+struct SmartFolderAvailability: Equatable {
+    /// 规格 §5.5 的固定文案；不可用时直接展示在列表状态页。
+    static let unavailableText = "该卷未建立 Spotlight 索引，智能文件夹结果不可用"
+
+    let isAvailable: Bool
+    let indexedScopes: [URL]
+    let partialNote: String?
+    let unavailableMessage: String?
+
+    static func resolve(_ status: SpotlightIndexStatus) -> SmartFolderAvailability {
+        if status.isFullyUnindexed {
+            return SmartFolderAvailability(isAvailable: false,
+                                           indexedScopes: [],
+                                           partialNote: nil,
+                                           unavailableMessage: unavailableText)
+        }
+        return SmartFolderAvailability(isAvailable: true,
+                                       indexedScopes: status.indexedScopes,
+                                       partialNote: status.partialNote,
+                                       unavailableMessage: nil)
+    }
+
+    /// 与 `SpotlightIndexStatus.searchScopes` 一致：可用但探测不到卷信息时退回全本机范围；
+    /// 不可用时为空（调用方不得启动查询）。
+    var searchScopes: [Any] {
+        guard isAvailable else { return [] }
+        return indexedScopes.isEmpty ? [NSMetadataQueryLocalComputerScope] : indexedScopes
+    }
+}
+
+/// 一条 Spotlight 结果的内存快照。
+///
+/// `NSMetadataItem` 只能在查询线程安全读取，且逐条 `value(forAttribute:)` 仍是主线程开销；
+/// 这里先把需要的属性一次性抄进纯值类型，映射成 `FileEntry` 的工作放到后台队列，
+/// 避免旧实现「结果页每条路径一次 `attributesOfItem`（磁盘 stat）」卡住主线程。
+struct SmartFolderQueryItem: Equatable {
+    let path: String
+    let name: String
+    let isDirectory: Bool
+    let isSymlink: Bool
+    let isHidden: Bool
+    let size: UInt64
+    let modificationDate: Date
+    let creationDate: Date
+
+    init(path: String, name: String, isDirectory: Bool, isSymlink: Bool,
+         isHidden: Bool, size: UInt64, modificationDate: Date, creationDate: Date) {
+        self.path = path
+        self.name = name
+        self.isDirectory = isDirectory
+        self.isSymlink = isSymlink
+        self.isHidden = isHidden
+        self.size = size
+        self.modificationDate = modificationDate
+        self.creationDate = creationDate
+    }
+
+    /// 从 `NSMetadataItem` 抄属性（无磁盘 I/O）。
+    init?(item: NSMetadataItem) {
+        guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else {
+            return nil
+        }
+        let name = (item.value(forAttribute: NSMetadataItemFSNameKey) as? String)
+            ?? (path as NSString).lastPathComponent
+        let contentType = item.value(forAttribute: NSMetadataItemContentTypeKey) as? String
+        let isDirectory = contentType == "public.folder"
+        let isSymlink = contentType == "public.symlink"
+        let invisible = (item.value(forAttribute: "kMDItemFSInvisible") as? NSNumber)?.boolValue ?? false
+        let size = (item.value(forAttribute: NSMetadataItemFSSizeKey) as? NSNumber)?.uint64Value ?? 0
+        let modified = (item.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date)
+            ?? (item.value(forAttribute: "kMDItemFSCreationDate") as? Date)
+            ?? Date()
+        let created = (item.value(forAttribute: NSMetadataItemFSCreationDateKey) as? Date) ?? modified
+
+        self.init(path: path, name: name, isDirectory: isDirectory,
+                  isSymlink: isSymlink, isHidden: invisible || name.hasPrefix("."),
+                  size: size, modificationDate: modified, creationDate: created)
+    }
+}
+
+/// 一次查询的完整结果（含被截断时的说明）。
+struct SmartFolderQueryResult: Equatable {
+    let entries: [FileEntry]
+    let truncationMessage: String?
+}
+
+/// `PaneViewModel` 使用的查询驱动接口：测试可注入 start/stop 计数器替身。
+protocol SmartFolderQueryDriving: AnyObject {
+    func start(criteria: SmartFolderCriteria,
+               searchScopes: [Any],
+               handler: @escaping (SmartFolderQueryResult) -> Void)
+    func stop()
+}
+
 /// B3 SF-4：`NSMetadataQuery` 实时结果 → `[FileEntry]` 的查询驱动。
 ///
-/// `entries(from:)` 是纯路径映射（单测不依赖 Spotlight 索引状态）；
-/// `start/stop` 由 `PaneViewModel` 在进入/离开智能文件夹时管理。
-final class SmartFolderQueryController {
+/// `entries(from:)`（路径版）仅供单测/旧调用做纯映射；生产路径使用
+/// `SmartFolderQueryItem`（Spotlight 元数据）并在后台队列映射，主线程只做结果提取。
+final class SmartFolderQueryController: SmartFolderQueryDriving {
+    /// 结果上限：与命中数计数器一致；超过后截断并给明确说明，避免列表被超大结果拖死。
+    static let maxResults = 5000
+    static let truncationText = "结果超过 \(maxResults) 项，仅显示前 \(maxResults) 项，可用更精确的条件缩小范围"
+
     private var query: NSMetadataQuery?
-    private var handler: (([FileEntry]) -> Void)?
+    private var handler: ((SmartFolderQueryResult) -> Void)?
     private var observations: [NSObjectProtocol] = []
+    /// start/stop 代次：迟到的后台映射结果不得写进新一轮查询。
+    private var generation = 0
 
     /// 路径 → `FileEntry`：不存在的 stale 路径跳过，顺序保持 Spotlight 返回顺序。
+    /// 需要读磁盘，仅用于单测与无 Spotlight 元数据的旧路径；结果页走 `entries(fromItems:)`。
     static func entries(from paths: [String]) -> [FileEntry] {
         let fileManager = FileManager.default
         return paths.compactMap { path in
@@ -706,11 +814,36 @@ final class SmartFolderQueryController {
         }
     }
 
-    func start(criteria: SmartFolderCriteria, handler: @escaping ([FileEntry]) -> Void) {
+    /// Spotlight 元数据 → `FileEntry` 的纯映射（不触碰磁盘），并执行上限截断。
+    /// 主线程完成 NSMetadataItem 属性提取后，本函数在后台队列执行。
+    static func entries(fromItems items: [SmartFolderQueryItem]) -> SmartFolderQueryResult {
+        let capped = items.count > maxResults ? Array(items.prefix(maxResults)) : items
+        let entries = capped.map { item in
+            FileEntry(path: item.path,
+                      name: item.name,
+                      isDirectory: item.isDirectory,
+                      isFile: !item.isDirectory,
+                      isSymlink: item.isSymlink,
+                      isHidden: item.isHidden,
+                      size: item.size,
+                      modificationDate: item.modificationDate,
+                      creationDate: item.creationDate)
+        }
+        return SmartFolderQueryResult(
+            entries: entries,
+            truncationMessage: items.count > maxResults ? truncationText : nil)
+    }
+
+    func start(criteria: SmartFolderCriteria,
+               searchScopes: [Any],
+               handler: @escaping (SmartFolderQueryResult) -> Void) {
         stop()
+        generation += 1
         self.handler = handler
         let query = NSMetadataQuery()
-        query.searchScopes = [NSMetadataQueryLocalComputerScope]
+        query.searchScopes = searchScopes.isEmpty
+            ? [NSMetadataQueryLocalComputerScope]
+            : searchScopes
         query.predicate = SmartFolderQuery.predicate(for: criteria)
         query.notificationBatchingInterval = 0.5
         let center = NotificationCenter.default
@@ -729,6 +862,7 @@ final class SmartFolderQueryController {
     }
 
     func stop() {
+        generation += 1
         if let query {
             query.disableUpdates()
             query.stop()
@@ -742,14 +876,23 @@ final class SmartFolderQueryController {
     private func gather(_ note: Notification) {
         guard let query = note.object as? NSMetadataQuery, query === self.query else { return }
         query.disableUpdates()
-        var paths: [String] = []
+        var items: [SmartFolderQueryItem] = []
+        items.reserveCapacity(query.resultCount)
         for index in 0..<query.resultCount {
             guard let item = query.result(at: index) as? NSMetadataItem,
-                  let path = item.value(forAttribute: "kMDItemPath") as? String else { continue }
-            paths.append(path)
+                  let snapshot = SmartFolderQueryItem(item: item) else { continue }
+            items.append(snapshot)
         }
         query.enableUpdates()
-        handler?(Self.entries(from: paths))
+
+        let generation = self.generation
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Self.entries(fromItems: items)
+            DispatchQueue.main.async {
+                guard let self, self.generation == generation, self.query != nil else { return }
+                self.handler?(result)
+            }
+        }
     }
 }
 

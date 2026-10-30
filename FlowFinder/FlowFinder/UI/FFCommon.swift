@@ -823,6 +823,15 @@ struct FFPaneStateDescriptor: Equatable {
             )
         }
 
+        // B3 SF-4 review C1：Spotlight 完全未索引 → 明确不可用状态页（不伪装成空结果）。
+        if let message = state.smartFolderUnavailableMessage {
+            return FFPaneStateDescriptor(
+                mode: .empty, isFullScreen: true, icon: .circleAlert,
+                title: "智能文件夹不可用", subtitle: message,
+                showsSpinner: false, showsRetry: false, retryKind: .none
+            )
+        }
+
         if state.isLoading && state.files.isEmpty {
             return FFPaneStateDescriptor(
                 mode: .loading, isFullScreen: true, icon: nil,
@@ -832,6 +841,22 @@ struct FFPaneStateDescriptor: Equatable {
         }
 
         if state.files.isEmpty {
+            // review C1/I6：部分索引/结果截断说明作为空态副标题（非阻塞）。
+            if let note = state.smartFolderStatusNote {
+                return FFPaneStateDescriptor(
+                    mode: .empty, isFullScreen: true, icon: .search,
+                    title: "没有匹配项", subtitle: note,
+                    showsSpinner: false, showsRetry: false, retryKind: .none
+                )
+            }
+            if state.isSmartFolder {
+                return FFPaneStateDescriptor(
+                    mode: .empty, isFullScreen: true, icon: .folder,
+                    title: "没有匹配项",
+                    subtitle: "该智能文件夹当前没有匹配的文件",
+                    showsSpinner: false, showsRetry: false, retryKind: .none
+                )
+            }
             if state.path.isEmpty {
                 return FFPaneStateDescriptor(
                     mode: .empty, isFullScreen: true, icon: .panelLeft,
@@ -860,6 +885,15 @@ struct FFPaneStateDescriptor: Equatable {
                 mode: .empty, isFullScreen: true, icon: .folder,
                 title: "此文件夹为空",
                 subtitle: "将文件拖到这里开始整理",
+                showsSpinner: false, showsRetry: false, retryKind: .none
+            )
+        }
+
+        // 有结果时的部分索引/截断说明：顶部非阻塞横幅，不遮挡列表。
+        if let note = state.smartFolderStatusNote {
+            return FFPaneStateDescriptor(
+                mode: .operation, isFullScreen: false, icon: .info,
+                title: note, subtitle: "",
                 showsSpinner: false, showsRetry: false, retryKind: .none
             )
         }

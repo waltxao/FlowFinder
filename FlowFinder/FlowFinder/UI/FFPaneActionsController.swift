@@ -237,11 +237,15 @@ final class FFPaneActionsController: NSObject {
     }
 
     @objc func duplicateScan(_ sender: Any?) {
+        guard SmartFolderActionPolicy.isAllowed(
+            .directoryTool, isSmartFolder: host?.viewModel?.isSmartFolder == true) else { return }
         DuplicateScanWindowController.shared.showWindow()
     }
 
     /// J3-10: 右键菜单「整理当前目录…」→ 通知主窗口弹出整理预览 Sheet
     @objc func organizeCurrentDirectory(_ sender: Any?) {
+        guard SmartFolderActionPolicy.isAllowed(
+            .directoryTool, isSmartFolder: host?.viewModel?.isSmartFolder == true) else { return }
         // Wave2 P0-4（多窗口）：object 携带 host 视图身份，接收方据此过滤本窗口通知
         NotificationCenter.default.post(name: .fileListBatchOrganize, object: host,
                                         userInfo: ["path": host?.viewModel?.currentPath ?? ""])
@@ -633,6 +637,8 @@ extension FFPaneActionsController: NSMenuDelegate {
             if isSmartFolder {
                 keepTitles.remove("粘贴")
                 keepTitles.remove("新建文件夹")
+                // 目录范围工具在虚拟源里没有可扫描/整理的目录。
+                keepTitles.remove(FFNaming.duplicateScanBase)
             }
             for item in menu.items {
                 if item.isSeparatorItem { continue }
@@ -648,7 +654,9 @@ extension FFPaneActionsController: NSMenuDelegate {
         }
         if isSmartFolder {
             // 写入型入口（粘贴 / 新建文件夹 / 用所选新建文件夹）在虚拟目录里隐藏。
-            for title in ["粘贴", "新建文件夹"] {
+            // 目录范围工具（查重 / 批量整理）同样没有真实目录可作用。
+            for title in ["粘贴", "新建文件夹",
+                          FFNaming.duplicateScanBase, FFNaming.batchOrganizeBase] {
                 menu.items.first(where: { $0.title == title })?.isHidden = true
             }
             menu.items.first(where: { $0.title.contains("用所选") })?.isHidden = true

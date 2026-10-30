@@ -69,6 +69,11 @@ struct PaneState: Equatable {
     /// B3 SF-4：当前面板是智能文件夹结果页（Spotlight 虚拟源）。
     /// 非 nil 时 `path` 只是 `.savedSearch` 的会话标识，列表来自查询而非目录枚举。
     var smartFolder: SmartFolder?
+    /// B3 SF-4 review C1：Spotlight 完全未索引时的不可用原因（规格 §5.5 文案）。
+    /// 非 nil 时列表显示状态页，且不会启动查询。
+    var smartFolderUnavailableMessage: String?
+    /// B3 SF-4 review C1/I6：非阻塞说明（部分卷未索引 / 结果超过上限被截断）。
+    var smartFolderStatusNote: String?
     var selectedFiles: [FileEntry] = []  // 有序数组，支持 Shift/Cmd 选择
     var isLoading: Bool = false
     var error: String?
@@ -94,6 +99,13 @@ struct PaneState: Equatable {
 
     /// B3 SF-4：智能文件夹结果页是只读虚拟目录（不允许向其中写入）。
     var isSmartFolder: Bool { smartFolder != nil }
+}
+
+/// B3 SF-4 review I5：进入 vs 重载。
+/// 进入可以清空面板筛选；重载必须保留搜索/标签筛选与选中，且已有数据时不闪 loading。
+enum SmartFolderLoadMode {
+    case enter
+    case reload
 }
 
 // MARK: - PaneViewModel
@@ -135,7 +147,16 @@ public class PaneViewModel: ObservableObject {
     /// 引入 allFiles 保存原始列表，applyFilter 始终从 allFiles 过滤到 state.files。
     private var allFiles: [FileEntry] = []
     /// B3 SF-4：智能文件夹结果页的 Spotlight 查询（每个面板同一时刻最多一个）。
-    private var smartFolderQuery: SmartFolderQueryController?
+    private var smartFolderQuery: SmartFolderQueryDriving?
+    /// B3 SF-4 review C1/I2：可注入的索引探测与查询驱动（测试用 start/stop 计数器）。
+    var smartFolderIndexProbe: (@escaping (SpotlightIndexStatus) -> Void) -> Void
+        = SpotlightIndexProbe.status
+    var makeSmartFolderQueryDriver: () -> SmartFolderQueryDriving
+        = { SmartFolderQueryController() }
+    /// 虚拟源被隐藏/切到工具标签后置 true；重新可见时按需重启查询。
+    private var smartFolderSuspended = false
+    /// 智能文件夹加载代次：导航离开/暂停/新一轮加载后，迟到的探测或结果不得落地。
+    private var smartFolderLoadGeneration = 0
 
     /// 当前面板是否为智能文件夹结果页。
     var isSmartFolder: Bool { state.smartFolder != nil }
@@ -302,50 +323,131 @@ public class PaneViewModel: ObservableObject {
 
     // MARK: - B3 SF-4 智能文件夹结果页（虚拟源）
 
-    /// 以智能文件夹作为当前面板来源：条件交给 `SmartFolderQueryController` 查询 Spotlight，
-    /// 结果按当前排序落为文件列表。`state.path` 只是 `.savedSearch` 的会话标识，
-    /// 不进行目录枚举；`captureSession()` 会带上 `smartFolder`，切标签不丢。
-    func loadSmartFolder(_ folder: SmartFolder) {
+    /// 以智能文件夹作为当前面板来源：C1 先探测 Spotlight 索引状态，可用时再用
+    /// `SmartFolderQueryController` 查询，结果按当前排序落为文件列表。
+    ///
+    /// `mode` 区分两条语义（review I5）：
+    /// - `.enter`：打开一个新的智能文件夹，清空面板搜索/标签筛选与旧列表；
+    /// - `.reload`：刷新/操作完成/标签页恢复，保留 `searchQuery`、`tagFilters` 与选中；
+    ///   已有数据时不置 `isLoading`，避免整列表闪一下加载态。
+    ///
+    /// `state.path` 只是 `.savedSearch` 的会话标识，不进行目录枚举；
+    /// `captureSession()` 会带上 `smartFolder`，切标签不丢。
+    func loadSmartFolder(_ folder: SmartFolder, mode: SmartFolderLoadMode = .enter) {
+        let entering = mode == .enter
         state.smartFolder = folder
         state.path = folder.url.path
-        state.searchQuery = ""
-        state.tagFilters = []
-        state.isLoading = true
+        if entering {
+            state.searchQuery = ""
+            state.tagFilters = []
+            state.selectedFiles = []
+            state.files = []
+            allFiles = []
+        }
         state.error = nil
+        state.smartFolderUnavailableMessage = nil
+        state.smartFolderStatusNote = nil
         // 放弃可能在途的目录加载/分页：它们的迟到结果不能覆盖查询结果。
         cancelPagination()
         loadTask?.cancel()
         loadGeneration += 1
         stopSmartFolderQuery()
+        smartFolderSuspended = false
+        smartFolderLoadGeneration += 1
+        let generation = smartFolderLoadGeneration
+        // 只有真正没有数据时才显示全屏加载；重载保留当前列表（review I5）。
+        if state.files.isEmpty && allFiles.isEmpty {
+            state.isLoading = true
+        }
 
-        let selectedPaths = Set(state.selectedFiles.map(\.path))
-        let controller = SmartFolderQueryController()
-        smartFolderQuery = controller
-        controller.start(criteria: folder.criteria) { [weak self] entries in
-            guard let self, self.state.smartFolder?.url == folder.url else { return }
-            let sorted = self.sortEntries(entries,
-                                          field: self.state.sortField,
-                                          ascending: self.state.sortAscending)
-            self.allFiles = sorted
-            self.applyFilter()
-            // 重跑查询（刷新/标签操作后）尽量保留仍然存在的选中项。
-            self.state.selectedFiles = sorted.filter { selectedPaths.contains($0.path) }
-            self.state.isLoading = false
-            let warmPaths = Array(sorted.prefix(500).map(\.path))
-            TagBridge.shared.warmCache(paths: warmPaths) {
-                NotificationCenter.default.post(name: .ffTagCacheWarmed, object: nil,
-                                                userInfo: ["paths": warmPaths])
+        // 加载开始时的选中快照：仅用于本轮查询的第一次完成（显式进入/重载）。
+        // 之后的 Spotlight 实时更新按用户「当前」选中保留（review I4）。
+        let selectionSnapshot = Set(state.selectedFiles.map(\.path))
+        let targetURL = folder.url.standardizedFileURL
+
+        smartFolderIndexProbe { [weak self] status in
+            guard let self,
+                  self.smartFolderLoadGeneration == generation,
+                  self.state.smartFolder?.url.standardizedFileURL == targetURL else { return }
+            let availability = SmartFolderAvailability.resolve(status)
+            guard availability.isAvailable else {
+                // C1：完全未索引时不启动查询，落显式不可用状态（列表显示状态页）。
+                self.stopSmartFolderQuery()
+                self.allFiles = []
+                self.state.files = []
+                self.state.selectedFiles = []
+                self.state.isLoading = false
+                self.state.smartFolderUnavailableMessage = availability.unavailableMessage
+                self.state.smartFolderStatusNote = nil
+                return
             }
-            NotificationCenter.default.post(name: .paneDidFinishLoading, object: nil,
-                                            userInfo: ["path": folder.url.path,
-                                                       "entries": sorted])
+
+            self.state.smartFolderUnavailableMessage = nil
+            self.state.smartFolderStatusNote = availability.partialNote
+            let driver = self.makeSmartFolderQueryDriver()
+            self.smartFolderQuery = driver
+            var isFirstCompletion = true
+
+            driver.start(criteria: folder.criteria,
+                         searchScopes: availability.searchScopes) { [weak self] result in
+                guard let self,
+                      self.smartFolderLoadGeneration == generation,
+                      self.state.smartFolder?.url.standardizedFileURL == targetURL else { return }
+                let sorted = self.sortEntries(result.entries,
+                                              field: self.state.sortField,
+                                              ascending: self.state.sortAscending)
+                self.allFiles = sorted
+                self.applyFilter()
+                let preservedPaths = isFirstCompletion
+                    ? selectionSnapshot
+                    : Set(self.state.selectedFiles.map(\.path))
+                isFirstCompletion = false
+                // 选中只保留仍可见（未被搜索/标签筛掉）且仍存在的项。
+                self.state.selectedFiles = self.state.files.filter {
+                    preservedPaths.contains($0.path)
+                }
+                self.state.isLoading = false
+                // 部分卷未索引 + 结果截断都是非阻塞说明，能同时出现。
+                let note = [availability.partialNote, result.truncationMessage]
+                    .compactMap { $0 }
+                    .joined(separator: "；")
+                self.state.smartFolderStatusNote = note.isEmpty ? nil : note
+                let warmPaths = Array(sorted.prefix(500).map(\.path))
+                TagBridge.shared.warmCache(paths: warmPaths) {
+                    NotificationCenter.default.post(name: .ffTagCacheWarmed, object: nil,
+                                                    userInfo: ["paths": warmPaths])
+                }
+                // Minor：智能文件夹结果是 Spotlight 虚拟源，不是真实目录；
+                // `isSmartFolder` 让 TagRuleService 不对其自动运行规则。
+                NotificationCenter.default.post(name: .paneDidFinishLoading, object: nil,
+                                                userInfo: ["path": folder.url.path,
+                                                           "entries": sorted,
+                                                           "isSmartFolder": true])
+            }
         }
     }
 
-    /// 重新执行当前智能文件夹的查询（操作完成/刷新/标签变化后）。
+    /// 重新执行当前智能文件夹的查询（操作完成/刷新/标签变化后），保留筛选与选中。
     func reloadSmartFolder() {
         guard let folder = state.smartFolder else { return }
-        loadSmartFolder(folder)
+        loadSmartFolder(folder, mode: .reload)
+    }
+
+    /// I2：面板被折叠/隐藏或切到工具标签时停止在途查询，但保留虚拟源与结果。
+    /// 重新可见时由文件标签激活/刷新路径重启（`resumeSmartFolderQueryIfNeeded`）。
+    func suspendSmartFolderQuery() {
+        guard state.smartFolder != nil else { return }
+        smartFolderSuspended = true
+        // 让在途探测/后台映射结果失效，暂停后不得再回写列表。
+        smartFolderLoadGeneration += 1
+        stopSmartFolderQuery()
+        if state.isLoading { state.isLoading = false }
+    }
+
+    /// I2：暂停后重新可见时重启查询（只在确有虚拟源时动作）。
+    func resumeSmartFolderQueryIfNeeded() {
+        guard smartFolderSuspended, state.smartFolder != nil else { return }
+        reloadSmartFolder()
     }
 
     private func stopSmartFolderQuery() {
@@ -357,6 +459,10 @@ public class PaneViewModel: ObservableObject {
     private func clearSmartFolderSource() {
         guard state.smartFolder != nil else { return }
         state.smartFolder = nil
+        state.smartFolderUnavailableMessage = nil
+        state.smartFolderStatusNote = nil
+        smartFolderSuspended = false
+        smartFolderLoadGeneration += 1
         stopSmartFolderQuery()
     }
 
@@ -1415,8 +1521,9 @@ public class PaneViewModel: ObservableObject {
 
     private func loadDirectory() {
         // B3 SF-4：智能文件夹的「目录」是虚拟源，改走 Spotlight 查询。
+        // review I5：redirect 属于重载语义，必须保留面板搜索/标签筛选。
         if let folder = state.smartFolder {
-            loadSmartFolder(folder)
+            loadSmartFolder(folder, mode: .reload)
             return
         }
         stopSmartFolderQuery()

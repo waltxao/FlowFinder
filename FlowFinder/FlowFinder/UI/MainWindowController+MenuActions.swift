@@ -910,6 +910,13 @@ extension MainWindowController: NSMenuItemValidation {
         // B3 SF-4：⌘D 会在「当前目录」写新文件；智能文件夹是虚拟目录，必须禁用。
         case #selector(menuDuplicateSelected(_:)):
             return hasSelection && !activePaneViewModel.isSmartFolder
+        // B3 SF-4 review minor：目录范围工具在智能文件夹里没有真实目录可作用
+        // （path 是 `.savedSearch` 文件），置灰而不是扫描/预填一个文件路径。
+        case #selector(menuDuplicateScan(_:)),
+             #selector(menuBatchOrganize(_:)),
+             #selector(menuGoToFolder(_:)):
+            return SmartFolderActionPolicy.isAllowed(.directoryTool,
+                                                     isSmartFolder: activePaneViewModel.isSmartFolder)
         // 内联重命名仅支持单选，多选时菜单项应禁用（审查 Minor 1），
         // 与 menuRename action 内 count == 1 的前置校验保持一致
         case #selector(menuRename(_:)):
@@ -1004,7 +1011,8 @@ extension MainWindowController: NSMenuItemValidation {
     /// Wave2 P1：⌘F 分流——聚焦活动面板内搜索框（面板内筛选的全键盘可达入口）。
     /// 原行为是打开全局搜索面板，已拆分到 menuGlobalSearch（⌘⇧F）。
     @objc func menuGoToFolder(_ sender: Any?) {
-        guard let window else { return }
+        // 智能文件夹的 currentPath 是 `.savedSearch` 文件，预填它没有意义。
+        guard !activePaneViewModel.isSmartFolder, let window else { return }
         let alert = NSAlert()
         alert.messageText = "前往文件夹"
         alert.informativeText = "输入文件夹路径（支持 ~ 和绝对路径）。"
@@ -1078,6 +1086,9 @@ extension MainWindowController: NSMenuItemValidation {
     }
 
     @objc func menuDuplicateScan(_ sender: Any?) {
+        // 智能文件夹没有可扫描的真实目录（path 是 `.savedSearch` 文件）。
+        guard SmartFolderActionPolicy.isAllowed(
+            .directoryTool, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
         // 工具默认作用于当前活动面板目录，而不是把用户丢回主目录。
         DuplicateScanWindowController.shared.showWindow(scanPath: activePaneViewModel.state.path)
     }
@@ -1086,6 +1097,8 @@ extension MainWindowController: NSMenuItemValidation {
 
     /// 工具页「批量整理」入口：作用于当前活动面板目录
     @objc func menuBatchOrganize(_ sender: Any?) {
+        guard SmartFolderActionPolicy.isAllowed(
+            .directoryTool, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
         presentOrganizeSheet(for: activePaneViewModel)
     }
 
@@ -1099,6 +1112,12 @@ extension MainWindowController: NSMenuItemValidation {
             alert.alertStyle = critical ? .critical : .informational
             alert.addButton(withTitle: "好")
             if let window = window { alert.beginSheetModal(for: window) { _ in } }
+        }
+        // 智能文件夹的 path 是 `.savedSearch` 文件，不是可扫描/整理的目录。
+        guard SmartFolderActionPolicy.isAllowed(
+            .directoryTool, isSmartFolder: viewModel.isSmartFolder) else {
+            infoAlert("智能文件夹没有可整理的真实目录。")
+            return
         }
         guard !directory.isEmpty else {
             infoAlert("请先进入要整理的文件夹。")

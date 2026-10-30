@@ -772,6 +772,9 @@ public class MainWindowController: NSWindowController {
             UserDefaults.standard.set(activePane == .right ? "right" : "left",
                                       forKey: FFStartupPath.lastActivePaneKey)
         }
+        // review I2：窗口关闭后不可见，停止仍在运行的智能文件夹 Spotlight 查询。
+        leftPaneViewModel.suspendSmartFolderQuery()
+        rightPaneViewModel.suspendSmartFolderQuery()
         (NSApp.delegate as? AppDelegate)?.unregisterWindowController(self)
         sidebarAnimationTimer?.invalidate()
         sidebarAnimationTimer = nil
@@ -2411,12 +2414,13 @@ public class MainWindowController: NSWindowController {
     func openSmartFolder(_ folder: SmartFolder) {
         let side = activePane
         guard let store = tabsStore(for: side) else { return }
-        store.updateActiveState(viewModel(for: side).captureSession())
+        // B3 SF-4 review I3：工具标签不承载文件会话，不能把文件 VM 状态写进去。
+        if store.active.isFileTab {
+            store.updateActiveState(viewModel(for: side).captureSession())
+        }
 
-        // 同一栏已有该智能文件夹标签：选中并刷新（编辑器改名/改条件后复用最新对象）。
-        if let index = store.tabs.firstIndex(where: {
-            !$0.isPlaceholder && $0.state.smartFolder?.url == folder.url
-        }) {
+        // 同一栏已有该智能文件夹「文件」标签：选中并刷新（编辑器改名/改条件后复用最新对象）。
+        if let index = store.firstFileTabIndex(matchingSmartFolder: folder) {
             var session = store.tabs[index]
             session.state.smartFolder = folder
             store.updateState(at: index, session.state)
@@ -3455,6 +3459,11 @@ public class MainWindowController: NSWindowController {
         let showLeft = !single || activePane == .left
         let showRight = !single || activePane == .right
 
+        // review I2：单栏时被隐藏的一侧不再可见 → 停止其智能文件夹查询。
+        if single {
+            viewModel(for: showLeft ? .right : .left).suspendSmartFolderQuery()
+        }
+
         if single {
             // 只有「双 → 单」这次切换才动窗口宽度；单窗内切换活动面板不再重复缩放
             let enteringSingle = (appliedSinglePaneMode != true)
@@ -3516,6 +3525,11 @@ public class MainWindowController: NSWindowController {
             if clamped != window.frame {
                 window.setFrame(clamped, display: true, animate: false)
             }
+        }
+        // review I2：恢复双栏后两侧重新可见，重启被暂停的智能文件夹查询（仅文件标签）。
+        if !single {
+            resumeSmartFolderQueryIfVisible(side: .left)
+            resumeSmartFolderQueryIfVisible(side: .right)
         }
         globalTopBar?.setSinglePaneMode(single)
         leftFileListView?.setSinglePaneMode(single)
@@ -3872,8 +3886,11 @@ public class MainWindowController: NSWindowController {
         }
         updateActivePaneVisual()
         updateDockVisibility()
-        // 单窗模式下切换活动面板 = 切换可见侧
-        if isSinglePaneMode { applyPaneMode() }
+        // 单窗模式下切换活动面板 = 切换可见侧（applyPaneMode 会暂停被隐藏侧的查询）。
+        if isSinglePaneMode {
+            applyPaneMode()
+            resumeSmartFolderQueryIfVisible(side: side)
+        }
         // Wave2 P0-2：激活面板时同步键盘焦点到对应面板的列表/网格，消除
         // 「焦点面板 ≠ activePane」双真值源（menu 审计 §15：菜单操作按 activePane 执行，
         // 键盘按 firstResponder 分派，二者不一致时操作打到另一面板）

@@ -1257,7 +1257,9 @@ final class SmartFolderTests: XCTestCase {
 
     /// 智能文件夹是虚拟目录：新建/粘贴/拖入都必须被纯策略拒绝；普通目录全部放行。
     func testReadOnlyPolicyBlocksOnlyWriteActionsInSmartFolder() {
-        let changes: [SmartFolderActionPolicy.Change] = [.newFolder, .paste, .dropIn, .duplicate]
+        let changes: [SmartFolderActionPolicy.Change] = [
+            .newFolder, .paste, .dropIn, .duplicate, .directoryTool,
+        ]
         for change in changes {
             XCTAssertFalse(SmartFolderActionPolicy.isAllowed(change, isSmartFolder: true),
                            "\(change) 不应写入智能文件夹")
@@ -1278,6 +1280,264 @@ final class SmartFolderTests: XCTestCase {
 
         state.smartFolder = nil
         XCTAssertFalse(state.isSmartFolder)
+    }
+
+    // MARK: - Task 4 评审修复：C1 未索引不可用 / I2 生命周期 / I3 复用 / I4 选中 / I5 重载 / I6 元数据
+
+    private func makeQueryFolder(_ name: String = "报表") -> SmartFolder {
+        SmartFolder(url: URL(fileURLWithPath: "/tmp/\(name)-\(UUID()).savedSearch"),
+                    name: name,
+                    criteria: SmartFolderCriteria(nameContains: name))
+    }
+
+    private func makeQueryEntry(_ name: String, size: UInt64 = 1) -> FileEntry {
+        FileEntry(path: "/tmp/smartq-\(UUID())/\(name)", name: name,
+                  isDirectory: false, isFile: true, size: size)
+    }
+
+    /// C1 纯决策：全部未索引 → 不可用（规格 §5.5 文案），不得回退成全本机查询。
+    func testSpotlightAvailabilityDecisionRejectsFullyUnindexed() {
+        let none = SmartFolderAvailability.resolve(
+            SpotlightIndexStatus(indexedScopes: [], unindexedVolumes: ["数据"]))
+        XCTAssertFalse(none.isAvailable)
+        XCTAssertEqual(none.unavailableMessage,
+                       "该卷未建立 Spotlight 索引，智能文件夹结果不可用")
+        XCTAssertTrue(none.searchScopes.isEmpty)
+        XCTAssertNil(none.partialNote)
+
+        let scope = URL(fileURLWithPath: "/")
+        let partial = SmartFolderAvailability.resolve(
+            SpotlightIndexStatus(indexedScopes: [scope], unindexedVolumes: ["数据"]))
+        XCTAssertTrue(partial.isAvailable)
+        XCTAssertNil(partial.unavailableMessage)
+        XCTAssertEqual(partial.partialNote, "部分卷未索引：数据")
+        XCTAssertEqual((partial.searchScopes.first as? URL)?.path, "/")
+
+        let full = SmartFolderAvailability.resolve(
+            SpotlightIndexStatus(indexedScopes: [scope], unindexedVolumes: []))
+        XCTAssertTrue(full.isAvailable)
+        XCTAssertNil(full.partialNote)
+    }
+
+    /// C1：全部未索引时不得启动查询，并在 PaneState 落下显式不可用状态；
+    /// 列表的浮层/描述必须显示规格 §5.5 的中文文案。
+    func testSmartFolderLoadShowsUnavailableWhenFullyUnindexed() {
+        let folder = makeQueryFolder()
+        let vm = PaneViewModel()
+        let driver = FakeSmartFolderQueryDriver()
+        vm.makeSmartFolderQueryDriver = { driver }
+        vm.smartFolderIndexProbe = { completion in
+            completion(SpotlightIndexStatus(indexedScopes: [], unindexedVolumes: ["数据"]))
+        }
+
+        vm.loadSmartFolder(folder)
+
+        XCTAssertEqual(driver.startCount, 0, "完全未索引时不得启动 Spotlight 查询")
+        XCTAssertEqual(vm.state.smartFolderUnavailableMessage,
+                       "该卷未建立 Spotlight 索引，智能文件夹结果不可用")
+        XCTAssertFalse(vm.state.isLoading)
+        XCTAssertTrue(vm.state.files.isEmpty)
+        XCTAssertNotNil(vm.state.smartFolder)
+
+        let descriptor = FFPaneStateDescriptor.make(from: vm.state)
+        XCTAssertEqual(descriptor.title, "智能文件夹不可用")
+        XCTAssertEqual(descriptor.subtitle,
+                       "该卷未建立 Spotlight 索引，智能文件夹结果不可用")
+        XCTAssertFalse(descriptor.showsRetry)
+    }
+
+    /// C1：部分卷未索引时用探测到的 searchScopes 继续查询，并显示非阻塞说明。
+    func testPartialSpotlightIndexUsesScopesAndShowsPartialNote() {
+        let folder = makeQueryFolder()
+        let vm = PaneViewModel()
+        let driver = FakeSmartFolderQueryDriver()
+        let scope = URL(fileURLWithPath: "/")
+        vm.makeSmartFolderQueryDriver = { driver }
+        vm.smartFolderIndexProbe = { completion in
+            completion(SpotlightIndexStatus(indexedScopes: [scope],
+                                            unindexedVolumes: ["数据"]))
+        }
+
+        vm.loadSmartFolder(folder)
+
+        XCTAssertEqual(driver.startCount, 1)
+        XCTAssertEqual(driver.lastSearchScopes.count, 1)
+        XCTAssertEqual((driver.lastSearchScopes.first as? URL)?.path, "/")
+        XCTAssertEqual(vm.state.smartFolderStatusNote, "部分卷未索引：数据")
+
+        driver.emit([makeQueryEntry("报表.png")])
+        XCTAssertEqual(vm.state.files.count, 1)
+        XCTAssertEqual(vm.state.smartFolderStatusNote, "部分卷未索引：数据")
+    }
+
+    /// I2：隐藏/切走时停查询但保留虚拟源；再次刷新（标签激活路径）重新启动。
+    func testSmartFolderQuerySuspendsAndResumes() {
+        let folder = makeQueryFolder()
+        let vm = PaneViewModel()
+        let driver = FakeSmartFolderQueryDriver()
+        vm.makeSmartFolderQueryDriver = { driver }
+        vm.smartFolderIndexProbe = { $0(SpotlightIndexStatus(indexedScopes: [], unindexedVolumes: [])) }
+        vm.loadSmartFolder(folder)
+        driver.emit([makeQueryEntry("报表.png")])
+
+        vm.suspendSmartFolderQuery()
+
+        XCTAssertEqual(driver.stopCount, 1)
+        XCTAssertEqual(vm.state.smartFolder?.url, folder.url, "暂停不得丢失虚拟源")
+        XCTAssertEqual(vm.state.files.count, 1, "暂停不得清空已显示结果")
+
+        vm.refresh()
+
+        XCTAssertEqual(driver.startCount, 2, "文件标签重新激活/刷新后必须重启查询")
+        XCTAssertEqual(vm.state.smartFolder?.url, folder.url)
+    }
+
+    func testSuspendIsNoOpOutsideSmartFolder() {
+        let vm = PaneViewModel()
+        let driver = FakeSmartFolderQueryDriver()
+        vm.makeSmartFolderQueryDriver = { driver }
+
+        vm.suspendSmartFolderQuery()
+
+        XCTAssertEqual(driver.stopCount, 0)
+    }
+
+    /// I3：复用只匹配文件标签；工具标签即使带着同 URL 状态也不参与，
+    /// 且 `updateActiveState` 不得把文件会话写进工具标签；URL 先标准化。
+    func testSmartFolderReuseSkipsToolTabsAndNormalizesURLs() {
+        let folder = makeQueryFolder()
+        var toolState = PaneState()
+        toolState.smartFolder = folder
+        var toolSession = PaneTabSession(state: toolState)
+        toolSession.content = .tool(.settings)
+        let store = PaneTabsStore(initial: toolSession)
+
+        XCTAssertNil(store.firstFileTabIndex(matchingSmartFolder: folder))
+
+        var fileState = PaneState()
+        fileState.path = "/tmp"
+        store.updateActiveState(fileState)
+        XCTAssertEqual(store.active.state.path, "", "工具标签的会话不得被文件状态覆盖")
+        XCTAssertNotNil(store.active.state.smartFolder)
+
+        // `/tmp/子目录/../报表.savedSearch` 与 `/tmp/报表.savedSearch` 是同一文件。
+        let aliasURL = URL(fileURLWithPath: "/tmp/子目录/../" + folder.url.lastPathComponent)
+        var aliasState = PaneState()
+        aliasState.smartFolder = SmartFolder(url: aliasURL, name: folder.name,
+                                             criteria: folder.criteria)
+        store.add(PaneTabSession(state: aliasState))
+
+        XCTAssertEqual(store.firstFileTabIndex(matchingSmartFolder: folder), 1)
+    }
+
+    /// I4：实时更新时按「当前选中」保留，而不是加载时快照。
+    func testLiveQueryUpdateKeepsCurrentSelection() {
+        let folder = makeQueryFolder()
+        let a = makeQueryEntry("a.png")
+        let b = makeQueryEntry("b.png")
+        let c = makeQueryEntry("c.png")
+        let vm = PaneViewModel()
+        let driver = FakeSmartFolderQueryDriver()
+        vm.makeSmartFolderQueryDriver = { driver }
+        vm.smartFolderIndexProbe = { $0(SpotlightIndexStatus(indexedScopes: [], unindexedVolumes: [])) }
+
+        vm.loadSmartFolder(folder)
+        driver.emit([a, b])
+        vm.state.selectedFiles = [a]
+        driver.emit([a, b, c])
+
+        XCTAssertEqual(vm.state.selectedFiles.map(\.path), [a.path],
+                       "实时更新不得用加载时快照覆盖用户当前选中")
+
+        vm.state.selectedFiles = [b]
+        driver.emit([b, c])
+        XCTAssertEqual(vm.state.selectedFiles.map(\.path), [b.path])
+    }
+
+    /// I5：重载保留面板搜索/标签筛选，已有数据时不闪 loading。
+    func testSmartFolderReloadPreservesFiltersAndDoesNotFlashLoading() {
+        let folder = makeQueryFolder()
+        let vm = PaneViewModel()
+        let driver = FakeSmartFolderQueryDriver()
+        vm.makeSmartFolderQueryDriver = { driver }
+        vm.smartFolderIndexProbe = { $0(SpotlightIndexStatus(indexedScopes: [], unindexedVolumes: [])) }
+
+        vm.loadSmartFolder(folder)
+        XCTAssertTrue(vm.state.isLoading, "首次进入应显示加载")
+        driver.emit([makeQueryEntry("报表.png"), makeQueryEntry("明细.pdf")])
+        XCTAssertFalse(vm.state.isLoading)
+
+        vm.state.searchQuery = "报表"
+        vm.state.tagFilters = [Tag(name: "工作", color: "#0a84ff")]
+        vm.reloadSmartFolder()
+
+        XCTAssertEqual(vm.state.searchQuery, "报表")
+        XCTAssertEqual(vm.state.tagFilters.map(\.name), ["工作"])
+        XCTAssertFalse(vm.state.isLoading, "已有数据时重载不得清空列表或闪 loading")
+        XCTAssertEqual(vm.state.files.count, 2, "重载期间旧结果必须保持可见")
+        XCTAssertEqual(driver.startCount, 2)
+    }
+
+    /// I6：FileEntry 的 size/date 直接来自 Spotlight 元数据，不再对每条路径 stat。
+    func testSmartFolderEntriesUseMetadataWithoutDiskStat() {
+        let modified = Date(timeIntervalSince1970: 1_700_000_000)
+        let created = Date(timeIntervalSince1970: 1_600_000_000)
+        let item = SmartFolderQueryItem(
+            path: "/definitely/missing/报表.png", name: "报表.png",
+            isDirectory: false, isSymlink: false, isHidden: false,
+            size: 4096, modificationDate: modified, creationDate: created)
+
+        let result = SmartFolderQueryController.entries(fromItems: [item])
+
+        XCTAssertEqual(result.entries.count, 1)
+        XCTAssertEqual(result.entries[0].size, 4096)
+        XCTAssertEqual(result.entries[0].modificationDate, modified)
+        XCTAssertEqual(result.entries[0].creationDate, created)
+        XCTAssertNil(result.truncationMessage)
+    }
+
+    func testVeryLargeSmartFolderResultIsCappedWithMessage() {
+        let count = SmartFolderQueryController.maxResults + 1
+        let items = (0..<count).map { index in
+            SmartFolderQueryItem(path: "/tmp/f\(index).png", name: "f\(index).png",
+                                 isDirectory: false, isSymlink: false, isHidden: false,
+                                 size: 1, modificationDate: Date(), creationDate: Date())
+        }
+
+        let result = SmartFolderQueryController.entries(fromItems: items)
+
+        XCTAssertEqual(result.entries.count, SmartFolderQueryController.maxResults)
+        XCTAssertEqual(result.truncationMessage,
+                       "结果超过 5000 项，仅显示前 5000 项，可用更精确的条件缩小范围")
+    }
+
+    /// Minor：智能文件夹结果不是真实目录，不得触发标签规则自动运行。
+    func testSmartFolderLoadCompletionDoesNotScheduleTagRules() {
+        let entry = makeQueryEntry("报表.png")
+        XCTAssertFalse(TagRuleService.shouldScheduleAutoRun(
+            userInfo: ["path": "/tmp/x", "entries": [entry], "isSmartFolder": true]))
+        XCTAssertTrue(TagRuleService.shouldScheduleAutoRun(
+            userInfo: ["path": "/tmp/x", "entries": [entry]]))
+        XCTAssertFalse(TagRuleService.shouldScheduleAutoRun(userInfo: nil))
+
+        let folder = makeQueryFolder()
+        let vm = PaneViewModel()
+        let driver = FakeSmartFolderQueryDriver()
+        vm.makeSmartFolderQueryDriver = { driver }
+        vm.smartFolderIndexProbe = { $0(SpotlightIndexStatus(indexedScopes: [], unindexedVolumes: [])) }
+        let observed = expectation(description: "paneDidFinishLoading 携带 isSmartFolder")
+        observed.assertForOverFulfill = false
+        let token = NotificationCenter.default.addObserver(
+            forName: .paneDidFinishLoading, object: nil, queue: .main) { note in
+                if note.userInfo?["isSmartFolder"] as? Bool == true {
+                    observed.fulfill()
+                }
+            }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        vm.loadSmartFolder(folder)
+        driver.emit([entry])
+        wait(for: [observed], timeout: 1)
     }
 
     /// SF-3 遗留：父窗口关闭时，sheet 代理的 willClose 不会送达编辑器；
@@ -1314,6 +1574,34 @@ final class SmartFolderTests: XCTestCase {
         NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: parent)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(dismissals, 1, "完成回调必须恰好一次")
+    }
+}
+
+/// 查询驱动替身：记录 start/stop 次数，允许测试逐次推送结果（模拟实时更新）。
+final class FakeSmartFolderQueryDriver: SmartFolderQueryDriving {
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    private(set) var lastCriteria: SmartFolderCriteria?
+    private(set) var lastSearchScopes: [Any] = []
+    private var handler: ((SmartFolderQueryResult) -> Void)?
+
+    func start(criteria: SmartFolderCriteria,
+               searchScopes: [Any],
+               handler: @escaping (SmartFolderQueryResult) -> Void) {
+        startCount += 1
+        lastCriteria = criteria
+        lastSearchScopes = searchScopes
+        self.handler = handler
+    }
+
+    func stop() {
+        stopCount += 1
+        handler = nil
+    }
+
+    func emit(_ entries: [FileEntry], truncationMessage: String? = nil) {
+        handler?(SmartFolderQueryResult(entries: entries,
+                                        truncationMessage: truncationMessage))
     }
 }
 

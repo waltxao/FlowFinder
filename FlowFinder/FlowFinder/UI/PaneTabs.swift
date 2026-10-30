@@ -63,12 +63,28 @@ final class PaneTabsStore {
     /// 把当前面板状态写回激活标签（导航 / 换排序 / 切视图后调用）
     func updateActiveState(_ state: PaneState) {
         guard tabs.indices.contains(activeIndex) else { return }
+        // B3 SF-4 review I3：工具标签不承载文件会话。若当前激活的是工具标签，
+        // 把文件面板状态写进去会污染工具标签（甚至让它看起来像个智能文件夹标签）。
+        guard tabs[activeIndex].isFileTab else { return }
         // 2026-10-27 B0：路径一旦变化就说明用户真正用这个标签导航过，
         // 它不再是「从未导航的自动默认标签」。
         if tabs[activeIndex].state.path != state.path {
             tabs[activeIndex].isAutoCreatedDefault = false
         }
         tabs[activeIndex].state = state
+    }
+
+    /// B3 SF-4 review I3：按 URL 查找可复用的智能文件夹「文件」标签。
+    ///
+    /// - 工具标签一律不参与复用（工具页的 `state` 只是占位快照，不能承载虚拟源）；
+    /// - URL 先 `standardizedFileURL`，避免 `/a/../b.savedSearch` 之类写法漏匹配。
+    func firstFileTabIndex(matchingSmartFolder folder: SmartFolder) -> Int? {
+        let target = folder.url.standardizedFileURL
+        return tabs.firstIndex { session in
+            session.isFileTab
+                && !session.isPlaceholder
+                && session.state.smartFolder?.url.standardizedFileURL == target
+        }
     }
 
     @discardableResult
