@@ -59,15 +59,15 @@ window.DASHBOARD_DATA = {
         "焦点栏切换时工具栏与底坞同步"
       ],
       states: ["单栏", "双栏", "焦点栏左/右", "浅色", "深色"],
-      gaps: ["单栏 chrome 仍是每栏标签条 + 两行工具栏，需按 hero-scroll 重构", "深色逐屏验收未做"],
+      gaps: ["单栏 chrome 已按 hero-scroll 落地：标题 56→32 收起 + 单行工具栏", "深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/MainWindowController.swift", symbol: "MainWindowController.togglePaneMode" },
         { path: "FlowFinder/FlowFinder/UI/WindowShellCoordinator.swift", symbol: "WindowShellCoordinator" },
         { path: "FlowFinder/FlowFinder/UI/FFMainWindowMetrics.swift", symbol: "FFMainWindowMetrics" }
       ],
       ledgerTags: ["主窗口", "单栏", "双栏", "chrome", "玻璃"],
-      evidence: [{ label: "26102804 真机 · 渐变玻璃 + 侧栏", path: "assets/evidence/main-window/26102804.png", version: "26102804", date: "2026-10-28" }],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      evidence: [{ label: "26102804 真机 · 渐变玻璃 + 侧栏", path: "assets/evidence/main-window/26102804.png", version: "26102804", date: "2026-10-28" }, { label: "2026-10-30 隔离真机 · 深色主窗口", path: "assets/evidence/main-window/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
+      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "sidebar",
@@ -96,15 +96,15 @@ window.DASHBOARD_DATA = {
         "容量告警显示橙色状态"
       ],
       states: ["默认", "标签筛选", "设备悬停", "容量告警", "空收藏"],
-      gaps: ["深色逐屏验收未做"],
+      gaps: ["深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/SidebarView.swift", symbol: "SidebarView" },
         { path: "FlowFinder/FlowFinder/UI/SidebarFavoritesStore.swift", symbol: "SidebarFavoritesStore" },
         { path: "FlowFinder/FlowFinder/UI/FFGlassView.swift", symbol: "FFGlassView" }
       ],
       ledgerTags: ["侧栏", "标签", "设备", "容量条"],
-      evidence: [{ label: "26102804 真机 · 侧栏胶囊与容量条", path: "assets/evidence/sidebar/26102804.png", version: "26102804", date: "2026-10-28" }],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      evidence: [{ label: "26102804 真机 · 侧栏胶囊与容量条", path: "assets/evidence/sidebar/26102804.png", version: "26102804", date: "2026-10-28" }, { label: "2026-10-30 隔离真机 · 深色侧栏", path: "assets/evidence/sidebar/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
+      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "tabs",
@@ -132,15 +132,15 @@ window.DASHBOARD_DATA = {
         "工具标签按落栏规则打开"
       ],
       states: ["单栏", "双栏", "拖动中", "关闭确认", "工具标签落栏"],
-      gaps: ["待真机验收"],
+      gaps: ["深色隔离走查通过（26103002）；逐条深色定稿待确认"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/PaneTabs.swift", symbol: "PaneTabsStore" },
         { path: "FlowFinder/FlowFinder/Model/FFTabMergePolicy.swift", symbol: "FFTabMergePolicy.merge" },
         { path: "FlowFinder/FlowFinder/Model/FFToolTabPlacementPolicy.swift", symbol: "FFToolTabPlacementPolicy.placement" }
       ],
       ledgerTags: ["标签条", "合并", "MRU", "工具标签"],
-      evidence: [],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      evidence: [{ label: "2026-10-30 隔离真机 · 深色标签条", path: "assets/evidence/tabs/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
+      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "top-bar",
@@ -171,7 +171,7 @@ window.DASHBOARD_DATA = {
       gaps: [
         "工具栏 26pt 单行已落地；范围选择器移入显示设置",
         "大标题 56 → 32 收起已落地；滚动偏移改读 clip 原点",
-        "仪表盘 main-window demo 尚未画工具栏；深色逐屏未验"
+        "仪表盘 main-window demo 尚未画工具栏；深色隔离走查通过（26103002）"
       ],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/PaneToolbar.swift", symbol: "PaneToolbar" },
@@ -183,9 +183,10 @@ window.DASHBOARD_DATA = {
         { label: "2026-10-29 隔离真机 · 单栏 26pt 单行", path: "assets/evidence/topbar/2026-10-29-toolbar-single.png", version: "26102903", date: "2026-10-29" },
         { label: "2026-10-29 隔离真机 · 双栏单行与窄栏溢出", path: "assets/evidence/topbar/2026-10-29-toolbar-dual.png", version: "26102903", date: "2026-10-29" },
         { label: "2026-10-30 隔离真机 · 大标题 56pt", path: "assets/evidence/topbar/2026-10-30-hero-56.png", version: "26103001", date: "2026-10-30" },
-        { label: "2026-10-30 隔离真机 · 收起后 32pt", path: "assets/evidence/topbar/2026-10-30-hero-32.png", version: "26103001", date: "2026-10-30" }
+        { label: "2026-10-30 隔离真机 · 收起后 32pt", path: "assets/evidence/topbar/2026-10-30-hero-32.png", version: "26103001", date: "2026-10-30" },
+        { label: "2026-10-30 隔离真机 · 深色工具栏", path: "assets/evidence/topbar/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }
       ],
-      acceptance: { tests: "647/647（另 19 项环境阻塞/既有失败）", screenshots: 4, docs: true, desktopVersion: "26103001" }
+      acceptance: { tests: "647/647（另 19 项环境阻塞/既有失败）", screenshots: 5, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "list",
@@ -214,15 +215,15 @@ window.DASHBOARD_DATA = {
         "双击打开文件"
       ],
       states: ["单选", "多选", "列菜单展开", "只读", "空文件夹"],
-      gaps: ["锁定列后沿用用户列宽，不再套用 168/138"],
+      gaps: ["锁定列后沿用用户列宽，不再套用 168/138", "深色隔离走查通过（26103002）"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FileListView.swift", symbol: "FileListView" },
         { path: "FlowFinder/FlowFinder/UI/FFListColumns.swift", symbol: "FFColumnLayout" },
         { path: "FlowFinder/FlowFinder/UI/FFListColumns.swift", symbol: "FFListColumnsState" }
       ],
       ledgerTags: ["列表", "行高", "列", "密度", "元信息"],
-      evidence: [{ label: "26102902 真机 · 双栏合并列 138", path: "assets/evidence/list/2026-10-29-combined-meta-dual.png", version: "26102902", date: "2026-10-29" }],
-      acceptance: { tests: "664/665（既有 paint 测试失败）", screenshots: 1, docs: true, desktopVersion: "26102902" }
+      evidence: [{ label: "26102902 真机 · 双栏合并列 138", path: "assets/evidence/list/2026-10-29-combined-meta-dual.png", version: "26102902", date: "2026-10-29" }, { label: "2026-10-30 隔离真机 · 深色列表", path: "assets/evidence/list/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
+      acceptance: { tests: "664/665（既有 paint 测试失败）", screenshots: 2, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "grid",
