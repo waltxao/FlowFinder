@@ -654,7 +654,7 @@ window.DASHBOARD_DATA = {
       id: "B3",
       title: "标签系统",
       status: "accepted",
-      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销、智能文件夹 .savedSearch/Spotlight 结果页（846/844，2 条既有失败；/Volumes watcher 已接入）",
+      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销、智能文件夹 .savedSearch/Spotlight 结果页（863/861，2 条既有失败；/Volumes watcher 已接入）",
       moduleIds: ["tag-manager"]
     },
     {
