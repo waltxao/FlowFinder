@@ -82,6 +82,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 创建主窗口
         if !isRunningTests {
+            // 标签库启动引导：仅在 TagLibrary.json 不存在时迁移旧 UserDefaults /
+            // 补种默认标签。测试宿主不执行，避免任何用例写入真实标签库。
+            TagCatalog.shared.reload()
+
             let controller = MainWindowController()
             controller.showWindow(nil)
             self.mainWindowController = controller

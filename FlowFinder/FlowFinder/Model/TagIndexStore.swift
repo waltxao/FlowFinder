@@ -340,15 +340,19 @@ extension TagIndexStore {
 final class TagCatalog {
     static let shared = TagCatalog()
 
-    /// 标签库真值。生产固定为 `TagLibraryStore.shared`；测试可注入临时库，
-    /// 避免读写真实用户数据。
-    var store: TagLibraryStore = .shared
+    /// 测试注入 seam：非 nil 时所有读写都落到临时标签库，绝不碰真实用户数据。
+    /// 生产保持 nil，解析为 `TagLibraryStore.shared`。
+    var storeOverride: TagLibraryStore?
 
-    /// 首次访问时迁移旧 UserDefaults / 补齐默认标签，保持旧 `init(reload)` 行为
-    private init() { store.migrateLegacyDefaultsIfNeeded() }
+    private var store: TagLibraryStore { storeOverride ?? .shared }
+
+    /// 不在此处迁移/播种：测试宿主也会访问单例，若在 init 里迁移就会写入
+    /// 真实 `TagLibrary.json`。生产启动由 `AppDelegate` 显式调 `reload()`。
+    private init() {}
 
     var tags: [Tag] { store.tags }
 
+    /// 显式引导：仅在标签库文件不存在时迁移旧 UserDefaults / 补种默认标签。
     func reload() { store.migrateLegacyDefaultsIfNeeded() }
 
     func tag(named name: String) -> Tag? { store.tag(named: name) }
@@ -371,9 +375,10 @@ final class TagCatalog {
                                     newColor: nil, includeSpotlight: includeSpotlight)
             return store.tag(named: to)
         case .merged(let into):
-            // 合并到已存在标签时，文件应改用目标标签的颜色；目标无色（空 hex）
-            // 才保留来源色，避免把文件标签刷成无色。
-            let targetHex = store.tag(named: into).flatMap { $0.color.isEmpty ? nil : $0.color }
+            // 合并到已存在标签时，文件必须采用目标标签的颜色，且要把目标色
+            // 原样传下去：目标无色时 hex 为空串（Finder 索引 0），不能传 nil——
+            // nil 的语义是「保留来源色」，会把来源红色错误留在文件上。
+            let targetHex = store.tag(named: into)?.color ?? ""
             TagIndexStore.mutateTag(oldName: current.name, newName: into,
                                     newColor: targetHex, includeSpotlight: includeSpotlight)
             return store.tag(named: into)
@@ -386,8 +391,9 @@ final class TagCatalog {
         guard let current = tag(id: id) else { return }
         let color = TagColor.fromHex(hex)
         store.setColor(named: current.name, color: color)
+        // 空 hex 表示无色，必须原样传 ""（Finder 索引 0）；传 nil 会保留旧色。
         TagIndexStore.mutateTag(oldName: current.name, newName: current.name,
-                                newColor: color.hex, includeSpotlight: true)
+                                newColor: color.hex ?? "", includeSpotlight: true)
     }
 
     /// 只移除标签定义，不触碰文件（文件已由调用方批量清理时使用）。
@@ -456,7 +462,8 @@ final class TagCatalog {
 }
 
 extension TagIndexStore {
-    /// 跨文件改名/改色/删除。newName=nil 表示删除；newColor=nil 表示保留原色。
+    /// 跨文件改名/改色/删除。newName=nil 表示删除；
+    /// newColor=nil 表示保留原色，newColor="" 表示改成无色（Finder 索引 0）。
     static func mutateTag(oldName: String,
                           newName: String?,
                           newColor: String?,

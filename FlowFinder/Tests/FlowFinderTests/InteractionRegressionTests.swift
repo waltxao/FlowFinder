@@ -299,23 +299,22 @@ final class FFTopBarLayoutTests: XCTestCase {
 
 final class FFTagPhase5Tests: XCTestCase {
     private var dir: URL!
-    private var oldTags: Any?
+    private var tagLibraryURL: URL!
 
     override func setUp() {
         super.setUp()
-        oldTags = UserDefaults.standard.object(forKey: "SidebarTags")
         dir = URL(fileURLWithPath: "/tmp/ff-tags-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // 注入临时标签库，任何用例都不得读写真实 TagLibrary.json。
+        tagLibraryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-phase5-\(UUID().uuidString).json")
+        TagCatalog.shared.storeOverride = TagLibraryStore(fileURL: tagLibraryURL)
     }
 
     override func tearDown() {
+        TagCatalog.shared.storeOverride = nil
         try? FileManager.default.removeItem(at: dir)
-        if let oldTags {
-            UserDefaults.standard.set(oldTags, forKey: "SidebarTags")
-        } else {
-            UserDefaults.standard.removeObject(forKey: "SidebarTags")
-        }
-        TagCatalog.shared.reload()
+        try? FileManager.default.removeItem(at: tagLibraryURL)
         TagBridge.shared.invalidateAllCache()
         super.tearDown()
     }
@@ -389,16 +388,8 @@ final class FFTagPhase5Tests: XCTestCase {
     }
 
     func testCatalogRenameMergesIntoExistingDefinition() throws {
-        // B3 起 JSON 标签库是唯一真值；注入临时库，不再依赖 UserDefaults。
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("taglib-phase5-\(UUID().uuidString).json")
-        let store = TagLibraryStore(fileURL: url)
-        TagCatalog.shared.store = store
-        defer {
-            TagCatalog.shared.store = .shared
-            try? FileManager.default.removeItem(at: url)
-        }
-
+        // B3 起 JSON 标签库是唯一真值；setUp 已注入临时库，不再依赖 UserDefaults。
+        let store = try XCTUnwrap(TagCatalog.shared.storeOverride)
         let alpha = try XCTUnwrap(store.add(name: "Alpha", color: .red))
         let beta = try XCTUnwrap(store.add(name: "Beta", color: .blue))
 
@@ -411,15 +402,7 @@ final class FFTagPhase5Tests: XCTestCase {
     /// 合并（改名撞上已有标签）后，文件上的标签必须改成目标标签的颜色，
     /// 而不是保留来源标签的旧色。
     func testCatalogMergePropagatesTargetColorToFiles() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("taglib-merge-\(UUID().uuidString).json")
-        let store = TagLibraryStore(fileURL: url)
-        TagCatalog.shared.store = store
-        defer {
-            TagCatalog.shared.store = .shared
-            try? FileManager.default.removeItem(at: url)
-        }
-
+        let store = try XCTUnwrap(TagCatalog.shared.storeOverride)
         let alpha = try XCTUnwrap(store.add(name: "MergeRed-\(UUID().uuidString)", color: .red))
         let beta = try XCTUnwrap(store.add(name: "MergeBlue-\(UUID().uuidString)", color: .blue))
         let path = makeFile("merge-color.txt")
@@ -433,6 +416,46 @@ final class FFTagPhase5Tests: XCTestCase {
         XCTAssertEqual(tags.map(\.name), [beta.name])
         XCTAssertEqual(tags.first.map { TagColor.fromHex($0.color) }, .blue,
                        "合并后文件标签必须采用目标标签颜色，实际 hex: \(tags.first?.color ?? "nil")")
+    }
+
+    /// 合并进「无色」标签时，文件标签必须也是无色（Finder 索引 0），
+    /// 不能被当成「不指定颜色（nil）」而保留来源红色。
+    func testCatalogMergeIntoColorlessTagClearsFileColor() throws {
+        let store = try XCTUnwrap(TagCatalog.shared.storeOverride)
+        let alpha = try XCTUnwrap(store.add(name: "MergeNoneRed-\(UUID().uuidString)", color: .red))
+        let beta = try XCTUnwrap(store.add(name: "MergeNoneTarget-\(UUID().uuidString)", color: .none))
+        let path = makeFile("merge-none.txt")
+        XCTAssertTrue(TagBridge.shared.setTags([alpha], path: path))
+
+        let fileChanged = expectation(forNotification: .fileTagsDidChange, object: nil)
+        _ = TagCatalog.shared.rename(id: alpha.id, to: beta.name, includeSpotlight: false)
+        wait(for: [fileChanged], timeout: 5)
+
+        let tags = TagBridge.shared.getTags(path: path)
+        XCTAssertEqual(tags.map(\.name), [beta.name])
+        XCTAssertEqual(tags.first?.color, "", "合并进无色标签后，文件标签颜色必须为空（Finder 索引 0）")
+
+        // 移除自有 xattr 后仅凭 Finder 原生标签读回，锁死原生索引也是 0（无色）。
+        removexattr(path, "com.flowfinder.tags", 0)
+        TagBridge.shared.invalidateCache(path: path)
+        let native = TagBridge.shared.getTags(path: path).first
+        XCTAssertEqual(native?.color, "", "Finder 原生标签颜色索引必须为 0（无色）")
+    }
+
+    /// 改色为「无色」必须把文件标签刷成 Finder 索引 0，而不是保留旧色。
+    func testCatalogRecolorToNoColorClearsFileColor() throws {
+        let store = try XCTUnwrap(TagCatalog.shared.storeOverride)
+        let tag = try XCTUnwrap(store.add(name: "RecolorNone-\(UUID().uuidString)", color: .green))
+        let path = makeFile("recolor-none.txt")
+        XCTAssertTrue(TagBridge.shared.setTags([tag], path: path))
+
+        let fileChanged = expectation(forNotification: .fileTagsDidChange, object: nil)
+        TagCatalog.shared.recolor(id: tag.id, hex: "")
+        wait(for: [fileChanged], timeout: 5)
+
+        XCTAssertEqual(TagCatalog.shared.tags.first?.color, "", "标签定义应改为无色")
+        XCTAssertEqual(TagBridge.shared.getTags(path: path).first?.color, "",
+                       "文件标签颜色必须为空（Finder 索引 0）")
     }
 }
 

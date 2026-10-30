@@ -212,26 +212,31 @@ final class TagLibraryStore {
     func migrateLegacyDefaultsIfNeeded(defaults: UserDefaults = .standard) {
         guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
 
-        if let data = defaults.data(forKey: FFUserDefaultsKeys.sidebarTags),
-           let legacy = try? JSONDecoder().decode([Tag].self, from: data),
-           !legacy.isEmpty {
-            var seen = Set<String>()
-            entries = legacy.compactMap { tag in
-                let key = TagIndexStore.normalize(tag.name)
-                guard !key.isEmpty, seen.insert(key).inserted else { return nil }
-                return TagLibraryEntry(id: tag.id,
-                                       name: tag.name,
-                                       colorIndex: tag.colorIndex,
-                                       order: seen.count - 1)
-            }
-            save()
-            postChange()
-        } else {
+        // 区分「键不存在」与「键存在但为空数组」两种来源状态：
+        // - 键不存在 = 首次安装，补种默认三标签；
+        // - 键存在（哪怕解码结果是 []）= 用户曾明确清空过标签，迁成空库并落盘，
+        //   绝不能把空数组当成缺失去复活默认标签。
+        guard defaults.object(forKey: FFUserDefaultsKeys.sidebarTags) != nil else {
             entries = [TagLibraryEntry(name: "重要", colorIndex: .red, order: 0),
                        TagLibraryEntry(name: "工作", colorIndex: .blue, order: 1),
                        TagLibraryEntry(name: "个人", colorIndex: .green, order: 2)]
             save()
+            return
         }
+
+        let legacy = defaults.data(forKey: FFUserDefaultsKeys.sidebarTags)
+            .flatMap { try? JSONDecoder().decode([Tag].self, from: $0) } ?? []
+        var seen = Set<String>()
+        entries = legacy.compactMap { tag in
+            let key = TagIndexStore.normalize(tag.name)
+            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+            return TagLibraryEntry(id: tag.id,
+                                   name: tag.name,
+                                   colorIndex: tag.colorIndex,
+                                   order: seen.count - 1)
+        }
+        save()
+        if !entries.isEmpty { postChange() }
     }
 
     private func tag(from entry: TagLibraryEntry) -> Tag {

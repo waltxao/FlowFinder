@@ -118,6 +118,56 @@ final class TagSystemTests: XCTestCase {
         XCTAssertEqual(reloaded.entries.map(\.name), store.entries.map(\.name))
     }
 
+    /// 旧键存在但内容为空数组，表示用户明确清空过标签：
+    /// 必须迁移为「空库」并落盘，而不是把空数组当成「键不存在」补种默认标签。
+    func testMigrateKeepsExistingEmptyLegacyArrayAsEmptyLibrary() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "TagLibraryTests-\(UUID().uuidString)"))
+        defaults.set(try JSONEncoder().encode([Tag]()), forKey: FFUserDefaultsKeys.sidebarTags)
+        XCTAssertNotNil(defaults.object(forKey: FFUserDefaultsKeys.sidebarTags))
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let store = TagLibraryStore(fileURL: url)
+        store.migrateLegacyDefaultsIfNeeded(defaults: defaults)
+        XCTAssertTrue(store.entries.isEmpty, "旧键为 [] 时必须保留空库，不得补种默认标签")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "空库也要落盘，避免下次启动再次迁移")
+
+        let reloaded = TagLibraryStore(fileURL: url)
+        XCTAssertTrue(reloaded.entries.isEmpty, "重载后仍是空库")
+    }
+
+    /// 排序：前后移动、越界目标值钳制到最后 / 最前，且顺序持久化。
+    func testTagLibraryMoveForwardBackClampsAndPersists() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("taglib-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let store = TagLibraryStore(fileURL: url)
+        store.add(name: "A", color: .red)
+        store.add(name: "B", color: .blue)
+        store.add(name: "C", color: .green)
+        XCTAssertEqual(store.tags.map(\.name), ["A", "B", "C"])
+
+        store.move(named: "A", to: 1)
+        XCTAssertEqual(store.tags.map(\.name), ["B", "A", "C"], "向后移动一位")
+
+        store.move(named: "C", to: 0)
+        XCTAssertEqual(store.tags.map(\.name), ["C", "B", "A"], "向前移动到队首")
+
+        store.move(named: "A", to: -1)
+        XCTAssertEqual(store.tags.map(\.name), ["A", "C", "B"], "负目标钳制到队首")
+
+        store.move(named: "A", to: 99)
+        XCTAssertEqual(store.tags.map(\.name), ["C", "B", "A"], "超界目标钳制到队尾")
+
+        let reloaded = TagLibraryStore(fileURL: url)
+        XCTAssertEqual(reloaded.tags.map(\.name), ["C", "B", "A"], "顺序应持久化")
+        XCTAssertEqual(reloaded.entries.sorted { $0.order < $1.order }.map(\.order), [0, 1, 2],
+                       "持久化的 order 必须规范化")
+    }
+
     /// 迁移只认「标签库文件尚不存在」：用户删光标签（文件落盘为 `[]`）后
     /// 重新启动不得再补种默认三标签。
     func testMigrateSeedsDefaultsOnlyWhenLibraryFileIsMissing() throws {
