@@ -297,6 +297,34 @@ final class TagRuleTests: XCTestCase {
         XCTAssertEqual(current["/tmp/报表.png"], ["工作"])
     }
 
+    /// R8 UI 侧：引用标签缺失时，详情规则行的开关必须呈现为关闭且不可点，
+    /// 同时给出橙色警告文案；汇总页行把警告并入无障碍标签。
+    func testRuleViewsDisableAndWarnOnMissingReference() {
+        let stale = rule(name: "stale", tag: "工作", action: .remove,
+                         conditions: TagRuleConditions(missingTag: "已删"))
+        let warning = "引用的标签「已删」不存在，规则已停用"
+
+        let row = FFTagRuleRowView(rule: stale, availableTags: ["工作"])
+        var buttons: [NSButton] = []
+        var labels: [NSTextField] = []
+        func walk(_ view: NSView) {
+            if let button = view as? NSButton { buttons.append(button) }
+            if let label = view as? NSTextField { labels.append(label) }
+            view.subviews.forEach(walk)
+        }
+        walk(row)
+        let toggle = buttons.first { $0.title.isEmpty && $0.allowsMixedState == false }
+        XCTAssertEqual(toggle?.state, .off)
+        XCTAssertEqual(toggle?.isEnabled, false)
+        XCTAssertTrue(labels.contains { $0.stringValue == warning },
+                      "详情规则行缺少 R8 警告文案")
+
+        let cell = FFTagRuleSummaryCellView()
+        cell.configure(rule: stale, availableTags: ["工作"])
+        XCTAssertTrue(cell.accessibilityLabel()?.contains(warning) == true,
+                      "汇总页行未把 R8 警告并入无障碍标签")
+    }
+
     /// 编辑 sheet 的草稿字段与 TagRule 往返：文本解析、空值归一、id/order 保留。
     func testRuleDraftRoundTripsEditorFields() {
         let after = Date(timeIntervalSince1970: 1_690_000_000)
