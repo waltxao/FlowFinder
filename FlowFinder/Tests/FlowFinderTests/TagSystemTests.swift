@@ -192,4 +192,86 @@ final class TagSystemTests: XCTestCase {
         reopened.migrateLegacyDefaultsIfNeeded(defaults: defaults)
         XCTAssertTrue(reopened.entries.isEmpty, "标签库文件已存在（[]）时不得补种默认标签")
     }
+
+    // MARK: - B3 Task 3：原生 xattr 单源 + 会话覆盖层
+
+    func testNativeXattrRoundTripUsesFinderIndex() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tag-\(UUID().uuidString).txt")
+        try "x".write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let service = TagService(io: NativeTagIO(), overlay: SessionTagOverlay())
+        let outcome = service.setTags([Tag(name: "工作", colorIndex: .red)], for: url.path)
+        XCTAssertEqual(outcome, .native)
+        XCTAssertEqual(service.tags(for: url.path).map(\.name), ["工作"])
+
+        let size = getxattr(url.path, "com.apple.metadata:_kMDItemUserTags", nil, 0, 0, 0)
+        XCTAssertGreaterThan(size, 0)
+        var data = Data(count: size)
+        _ = data.withUnsafeMutableBytes { getxattr(url.path, "com.apple.metadata:_kMDItemUserTags", $0.baseAddress, size, 0, 0) }
+        let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        XCTAssertEqual(plist as? [String], ["工作\n6"])
+    }
+
+    func testLegacyOwnXattrMigratesToNative() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-\(UUID().uuidString).txt")
+        try "x".write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let legacy = try JSONEncoder().encode([Tag(name: "旧红", color: "#FF453A")])
+        legacy.withUnsafeBytes {
+            _ = setxattr(url.path, "com.flowfinder.tags", $0.baseAddress, legacy.count, 0, 0)
+        }
+        let service = TagService(io: NativeTagIO(), overlay: SessionTagOverlay())
+        XCTAssertEqual(service.tags(for: url.path).first?.colorIndex, .red)
+        XCTAssertEqual(getxattr(url.path, "com.flowfinder.tags", nil, 0, 0, 0), -1)
+    }
+
+    func testSessionOverlayOnUnsupportedVolume() throws {
+        struct FailingIO: TagIO {
+            func read(path: String) throws -> [Tag] { [] }
+            func write(_ tags: [Tag], path: String) throws { throw TagIOError.unsupported }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let service = TagService(io: FailingIO(), overlay: SessionTagOverlay())
+        let outcome = service.setTags([Tag(name: "工作", colorIndex: .blue)], for: "/Volumes/smb/a.txt")
+        XCTAssertEqual(outcome, .session(reason: .unsupported))
+        XCTAssertEqual(service.tags(for: "/Volumes/smb/a.txt").map(\.name), ["工作"])
+        XCTAssertTrue(service.isSessionOnly(path: "/Volumes/smb/a.txt"))
+
+        service.clearSessionOverlay()
+        XCTAssertTrue(service.tags(for: "/Volumes/smb/a.txt").isEmpty)
+    }
+
+    /// 旧自有 xattr 的迁移是 best-effort：只有原生写入成功才允许删除旧数据，
+    /// 只读卷上读取旧标签仍应返回，且不得顺手抹掉唯一的存量。
+    func testLegacyRetainedWhenNativeMigrationWriteFails() {
+        final class ReadOnlyIO: TagIO {
+            var removedLegacy = false
+            func read(path: String) throws -> [Tag] { [] }
+            func write(_ tags: [Tag], path: String) throws { throw TagIOError.readOnly }
+            func legacyTags(path: String) throws -> [Tag]? { [Tag(name: "旧蓝", color: "#0A84FF")] }
+            func removeLegacy(path: String) { removedLegacy = true }
+        }
+        let io = ReadOnlyIO()
+        let service = TagService(io: io, overlay: SessionTagOverlay())
+        XCTAssertEqual(service.tags(for: "/tmp/legacy-readonly.txt").map(\.name), ["旧蓝"])
+        XCTAssertFalse(io.removedLegacy, "迁移写原生失败时不得删除旧自有 xattr")
+    }
+
+    /// 非「不支持 / 只读」的普通 I/O 失败不得伪装成会话成功：
+    /// 返回 .failed，不建会话覆盖层，TagBridge 仍返回 false（与旧行为一致）。
+    func testGenericWriteFailureReturnsFailedWithoutSessionOverlay() {
+        struct BrokenIO: TagIO {
+            func read(path: String) throws -> [Tag] { [] }
+            func write(_ tags: [Tag], path: String) throws { throw TagIOError.failed(EIO) }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+        let service = TagService(io: BrokenIO(), overlay: SessionTagOverlay())
+        XCTAssertEqual(service.setTags([Tag(name: "工作", colorIndex: .blue)], for: "/tmp/broken.txt"),
+                       .failed)
+        XCTAssertFalse(service.isSessionOnly(path: "/tmp/broken.txt"))
+    }
 }

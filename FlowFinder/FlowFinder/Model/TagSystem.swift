@@ -263,3 +263,280 @@ final class TagLibraryStore {
         NotificationCenter.default.post(name: .sidebarTagsDidRefresh, object: nil)
     }
 }
+
+// MARK: - 文件标签 IO（原生 xattr 单源）
+
+enum TagIOError: Error, Equatable {
+    case unsupported
+    case readOnly
+    case failed(Int32)
+
+    static func from(errno code: Int32) -> TagIOError {
+        switch code {
+        case EACCES, EPERM, EROFS: return .readOnly
+        case ENOTSUP, EOPNOTSUPP: return .unsupported
+        default: return .failed(code)
+        }
+    }
+}
+
+/// 文件标签的读写端口。生产实现是 `NativeTagIO`；测试可注入失败/记录实现。
+protocol TagIO {
+    func read(path: String) throws -> [Tag]
+    func write(_ tags: [Tag], path: String) throws
+    /// 旧自有 xattr（`com.flowfinder.tags`）内容；nil 表示不存在或不可解码
+    func legacyTags(path: String) throws -> [Tag]?
+    func removeLegacy(path: String)
+}
+
+/// 只读写 Finder 原生 `com.apple.metadata:_kMDItemUserTags`。
+///
+/// 格式：binary plist 字符串数组，每项 `名称\n颜色索引`。
+/// 旧自有 xattr 仅作为迁移来源读取，任何写入都不再产生它。
+struct NativeTagIO: TagIO {
+    static let nativeName = "com.apple.metadata:_kMDItemUserTags"
+    static let legacyName = "com.flowfinder.tags"
+
+    func read(path: String) throws -> [Tag] {
+        guard let data = try readXattr(path: path, name: Self.nativeName) else { return [] }
+        if let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+           let entries = plist as? [String] {
+            return entries.compactMap(Self.tag(fromEntry:))
+        }
+        // 旧错误格式：换行串，按两两配对
+        guard let raw = String(data: data, encoding: .utf8) else { return [] }
+        return Self.parseLegacyLines(raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
+    }
+
+    func write(_ tags: [Tag], path: String) throws {
+        let unique = Self.dedupe(tags)
+        if unique.isEmpty {
+            try removeXattr(path: path, name: Self.nativeName)
+            return
+        }
+        let entries = unique.map { "\($0.name)\n\($0.colorIndex.rawValue)" }
+        let data = try PropertyListSerialization.data(fromPropertyList: entries, format: .binary, options: 0)
+        try writeXattr(path: path, name: Self.nativeName, data: data)
+    }
+
+    func legacyTags(path: String) throws -> [Tag]? {
+        guard let data = try readXattr(path: path, name: Self.legacyName) else { return nil }
+        return try? JSONDecoder().decode([Tag].self, from: data)
+    }
+
+    func removeLegacy(path: String) {
+        try? removeXattr(path: path, name: Self.legacyName)
+    }
+
+    /// 按规范化名称去重，并把颜色收敛到 7 色 hex（无色为空串）。
+    static func dedupe(_ tags: [Tag]) -> [Tag] {
+        var seen = Set<String>()
+        return tags.compactMap { tag in
+            let key = TagIndexStore.normalize(tag.name)
+            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+            var normalized = tag
+            normalized.color = tag.colorIndex.hex ?? ""
+            return normalized
+        }
+    }
+
+    static func tag(fromEntry entry: String) -> Tag? {
+        let parts = entry.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let rawName = parts.first else { return nil }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let index = parts.dropFirst().compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.first ?? 0
+        return Tag(name: name, colorIndex: TagColor.fromFinderIndex(index))
+    }
+
+    static func parseLegacyLines(_ lines: [String]) -> [Tag] {
+        var tags: [Tag] = []
+        var index = 0
+        while index < lines.count {
+            let line = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || Int(line) != nil { index += 1; continue }
+            var color = TagColor.none
+            if index + 1 < lines.count, let next = Int(lines[index + 1].trimmingCharacters(in: .whitespacesAndNewlines)) {
+                color = TagColor.fromFinderIndex(next)
+                index += 2
+            } else {
+                index += 1
+            }
+            tags.append(Tag(name: line, colorIndex: color))
+        }
+        return tags
+    }
+
+    private func readXattr(path: String, name: String) throws -> Data? {
+        let size = getxattr(path, name, nil, 0, 0, 0)
+        guard size > 0 else { return nil }
+        var data = Data(count: size)
+        let result = data.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, 0) }
+        guard result >= 0 else { throw TagIOError.from(errno: errno) }
+        return data
+    }
+
+    private func writeXattr(path: String, name: String, data: Data) throws {
+        let result = data.withUnsafeBytes { setxattr(path, name, $0.baseAddress, data.count, 0, 0) }
+        guard result == 0 else { throw TagIOError.from(errno: errno) }
+    }
+
+    private func removeXattr(path: String, name: String) throws {
+        let result = removexattr(path, name, 0)
+        guard result == 0 || errno == ENOATTR else { throw TagIOError.from(errno: errno) }
+    }
+}
+
+/// 写入失败卷的会话内标签：只在内存，不落盘、不进 TagIndexStore。
+enum TagSessionReason: String, Equatable { case unsupported, readOnly }
+
+final class SessionTagOverlay {
+    private let lock = NSLock()
+    private var tagsByPath: [String: [Tag]] = [:]
+    private var failedVolumes: Set<String> = []
+
+    static func volumeRoot(for path: String) -> String {
+        let url = URL(fileURLWithPath: path)
+        if let values = try? url.resourceValues(forKeys: [.volumeURLKey]),
+           let volume = values.volume {
+            return volume.path
+        }
+        return (path as NSString).deletingLastPathComponent
+    }
+
+    func set(_ tags: [Tag], for path: String, reason: TagSessionReason) {
+        lock.lock(); defer { lock.unlock() }
+        tagsByPath[path] = NativeTagIO.dedupe(tags)
+        failedVolumes.insert(Self.volumeRoot(for: path))
+    }
+
+    func tags(for path: String) -> [Tag]? {
+        lock.lock(); defer { lock.unlock() }
+        return tagsByPath[path]
+    }
+
+    var volumeRoots: Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return failedVolumes
+    }
+
+    func clear() {
+        lock.lock(); defer { lock.unlock() }
+        tagsByPath.removeAll()
+        failedVolumes.removeAll()
+    }
+}
+
+enum TagWriteOutcome: Equatable {
+    case native
+    case session(reason: TagSessionReason)
+    case failed
+}
+
+/// 文件标签门面：原生 xattr 单源 + 缓存 + 会话覆盖层 + 旧数据迁移。
+final class TagService {
+    static let shared = TagService()
+    private let io: TagIO
+    private let overlay: SessionTagOverlay
+    private let cache = NSCache<NSString, NSArray>()
+
+    init(io: TagIO = NativeTagIO(), overlay: SessionTagOverlay = SessionTagOverlay()) {
+        self.io = io
+        self.overlay = overlay
+        cache.countLimit = 5000
+    }
+
+    func tags(for path: String) -> [Tag] {
+        if let session = overlay.tags(for: path) { return session }
+        if let cached = cache.object(forKey: path as NSString) as? [Tag] { return cached }
+
+        let native = (try? io.read(path: path)) ?? []
+        // 旧自有 xattr 只在读取时迁移；迁移是 best-effort，失败不影响返回。
+        if let legacy = try? io.legacyTags(path: path), !legacy.isEmpty {
+            let nativeNames = Set(native.map { TagIndexStore.normalize($0.name) })
+            let extra = legacy.filter { !nativeNames.contains(TagIndexStore.normalize($0.name)) }
+            let merged = NativeTagIO.dedupe(native + extra)
+            // 只有原生写入成功才删除旧 xattr；只读/不支持卷保留唯一存量。
+            if (try? io.write(merged, path: path)) != nil {
+                io.removeLegacy(path: path)
+            }
+            cache.setObject(merged as NSArray, forKey: path as NSString)
+            return merged
+        }
+
+        let merged = NativeTagIO.dedupe(native)
+        cache.setObject(merged as NSArray, forKey: path as NSString)
+        return merged
+    }
+
+    func cachedTags(for path: String) -> [Tag] {
+        if let session = overlay.tags(for: path) { return session }
+        return cache.object(forKey: path as NSString) as? [Tag] ?? []
+    }
+
+    /// 后台预热；不触发主线程 IO。完成后在主线程回调（保留旧 TagBridge 语义：
+    /// 广播必须晚于缓存填充，否则 UI 会在预热前刷新一次空标签）。
+    func warm(paths: [String], completion: (() -> Void)? = nil) {
+        guard !paths.isEmpty else {
+            DispatchQueue.main.async { completion?() }
+            return
+        }
+        DispatchQueue.global(qos: .utility).async {
+            for path in paths { _ = self.tags(for: path) }
+            DispatchQueue.main.async { completion?() }
+        }
+    }
+
+    @discardableResult
+    func setTags(_ tags: [Tag], for path: String) -> TagWriteOutcome {
+        let normalized = NativeTagIO.dedupe(tags)
+        do {
+            try io.write(normalized, path: path)
+            io.removeLegacy(path: path)
+            cache.setObject(normalized as NSArray, forKey: path as NSString)
+            TagIndexStore.shared.record(tags: normalized, path: path)
+            NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
+                                            userInfo: ["path": path, "tags": normalized])
+            return .native
+        } catch {
+            // 旧缓存可能已过期；会话命中的路径由覆盖层优先返回。
+            cache.removeObject(forKey: path as NSString)
+            let reason: TagSessionReason?
+            switch error as? TagIOError {
+            case .unsupported: reason = .unsupported
+            case .readOnly: reason = .readOnly
+            case .failed, nil: reason = nil
+            }
+            guard let reason else { return .failed }
+            overlay.set(normalized, for: path, reason: reason)
+            NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
+                                            userInfo: ["path": path, "tags": normalized])
+            return .session(reason: reason)
+        }
+    }
+
+    @discardableResult
+    func addTag(_ tag: Tag, for path: String) -> TagWriteOutcome {
+        var tags = tags(for: path)
+        guard !tags.contains(where: { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(tag.name) }) else { return .native }
+        tags.append(tag)
+        return setTags(tags, for: path)
+    }
+
+    @discardableResult
+    func removeTag(named name: String, for path: String) -> TagWriteOutcome {
+        var tags = tags(for: path)
+        guard tags.contains(where: { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name) }) else { return .native }
+        tags.removeAll { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name) }
+        return setTags(tags, for: path)
+    }
+
+    func invalidate(path: String) { cache.removeObject(forKey: path as NSString) }
+    func invalidateAll() { cache.removeAllObjects() }
+    func isSessionOnly(path: String) -> Bool { overlay.tags(for: path) != nil }
+    func sessionVolumeRoot(for path: String) -> String? {
+        let root = SessionTagOverlay.volumeRoot(for: path)
+        return overlay.volumeRoots.contains(root) ? root : nil
+    }
+    func clearSessionOverlay() { overlay.clear() }
+}
