@@ -80,9 +80,18 @@ final class FFTagManagerToolPage {
     /// 入口（设置 / 侧栏）指定的初始分段；attach 前由打开方设置。
     var pendingSection: TagManagerSection = .tags
 
+    /// 页面当前分段（测试与入口断言用）。
+    var currentSection: TagManagerSection { controller.currentSection }
+
     private init() {}
 
-    func ensureLoaded() -> NSView { controller.view }
+    func ensureLoaded() -> NSView {
+        // 视图可能从未被访问过：必须显式加载，viewDidLoad 里才会建出表格与分栏。
+        if !controller.isViewLoaded {
+            controller.loadViewIfNeeded()
+        }
+        return controller.view
+    }
 
     /// 把 `pendingSection` 应用到页面（打开工具标签前调用）。
     /// 必须先加载视图：页面在 viewDidLoad 里才创建表格，直接切分段会触碰未初始化的 tagTable。
@@ -92,6 +101,10 @@ final class FFTagManagerToolPage {
     }
 
     func attach(to host: FFPaneContentHostView) {
+        // 宿主可能在任何入口（设置/侧栏/跨窗口）先写 pendingSection 再直接 attach；
+        // 这里自己保证「先加载视图，再应用分段」。
+        ensureLoaded()
+        controller.selectSection(pendingSection)
         self.host = host
         isAttached = true
         host.setToolContentView(controller.view)
@@ -127,7 +140,7 @@ final class FFTagManagerViewController: NSViewController {
     private var listWidthConstraint: NSLayoutConstraint!
     private var mode: TagManagerLayoutMode = .wide
     private var narrowShowsDetail = false
-    private var currentSection: TagManagerSection = .tags
+    private(set) var currentSection: TagManagerSection = .tags
 
     private var tags: [Tag] = []
     private var counts: [String: Int] = [:]
@@ -386,6 +399,9 @@ final class FFTagManagerViewController: NSViewController {
     }
 
     func selectSection(_ section: TagManagerSection) {
+        // 分段可能在视图加载前被设置（设置/侧栏入口设置 pendingSection）；
+        // 先加载视图，避免 reloadTags 触碰尚未创建的 tagTable。
+        loadViewIfNeeded()
         let wasRules = currentSection == .rules
         currentSection = section
         segmented.selectedSegment = section == .tags ? 0 : 1
@@ -450,6 +466,8 @@ final class FFTagManagerViewController: NSViewController {
     }
 
     private func reloadTags() {
+        // 防御：视图未加载时 tagTable 还不存在（隐式解包 nil 会 SIGTRAP）。
+        guard tagTable != nil, isViewLoaded else { return }
         let previousSelection = selectedTag?.name
         tags = TagLibraryStore.shared.tags
         counts = [:]

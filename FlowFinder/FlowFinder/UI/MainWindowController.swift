@@ -2001,7 +2001,8 @@ public class MainWindowController: NSWindowController {
     }
 
     /// B7 #4：文件夹「在新标签页中打开」→ 当前面板组末尾新建并激活
-    @objc private func handleFileListOpenInNewTab(_ notification: Notification) {        guard let sideName = notification.userInfo?["side"] as? String,
+    @objc private func handleFileListOpenInNewTab(_ notification: Notification) {
+        guard let sideName = notification.userInfo?["side"] as? String,
               let path = notification.userInfo?["path"] as? String else { return }
         let side: PaneSide = sideName == "left" ? .left : .right
         newTab(in: side, path: path)

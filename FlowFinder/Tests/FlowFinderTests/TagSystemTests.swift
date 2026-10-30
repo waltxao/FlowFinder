@@ -447,16 +447,54 @@ final class TagSystemTests: XCTestCase {
         XCTAssertTrue(FFTagManagerToolPage.shared.isAttached)
     }
 
+    /// 回归（崩溃取证 2026-10-30 12:25）：
+    /// 视图尚未加载时先切到「全部规则」，再切回「标签」会走 reloadTags，
+    /// 触碰尚未创建的 tagTable（隐式解包 nil）触发 SIGTRAP。
+    /// 分段切换必须先确保视图加载；reloadTags 也要对 tagTable 是否就绪做防御。
+    func testSelectSectionBeforeViewLoadedDoesNotCrash() {
+        let controller = FFTagManagerViewController()
+        XCTAssertFalse(controller.isViewLoaded)
+
+        controller.selectSection(.rules)
+        controller.selectSection(.tags)
+
+        XCTAssertTrue(controller.isViewLoaded)
+        XCTAssertEqual(controller.currentSection, .tags)
+    }
+
     /// 回归：设置/侧栏入口在页面尚未加载时先设置 pendingSection。
-    /// 旧实现直接切分段，reloadTags 触碰未初始化的 tagTable 导致 SIGTRAP。
+    /// 旧实现不加载视图就直接切分段，页面首帧崩溃。
     func testApplyPendingSectionLoadsViewWhenNotLoadedYet() {
         let page = FFTagManagerToolPage.shared
         page.pendingSection = .rules
         page.applyPendingSection()
         XCTAssertNotNil(page.ensureLoaded())
+        XCTAssertEqual(page.currentSection, .rules)
         page.pendingSection = .tags
         page.applyPendingSection()
         XCTAssertNotNil(page.ensureLoaded())
+        XCTAssertEqual(page.currentSection, .tags)
+    }
+
+    /// 回归：`pendingSection` 设好后直接 attach（全程不访问 `view`），
+    /// attach 必须自己加载视图并应用分段，而不是等到宿主布局才崩溃。
+    func testAttachAppliesPendingSectionWithoutTouchingViewFirst() {
+        let page = FFTagManagerToolPage.shared
+        let host = FFPaneContentHostView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        page.pendingSection = .rules
+
+        page.attach(to: host)
+
+        XCTAssertTrue(page.isAttached)
+        XCTAssertEqual(page.currentSection, .rules)
+        XCTAssertNotNil(host.toolContentView)
+        host.showTool()
+        XCTAssertTrue(host.isShowingTool)
+
+        page.detach()
+        XCTAssertFalse(page.isAttached)
+        XCTAssertNil(host.toolContentView?.superview)
+        page.pendingSection = .tags
     }
 
     /// 原生读取失败（ENOATTR 之外的错误）时无法确认原生内容，不得把旧自有标签
