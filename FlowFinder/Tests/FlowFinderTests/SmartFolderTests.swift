@@ -1781,6 +1781,62 @@ final class SmartFolderTests: XCTestCase {
                        "非无损改名必须字节级移动，不得重写掉括号内 AND 组")
     }
 
+    /// C1 残留：`$time.iso(...)` 内部的嵌套 `&&` 不是日期的一部分。
+    /// `ISO8601DateFormatter` 会解析前缀、忽略尾随垃圾，旧实现把整条日期子句判为无损，
+    /// 重写时静默丢掉 `iso(...)` 内的名称条件。必须是：非无损、日期为空、改名保留字节。
+    func testNestedConnectorInsideISODateIsNonLosslessAndRenamePreservesBytes() throws {
+        let raw = "kMDItemUserTags == \"工作\" "
+            + "&& kMDItemFSContentChangeDate >= $time.iso(2026-10-31T10:00:00Z "
+            + "&& kMDItemFSName == \"*报表*\"cd)"
+        let parsed = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: raw))
+        XCTAssertFalse(parsed.isLossless, "iso(...) 内的嵌套条件不能被当作合法日期")
+        XCTAssertEqual(parsed.criteria.tags, ["工作"])
+        XCTAssertNil(parsed.criteria.modifiedAfter,
+                     "尾随内容不得被 ISO8601DateFormatter 静默忽略")
+
+        // 无连接符的尾随垃圾同样不是合法日期。
+        let trailing = "kMDItemUserTags == \"工作\" "
+            + "&& kMDItemFSContentChangeDate >= $time.iso(2026-10-31T10:00:00Zx)"
+        let trailingParsed = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: trailing))
+        XCTAssertFalse(trailingParsed.isLossless, "iso(...) 后的任意尾随文本都必须非无损")
+        XCTAssertNil(trailingParsed.criteria.modifiedAfter)
+
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("嵌套日期.savedSearch")
+        try writeExternalSavedSearch(rawQuery: raw, to: url)
+        let originalBytes = try Data(contentsOf: url)
+
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.folders.first)
+        XCTAssertFalse(folder.isLossless)
+        let renamed = try XCTUnwrap(service.rename(folder, to: "嵌套日期改名"))
+        XCTAssertEqual(try Data(contentsOf: renamed.url), originalBytes,
+                       "非无损改名必须字节级移动，不得丢弃 iso(...) 内的条件")
+    }
+
+    /// 日期锚定的对照：规范的 `$time.iso(...)` 仍是无损条件，日期精确恢复。
+    func testWellFormedISODateQueryRemainsLossless() throws {
+        let expected = try XCTUnwrap(
+            ISO8601DateFormatter().date(from: "2026-10-31T10:00:00Z"))
+        let raw = "kMDItemUserTags == \"工作\" "
+            + "&& kMDItemFSContentChangeDate >= $time.iso(2026-10-31T10:00:00Z)"
+        let parsed = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: raw))
+        XCTAssertTrue(parsed.isLossless)
+        XCTAssertEqual(parsed.criteria.tags, ["工作"])
+        XCTAssertEqual(parsed.criteria.modifiedAfter, expected)
+
+        // 本 App 自己写出的日期条件也必须逐字符往返（含双日期上下界）。
+        let criteria = SmartFolderCriteria(
+            modifiedAfter: Date(timeIntervalSince1970: 1_700_000_000),
+            modifiedBefore: Date(timeIntervalSince1970: 1_800_000_000),
+            tags: ["工作"])
+        let generated = SmartFolderQuery.rawQuery(for: criteria)
+        let roundTripped = try XCTUnwrap(SmartFolderQuery.parse(rawQuery: generated))
+        XCTAssertTrue(roundTripped.isLossless)
+        XCTAssertEqual(roundTripped.criteria, criteria)
+    }
+
     /// 控制级回归（I5）：设置智能文件夹状态后，大标题必须显示「名称 · 智能」；
     /// 旧实现按 `state.path.lastPathComponent` 会显示「报表.savedSearch」。
     /// 详情栏的当前目录必须是 `.savedSearch` 所在目录，而不是文件本身。

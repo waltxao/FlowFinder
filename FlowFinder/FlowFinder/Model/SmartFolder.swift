@@ -330,12 +330,28 @@ enum SmartFolderQuery {
         return formatter.string(from: date)
     }
 
-    private static func date(fromISO string: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        if let date = formatter.date(from: string) { return date }
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: string)
+    /// 可接受的 ISO8601 形式：本 App 写出的 `iso(_:)` 规范串，以及外部文件常见的小数秒形式。
+    private static let isoFormatOptions: [ISO8601DateFormatter.Options] = [
+        [.withInternetDateTime],
+        [.withInternetDateTime, .withFractionalSeconds],
+    ]
+
+    /// 严格解析 ISO8601 时间串：整串必须与 formatter 的规范输出逐字符相等。
+    ///
+    /// `ISO8601DateFormatter.date(from:)` 只解析前缀并忽略尾随内容，因此「能解析出 Date」
+    /// 不等于「整串是合法时间」。这里要求反向格式化结果与原串完全一致，任何尾随文本
+    /// （`&&`/`||`/`)` 等）或前后空白都返回 nil（C1 残留）。
+    private static func canonicalDate(fromISO string: String) -> Date? {
+        guard !string.isEmpty,
+              string == string.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return nil }
+        for options in isoFormatOptions {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = options
+            guard let date = formatter.date(from: string) else { continue }
+            if formatter.string(from: date) == string { return date }
+        }
+        return nil
     }
 
     /// 解析 `(kMDItemFSName == "*.png"cd || kMDItemFSName == "*.pdf"cd)` 形态的扩展名 OR 组。
@@ -523,13 +539,17 @@ enum SmartFolderQuery {
         return UInt64(raw)
     }
 
-    /// 解析 `kMDItemFSContentChangeDate >= $time.iso(...)`。`ISO8601DateFormatter` 只接受
-    /// 完整时间串，括号内的任何多余文本（含 `&&`/`||`）都会让整条子句解析失败。
+    /// 解析 `kMDItemFSContentChangeDate >= $time.iso(...)`。
+    ///
+    /// 括号内必须恰好是一个规范的 ISO8601 时间（`iso(_:)` 的输出，或小数秒形式）；
+    /// 任何尾随内容（例如嵌套的 `&& kMDItemFSName == ...`）、内部 `&`/`|`/`)`、
+    /// 前后空白都返回 nil。不能只看 `ISO8601DateFormatter.date(from:)` 是否成功：
+    /// 它会解析前缀并忽略尾随垃圾，旧实现因此把上面的嵌套条件判成合法日期（C1 残留）。
     private static func dateValue(in clause: String, op: String) -> Date? {
         let prefix = "kMDItemFSContentChangeDate \(op) $time.iso("
         guard clause.hasPrefix(prefix), clause.hasSuffix(")") else { return nil }
         let inner = String(clause.dropFirst(prefix.count).dropLast())
-        return date(fromISO: inner)
+        return canonicalDate(fromISO: inner)
     }
 }
 
