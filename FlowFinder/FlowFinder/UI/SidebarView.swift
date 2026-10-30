@@ -2415,12 +2415,15 @@ private class TagFlowView: NSView {
             countLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
         ])
 
-        // 右键菜单：编辑颜色 + 删除标签
+        // 右键菜单：编辑颜色 + 管理标签 + 删除标签
         let menu = NSMenu()
         let colorItem = NSMenuItem(title: "编辑颜色…", action: #selector(handleEditColor(_:)), keyEquivalent: "")
         colorItem.target = self
         colorItem.representedObject = tag.id
         menu.addItem(colorItem)
+        let manageItem = NSMenuItem(title: "管理标签…", action: #selector(handleManageTags(_:)), keyEquivalent: "")
+        manageItem.target = self
+        menu.addItem(manageItem)
         menu.addItem(.separator())
         let mi = NSMenuItem(title: "删除标签", action: #selector(handleDeleteTag(_:)), keyEquivalent: "")
         mi.target = self
@@ -2463,6 +2466,11 @@ private class TagFlowView: NSView {
         guard let tagId = sender.representedObject as? String else { return }
         // 确认与进度统一由 FFTagRemovalSheet 承担（含受影响文件数），此处不再二次确认
         onTagDeleted?(tagId)
+    }
+
+    /// B3 Task 6：标签区右键「管理标签…」→ 由主窗口打开标签管理工具标签页。
+    @objc private func handleManageTags(_ sender: NSMenuItem) {
+        NotificationCenter.default.post(name: .openTagManagerRequested, object: nil)
     }
 
     @objc private func handleEditColor(_ sender: NSMenuItem) {

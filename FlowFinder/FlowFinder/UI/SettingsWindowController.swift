@@ -652,12 +652,30 @@ public class SettingsWindowController: NSWindowController {
     private func buildTagManageSection() -> NSView {
         let container = makeScrollContainer()
 
+        // B3 Task 6：标签管理/规则作为工具标签页，设置页只保留入口。
+        let entrySection = SettingsSectionView(title: "标签工具", icon: .tag)
+        let managerRow = SettingsRowView.buttonRow(
+            title: "标签管理器",
+            desc: "新建、合并、删除标签；颜色跟随 Finder",
+            buttonTitle: "打开") {
+                MainWindowController.openTagManagerTabAcrossWindows(section: .tags)
+            }
+        let rulesRow = SettingsRowView.buttonRow(
+            title: "标签规则",
+            desc: "按目录自动运行；可预览、查看变更并撤销",
+            buttonTitle: "打开") {
+                MainWindowController.openTagManagerTabAcrossWindows(section: .rules)
+            }
+        entrySection.addRow(managerRow)
+        entrySection.addRow(rulesRow)
+        registerForSearch(entrySection, rows: [managerRow, rulesRow])
+
         let tagSection = SettingsSectionView(title: "标签列表", icon: .tag)
         let tagListRow = TagManagementRowView()
         tagSection.addRow(tagListRow)
         registerForSearch(tagSection, rows: [tagListRow])
 
-        let stack = NSStackView(views: [tagSection])
+        let stack = NSStackView(views: [entrySection, tagSection])
         stack.orientation = .vertical
         stack.spacing = 12
         stack.detachesHiddenViews = false
@@ -1338,7 +1356,6 @@ class TagManagementRowView: SettingsRowView {
 
     private var tags: [Tag] = []
     private let tagsStack = NSStackView()
-    private let availableColors = ["#FF453A", "#FF9F0A", "#FFD60A", "#30D158", "#0A84FF", "#BF5AF2", "#8E8E93"]
 
     init() {
         super.init(title: "", desc: "")
@@ -1389,15 +1406,23 @@ class TagManagementRowView: SettingsRowView {
         refreshTagList()
     }
 
-    /// 生成 16×16 彩色圆点 NSImage（用于下拉菜单 item 的图像，
-    /// 让颜色选择直观且不依赖纯文字渲染——避免 macOS 26 窄 popup 显示占位缩写）
-    private func makeColorDotImage(hex: String) -> NSImage? {
+    /// 生成 16×16 色点 NSImage（用于下拉菜单 item 的图像，
+    /// 让颜色选择直观且不依赖纯文字渲染——避免 macOS 26 窄 popup 显示占位缩写）。
+    /// R7：色点只来自 Finder 7 色 + 无色；无色画空心描边。
+    private func makeColorDotImage(color: TagColor) -> NSImage? {
         let size = NSSize(width: 16, height: 16)
         let image = NSImage(size: size)
         image.lockFocus()
-        let color = NSColor(hex: hex) ?? .gray
-        color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 14, height: 14)).fill()
+        let rect = NSRect(x: 1, y: 1, width: 14, height: 14)
+        if let fill = FFTagColorPalette.nsColor(for: color) {
+            fill.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        } else {
+            NSColor.tertiaryLabelColor.setStroke()
+            let path = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+            path.lineWidth = 1
+            path.stroke()
+        }
         image.unlockFocus()
         return image
     }
@@ -1522,15 +1547,16 @@ class TagManagementRowView: SettingsRowView {
         alert.alertStyle = .informational
 
         let colorPopup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
-        let colorNames = ["红色", "橙色", "黄色", "绿色", "蓝色", "紫色", "灰色"]
-        let currentColor = tags[index].color.uppercased()
+        // R7：与侧栏/文件右键共用同一色板（Finder 7 色 + 无色），不再提供离线色列表。
+        let colors = FFTagColorPalette.selectableColors
+        let currentColor = tags[index].colorIndex
         var selectedIdx = 0
-        for (i, name) in colorNames.enumerated() {
-            colorPopup.addItem(withTitle: name)
-            if let dot = makeColorDotImage(hex: availableColors[i]) {
+        for (i, color) in colors.enumerated() {
+            colorPopup.addItem(withTitle: color.displayName)
+            if let dot = makeColorDotImage(color: color) {
                 colorPopup.item(at: i)?.image = dot
             }
-            if availableColors[i].uppercased() == currentColor {
+            if color == currentColor {
                 selectedIdx = i
             }
         }
@@ -1540,8 +1566,9 @@ class TagManagementRowView: SettingsRowView {
         alert.addButton(withTitle: "取消")
 
         if alert.runModal() == .alertFirstButtonReturn {
-            let colorIdx = max(0, min(colorPopup.indexOfSelectedItem, availableColors.count - 1))
-            TagCatalog.shared.recolor(id: tags[index].id, hex: availableColors[colorIdx])
+            let colorIdx = max(0, min(colorPopup.indexOfSelectedItem, colors.count - 1))
+            // 无色写回空串（Finder 索引 0），与选色弹层口径一致。
+            TagCatalog.shared.recolor(id: tags[index].id, hex: colors[colorIdx].hex ?? "")
         }
     }
 

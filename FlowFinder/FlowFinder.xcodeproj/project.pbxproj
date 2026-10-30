@@ -220,6 +220,7 @@
 		FFB30000000000000000000A /* TagSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000009; };
 		FFB300000000000000000004 /* TagRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000003; };
 		FFB30000000000000000000C /* TagRuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB30000000000000000000B; };
+		FFB300000000000000000006 /* FFTagManagerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000005; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -439,6 +440,7 @@
 		FFB300000000000000000009 /* TagSystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagSystemTests.swift; sourceTree = "<group>"; };
 		FFB300000000000000000003 /* TagRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagRules.swift; sourceTree = "<group>"; };
 		FFB30000000000000000000B /* TagRuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagRuleTests.swift; sourceTree = "<group>"; };
+		FFB300000000000000000005 /* FFTagManagerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagManagerPage.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -616,6 +618,7 @@
 				FFB2A5000000000000000002 /* FFTagChipView.swift */,
 				FFB2A3000000000000000006 /* MainWindowController+TitleHeader.swift */,
 				FFB1A5000000000000000004 /* MainWindowController+ToolTabs.swift */,
+				FFB300000000000000000005 /* FFTagManagerPage.swift */,
 				FFB000010000000000000001 /* FFTagRemovalSheet.swift */,
 				FFP900000000000000000004 /* FFOrganizeSheetController.swift */,
 		);
@@ -1070,6 +1073,7 @@
 				FFB1A6000000000000000003 /* FFGlassShell.swift in Sources */,
 				FFB2A1000000000000000001 /* FFMainWindowMetrics.swift in Sources */,
 				FFB1A5000000000000000003 /* MainWindowController+ToolTabs.swift in Sources */,
+				FFB300000000000000000006 /* FFTagManagerPage.swift in Sources */,
 				FFB0A2000000000000000003 /* FFTabMergePolicy.swift in Sources */,
 				FFB1A3000000000000000001 /* FFTabContent.swift in Sources */,
 				FFB1A3000000000000000003 /* FFToolTabPlacementPolicy.swift in Sources */,

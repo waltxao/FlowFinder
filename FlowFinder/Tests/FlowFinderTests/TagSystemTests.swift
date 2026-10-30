@@ -399,6 +399,66 @@ final class TagSystemTests: XCTestCase {
         XCTAssertEqual(picked?.hex ?? "", "")
     }
 
+    // MARK: - B3 Task 6：标签管理工具标签页
+
+    /// 窄栏钻取 / 宽栏双列的断点：<620 为窄栏，含 416 窗口；620 起为宽栏。
+    func testTagManagerLayoutPolicy() {
+        XCTAssertEqual(TagManagerLayoutPolicy.mode(forWidth: 415), .narrow)
+        XCTAssertEqual(TagManagerLayoutPolicy.mode(forWidth: 416), .narrow)
+        XCTAssertEqual(TagManagerLayoutPolicy.mode(forWidth: 619), .narrow)
+        XCTAssertEqual(TagManagerLayoutPolicy.mode(forWidth: 620), .wide)
+        XCTAssertEqual(TagManagerLayoutPolicy.mode(forWidth: 800), .wide)
+    }
+
+    /// 全库计数按「路径集合」聚合：同一路径同时出现在索引与 Spotlight 时
+    /// 只能算一次（Set 并集去重），不同标签各自独立计数。
+    func testGlobalCountsDedupesIndexAndSpotlight() {
+        let counts = TagCountService.countsFromPathSets(["工作": Set(["/a", "/b"]), "重要": Set(["/b"])])
+        XCTAssertEqual(counts["工作"], 2)
+        XCTAssertEqual(counts["重要"], 1)
+        XCTAssertEqual(TagCountService.countsFromPathSets([:]).isEmpty, true)
+    }
+
+    func testTagManagerPageLoadsSkeleton() {
+        let page = FFTagManagerViewController()
+        page.loadViewIfNeeded()
+        XCTAssertFalse(page.view.subviews.isEmpty)
+    }
+
+    func testOpenTagManagerToolTabLandsInOtherPane() throws {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        controller.activePane = .left
+        XCTAssertTrue(controller.openToolTab(.tagManager))
+
+        let side: PaneSide
+        if controller.leftTabsStore?.tabs.contains(where: { $0.toolID == .tagManager }) == true {
+            side = .left
+        } else if controller.rightTabsStore?.tabs.contains(where: { $0.toolID == .tagManager }) == true {
+            side = .right
+        } else {
+            return XCTFail("标签管理标签未打开")
+        }
+        XCTAssertEqual(side, .right)
+        XCTAssertEqual(controller.tabsStore(for: side)?.active.toolID, .tagManager)
+        XCTAssertTrue(controller.contentHost(for: side)?.isShowingTool ?? false)
+        XCTAssertTrue(FFTagManagerToolPage.shared.isAttached)
+    }
+
+    /// 回归：设置/侧栏入口在页面尚未加载时先设置 pendingSection。
+    /// 旧实现直接切分段，reloadTags 触碰未初始化的 tagTable 导致 SIGTRAP。
+    func testApplyPendingSectionLoadsViewWhenNotLoadedYet() {
+        let page = FFTagManagerToolPage.shared
+        page.pendingSection = .rules
+        page.applyPendingSection()
+        XCTAssertNotNil(page.ensureLoaded())
+        page.pendingSection = .tags
+        page.applyPendingSection()
+        XCTAssertNotNil(page.ensureLoaded())
+    }
+
     /// 原生读取失败（ENOATTR 之外的错误）时无法确认原生内容，不得把旧自有标签
     /// 写回原生并删除旧 xattr；只做只读回退。
     func testNativeReadFailureDoesNotMigrateLegacy() {

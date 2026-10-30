@@ -273,6 +273,8 @@ extension Notification.Name {
 
     // 标签相关
     static let fileListAddTag = Notification.Name("FileListAddTag")
+    /// B3 Task 6：侧栏标签区「管理标签…」→ 打开标签管理工具标签页
+    static let openTagManagerRequested = Notification.Name("FFOpenTagManagerRequested")
     // 文件内容变更（重命名等数量不变的操作）→ 列表/网格强制刷新
     static let fileListContentChanged = Notification.Name("FileListContentChanged")
 

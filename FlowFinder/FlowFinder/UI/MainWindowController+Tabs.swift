@@ -62,6 +62,8 @@ extension MainWindowController: PaneTabStripDelegate {
         } else {
             if store.active.toolID == .settings {
                 FFSettingsToolPage.shared.attach(to: host)
+            } else if store.active.toolID == .tagManager {
+                FFTagManagerToolPage.shared.attach(to: host)
             }
             host.showTool()
         }
@@ -118,6 +120,7 @@ extension MainWindowController: PaneTabStripDelegate {
         guard store.close(at: index) else { return }
         loadActiveTab(side: side)
         syncSettingsPageAttachment()
+        syncTagManagerPageAttachment()
     }
 
     func moveTab(side: PaneSide, from: Int, to: Int) {

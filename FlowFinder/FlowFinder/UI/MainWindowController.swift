@@ -1935,6 +1935,11 @@ public class MainWindowController: NSWindowController {
             self, selector: #selector(handleOpenSettings(_:)),
             name: .openSettings, object: nil
         )
+        // B3 Task 6：侧栏标签区「管理标签…」→ 打开/聚焦标签管理工具标签页
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleOpenTagManager(_:)),
+            name: .openTagManagerRequested, object: nil
+        )
         // B7 #4：文件夹右键「在新标签页中打开」（当前面板组末尾新建并激活）
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleFileListOpenInNewTab(_:)),
@@ -1990,9 +1995,13 @@ public class MainWindowController: NSWindowController {
         }
     }
 
+    /// B3 Task 6：侧栏标签区「管理标签…」请求。
+    @objc private func handleOpenTagManager(_ notification: Notification) {
+        MainWindowController.openTagManagerTabAcrossWindows(section: .tags)
+    }
+
     /// B7 #4：文件夹「在新标签页中打开」→ 当前面板组末尾新建并激活
-    @objc private func handleFileListOpenInNewTab(_ notification: Notification) {
-        guard let sideName = notification.userInfo?["side"] as? String,
+    @objc private func handleFileListOpenInNewTab(_ notification: Notification) {        guard let sideName = notification.userInfo?["side"] as? String,
               let path = notification.userInfo?["path"] as? String else { return }
         let side: PaneSide = sideName == "left" ? .left : .right
         newTab(in: side, path: path)
