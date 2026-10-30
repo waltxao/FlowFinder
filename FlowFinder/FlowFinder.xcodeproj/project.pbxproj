@@ -224,6 +224,8 @@
 		FFB300000000000000000008 /* FFTagManagerSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000007; };
 		FFB400000000000000000002 /* FFVolumesFSEventsWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB400000000000000000001; };
 		FFB400000000000000000004 /* FFVolumesWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB400000000000000000003; };
+		FFB310000000000000000002 /* SmartFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB310000000000000000001; };
+		FFB31000000000000000000A /* SmartFolderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB310000000000000000009; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -447,6 +449,8 @@
 		FFB300000000000000000007 /* FFTagManagerSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagManagerSheets.swift; sourceTree = "<group>"; };
 		FFB400000000000000000001 /* FFVolumesFSEventsWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFVolumesFSEventsWatcher.swift; sourceTree = "<group>"; };
 		FFB400000000000000000003 /* FFVolumesWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFVolumesWatcherTests.swift; sourceTree = "<group>"; };
+		FFB310000000000000000001 /* SmartFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartFolder.swift; sourceTree = "<group>"; };
+		FFB310000000000000000009 /* SmartFolderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartFolderTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -650,6 +654,7 @@
 				FF0000000000000000200016 /* Tag.swift */,
 				FFB300000000000000000001 /* TagSystem.swift */,
 				FFB300000000000000000003 /* TagRules.swift */,
+				FFB310000000000000000001 /* SmartFolder.swift */,
 				FF0000000000000000200018 /* TaskInfo.swift */,
 				FF000000000000000020001A /* VolumeInfo.swift */,
 				FFA100010000000000000001 /* TagIndexStore.swift */,
@@ -799,6 +804,7 @@
 				FFB300000000000000000009 /* TagSystemTests.swift */,
 				FFB30000000000000000000B /* TagRuleTests.swift */,
 				FFB400000000000000000003 /* FFVolumesWatcherTests.swift */,
+				FFB310000000000000000009 /* SmartFolderTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
 			sourceTree = "<group>";
@@ -1090,6 +1096,7 @@
 				FFB0A3000000000000000003 /* FFCopyUndo.swift in Sources */,
 				FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */,
 				FFB400000000000000000002 /* FFVolumesFSEventsWatcher.swift in Sources */,
+				FFB310000000000000000002 /* SmartFolder.swift in Sources */,
 		);
 		runOnlyForDeploymentPostprocessing = 0;
 	};
@@ -1165,6 +1172,7 @@
 				FFB30000000000000000000A /* TagSystemTests.swift in Sources */,
 				FFB30000000000000000000C /* TagRuleTests.swift in Sources */,
 				FFB400000000000000000004 /* FFVolumesWatcherTests.swift in Sources */,
+				FFB31000000000000000000A /* SmartFolderTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
