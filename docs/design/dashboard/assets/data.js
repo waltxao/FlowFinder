@@ -355,7 +355,7 @@ window.DASHBOARD_DATA = {
       nav: "标签管理",
       group: "tools",
       designStatus: "locked",
-      implStatus: "not_started",
+      implStatus: "implemented",
       batches: ["B3"],
       sourceMocks: ["ff-tag-manager-tab"],
       sourceNote: "无（ff-tag-manager-tab 为独立确认稿）。",
@@ -370,15 +370,22 @@ window.DASHBOARD_DATA = {
       ],
       interactions: ["新建标签", "重命名标签", "合并到…", "删除标签"],
       states: ["标签列表", "标签详情", "新建标签", "合并标签", "删除确认"],
-      gaps: ["未开始", "标签颜色：固定 7 色 + 名称（已确认）"],
+      gaps: ["深色已验：主窗口/设置标签区/新建标签 sheet；标签管理页本体与规则页深色待补", "规则/同步/计数按 B3 落地：外部改名提示、SMB 会话降级、5000 上限"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/Model/TagIndexStore.swift", symbol: "TagIndexStore" },
-        { path: "FlowFinder/FlowFinder/Model/Tag.swift", symbol: "Tag" },
-        { path: "FlowFinder/FlowFinder/UI/FFCreateTagDialog.swift", symbol: "FFCreateTagDialog" }
+        { path: "FlowFinder/FlowFinder/Model/TagSystem.swift", symbol: "TagService / TagLibraryStore" },
+        { path: "FlowFinder/FlowFinder/Model/TagRules.swift", symbol: "TagRuleEngine / TagRuleService" },
+        { path: "FlowFinder/FlowFinder/UI/FFTagManagerPage.swift", symbol: "FFTagManagerPage" },
+        { path: "FlowFinder/FlowFinder/UI/FFTagManagerSheets.swift", symbol: "TagRuleDraft / FFTagRuleEditorSheetController" }
       ],
-      ledgerTags: ["标签管理", "标签", "颜色", "合并", "Finder"],
-      evidence: [],
-      acceptance: { tests: "—", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      ledgerTags: ["标签管理", "标签", "颜色", "合并", "Finder", "规则", "撤销", "SMB"],
+      evidence: [
+        { label: "Task 6 真机 · 标签管理宽版（浅色）", path: "assets/evidence/tag-manager/2026-10-30-wide-light.png", version: "26103002", date: "2026-10-30" },
+        { label: "Task 6 真机 · 标签管理窄版（浅色）", path: "assets/evidence/tag-manager/2026-10-30-narrow-light.png", version: "26103002", date: "2026-10-30" },
+        { label: "隔离真机 · 深色设置标签区（入口 + 标签列表）", path: "assets/evidence/tag-manager/2026-10-30-settings-dark.png", version: "26103002", date: "2026-10-30" },
+        { label: "隔离真机 · 深色新建标签 sheet（7 色 + 无色）", path: "assets/evidence/tag-manager/2026-10-30-new-sheet-dark.png", version: "26103002", date: "2026-10-30" }
+      ],
+      acceptance: { tests: "754 执行 / 752 通过（2 条既有失败）", screenshots: 4, docs: true, desktopVersion: "26103003" }
     },
     {
       id: "duplicate",
@@ -646,8 +653,8 @@ window.DASHBOARD_DATA = {
     {
       id: "B3",
       title: "标签系统",
-      status: "not_started",
-      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销",
+      status: "accepted",
+      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销（754/752，2 条既有失败；/Volumes watcher 已接入）",
       moduleIds: ["tag-manager"]
     },
     {

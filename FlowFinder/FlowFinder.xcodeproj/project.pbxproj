@@ -222,6 +222,8 @@
 		FFB30000000000000000000C /* TagRuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB30000000000000000000B; };
 		FFB300000000000000000006 /* FFTagManagerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000005; };
 		FFB300000000000000000008 /* FFTagManagerSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB300000000000000000007; };
+		FFB400000000000000000002 /* FFVolumesFSEventsWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB400000000000000000001; };
+		FFB400000000000000000004 /* FFVolumesWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB400000000000000000003; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -443,6 +445,8 @@
 		FFB30000000000000000000B /* TagRuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagRuleTests.swift; sourceTree = "<group>"; };
 		FFB300000000000000000005 /* FFTagManagerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagManagerPage.swift; sourceTree = "<group>"; };
 		FFB300000000000000000007 /* FFTagManagerSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagManagerSheets.swift; sourceTree = "<group>"; };
+		FFB400000000000000000001 /* FFVolumesFSEventsWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFVolumesFSEventsWatcher.swift; sourceTree = "<group>"; };
+		FFB400000000000000000003 /* FFVolumesWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFVolumesWatcherTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -690,6 +694,7 @@
 			children = (
 				FFB0A3000000000000000004 /* FFCopyUndo.swift */,
 				FFB0A4000000000000000002 /* FFDirectoryService.swift */,
+				FFB400000000000000000001 /* FFVolumesFSEventsWatcher.swift */,
 			);
 			path = Service;
 			sourceTree = "<group>";
@@ -793,6 +798,7 @@
 				FFB1C0000000000000000008 /* FFCoordinatorTests.swift */,
 				FFB300000000000000000009 /* TagSystemTests.swift */,
 				FFB30000000000000000000B /* TagRuleTests.swift */,
+				FFB400000000000000000003 /* FFVolumesWatcherTests.swift */,
 			);
 			path = Tests/FlowFinderTests;
 			sourceTree = "<group>";
@@ -1083,6 +1089,7 @@
 				FFB1A3000000000000000003 /* FFToolTabPlacementPolicy.swift in Sources */,
 				FFB0A3000000000000000003 /* FFCopyUndo.swift in Sources */,
 				FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */,
+				FFB400000000000000000002 /* FFVolumesFSEventsWatcher.swift in Sources */,
 		);
 		runOnlyForDeploymentPostprocessing = 0;
 	};
@@ -1157,6 +1164,7 @@
 				FFB1C0000000000000000007 /* FFCoordinatorTests.swift in Sources */,
 				FFB30000000000000000000A /* TagSystemTests.swift in Sources */,
 				FFB30000000000000000000C /* TagRuleTests.swift in Sources */,
+				FFB400000000000000000004 /* FFVolumesWatcherTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1289,7 +1297,7 @@
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26103002;
+				CURRENT_PROJECT_VERSION = 26103003;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -1334,7 +1342,7 @@
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26103002;
+				CURRENT_PROJECT_VERSION = 26103003;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (

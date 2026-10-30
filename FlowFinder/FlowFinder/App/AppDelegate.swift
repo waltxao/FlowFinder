@@ -8,6 +8,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// 窗口关闭时（windowWillClose）由 MainWindowController 通知移除，避免数组无界增长。
     private var extraWindowControllers: [MainWindowController] = []
 
+    /// B3 Task 10：主目录 + `/Volumes` 双 watcher 的路径投递去重（线程安全）。
+    private let fsEventDeduplicator = FFPathDeliveryDeduplicator()
+
     /// Wave2 P0-4（多窗口）：注册新窗口控制器（强引用，防释放）
     func registerWindowController(_ controller: MainWindowController) {
         extraWindowControllers.append(controller)
@@ -100,6 +103,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // 第二窗口启动会顶掉首窗口的 watcher，窗口关闭后无人重启导致自动刷新失效。
             // 改挂 AppDelegate 生命周期，变更经 .fileSystemDidChange 广播给所有窗口。
             startGlobalFileSystemWatcher()
+            // 控制器裁定 R9：主目录 watcher 覆盖不到 /Volumes 上的外部标签改名，
+            // 补一个同语义的自包含 watcher（不改 Rust；事件去重见 deliverFileSystemChange）。
+            startVolumesFileSystemWatcher()
 
             // 确保窗口可见并置前
             if let window = controller.window {
@@ -177,12 +183,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func startGlobalFileSystemWatcher() {
         let homeDir = NSHomeDirectory()
         CoreBridge.shared.startFSEventsWatcher(path: homeDir) { changedPath in
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(
-                    name: .fileSystemDidChange, object: nil,
-                    userInfo: ["path": changedPath]
-                )
-            }
+            self.deliverFileSystemChange(changedPath)
         } completion: { result in
             switch result {
             case .success:
@@ -191,6 +192,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 // 失败保持可观察：与旧实现的错误日志链路一致（状态机 failed）
                 FFLog.error("FSEvents 监控启动失败: \(error.localizedDescription)", log: FFLog.bridge)
             }
+        }
+    }
+
+    /// 主目录 watcher 与 `/Volumes` watcher 的共用投递口：窗口内重复路径只广播一次。
+    /// 两个 watcher 回调线程不同（Rust worker / FSEvents 队列），这里统一切主线程。
+    private func deliverFileSystemChange(_ changedPath: String) {
+        guard !changedPath.isEmpty else { return }
+        guard fsEventDeduplicator.accept(path: changedPath) else {
+            FFDebug.log("FSEvents 重复事件已合并: \(changedPath)")
+            return
+        }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .fileSystemDidChange, object: nil,
+                userInfo: ["path": changedPath]
+            )
+        }
+    }
+
+    /// B3 Task 10（裁定 R9）：监听 `/Volumes`，把外部卷上的变更并入同一条
+    /// `.fileSystemDidChange` 链路。`/Volumes` 不存在（受限环境）时只记日志。
+    private func startVolumesFileSystemWatcher() {
+        let root = FFVolumeWatchPolicy.defaultVolumeRoot
+        guard FileManager.default.fileExists(atPath: root) else {
+            FFLog.error("FSEvents /Volumes 监控跳过：目录不存在", log: FFLog.bridge)
+            return
+        }
+        let started = FFVolumesFSEventsWatcher.shared.start(root: root) { [weak self] changedPath in
+            self?.deliverFileSystemChange(changedPath)
+        }
+        if started {
+            FFDebug.log("FSEvents 文件系统监控已启动，监控路径: \(root)")
+        } else {
+            FFLog.error("FSEvents /Volumes 监控启动失败: \(FFVolumesFSEventsWatcher.shared.lastError ?? "unknown")",
+                        log: FFLog.bridge)
         }
     }
 
