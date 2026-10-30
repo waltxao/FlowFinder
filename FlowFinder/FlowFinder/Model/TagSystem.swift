@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// macOS Finder 原生标签的 7 种颜色 + 无色。
@@ -438,6 +439,11 @@ struct TagSessionPromptGate {
         guard !volumeRoot.isEmpty else { return false }
         return shownVolumes.insert(volumeRoot).inserted
     }
+
+    /// 只读查询：已提示过的卷（用于通知到达时先行去重，不消耗门）。
+    func hasPrompted(for volumeRoot: String) -> Bool {
+        !volumeRoot.isEmpty && shownVolumes.contains(volumeRoot)
+    }
 }
 
 final class SessionTagOverlay {
@@ -506,15 +512,22 @@ final class TagService {
     private let observedTags = NSCache<NSString, NSArray>()
     /// 标签库当前名称（规范化前）；测试注入固定集合，生产读 TagLibraryStore。
     private let libraryNames: () -> Set<String>
+    /// 某标签名在索引里的全部持有路径；提示前用它确认旧名没有残留在别的文件上。
+    /// 测试注入固定集合，生产读 TagIndexStore（主线程调用）。
+    private let holderPaths: (String) -> Set<String>
 
     init(io: TagIO = NativeTagIO(),
          overlay: SessionTagOverlay = SessionTagOverlay(),
          libraryNames: @escaping () -> Set<String> = {
              Set(TagLibraryStore.shared.entries.map(\.name))
+         },
+         holderPaths: @escaping (String) -> Set<String> = {
+             TagIndexStore.shared.paths(forTagNamed: $0)
          }) {
         self.io = io
         self.overlay = overlay
         self.libraryNames = libraryNames
+        self.holderPaths = holderPaths
         cache.countLimit = 5000
         observedTags.countLimit = 5000
     }
@@ -642,6 +655,9 @@ final class TagService {
     /// `previous` 必须在调用线程同步抓取（调用方在主线程、任何刷新之前调用），
     /// 否则同一批次的目录刷新会先把观察值更新成「当前」，改名检测永远为空。
     /// 只有曾经观察过的路径参与对比：新路径没有基线，不能推断「消失」，只静默建基线。
+    ///
+    /// 检测按路径配对：同一路径必须恰好少一个库标签、多一个库外新名才算候选。
+    /// 批次内 A 删标签 + B 加新名的组合不是改名（旧实现按批次并集会误报）。
     func syncExternalChanges(paths: [String], folder: String) {
         let uniquePaths = Array(Set(paths)).filter { !$0.isEmpty }
         guard !uniquePaths.isEmpty, !folder.isEmpty else { return }
@@ -656,35 +672,44 @@ final class TagService {
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            var previous = Set<String>()
-            var current = Set<String>()
-            // 展示名（保留用户输入大小写）：detector 只比较规范化名，提示里要还原。
-            var displayNames: [String: String] = [:]
-            for path in uniquePaths {
+            var candidates: [(path: String, candidate: TagRenameCandidate)] = []
+            for path in uniquePaths.sorted() {
+                // 失效只在这里做一次（读取之前）；刷新批次不再重复失效，
+                // 否则 sync 刚重读的缓存又会被清空，行渲染读到旧值/空值。
                 self.invalidate(path: path)
-                let tags = self.tags(for: path)
                 var names = Set<String>()
-                for tag in tags {
+                // 展示名（保留用户输入大小写）：detector 只比较规范化名，提示里要还原。
+                var displayNames: [String: String] = [:]
+                for tag in self.tags(for: path) {
                     let key = TagIndexStore.normalize(tag.name)
                     guard !key.isEmpty else { continue }
                     names.insert(key)
                     if displayNames[key] == nil { displayNames[key] = tag.name }
                 }
-                guard let before = previousByPath[path] else { continue }
-                previous.formUnion(before)
-                current.formUnion(names)
+                guard let before = previousByPath[path],
+                      var candidate = TagSyncDetector.detectRename(previous: before,
+                                                                   current: names,
+                                                                   library: library) else { continue }
+                if let display = displayNames[candidate.newName] {
+                    candidate = TagRenameCandidate(oldName: candidate.oldName, newName: display)
+                }
+                candidates.append((path, candidate))
             }
-            guard !previous.isEmpty, !current.isEmpty else { return }
 
-            guard var candidate = TagSyncDetector.detectRename(previous: previous,
-                                                               current: current,
-                                                               library: library) else { return }
-            if let display = displayNames[candidate.newName] {
-                candidate = TagRenameCandidate(oldName: candidate.oldName, newName: display)
-            }
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .tagRenameCandidateDetected, object: nil,
-                                                userInfo: ["candidate": candidate, "folder": folder])
+                // 提示前确认旧名已无其它持有者：仍挂在别的索引文件上时静默放弃
+                // （更可能只是这个文件移除了标签，而不是整体改名）。
+                for entry in candidates {
+                    let remaining = self.holderPaths(entry.candidate.oldName)
+                        .subtracting([entry.path])
+                    guard remaining.isEmpty else { continue }
+                    NotificationCenter.default.post(name: .tagRenameCandidateDetected, object: nil,
+                                                    userInfo: ["candidate": entry.candidate,
+                                                               "folder": folder])
+                }
+                // sync 重读了标签：用既有刷新通道让文件视图重绘标签点，
+                // 避免本批次 flush 的刷新早于 sync 读取而显示旧值/空值。
+                NotificationCenter.default.post(name: .refreshFileTags, object: nil)
             }
         }
     }
@@ -770,6 +795,30 @@ enum TagSyncPromptText {
     static func informativeText(_ candidate: TagRenameCandidate) -> String {
         "检测到标签「\(candidate.oldName)」已被外部改名为「\(candidate.newName)」。"
             + "要同步这次改名吗？选择「忽略」会把新名加入标签库，旧标签保留为 0 个文件。"
+    }
+}
+
+/// 改名提示按钮语义：只有用户明确点了「忽略」才把新名入库；
+/// Esc / 取消 / 关闭窗口（`.abort`、`.cancel` 等）一律 no-op。
+enum TagSyncPromptAction: Equatable {
+    case rename
+    case merge
+    case ignore
+    case cancel
+}
+
+extension TagSyncPromptText {
+    static func action(for response: NSApplication.ModalResponse,
+                       hasMergeTargets: Bool) -> TagSyncPromptAction {
+        if response == .alertFirstButtonReturn { return .rename }
+        if hasMergeTargets {
+            switch response {
+            case .alertSecondButtonReturn: return .merge
+            case .alertThirdButtonReturn: return .ignore
+            default: return .cancel
+            }
+        }
+        return response == .alertSecondButtonReturn ? .ignore : .cancel
     }
 }
 

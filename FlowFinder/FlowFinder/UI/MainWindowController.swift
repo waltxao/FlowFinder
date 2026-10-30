@@ -513,6 +513,9 @@ public class MainWindowController: NSWindowController {
     /// B3 Task 9：外部改名提示（单飞行）与 SMB/只读卷每卷每会话一次提示。
     private let tagSyncPrompt = TagSyncPromptController()
     private var sessionPromptGate = TagSessionPromptGate()
+    /// 有 sheet 占用窗口时排队的 SMB/只读卷提示：等 sheet 结束再弹。
+    /// 排队期间不消耗 gate，避免退化成会被顶掉的 5s 状态后本会话再不提示。
+    private var pendingSessionPrompts: [(volume: String, reason: TagSessionReason)] = []
     /// 标签写入后合并刷新文件视图（外部改名/批量规则会连续广播）。
     private var fileTagsReloadWork: DispatchWorkItem?
     /// #7：每个操作区顶部标签条与标签集合
@@ -2098,32 +2101,65 @@ public class MainWindowController: NSWindowController {
     }
 
     /// SMB/只读卷写入降级：每卷每会话只提示一次，文案区分原因。
-    /// 窗口已有 sheet 时退化为底部 banner，避免 NSAlert 抢 sheet。
+    /// 窗口被 sheet 占用时先排队，等 sheet 结束再提示；gate 只在真正展示时消耗。
     @objc private func handleTagSessionOnlyDetected(_ note: Notification) {
         guard let volume = note.userInfo?["volume"] as? String,
               let raw = note.userInfo?["reason"] as? String,
               let reason = TagSessionReason(rawValue: raw) else { return }
-        guard sessionPromptGate.shouldPrompt(for: volume) else { return }
+        enqueueSessionPrompt(volume: volume, reason: reason)
+    }
 
+    /// 已提示 / 已在排队的卷先去重（不消耗 gate）；真正展示时才 insert。
+    private func enqueueSessionPrompt(volume: String, reason: TagSessionReason) {
+        guard !volume.isEmpty, !sessionPromptGate.hasPrompted(for: volume) else { return }
+        guard !pendingSessionPrompts.contains(where: { $0.volume == volume }) else { return }
+        pendingSessionPrompts.append((volume: volume, reason: reason))
+        drainPendingSessionPrompts()
+    }
+
+    /// 依次展示排队的会话提示：有 sheet 时保留队列，等 didEndSheet 再继续。
+    private func drainPendingSessionPrompts() {
+        guard !pendingSessionPrompts.isEmpty else { return }
         guard let window else {
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = TagSessionPromptPolicy.title(for: reason)
-            alert.informativeText = "\(TagSessionPromptPolicy.message(for: reason))\n卷：\(volume)"
-            alert.addButton(withTitle: "好")
-            alert.runModal()
+            let prompt = pendingSessionPrompts.removeFirst()
+            guard sessionPromptGate.shouldPrompt(for: prompt.volume) else {
+                drainPendingSessionPrompts()
+                return
+            }
+            presentSessionPrompt(prompt, in: nil)
+            drainPendingSessionPrompts()
             return
         }
-        guard window.attachedSheet == nil else {
-            showSMBStatus(TagSessionPromptPolicy.bannerText(for: reason, volume: volume))
+        guard window.attachedSheet == nil else { return }
+        let prompt = pendingSessionPrompts.removeFirst()
+        guard sessionPromptGate.shouldPrompt(for: prompt.volume) else {
+            drainPendingSessionPrompts()
             return
         }
+        presentSessionPrompt(prompt, in: window)
+    }
+
+    private func presentSessionPrompt(_ prompt: (volume: String, reason: TagSessionReason),
+                                      in window: NSWindow?) {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = TagSessionPromptPolicy.title(for: reason)
-        alert.informativeText = "\(TagSessionPromptPolicy.message(for: reason))\n卷：\(volume)"
+        alert.messageText = TagSessionPromptPolicy.title(for: prompt.reason)
+        alert.informativeText = "\(TagSessionPromptPolicy.message(for: prompt.reason))\n卷：\(prompt.volume)"
         alert.addButton(withTitle: "好")
-        alert.beginSheetModal(for: window)
+        if let window {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
+    }
+
+    /// 当前 sheet 结束：继续展示排队中的会话提示（每次只弹一个，下一个等它结束）。
+    @objc private func handleWindowDidEndSheet(_ note: Notification) {
+        guard note.object as? NSWindow === window else { return }
+        // 等 sheet 完全结束（didEndSheet 回调期间再 beginSheet 可能被 AppKit 拒绝）。
+        DispatchQueue.main.async { [weak self] in
+            self?.drainPendingSessionPrompts()
+        }
     }
 
     /// 任一标签写入后合并刷新（0.25s 防抖）：外部改名/合并与规则批量写入
@@ -2312,6 +2348,11 @@ public class MainWindowController: NSWindowController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleTagSessionOnlyDetected(_:)),
             name: .tagSessionOnlyDetected, object: nil
+        )
+        // B3 Task 9：sheet 结束 → 继续展示排队中的 SMB/只读提示（不丢一次会话提示）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleWindowDidEndSheet(_:)),
+            name: NSWindow.didEndSheetNotification, object: window
         )
         // B3 Task 9：外部改名/批量写入后提示文件视图重绘标签点（合并 0.25s）。
         NotificationCenter.default.addObserver(
@@ -2543,10 +2584,13 @@ public class MainWindowController: NSWindowController {
         let affectsRight = affects(rightPath)
         // 外部改名检测必须在任何失效/刷新之前抓取「上次观察到的标签名」，
         // 否则本批次的目录刷新会先把观察值更新成当前值，检测永远为空。
-        for (folder, folderPaths) in changedPathsByVisibleFolder(paths,
-                                                                  folders: [leftPath, rightPath]) {
+        let folderBatches = changedPathsByVisibleFolder(paths, folders: [leftPath, rightPath])
+        for (folder, folderPaths) in folderBatches {
             TagService.shared.syncExternalChanges(paths: folderPaths, folder: folder)
         }
+        // syncExternalChanges 已在读取前自行失效这些路径的标签缓存；
+        // 此处只失效其余路径，避免 sync 重读后又被清空导致行渲染旧值/空值。
+        let syncedTagPaths = Set(folderBatches.values.joined())
 
         // 一次后台调用批量失效全部去重路径及其父目录（Wave1 P0-1：主线程无 semaphore 往返）
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -2556,8 +2600,10 @@ public class MainWindowController: NSWindowController {
                 if !parentDir.isEmpty && parentDir != path {
                     try? CoreBridge.shared.invalidateCache(path: parentDir)
                 }
-                // 标签缓存同样按路径失效，刷新后才能读到 Finder 刚写入的新标签。
-                TagService.shared.invalidate(path: path)
+                // 未交给 sync 的路径仍需失效，刷新后才能读到 Finder 刚写入的新标签。
+                if !syncedTagPaths.contains(path) {
+                    TagService.shared.invalidate(path: path)
+                }
             }
             // 文件移动/删除自愈：旧路径已不存在时清掉索引关系；
             // 新路径由下次浏览（TagCountService 记录）自然补回，不做全盘配对迁移。
@@ -4240,12 +4286,16 @@ final class TagSyncPromptController {
             guard let self else { return }
             self.isPresenting = false
             self.alert = nil
-            if response == .alertFirstButtonReturn {
+            switch TagSyncPromptText.action(for: response, hasMergeTargets: !mergeTargets.isEmpty) {
+            case .rename:
                 onRename()
-            } else if !mergeTargets.isEmpty && response == .alertSecondButtonReturn {
+            case .merge:
                 onMerge(targetPopup?.titleOfSelectedItem ?? mergeTargets[0])
-            } else {
+            case .ignore:
                 onIgnore()
+            case .cancel:
+                // Esc / 取消 / 关闭窗口：不写标签库、不改标签，等下一次外部事件。
+                break
             }
         }
 
