@@ -1419,6 +1419,10 @@ public class PaneViewModel: ObservableObject {
                         self.performRecursiveSearch(query: self.state.searchQuery)
                     }
                     self.state.isLoading = false
+                    // B3 Task 8：目录加载完成（代次校验通过、allFiles 已就绪）后广播，
+                    // 规则自动运行据此触发；携带原始文件列表，规则不依赖已过滤的 state.files。
+                    NotificationCenter.default.post(name: .paneDidFinishLoading, object: nil,
+                                                    userInfo: ["path": path, "entries": self.allFiles])
                 }
             } catch is CancellationError {
                 // 新一轮加载已接管 isLoading；这里不落任何状态

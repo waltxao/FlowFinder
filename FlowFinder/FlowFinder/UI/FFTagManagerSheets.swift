@@ -218,6 +218,615 @@ private struct TagRuleFingerprint: Equatable {
     }
 }
 
+// MARK: - 规则编辑草稿（纯数据，便于测试）
+
+/// 规则编辑 sheet 的草稿：把 UI 文本字段与 `TagRule` 之间的解析/归一集中在一处，
+/// 避免保存与预览两条路径各写一份解析逻辑而漂移。
+struct TagRuleDraft: Equatable {
+    var name: String = ""
+    var tagName: String = ""
+    var action: TagRuleAction = .add
+    var isEnabled: Bool = true
+    var extensions: String = ""
+    var nameContains: String = ""
+    var minSize: String = ""
+    var maxSize: String = ""
+    var modifiedAfter: Date?
+    var modifiedBefore: Date?
+    var pathContains: String = ""
+    var hasTag: String = ""
+    var missingTag: String = ""
+    var targetFolders: [String] = []
+
+    init(rule: TagRule?) {
+        guard let rule else { return }
+        name = rule.name
+        tagName = rule.tagName
+        action = rule.action
+        isEnabled = rule.isEnabled
+        extensions = (rule.conditions.extensions ?? []).joined(separator: ", ")
+        nameContains = rule.conditions.nameContains ?? ""
+        minSize = rule.conditions.minSize.map(String.init) ?? ""
+        maxSize = rule.conditions.maxSize.map(String.init) ?? ""
+        modifiedAfter = rule.conditions.modifiedAfter
+        modifiedBefore = rule.conditions.modifiedBefore
+        pathContains = rule.conditions.pathContains ?? ""
+        hasTag = rule.conditions.hasTag ?? ""
+        missingTag = rule.conditions.missingTag ?? ""
+        targetFolders = rule.targetFolders
+    }
+
+    /// 条件归一：扩展名逗号分隔、去空白、小写；空文本 = 不限制；
+    /// 非法大小输入按「不限制」处理（保存前 UI 会持续给出警告）。
+    var conditions: TagRuleConditions {
+        let parsedExtensions = extensions
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { !$0.isEmpty }
+        return TagRuleConditions(
+            extensions: parsedExtensions.isEmpty ? nil : parsedExtensions,
+            nameContains: Self.optionalText(nameContains),
+            minSize: Self.byteCount(minSize),
+            maxSize: Self.byteCount(maxSize),
+            modifiedAfter: modifiedAfter,
+            modifiedBefore: modifiedBefore,
+            pathContains: Self.optionalText(pathContains),
+            hasTag: Self.optionalText(hasTag),
+            missingTag: Self.optionalText(missingTag))
+    }
+
+    /// 全部条件为空 = 匹配所有文件（编辑 sheet 需要显式警告）。
+    var matchesEverything: Bool { conditions.isEmpty }
+
+    var validationError: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "规则名称不能为空"
+        }
+        if tagName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "请选择要操作的标签"
+        }
+        return nil
+    }
+
+    /// 编辑既有规则时保留原 id / order，新建时由调用方给新 id。
+    func makeRule(id: UUID, order: Int) -> TagRule {
+        TagRule(id: id,
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                isEnabled: isEnabled,
+                tagName: tagName.trimmingCharacters(in: .whitespacesAndNewlines),
+                action: action,
+                targetFolders: targetFolders,
+                conditions: conditions,
+                order: order)
+    }
+
+    private static func optionalText(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func byteCount(_ value: String) -> UInt64? {
+        UInt64(value.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// 预览表文案：文件名 + 将加/删的标签。
+enum TagRulePreviewText {
+    static func fileLabel(_ change: TagRuleChange) -> String {
+        (change.path as NSString).lastPathComponent
+    }
+
+    static func changeLabel(_ change: TagRuleChange) -> String {
+        change.after ? "加 \(change.tag)" : "移除 \(change.tag)"
+    }
+}
+
+// MARK: - 规则编辑 sheet
+
+/// 规则编辑器：名称、标签/动作、条件（扩展名/名称/大小/修改时间/路径/已带/未带）、
+/// 目标文件夹、启用开关与「预览命中」。
+///
+/// 预览是只读求值：调用 `TagRuleService.preview`，结果只进本地表，不写任何文件。
+final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSource,
+                                            NSTableViewDelegate, NSTextFieldDelegate {
+
+    private let originalID: UUID?
+    private let originalOrder: Int
+    private let availableTags: Set<String>
+
+    private let nameField = NSTextField()
+    private let tagPopup = NSPopUpButton()
+    private let actionPopup = NSPopUpButton()
+    private let extensionsField = NSTextField()
+    private let nameContainsField = NSTextField()
+    private let minSizeField = NSTextField()
+    private let maxSizeField = NSTextField()
+    private let minSizeStepper = NSStepper()
+    private let maxSizeStepper = NSStepper()
+    private let modifiedAfterCheck = NSButton(checkboxWithTitle: "晚于", target: nil, action: nil)
+    private let modifiedBeforeCheck = NSButton(checkboxWithTitle: "早于", target: nil, action: nil)
+    private let modifiedAfterPicker = NSDatePicker()
+    private let modifiedBeforePicker = NSDatePicker()
+    private let pathContainsField = NSTextField()
+    private let hasTagField = NSTextField()
+    private let missingTagField = NSTextField()
+    private let enabledButton = NSButton(checkboxWithTitle: "启用", target: nil, action: nil)
+    private let folderLabel = NSTextField(labelWithString: "目标：全部已浏览目录")
+    private let warningLabel = NSTextField(wrappingLabelWithString: "")
+    private let previewStatusLabel = NSTextField(labelWithString: "点击「预览命中」查看当前目录")
+    private let previewTable = NSTableView()
+    private var targetFolders: [String] = []
+    private var previewChanges: [TagRuleChange] = []
+    var currentEntriesProvider: () -> [FileEntry] = { [] }
+    var currentFolderProvider: () -> String = { NSHomeDirectory() }
+    /// 预览求值注入点（默认走 TagRuleService.shared；便于测试/复用替换）。
+    var onPreview: ((TagRule, String, [FileEntry]) -> [TagRuleChange])?
+    private let onSave: (TagRule) -> Void
+
+    init(rule: TagRule?, tags: [Tag], onSave: @escaping (TagRule) -> Void) {
+        self.originalID = rule?.id
+        self.originalOrder = rule?.order ?? 0
+        self.availableTags = Set(tags.map(\.name))
+        self.onSave = onSave
+        super.init(nibName: nil, bundle: nil)
+        preferredContentSize = NSSize(width: 560, height: 760)
+        populate(rule: rule, tags: tags)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("FFTagRuleEditorSheetController 不支持从 XIB/Storyboard 加载")
+    }
+
+    override func loadView() {
+        view = NSView(frame: NSRect(origin: .zero, size: preferredContentSize))
+    }
+
+    private func populate(rule: TagRule?, tags: [Tag]) {
+        var names = tags.map(\.name)
+        if let rule,
+           !names.contains(where: { TagIndexStore.normalize($0) == TagIndexStore.normalize(rule.tagName) }) {
+            // 目标标签已不在库中（例如手工编辑过 rules.json）：保留原值，
+            // 打开编辑器不得静默把规则改到别的标签上。
+            names.append(rule.tagName)
+        }
+        tagPopup.addItems(withTitles: names)
+        actionPopup.addItems(withTitles: ["加标签", "移除标签"])
+
+        let draft = TagRuleDraft(rule: rule)
+        nameField.stringValue = draft.name
+        if let index = names.firstIndex(where: {
+            TagIndexStore.normalize($0) == TagIndexStore.normalize(draft.tagName)
+        }) {
+            tagPopup.selectItem(at: index)
+        } else if !names.isEmpty {
+            tagPopup.selectItem(at: 0)
+        }
+        actionPopup.selectItem(at: draft.action == .add ? 0 : 1)
+        extensionsField.stringValue = draft.extensions
+        nameContainsField.stringValue = draft.nameContains
+        minSizeField.stringValue = draft.minSize
+        maxSizeField.stringValue = draft.maxSize
+        minSizeStepper.doubleValue = Double(draft.conditions.minSize ?? 0)
+        maxSizeStepper.doubleValue = Double(draft.conditions.maxSize ?? 0)
+        pathContainsField.stringValue = draft.pathContains
+        hasTagField.stringValue = draft.hasTag
+        missingTagField.stringValue = draft.missingTag
+        enabledButton.state = draft.isEnabled ? .on : .off
+
+        modifiedAfterPicker.dateValue = draft.modifiedAfter ?? Date()
+        modifiedAfterCheck.state = draft.modifiedAfter == nil ? .off : .on
+        modifiedAfterPicker.isEnabled = draft.modifiedAfter != nil
+        modifiedBeforePicker.dateValue = draft.modifiedBefore ?? Date()
+        modifiedBeforeCheck.state = draft.modifiedBefore == nil ? .off : .on
+        modifiedBeforePicker.isEnabled = draft.modifiedBefore != nil
+
+        targetFolders = draft.targetFolders
+        folderLabel.stringValue = Self.folderText(targetFolders)
+        folderLabel.toolTip = targetFolders.isEmpty ? nil : targetFolders.joined(separator: "\n")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        for field in [nameField, extensionsField, nameContainsField,
+                      pathContainsField, hasTagField, missingTagField] {
+            field.delegate = self
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        }
+        nameField.placeholderString = "例如：PNG 加工作"
+        nameField.setAccessibilityLabel("规则名称")
+        extensionsField.placeholderString = "png, jpg（逗号分隔）"
+        extensionsField.setAccessibilityLabel("类型或扩展名")
+        nameContainsField.placeholderString = "文件名包含"
+        nameContainsField.setAccessibilityLabel("名称包含")
+        pathContainsField.placeholderString = "完整路径包含"
+        pathContainsField.setAccessibilityLabel("路径包含")
+        hasTagField.placeholderString = "标签名（可留空）"
+        hasTagField.setAccessibilityLabel("已带标签")
+        missingTagField.placeholderString = "标签名（可留空）"
+        missingTagField.setAccessibilityLabel("未带标签")
+
+        for field in [minSizeField, maxSizeField] {
+            field.delegate = self
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: 110).isActive = true
+            field.placeholderString = "字节"
+        }
+        minSizeField.setAccessibilityLabel("最小大小（字节）")
+        maxSizeField.setAccessibilityLabel("最大大小（字节）")
+        for stepper in [minSizeStepper, maxSizeStepper] {
+            stepper.minValue = 0
+            stepper.maxValue = 1_000_000_000_000
+            stepper.increment = 1_000_000
+            stepper.target = self
+            stepper.action = #selector(sizeStepperChanged(_:))
+        }
+
+        for picker in [modifiedAfterPicker, modifiedBeforePicker] {
+            picker.datePickerStyle = .textFieldAndStepper
+            picker.datePickerElements = .yearMonthDay
+            picker.translatesAutoresizingMaskIntoConstraints = false
+        }
+        modifiedAfterCheck.target = self
+        modifiedAfterCheck.action = #selector(dateCheckChanged)
+        modifiedBeforeCheck.target = self
+        modifiedBeforeCheck.action = #selector(dateCheckChanged)
+
+        tagPopup.target = self
+        tagPopup.action = #selector(draftControlChanged)
+        actionPopup.target = self
+        actionPopup.action = #selector(draftControlChanged)
+        enabledButton.target = self
+        enabledButton.action = #selector(draftControlChanged)
+        tagPopup.setAccessibilityLabel("规则标签")
+        actionPopup.setAccessibilityLabel("规则动作")
+
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        folderLabel.setAccessibilityLabel("目标文件夹")
+
+        warningLabel.font = FFDesign.Text.sm
+        warningLabel.textColor = .systemOrange
+        warningLabel.maximumNumberOfLines = 0
+        warningLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        warningLabel.isHidden = true
+
+        previewStatusLabel.font = FFDesign.Text.sm
+        previewStatusLabel.textColor = .secondaryLabelColor
+
+        let grid = NSGridView(views: [
+            formRow("名称", nameField),
+            formRow("标签", tagPopup),
+            formRow("动作", actionPopup),
+            formRow("类型/扩展名", extensionsField),
+            formRow("名称包含", nameContainsField),
+            formRow("最小大小", sizeRow(minSizeField, stepper: minSizeStepper)),
+            formRow("最大大小", sizeRow(maxSizeField, stepper: maxSizeStepper)),
+            formRow("修改时间晚于", dateRow(modifiedAfterCheck, picker: modifiedAfterPicker)),
+            formRow("修改时间早于", dateRow(modifiedBeforeCheck, picker: modifiedBeforePicker)),
+            formRow("路径包含", pathContainsField),
+            formRow("已带标签", hasTagField),
+            formRow("未带标签", missingTagField),
+            formRow("目标文件夹", folderRow()),
+            formRow("", enabledButton),
+        ])
+        grid.rowSpacing = 7
+        grid.columnSpacing = 10
+        grid.column(at: 0).xPlacement = .trailing
+        grid.column(at: 1).xPlacement = .leading
+        grid.translatesAutoresizingMaskIntoConstraints = false
+
+        configurePreviewTable()
+        let previewScroll = NSScrollView()
+        previewScroll.documentView = previewTable
+        previewScroll.hasVerticalScroller = true
+        previewScroll.autohidesScrollers = true
+        previewScroll.borderType = .bezelBorder
+        previewScroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let previewTitle = NSTextField(labelWithString: "预览命中")
+        previewTitle.font = FFDesign.Text.captionEmphasis
+        previewTitle.textColor = .secondaryLabelColor
+
+        let cancelButton = NSButton(title: "取消", target: self, action: #selector(cancelTapped))
+        cancelButton.bezelStyle = .rounded
+        cancelButton.keyEquivalent = "\u{1b}"
+        let previewButton = NSButton(title: "预览命中", target: self, action: #selector(previewTapped))
+        previewButton.bezelStyle = .rounded
+        let saveButton = NSButton(title: "保存", target: self, action: #selector(saveTapped))
+        saveButton.bezelStyle = .rounded
+        saveButton.keyEquivalent = "\r"
+        let actions = NSStackView(views: [cancelButton, previewButton, saveButton])
+        actions.orientation = .horizontal
+        actions.spacing = 8
+        actions.alignment = .centerY
+
+        let stack = NSStackView(views: [grid, previewTitle, previewScroll,
+                                        previewStatusLabel, warningLabel, actions])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
+            previewScroll.heightAnchor.constraint(equalToConstant: 140),
+            previewScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            warningLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            grid.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+        ])
+
+        refreshWarnings()
+    }
+
+    // MARK: 构建辅助
+
+    private func formRow(_ title: String, _ control: NSView) -> [NSView] {
+        let label = NSTextField(labelWithString: title)
+        label.font = FFDesign.Text.caption
+        label.textColor = .secondaryLabelColor
+        label.alignment = .right
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        return [label, control]
+    }
+
+    private func sizeRow(_ field: NSTextField, stepper: NSStepper) -> NSView {
+        let row = NSStackView(views: [field, stepper])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.alignment = .centerY
+        return row
+    }
+
+    private func dateRow(_ check: NSButton, picker: NSDatePicker) -> NSView {
+        check.font = FFDesign.Text.caption
+        let row = NSStackView(views: [check, picker])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.alignment = .centerY
+        return row
+    }
+
+    private func folderRow() -> NSView {
+        let add = NSButton(title: "添加文件夹…", target: self, action: #selector(addFolderTapped))
+        add.bezelStyle = .rounded
+        add.controlSize = .small
+        let clear = NSButton(title: "清除（全部已浏览目录）", target: self,
+                             action: #selector(clearFoldersTapped))
+        clear.bezelStyle = .rounded
+        clear.controlSize = .small
+        let row = NSStackView(views: [folderLabel, add, clear])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.alignment = .centerY
+        return row
+    }
+
+    private func configurePreviewTable() {
+        previewTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        previewTable.rowHeight = 20
+        previewTable.usesAlternatingRowBackgroundColors = true
+        previewTable.delegate = self
+        previewTable.dataSource = self
+        let fileColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("rulePreviewFile"))
+        fileColumn.title = "文件"
+        fileColumn.width = 340
+        let changeColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("rulePreviewChange"))
+        changeColumn.title = "变化"
+        changeColumn.width = 120
+        previewTable.addTableColumn(fileColumn)
+        previewTable.addTableColumn(changeColumn)
+        previewTable.setAccessibilityLabel("规则预览命中列表")
+    }
+
+    // MARK: 状态同步
+
+    private func currentDraft() -> TagRuleDraft {
+        var draft = TagRuleDraft(rule: nil)
+        draft.name = nameField.stringValue
+        draft.tagName = tagPopup.titleOfSelectedItem ?? ""
+        draft.action = actionPopup.indexOfSelectedItem == 1 ? .remove : .add
+        draft.isEnabled = enabledButton.state == .on
+        draft.extensions = extensionsField.stringValue
+        draft.nameContains = nameContainsField.stringValue
+        draft.minSize = minSizeField.stringValue
+        draft.maxSize = maxSizeField.stringValue
+        draft.modifiedAfter = modifiedAfterCheck.state == .on ? modifiedAfterPicker.dateValue : nil
+        draft.modifiedBefore = modifiedBeforeCheck.state == .on ? modifiedBeforePicker.dateValue : nil
+        draft.pathContains = pathContainsField.stringValue
+        draft.hasTag = hasTagField.stringValue
+        draft.missingTag = missingTagField.stringValue
+        draft.targetFolders = targetFolders
+        return draft
+    }
+
+    private func currentRule() -> TagRule {
+        currentDraft().makeRule(id: originalID ?? UUID(), order: originalOrder)
+    }
+
+    private func refreshWarnings() {
+        var warnings: [String] = []
+        if let unavailable = TagRuleAvailability.warning(for: currentRule(), available: availableTags) {
+            warnings.append(unavailable)
+        }
+        if currentDraft().matchesEverything {
+            warnings.append("未设置任何条件：规则将匹配所有文件")
+        }
+        warningLabel.stringValue = warnings.joined(separator: "\n")
+        warningLabel.isHidden = warnings.isEmpty
+    }
+
+    @objc private func draftControlChanged() { refreshWarnings() }
+
+    @objc private func dateCheckChanged() {
+        modifiedAfterPicker.isEnabled = modifiedAfterCheck.state == .on
+        modifiedBeforePicker.isEnabled = modifiedBeforeCheck.state == .on
+        refreshWarnings()
+    }
+
+    @objc private func sizeStepperChanged(_ sender: NSStepper) {
+        let text = String(UInt64(max(0, sender.doubleValue)))
+        if sender === minSizeStepper {
+            minSizeField.stringValue = text
+        } else {
+            maxSizeField.stringValue = text
+        }
+        refreshWarnings()
+    }
+
+    /// NSTextFieldDelegate：文本改动即时刷新警告并同步步进器。
+    func controlTextDidChange(_ obj: Notification) {
+        if let field = obj.object as? NSTextField {
+            let value = UInt64(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            if field === minSizeField {
+                minSizeStepper.doubleValue = Double(min(value, UInt64(1_000_000_000_000)))
+            } else if field === maxSizeField {
+                maxSizeStepper.doubleValue = Double(min(value, UInt64(1_000_000_000_000)))
+            }
+        }
+        refreshWarnings()
+    }
+
+    // MARK: 动作
+
+    @objc private func addFolderTapped() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "添加"
+        guard panel.runModal() == .OK else { return }
+        targetFolders = Array(Set(targetFolders + panel.urls.map(\.path))).sorted()
+        folderLabel.stringValue = Self.folderText(targetFolders)
+        folderLabel.toolTip = targetFolders.joined(separator: "\n")
+        refreshWarnings()
+    }
+
+    @objc private func clearFoldersTapped() {
+        targetFolders = []
+        folderLabel.stringValue = Self.folderText(targetFolders)
+        folderLabel.toolTip = nil
+        refreshWarnings()
+    }
+
+    @objc private func previewTapped() {
+        let draft = currentDraft()
+        let rule = draft.makeRule(id: originalID ?? UUID(), order: originalOrder)
+        let entries = currentEntriesProvider()
+        let folder = currentFolderProvider()
+        previewChanges = onPreview?(rule, folder, entries)
+            ?? TagRuleService.shared.preview(folder: folder, entries: entries, rules: [rule])
+        previewTable.reloadData()
+        previewStatusLabel.stringValue = previewChanges.isEmpty
+            ? "没有命中文件"
+            : "命中 \(previewChanges.count) 项"
+        refreshWarnings()
+    }
+
+    @objc private func saveTapped() {
+        let draft = currentDraft()
+        if let error = draft.validationError {
+            warningLabel.stringValue = error
+            warningLabel.isHidden = false
+            return
+        }
+        onSave(draft.makeRule(id: originalID ?? UUID(), order: originalOrder))
+        dismiss(self)
+    }
+
+    @objc private func cancelTapped() { dismiss(self) }
+
+    private static func folderText(_ folders: [String]) -> String {
+        folders.isEmpty ? "目标：全部已浏览目录" : "目标：\(folders.joined(separator: "、"))"
+    }
+
+    // MARK: 预览表
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        previewChanges.count
+    }
+
+    func tableView(_ tableView: NSTableView,
+                   viewFor tableColumn: NSTableColumn?,
+                   row: Int) -> NSView? {
+        guard previewChanges.indices.contains(row), let tableColumn else { return nil }
+        let identifier = tableColumn.identifier
+        let cell = (tableView.makeView(withIdentifier: identifier, owner: self)
+            as? NSTableCellView) ?? Self.makePreviewCell(identifier: identifier)
+        let change = previewChanges[row]
+        let text = identifier.rawValue == "rulePreviewFile"
+            ? TagRulePreviewText.fileLabel(change)
+            : TagRulePreviewText.changeLabel(change)
+        cell.textField?.stringValue = text
+        cell.textField?.toolTip = identifier.rawValue == "rulePreviewFile" ? change.path : text
+        return cell
+    }
+
+    private static func makePreviewCell(identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
+        let cell = NSTableCellView()
+        cell.identifier = identifier
+        let label = NSTextField(labelWithString: "")
+        label.font = FFDesign.Text.caption
+        label.lineBreakMode = .byTruncatingMiddle
+        label.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(label)
+        cell.textField = label
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+}
+
+// MARK: - 撤销冲突清单
+
+/// 撤销部分成功时列出被跳过的条目（值已被后续修改 / 写入失败）。
+/// 不覆盖用户的新选择，冲突原因必须逐条可见。
+enum FFTagUndoConflictSheet {
+    static func present(skips: [TagUndoSkip], from window: NSWindow?) {
+        let sheet = FFModalSheet(title: "撤销完成，部分条目已跳过",
+                                 bodyView: bodyView(for: skips),
+                                 primaryButton: ("知道了", .default),
+                                 secondaryButton: nil,
+                                 primaryAction: {})
+        if let window {
+            sheet.beginSheetModal(for: window)
+        } else {
+            _ = sheet.runModal()
+        }
+    }
+
+    static func bodyView(for skips: [TagUndoSkip]) -> NSView {
+        let lines = TagRuleUndoPresentation.conflictLines(skips)
+        let visible = lines.prefix(20)
+        var text = visible.joined(separator: "\n")
+        if lines.count > visible.count {
+            text += "\n… 以及另外 \(lines.count - visible.count) 项"
+        }
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = FFDesign.Text.caption
+        label.textColor = .labelColor
+        label.maximumNumberOfLines = 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let container = NSView()
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            label.topAnchor.constraint(equalTo: container.topAnchor),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            label.widthAnchor.constraint(equalToConstant: 360),
+        ])
+        return container
+    }
+}
+
 // MARK: - 新建 / 编辑标签 sheet
 
 /// 标签名称 + 8 色（Finder 7 色 + 无色）编辑器。
@@ -262,7 +871,7 @@ final class FFTagEditorSheetController: NSViewController {
         nameField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let colorTitle = NSTextField(labelWithString: "颜色")
-        colorTitle.font = NSFont.systemFont(ofSize: 11)
+        colorTitle.font = FFDesign.Text.sm
         colorTitle.textColor = .secondaryLabelColor
 
         colorStrip.orientation = .horizontal
@@ -394,10 +1003,10 @@ final class FFTagMergeSheetController: NSViewController {
         super.viewDidLoad()
 
         let title = NSTextField(labelWithString: "将「\(source.name)」合并到：")
-        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        title.font = FFDesign.Text.baseSemibold
         title.lineBreakMode = .byTruncatingTail
 
-        impactLabel.font = NSFont.systemFont(ofSize: 11)
+        impactLabel.font = FFDesign.Text.sm
         impactLabel.textColor = .secondaryLabelColor
         impactLabel.lineBreakMode = .byTruncatingTail
 

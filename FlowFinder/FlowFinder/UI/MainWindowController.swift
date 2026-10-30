@@ -503,6 +503,10 @@ public class MainWindowController: NSWindowController {
     private var smbStatusToast: NSView?
     private var smbStatusLabel: NSTextField?
     private var smbStatusHideWork: DispatchWorkItem?
+    /// B3 Task 8：规则运行提示（已按规则更新 N 项 · 撤销），6 秒自动消失。
+    private var tagRuleToast: FFTagRuleToast?
+    private var tagRuleToastRunID: UUID?
+    private var tagRuleToastHideWork: DispatchWorkItem?
     /// #7：每个操作区顶部标签条与标签集合
     var leftTabStrip: PaneTabStripView?
     var rightTabStrip: PaneTabStripView?
@@ -1832,6 +1836,114 @@ public class MainWindowController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
     }
 
+    // MARK: - B3 Task 8：规则运行提示与撤销
+
+    @objc private func handleTagRulesDidApply(_ note: Notification) {
+        guard let runID = note.userInfo?["runID"] as? UUID,
+              let count = note.userInfo?["count"] as? Int else { return }
+        // 多窗口：只提示与当前打开目录相关的运行（手动运行不相关目录时不打扰）。
+        let folder = note.userInfo?["folder"] as? String ?? ""
+        let leftMatches = !folder.isEmpty && leftPaneViewModel.currentPath == folder
+        let rightMatches = !folder.isEmpty && rightPaneViewModel.currentPath == folder
+        guard folder.isEmpty || leftMatches || rightMatches else { return }
+        let side: PaneSide
+        if leftMatches && rightMatches {
+            side = activePane
+        } else if leftMatches {
+            side = .left
+        } else if rightMatches {
+            side = .right
+        } else {
+            side = activePane
+        }
+        // 规则写入了标签缓存，但文件视图不会因 FileTagsDidChange 自动重绘：显式刷新。
+        if leftMatches {
+            leftFileListView?.reloadData()
+            leftFileGridView?.reloadData()
+        }
+        if rightMatches {
+            rightFileListView?.reloadData()
+            rightFileGridView?.reloadData()
+        }
+        showTagRuleToast(runID: runID, count: count, side: side)
+    }
+
+    private func showTagRuleToast(runID: UUID, count: Int, side: PaneSide) {
+        let wrapper = paneWrapper(for: side)
+        guard let host = (wrapper?.isHidden == false ? wrapper : nil) ?? window?.contentView else {
+            return
+        }
+        tagRuleToastHideWork?.cancel()
+
+        let toast: FFTagRuleToast
+        if let existing = tagRuleToast {
+            toast = existing
+            if toast.superview !== host {
+                toast.removeFromSuperview()
+                host.addSubview(toast)
+                installTagRuleToastConstraints(toast, in: host)
+            }
+        } else {
+            let created = FFTagRuleToast()
+            created.onUndo = { [weak self] in self?.undoTagRuleRunFromToast() }
+            host.addSubview(created)
+            installTagRuleToastConstraints(created, in: host)
+            tagRuleToast = created
+            toast = created
+        }
+        tagRuleToastRunID = runID
+        toast.translatesAutoresizingMaskIntoConstraints = false
+        toast.configure(count: count)
+        toast.isHidden = false
+        toast.alphaValue = 1
+
+        let work = DispatchWorkItem { [weak self] in self?.tagRuleToast?.isHidden = true }
+        tagRuleToastHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
+
+    private func installTagRuleToastConstraints(_ toast: FFTagRuleToast, in host: NSView) {
+        toast.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            toast.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            toast.topAnchor.constraint(equalTo: host.topAnchor, constant: 12),
+            toast.heightAnchor.constraint(equalToConstant: FFTagRuleToast.preferredHeight),
+        ])
+    }
+
+    private func undoTagRuleRunFromToast() {
+        guard let runID = tagRuleToastRunID else { return }
+        tagRuleToastHideWork?.cancel()
+        tagRuleToast?.isHidden = true
+        // 撤销逐项写 xattr，不能卡主线程。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = TagRuleService.shared.undo(runID: runID)
+            DispatchQueue.main.async {
+                self?.presentTagRuleUndoResult(result)
+            }
+        }
+    }
+
+    private func presentTagRuleUndoResult(_ result: TagUndoResult) {
+        // 撤销改写了 xattr；文件视图不监听 FileTagsDidChange，统一按展示刷新。
+        NotificationCenter.default.post(name: .refreshFileTags, object: nil)
+        switch TagRuleUndoPresentation.action(for: result) {
+        case .dismiss:
+            break
+        case .showConflicts(let skips):
+            FFTagUndoConflictSheet.present(skips: skips, from: window)
+        case .showError(let message):
+            let alert = NSAlert()
+            alert.messageText = "无法撤销"
+            alert.informativeText = message
+            if let window {
+                alert.beginSheetModal(for: window)
+            } else {
+                alert.runModal()
+            }
+        }
+    }
+
     private func setupNotifications() {
         NotificationCenter.default.addObserver(self, selector: #selector(handleSortPreferencesChanged),
                                                name: .sortPreferencesChanged, object: nil)
@@ -1980,6 +2092,11 @@ public class MainWindowController: NSWindowController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleFileSystemDidChangeNotification(_:)),
             name: .fileSystemDidChange, object: nil
+        )
+        // B3 Task 8：规则批量执行完成 → 相关面板顶部显示「已按规则更新 N 项 · 撤销」。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleTagRulesDidApply(_:)),
+            name: .tagRulesDidApply, object: nil
         )
     }
 

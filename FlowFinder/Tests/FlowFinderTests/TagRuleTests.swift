@@ -226,4 +226,141 @@ final class TagRuleTests: XCTestCase {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("\(prefix)-\(UUID()).json")
     }
+
+    // MARK: - Task 8: 自动运行门控 / 规则可用性 / 编辑草稿 / 撤销结果
+
+    /// 单次运行超过 5000 项必须直接放弃（auto 与 manual 同一条上限）。
+    func testAutoRunSkipsOversizedFolder() {
+        let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("runs-\(UUID()).json")
+        let service = TagRuleService(runLog: TagRunLogStore(fileURL: logURL))
+        let entries = (0...5000).map { FileEntry(path: "/tmp/f\($0).png", name: "f\($0).png", isDirectory: false) }
+        XCTAssertNil(service.run(folder: "/tmp", entries: entries, trigger: .auto))
+    }
+
+    /// 自动运行门控：上限、目录命中、启用状态、引用标签可用性。
+    func testAutoRunPolicyGatesSizeTargetEnablementAndAvailability() {
+        let enabled = rule(targets: ["/tmp"])
+        XCTAssertTrue(TagRuleAutoRunPolicy.shouldRun(rules: [enabled], availableTags: ["工作"],
+                                                     folder: "/tmp/a", entryCount: 5000))
+        XCTAssertFalse(TagRuleAutoRunPolicy.shouldRun(rules: [enabled], availableTags: ["工作"],
+                                                      folder: "/tmp/a", entryCount: 5001))
+        XCTAssertFalse(TagRuleAutoRunPolicy.shouldRun(rules: [enabled], availableTags: ["工作"],
+                                                      folder: "/Users/a", entryCount: 1))
+
+        var disabled = enabled
+        disabled.isEnabled = false
+        XCTAssertFalse(TagRuleAutoRunPolicy.shouldRun(rules: [disabled], availableTags: ["工作"],
+                                                      folder: "/tmp/a", entryCount: 1))
+
+        let stale = rule(name: "stale", tag: "工作", action: .remove,
+                         conditions: TagRuleConditions(missingTag: "已删"), targets: ["/tmp"])
+        XCTAssertFalse(TagRuleAutoRunPolicy.shouldRun(rules: [stale], availableTags: ["工作"],
+                                                      folder: "/tmp/a", entryCount: 1))
+        XCTAssertTrue(TagRuleAutoRunPolicy.shouldRun(rules: [stale], availableTags: ["工作", "已删"],
+                                                     folder: "/tmp/a", entryCount: 1))
+    }
+
+    /// R8：hasTag/missingTag 引用标签库中不存在的标签 → 规则不可用并给出警告文案。
+    func testRuleAvailabilitySurfacesMissingConditionTags() {
+        let stale = rule(name: "stale", tag: "工作", action: .remove,
+                         conditions: TagRuleConditions(hasTag: "已删", missingTag: "也没了"))
+        let healthy = rule(name: "ok", tag: "工作",
+                           conditions: TagRuleConditions(hasTag: " 工作 "))
+        let available: Set<String> = ["工作"]
+
+        XCTAssertNil(TagRuleAvailability.warning(for: healthy, available: available))
+        XCTAssertEqual(TagRuleAvailability.warning(for: stale, available: available),
+                       "引用的标签「已删、也没了」不存在，规则已停用")
+        XCTAssertEqual(TagRuleAvailability.usable([stale, healthy], available: available).map(\.id),
+                       [healthy.id])
+    }
+
+    /// R8 的执行侧：停用规则不得在自动运行/预览中命中（否则 missingTag 会删掉所有文件）。
+    func testStoredRulesWithMissingConditionTagsAreDisabledWhenRunning() {
+        let log = TagRunLogStore(fileURL: Self.tempURL("runs"))
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule(name: "stale", tag: "工作", action: .remove,
+                       conditions: TagRuleConditions(missingTag: "已删")))
+        var current: [String: Set<String>] = ["/tmp/报表.png": ["工作"]]
+        let service = TagRuleService(runLog: log, store: store,
+                                     availableTags: { ["工作"] },
+                                     readTags: { current[$0] ?? [] },
+                                     writeTags: { tags, path in
+                                         current[path] = Set(tags)
+                                         return .native
+                                     })
+        let entry = FileEntry(path: "/tmp/报表.png", name: "报表.png", isDirectory: false,
+                              size: 100, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+
+        XCTAssertTrue(service.preview(folder: "/tmp", entries: [entry]).isEmpty)
+        XCTAssertNil(service.run(folder: "/tmp", entries: [entry], trigger: .auto))
+        XCTAssertEqual(current["/tmp/报表.png"], ["工作"])
+    }
+
+    /// 编辑 sheet 的草稿字段与 TagRule 往返：文本解析、空值归一、id/order 保留。
+    func testRuleDraftRoundTripsEditorFields() {
+        let after = Date(timeIntervalSince1970: 1_690_000_000)
+        let before = Date(timeIntervalSince1970: 1_700_000_000)
+        let original = TagRule(
+            id: UUID(), name: "报表 PNG", isEnabled: false, tagName: "工作", action: .remove,
+            targetFolders: ["/tmp/a", "/tmp/b"],
+            conditions: TagRuleConditions(extensions: ["png", "jpg"], nameContains: "报表",
+                                          minSize: 10, maxSize: 20,
+                                          modifiedAfter: after, modifiedBefore: before,
+                                          pathContains: "/tmp", hasTag: "重要",
+                                          missingTag: "已删"),
+            order: 3)
+        let draft = TagRuleDraft(rule: original)
+        XCTAssertEqual(draft.extensions, "png, jpg")
+        XCTAssertEqual(draft.minSize, "10")
+        XCTAssertEqual(draft.maxSize, "20")
+        XCTAssertEqual(draft.modifiedAfter, after)
+        XCTAssertEqual(draft.modifiedBefore, before)
+
+        let restored = draft.makeRule(id: original.id, order: original.order)
+        XCTAssertEqual(restored, original)
+
+        let fresh = TagRuleDraft(rule: nil)
+        XCTAssertTrue(fresh.isEnabled)
+        XCTAssertEqual(fresh.action, .add)
+    }
+
+    /// 宽松输入：扩展名去空白/小写/去空项，非法大小与空白标签归一为 nil。
+    func testRuleDraftParsesLooseInputAndValidates() {
+        var draft = TagRuleDraft(rule: nil)
+        draft.name = "  报表  "
+        draft.tagName = "工作"
+        draft.extensions = " PNG, , JPG "
+        draft.minSize = " 42 "
+        draft.maxSize = "abc"
+        draft.hasTag = "   "
+        draft.missingTag = "已删"
+
+        let rule = draft.makeRule(id: UUID(), order: 0)
+        XCTAssertEqual(rule.name, "报表")
+        XCTAssertEqual(rule.conditions.extensions, ["png", "jpg"])
+        XCTAssertEqual(rule.conditions.minSize, 42)
+        XCTAssertNil(rule.conditions.maxSize)
+        XCTAssertNil(rule.conditions.hasTag)
+        XCTAssertEqual(rule.conditions.missingTag, "已删")
+
+        draft.name = "  "
+        XCTAssertEqual(draft.validationError, "规则名称不能为空")
+        draft.name = "报表"
+        draft.tagName = ""
+        XCTAssertEqual(draft.validationError, "请选择要操作的标签")
+    }
+
+    /// 撤销结果 → 展示动作：成功关闭、冲突列清单、失败报错。
+    func testUndoResultPresentationRoutesConflictsAndFailures() {
+        XCTAssertEqual(TagRuleUndoPresentation.action(for: .undone), .dismiss)
+
+        let skip = TagUndoSkip(path: "/tmp/a.txt", tag: "工作", reason: "值已被后续修改")
+        XCTAssertEqual(TagRuleUndoPresentation.action(for: .partial([skip])),
+                       .showConflicts([skip]))
+        XCTAssertEqual(TagRuleUndoPresentation.action(for: .failed("找不到该次运行")),
+                       .showError("找不到该次运行"))
+        XCTAssertEqual(TagRuleUndoPresentation.conflictLines([skip]),
+                       ["/tmp/a.txt · 工作 · 值已被后续修改"])
+    }
 }

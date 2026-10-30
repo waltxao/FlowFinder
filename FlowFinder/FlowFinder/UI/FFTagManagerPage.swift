@@ -61,6 +61,62 @@ extension TagCountService {
     }
 }
 
+// MARK: - 规则文案
+
+/// 规则行的可读摘要（详情行与全部规则页共用，避免两处口径漂移）。
+enum TagRuleText {
+    static func action(_ rule: TagRule) -> String {
+        rule.action == .add ? "加「\(rule.tagName)」" : "移除「\(rule.tagName)」"
+    }
+
+    static func conditions(_ rule: TagRule) -> String {
+        let conditions = rule.conditions
+        var parts: [String] = []
+        if let extensions = conditions.extensions, !extensions.isEmpty {
+            parts.append(extensions.map { ".\($0)" }.joined(separator: "/"))
+        }
+        if let text = conditions.nameContains, !text.isEmpty {
+            parts.append("名称含「\(text)」")
+        }
+        switch (conditions.minSize, conditions.maxSize) {
+        case let (min?, max?):
+            parts.append("大小 \(FFFormat.fileSize(min))–\(FFFormat.fileSize(max))")
+        case let (min?, nil):
+            parts.append("大小 ≥ \(FFFormat.fileSize(min))")
+        case let (nil, max?):
+            parts.append("大小 ≤ \(FFFormat.fileSize(max))")
+        case (nil, nil):
+            break
+        }
+        if let after = conditions.modifiedAfter {
+            parts.append("修改 ≥ \(FFFormat.dateShort(after))")
+        }
+        if let before = conditions.modifiedBefore {
+            parts.append("修改 ≤ \(FFFormat.dateShort(before))")
+        }
+        if let text = conditions.pathContains, !text.isEmpty {
+            parts.append("路径含「\(text)」")
+        }
+        if let tag = conditions.hasTag, !tag.isEmpty {
+            parts.append("已带「\(tag)」")
+        }
+        if let tag = conditions.missingTag, !tag.isEmpty {
+            parts.append("未带「\(tag)」")
+        }
+        return parts.isEmpty ? "匹配所有文件" : parts.joined(separator: " · ")
+    }
+
+    static func target(_ rule: TagRule) -> String {
+        rule.targetFolders.isEmpty
+            ? "全部已浏览目录"
+            : rule.targetFolders.joined(separator: "、")
+    }
+
+    static func summary(_ rule: TagRule) -> String {
+        "\(action(rule)) · \(conditions(rule))"
+    }
+}
+
 // MARK: - 工具页适配器
 
 enum TagManagerSection: Equatable {
@@ -88,6 +144,24 @@ final class FFTagManagerToolPage {
         controller.onSectionChanged = { [weak self] section in
             self?.pendingSection = section
         }
+        // Task 8：规则编辑器的「预览命中」读取当前宿主栏的目录与文件。
+        // 工具页是单实例、可换宿主，因此每次调用时按宿主反查所属窗口/栏。
+        controller.fileEntriesProvider = { [weak self] in
+            self?.currentPaneViewModel()?.unfilteredFiles ?? []
+        }
+        controller.folderProvider = { [weak self] in
+            self?.currentPaneViewModel()?.currentPath ?? NSHomeDirectory()
+        }
+    }
+
+    /// 当前工具页所在栏的文件视图模型；未 attach 或宿主不在主窗口时返回 nil。
+    private func currentPaneViewModel() -> PaneViewModel? {
+        guard let host,
+              let windowController = host.window?.windowController as? MainWindowController,
+              windowController.leftContentHost === host || windowController.rightContentHost === host
+        else { return nil }
+        let side: PaneSide = windowController.leftContentHost === host ? .left : .right
+        return windowController.viewModel(for: side)
     }
 
     func ensureLoaded() -> NSView {
@@ -145,7 +219,7 @@ final class FFTagManagerViewController: NSViewController {
     private let detailHeader = NSView()
     private let backButton = NSButton(title: "‹ 标签管理", target: nil, action: nil)
     private let emptyLabel = NSTextField(labelWithString: "暂无标签")
-    private let rulesPlaceholder = NSView()
+    private var rulesSummary: FFTagRulesSummaryView!
 
     private var listWidthConstraint: NSLayoutConstraint!
     private var mode: TagManagerLayoutMode = .wide
@@ -153,6 +227,9 @@ final class FFTagManagerViewController: NSViewController {
     private(set) var currentSection: TagManagerSection = .tags
     /// 分段变化回调：工具页据此同步 `pendingSection`。
     var onSectionChanged: ((TagManagerSection) -> Void)?
+    /// 规则编辑器预览用的当前栏数据（由工具页按宿主栏注入）。
+    var fileEntriesProvider: () -> [FileEntry] = { [] }
+    var folderProvider: () -> String = { NSHomeDirectory() }
 
     private var tags: [Tag] = []
     private var counts: [String: Int] = [:]
@@ -180,7 +257,7 @@ final class FFTagManagerViewController: NSViewController {
         buildHeader()
         buildBody()
         buildTagSection()
-        buildRulesPlaceholder()
+        buildRulesSection()
         applyMode()
         reloadTags()
         NotificationCenter.default.addObserver(self,
@@ -308,7 +385,7 @@ final class FFTagManagerViewController: NSViewController {
         listScroll.pinEdges(to: listContainer)
 
         emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.font = NSFont.systemFont(ofSize: 12)
+        emptyLabel.font = FFDesign.Text.caption
         emptyLabel.alignment = .center
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         listContainer.addSubview(emptyLabel)
@@ -339,6 +416,12 @@ final class FFTagManagerViewController: NSViewController {
         detailView.onMerge = { [weak self] in self?.presentMergeSheet() }
         detailView.onDelete = { [weak self] in self?.presentDeleteConfirmation() }
         detailView.onColorChange = { [weak self] color in self?.changeColor(to: color) }
+        detailView.onAddRule = { [weak self] in self?.presentRuleEditor(rule: nil) }
+        detailView.onEditRule = { [weak self] rule in self?.presentRuleEditor(rule: rule) }
+        detailView.onToggleRule = { [weak self] rule, enabled in
+            self?.setRuleEnabled(rule, enabled: enabled)
+        }
+        detailView.onDeleteRule = { [weak self] rule in self?.confirmDeleteRule(rule) }
 
         let document = FFTagDetailDocumentView()
         document.translatesAutoresizingMaskIntoConstraints = false
@@ -370,44 +453,16 @@ final class FFTagManagerViewController: NSViewController {
         detailStack.pinEdges(to: detailContainer)
     }
 
-    private func buildRulesPlaceholder() {
-        let icon = NSImageView()
-        icon.image = FFIcon.template(.tag, size: 22)
-        icon.contentTintColor = .tertiaryLabelColor
-        icon.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = NSTextField(labelWithString: "全部规则")
-        title.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        title.textColor = .secondaryLabelColor
-
-        let hint = NSTextField(labelWithString: "规则汇总、运行记录与撤销将在后续版本提供")
-        hint.font = NSFont.systemFont(ofSize: 12)
-        hint.textColor = .tertiaryLabelColor
-        hint.alignment = .center
-        hint.lineBreakMode = .byWordWrapping
-        hint.maximumNumberOfLines = 2
-
-        let stack = NSStackView(views: [icon, title, hint])
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        rulesPlaceholder.translatesAutoresizingMaskIntoConstraints = false
-        rulesPlaceholder.isHidden = true
-        rulesPlaceholder.addSubview(stack)
-        bodyContainer.addSubview(rulesPlaceholder)
+    private func buildRulesSection() {
+        rulesSummary = FFTagRulesSummaryView()
+        rulesSummary.translatesAutoresizingMaskIntoConstraints = false
+        rulesSummary.isHidden = true
+        bodyContainer.addSubview(rulesSummary)
         NSLayoutConstraint.activate([
-            rulesPlaceholder.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
-            rulesPlaceholder.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
-            rulesPlaceholder.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
-            rulesPlaceholder.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
-            stack.centerXAnchor.constraint(equalTo: rulesPlaceholder.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: rulesPlaceholder.centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: rulesPlaceholder.leadingAnchor,
-                                           constant: 24),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: rulesPlaceholder.trailingAnchor,
-                                            constant: -24),
+            rulesSummary.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            rulesSummary.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            rulesSummary.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            rulesSummary.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
         ])
     }
 
@@ -427,10 +482,12 @@ final class FFTagManagerViewController: NSViewController {
         segmented.selectedSegment = section == .tags ? 0 : 1
         let showingTags = section == .tags
         splitView.isHidden = !showingTags
-        rulesPlaceholder.isHidden = showingTags
-        // 首次加载由 viewDidLoad 负责；只有从规则切回标签时才重新取数。
+        rulesSummary.isHidden = showingTags
         if showingTags && wasRules {
+            // 首次加载由 viewDidLoad 负责；只有从规则切回标签时才重新取数。
             reloadTags()
+        } else if !showingTags {
+            rulesSummary.reload()
         }
     }
 
@@ -483,6 +540,13 @@ final class FFTagManagerViewController: NSViewController {
 
     @objc private func tagLibraryDidChange() {
         reloadTags()
+        // 标签改名/删除会影响规则的可用性警告，汇总页同步刷新。
+        rulesSummary?.reload()
+    }
+
+    /// 标签库当前标签名（规则可用性判定用）。
+    private var availableTagNames: Set<String> {
+        Set(TagLibraryStore.shared.tags.map(\.name))
     }
 
     private func reloadTags() {
@@ -565,7 +629,8 @@ final class FFTagManagerViewController: NSViewController {
             return
         }
         detailView.setCanMerge(tags.count > 1)
-        detailView.update(tag: tag, count: count(for: tag), rules: rules(for: tag))
+        detailView.update(tag: tag, count: count(for: tag), rules: rules(for: tag),
+                          availableTags: availableTagNames)
     }
 
     private func selectTag(named name: String) {
@@ -655,6 +720,61 @@ final class FFTagManagerViewController: NSViewController {
         }
     }
 
+    // MARK: - 规则编辑 / 启停 / 删除
+
+    /// 新建（rule == nil）或编辑规则。保存后立即刷新详情与汇总页。
+    private func presentRuleEditor(rule: TagRule?) {
+        guard view.window != nil else { return }
+        let editor = FFTagRuleEditorSheetController(
+            rule: rule, tags: TagLibraryStore.shared.tags) { [weak self] saved in
+                guard let self else { return }
+                if rule == nil {
+                    TagRuleStore.shared.add(saved)
+                } else {
+                    TagRuleStore.shared.update(saved)
+                }
+                self.refreshDetail()
+                self.rulesSummary?.reload()
+            }
+        editor.currentEntriesProvider = { [weak self] in
+            self?.fileEntriesProvider() ?? []
+        }
+        editor.currentFolderProvider = { [weak self] in
+            guard let self else { return NSHomeDirectory() }
+            let folder = self.folderProvider()
+            return folder.isEmpty ? NSHomeDirectory() : folder
+        }
+        presentSheet(editor)
+    }
+
+    /// 启停规则。引用标签缺失的规则不允许从 UI 重新启用（R8）。
+    private func setRuleEnabled(_ rule: TagRule, enabled: Bool) {
+        if enabled, TagRuleAvailability.warning(for: rule, available: availableTagNames) != nil {
+            refreshDetail()
+            return
+        }
+        var updated = rule
+        updated.isEnabled = enabled
+        TagRuleStore.shared.update(updated)
+        refreshDetail()
+        rulesSummary?.reload()
+    }
+
+    private func confirmDeleteRule(_ rule: TagRule) {
+        guard view.window != nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "删除规则「\(rule.name)」？"
+        alert.informativeText = "删除后该规则不再自动执行；已写入文件的标签不会回滚。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        TagRuleStore.shared.remove(id: rule.id)
+        refreshDetail()
+        rulesSummary?.reload()
+    }
+
     /// 工具页的视图由 `setToolContentView` 挂进宿主视图，但控制器仍持有
     /// `view.window`，`presentAsSheet` 直接以该窗口为宿主呈现 sheet。
     private func presentSheet(_ controller: NSViewController) {
@@ -728,12 +848,12 @@ final class FFTagManagerCellView: NSTableCellView {
         dot.layer?.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
 
-        nameLabel.font = NSFont.systemFont(ofSize: 13)
+        nameLabel.font = FFDesign.Text.base
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        countLabel.font = NSFont.systemFont(ofSize: 11)
+        countLabel.font = FFDesign.Text.sm
         countLabel.textColor = .secondaryLabelColor
         countLabel.alignment = .right
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -788,6 +908,10 @@ final class FFTagDetailView: NSView {
     var onMerge: (() -> Void)? { didSet { refreshActionAvailability() } }
     var onDelete: (() -> Void)? { didSet { refreshActionAvailability() } }
     var onColorChange: ((TagColor) -> Void)? { didSet { refreshActionAvailability() } }
+    var onAddRule: (() -> Void)? { didSet { refreshActionAvailability() } }
+    var onEditRule: ((TagRule) -> Void)?
+    var onToggleRule: ((TagRule, Bool) -> Void)?
+    var onDeleteRule: ((TagRule) -> Void)?
 
     private let nameLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
@@ -797,6 +921,7 @@ final class FFTagDetailView: NSView {
     private let rulesTitle = NSTextField(labelWithString: "自动规则")
     private let colorStrip = NSStackView()
     private let rulesContainer = NSStackView()
+    private let addRuleButton = NSButton(title: "新建规则", target: nil, action: nil)
     private let mergeButton = NSButton(title: "合并到…", target: nil, action: nil)
     private let deleteButton = NSButton(title: "删除标签", target: nil, action: nil)
     private var currentColor: TagColor = .none
@@ -808,20 +933,20 @@ final class FFTagDetailView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
 
-        nameLabel.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        nameLabel.font = FFDesign.Text.xl
         nameLabel.lineBreakMode = .byTruncatingTail
         countLabel.textColor = .secondaryLabelColor
-        countLabel.font = NSFont.systemFont(ofSize: 12)
+        countLabel.font = FFDesign.Text.caption
         finderLabel.textColor = .secondaryLabelColor
-        finderLabel.font = NSFont.systemFont(ofSize: 12)
+        finderLabel.font = FFDesign.Text.caption
         finderLabel.lineBreakMode = .byTruncatingTail
         colorTitle.textColor = .secondaryLabelColor
-        colorTitle.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        colorTitle.font = FFDesign.Text.xs
         storageLabel.textColor = .tertiaryLabelColor
-        storageLabel.font = NSFont.systemFont(ofSize: 11)
+        storageLabel.font = FFDesign.Text.sm
         storageLabel.lineBreakMode = .byTruncatingTail
         rulesTitle.textColor = .secondaryLabelColor
-        rulesTitle.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        rulesTitle.font = FFDesign.Text.xs
 
         colorStrip.orientation = .horizontal
         colorStrip.spacing = 8
@@ -834,6 +959,14 @@ final class FFTagDetailView: NSView {
         for label in [nameLabel, countLabel, finderLabel, colorTitle, storageLabel, rulesTitle] {
             label.translatesAutoresizingMaskIntoConstraints = false
         }
+
+        addRuleButton.bezelStyle = .rounded
+        addRuleButton.controlSize = .small
+        addRuleButton.target = self
+        addRuleButton.action = #selector(addRuleTapped)
+        addRuleButton.isEnabled = false
+        addRuleButton.toolTip = "为当前标签新建自动规则"
+        addRuleButton.translatesAutoresizingMaskIntoConstraints = false
 
         mergeButton.bezelStyle = .rounded
         mergeButton.controlSize = .small
@@ -858,7 +991,8 @@ final class FFTagDetailView: NSView {
         actions.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView(views: [nameLabel, countLabel, finderLabel, colorTitle, colorStrip,
-                                        storageLabel, rulesTitle, rulesContainer, actions])
+                                        storageLabel, rulesTitle, rulesContainer, addRuleButton,
+                                        actions])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -866,9 +1000,11 @@ final class FFTagDetailView: NSView {
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            // 规则行按容器宽度铺满（避免用 frame 时间点的宽度算出负常量）。
+            rulesContainer.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
 
         rebuildColors()
@@ -878,7 +1014,7 @@ final class FFTagDetailView: NSView {
         fatalError("FFTagDetailView 不支持从 XIB/Storyboard 加载")
     }
 
-    func update(tag: Tag, count: Int?, rules: [TagRule]) {
+    func update(tag: Tag, count: Int?, rules: [TagRule], availableTags: Set<String>) {
         hasSelection = true
         nameLabel.stringValue = tag.name
         countLabel.stringValue = count.map { "\($0) 个文件" } ?? "统计中…"
@@ -891,19 +1027,19 @@ final class FFTagDetailView: NSView {
         ruleViews = []
         if rules.isEmpty {
             let empty = NSTextField(labelWithString: "暂无自动规则")
-            empty.font = NSFont.systemFont(ofSize: 12)
+            empty.font = FFDesign.Text.caption
             empty.textColor = .tertiaryLabelColor
             rulesContainer.addArrangedSubview(empty)
             ruleViews.append(empty)
         } else {
             for rule in rules {
-                let label = NSTextField(labelWithString:
-                    "\(rule.name) · \(rule.action == .add ? "加" : "移除")\(rule.tagName)")
-                label.font = NSFont.systemFont(ofSize: 12)
-                label.textColor = .secondaryLabelColor
-                label.lineBreakMode = .byTruncatingTail
-                rulesContainer.addArrangedSubview(label)
-                ruleViews.append(label)
+                let row = FFTagRuleRowView(rule: rule, availableTags: availableTags)
+                row.onToggle = { [weak self] enabled in self?.onToggleRule?(rule, enabled) }
+                row.onEdit = { [weak self] in self?.onEditRule?(rule) }
+                row.onDelete = { [weak self] in self?.onDeleteRule?(rule) }
+                rulesContainer.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: rulesContainer.widthAnchor).isActive = true
+                ruleViews.append(row)
             }
         }
         refreshActionAvailability()
@@ -931,6 +1067,7 @@ final class FFTagDetailView: NSView {
 
     /// 按钮只在对应流程已接好线时启用，避免出现点了没反应的假按钮。
     private func refreshActionAvailability() {
+        addRuleButton.isEnabled = hasSelection && onAddRule != nil
         mergeButton.isEnabled = hasSelection && canMerge && onMerge != nil
         deleteButton.isEnabled = hasSelection && onDelete != nil
         for case let button as NSButton in colorStrip.arrangedSubviews {
@@ -971,8 +1108,510 @@ final class FFTagDetailView: NSView {
         onColorChange?(TagColor(rawValue: sender.tag) ?? .none)
     }
 
+    @objc private func addRuleTapped() { onAddRule?() }
     @objc private func mergeTapped() { onMerge?() }
     @objc private func deleteTapped() { onDelete?() }
+}
+
+// MARK: - 规则行
+
+/// 标签详情内的规则行：启用开关 + 名称 + 条件摘要 + 编辑/删除。
+///
+/// 引用标签缺失的规则（R8）显示为停用并附橙色警告：开关不可点，
+/// 与 `TagRuleService` 侧的实际停用口径一致。
+final class FFTagRuleRowView: NSView {
+
+    let rule: TagRule
+    var onToggle: ((Bool) -> Void)?
+    var onEdit: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    private let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+
+    init(rule: TagRule, availableTags: Set<String>) {
+        self.rule = rule
+        super.init(frame: .zero)
+        let warning = TagRuleAvailability.warning(for: rule, available: availableTags)
+
+        check.state = (warning == nil && rule.isEnabled) ? .on : .off
+        check.isEnabled = warning == nil
+        check.target = self
+        check.action = #selector(toggleChanged)
+        check.setAccessibilityLabel("启用规则「\(rule.name)」")
+
+        let name = NSTextField(labelWithString: rule.name)
+        name.font = FFDesign.Text.baseEmphasis
+        name.textColor = warning == nil ? .labelColor : .secondaryLabelColor
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let summary = NSTextField(labelWithString: TagRuleText.summary(rule))
+        summary.font = FFDesign.Text.sm
+        summary.textColor = .secondaryLabelColor
+        summary.lineBreakMode = .byTruncatingTail
+        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let textStack = NSStackView(views: [name, summary])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 1
+        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if let warning {
+            let warningLabel = NSTextField(labelWithString: warning)
+            warningLabel.font = FFDesign.Text.sm
+            warningLabel.textColor = .systemOrange
+            warningLabel.lineBreakMode = .byTruncatingTail
+            textStack.addArrangedSubview(warningLabel)
+        }
+
+        let edit = NSButton(title: "编辑", target: self, action: #selector(editTapped))
+        edit.isBordered = false
+        edit.controlSize = .small
+        edit.contentTintColor = .controlAccentColor
+        edit.setAccessibilityLabel("编辑规则「\(rule.name)」")
+        let delete = NSButton(title: "删除", target: self, action: #selector(deleteTapped))
+        delete.isBordered = false
+        delete.controlSize = .small
+        delete.contentTintColor = .systemRed
+        delete.setAccessibilityLabel("删除规则「\(rule.name)」")
+
+        let row = NSStackView(views: [check, textStack, edit, delete])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.distribution = .fill
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("FFTagRuleRowView 不支持从 XIB/Storyboard 加载")
+    }
+
+    @objc private func toggleChanged() {
+        onToggle?(check.state == .on)
+    }
+
+    @objc private func editTapped() { onEdit?() }
+    @objc private func deleteTapped() { onDelete?() }
+}
+
+// MARK: - 全部规则汇总
+
+/// 跨标签规则列表 + 最近运行（时间/目录/变更数/状态/撤销）。
+///
+/// 运行记录最多 20 条（`TagRunLogStore.limit`）；撤销在后台执行，结果回主线程：
+/// 成功只刷新，冲突弹清单 sheet，失败弹错误框（`TagRuleUndoPresentation` 统一映射）。
+final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+
+    private let rulesTitle = NSTextField(labelWithString: "全部规则")
+    private let rulesCountLabel = NSTextField(labelWithString: "")
+    private let hintLabel = NSTextField(labelWithString: "在标签详情中新建或编辑规则")
+    private let rulesTable = NSTableView()
+    private let rulesEmptyLabel = NSTextField(labelWithString: "暂无规则")
+    private let rulesContainer = NSView()
+    private let runsTitle = NSTextField(labelWithString: "最近运行")
+    private let runsStack = NSStackView()
+    private let runsEmptyLabel = NSTextField(labelWithString: "暂无运行记录")
+    private let runsContainer = NSView()
+
+    private(set) var rules: [TagRule] = []
+    private(set) var runs: [TagRunRecord] = []
+    private var availableTags: Set<String> = []
+    private var isUndoing = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        build()
+        NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
+                                               name: .tagRulesDidApply, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
+                                               name: .sidebarTagsDidRefresh, object: nil)
+        reload()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("FFTagRulesSummaryView 不支持从 XIB/Storyboard 加载")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    // MARK: 构建
+
+    private func build() {
+        rulesTitle.font = FFDesign.Text.lg
+        rulesCountLabel.font = FFDesign.Text.sm
+        rulesCountLabel.textColor = .secondaryLabelColor
+        hintLabel.font = FFDesign.Text.sm
+        hintLabel.textColor = .tertiaryLabelColor
+        runsTitle.font = FFDesign.Text.captionEmphasis
+        runsTitle.textColor = .secondaryLabelColor
+        for label in [rulesEmptyLabel, runsEmptyLabel] {
+            label.font = FFDesign.Text.caption
+            label.textColor = .tertiaryLabelColor
+            label.translatesAutoresizingMaskIntoConstraints = false
+        }
+
+        rulesTable.headerView = nil
+        rulesTable.rowHeight = 52
+        rulesTable.usesAlternatingRowBackgroundColors = true
+        rulesTable.selectionHighlightStyle = .none
+        rulesTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        rulesTable.delegate = self
+        rulesTable.dataSource = self
+        rulesTable.setAccessibilityLabel("全部标签规则")
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ruleSummary"))
+        column.resizingMask = .autoresizingMask
+        rulesTable.addTableColumn(column)
+
+        let rulesScroll = NSScrollView()
+        rulesScroll.documentView = rulesTable
+        rulesScroll.hasVerticalScroller = true
+        rulesScroll.autohidesScrollers = true
+        rulesScroll.drawsBackground = false
+        rulesScroll.translatesAutoresizingMaskIntoConstraints = false
+        rulesContainer.translatesAutoresizingMaskIntoConstraints = false
+        rulesContainer.addSubview(rulesScroll)
+        rulesContainer.addSubview(rulesEmptyLabel)
+        NSLayoutConstraint.activate([
+            rulesScroll.leadingAnchor.constraint(equalTo: rulesContainer.leadingAnchor),
+            rulesScroll.trailingAnchor.constraint(equalTo: rulesContainer.trailingAnchor),
+            rulesScroll.topAnchor.constraint(equalTo: rulesContainer.topAnchor),
+            rulesScroll.bottomAnchor.constraint(equalTo: rulesContainer.bottomAnchor),
+            rulesEmptyLabel.centerXAnchor.constraint(equalTo: rulesContainer.centerXAnchor),
+            rulesEmptyLabel.centerYAnchor.constraint(equalTo: rulesContainer.centerYAnchor),
+        ])
+
+        runsStack.orientation = .vertical
+        runsStack.alignment = .leading
+        runsStack.spacing = 4
+        runsStack.translatesAutoresizingMaskIntoConstraints = false
+        let runsDocument = NSView()
+        runsDocument.translatesAutoresizingMaskIntoConstraints = false
+        runsDocument.addSubview(runsStack)
+        let runsScroll = NSScrollView()
+        runsScroll.documentView = runsDocument
+        runsScroll.hasVerticalScroller = true
+        runsScroll.autohidesScrollers = true
+        runsScroll.drawsBackground = false
+        runsScroll.translatesAutoresizingMaskIntoConstraints = false
+        runsContainer.translatesAutoresizingMaskIntoConstraints = false
+        runsContainer.addSubview(runsScroll)
+        runsContainer.addSubview(runsEmptyLabel)
+        NSLayoutConstraint.activate([
+            runsScroll.leadingAnchor.constraint(equalTo: runsContainer.leadingAnchor),
+            runsScroll.trailingAnchor.constraint(equalTo: runsContainer.trailingAnchor),
+            runsScroll.topAnchor.constraint(equalTo: runsContainer.topAnchor),
+            runsScroll.bottomAnchor.constraint(equalTo: runsContainer.bottomAnchor),
+            runsEmptyLabel.centerXAnchor.constraint(equalTo: runsContainer.centerXAnchor),
+            runsEmptyLabel.centerYAnchor.constraint(equalTo: runsContainer.centerYAnchor),
+            runsDocument.widthAnchor.constraint(equalTo: runsScroll.contentView.widthAnchor),
+            runsStack.leadingAnchor.constraint(equalTo: runsDocument.leadingAnchor),
+            runsStack.trailingAnchor.constraint(equalTo: runsDocument.trailingAnchor),
+            runsStack.topAnchor.constraint(equalTo: runsDocument.topAnchor),
+            runsStack.bottomAnchor.constraint(equalTo: runsDocument.bottomAnchor),
+        ])
+
+        let header = NSStackView(views: [rulesTitle, rulesCountLabel, hintLabel])
+        header.orientation = .horizontal
+        header.alignment = .firstBaseline
+        header.spacing = 8
+
+        let stack = NSStackView(views: [header, rulesContainer, runsTitle, runsContainer])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.distribution = .fill
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        rulesContainer.setContentHuggingPriority(.defaultLow, for: .vertical)
+        rulesContainer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            header.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            rulesContainer.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            runsContainer.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            runsContainer.heightAnchor.constraint(equalToConstant: 190),
+            rulesContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
+        ])
+    }
+
+    // MARK: 数据
+
+    func reload() {
+        rules = TagRuleStore.shared.rules
+        runs = TagRuleService.shared.recentRuns
+        availableTags = Set(TagLibraryStore.shared.tags.map(\.name))
+        rulesCountLabel.stringValue = "\(rules.count) 条"
+        rulesEmptyLabel.isHidden = !rules.isEmpty
+        rulesTable.reloadData()
+        rebuildRuns()
+    }
+
+    private func rebuildRuns() {
+        for view in runsStack.arrangedSubviews {
+            runsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        runsEmptyLabel.isHidden = !runs.isEmpty
+        for run in runs {
+            let row = FFTagRunRowView(run: run)
+            row.onUndo = { [weak self] in self?.undo(run) }
+            runsStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: runsStack.widthAnchor).isActive = true
+        }
+    }
+
+    @objc private func contentDidChange() { reload() }
+
+    /// 撤销始终在后台执行（会逐项写 xattr），完成后回主线程刷新与展示。
+    private func undo(_ run: TagRunRecord) {
+        guard !isUndoing, run.status != .undone else { return }
+        isUndoing = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = TagRuleService.shared.undo(runID: run.id)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isUndoing = false
+                self.reload()
+                self.present(result)
+            }
+        }
+    }
+
+    private func present(_ result: TagUndoResult) {
+        NotificationCenter.default.post(name: .refreshFileTags, object: nil)
+        switch TagRuleUndoPresentation.action(for: result) {
+        case .dismiss:
+            break
+        case .showConflicts(let skips):
+            FFTagUndoConflictSheet.present(skips: skips, from: window)
+        case .showError(let message):
+            let alert = NSAlert()
+            alert.messageText = "无法撤销"
+            alert.informativeText = message
+            if let window {
+                alert.beginSheetModal(for: window)
+            } else {
+                alert.runModal()
+            }
+        }
+    }
+
+    // MARK: 规则表
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        rules.count
+    }
+
+    func tableView(_ tableView: NSTableView,
+                   viewFor tableColumn: NSTableColumn?,
+                   row: Int) -> NSView? {
+        guard rules.indices.contains(row) else { return nil }
+        let identifier = NSUserInterfaceItemIdentifier("FFTagRuleSummaryCell")
+        let cell = (tableView.makeView(withIdentifier: identifier, owner: self)
+            as? FFTagRuleSummaryCellView) ?? FFTagRuleSummaryCellView()
+        cell.identifier = identifier
+        cell.configure(rule: rules[row], availableTags: availableTags)
+        return cell
+    }
+}
+
+/// 汇总页规则行：名称/动作/条件/目标 + 可用性警告（两行，52pt）。
+final class FFTagRuleSummaryCellView: NSTableCellView {
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let detailLabel = NSTextField(labelWithString: "")
+    private let warningLabel = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        titleLabel.font = FFDesign.Text.baseEmphasis
+        titleLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.font = FFDesign.Text.sm
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.lineBreakMode = .byTruncatingTail
+        warningLabel.font = FFDesign.Text.sm
+        warningLabel.textColor = .systemOrange
+        warningLabel.lineBreakMode = .byTruncatingTail
+        for label in [titleLabel, detailLabel, warningLabel] {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let stack = NSStackView(views: [titleLabel, detailLabel, warningLabel])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 1
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("FFTagRuleSummaryCellView 不支持从 XIB/Storyboard 加载")
+    }
+
+    func configure(rule: TagRule, availableTags: Set<String>) {
+        let warning = TagRuleAvailability.warning(for: rule, available: availableTags)
+        titleLabel.stringValue = "\(rule.name) · \(TagRuleText.action(rule))"
+            + (rule.isEnabled ? "" : " · 已停用")
+        detailLabel.stringValue = "\(TagRuleText.conditions(rule)) · 目标：\(TagRuleText.target(rule))"
+        warningLabel.stringValue = warning ?? ""
+        warningLabel.isHidden = warning == nil
+        let inactive = warning != nil || !rule.isEnabled
+        titleLabel.textColor = inactive ? .secondaryLabelColor : .labelColor
+        setAccessibilityLabel("\(titleLabel.stringValue)，\(detailLabel.stringValue)"
+            + (warning.map { "，\($0)" } ?? ""))
+    }
+}
+
+/// 单次运行行：时间 / 目录 / 变更数 / 状态 / 撤销。
+final class FFTagRunRowView: NSView {
+
+    let run: TagRunRecord
+    var onUndo: (() -> Void)?
+
+    init(run: TagRunRecord) {
+        self.run = run
+        super.init(frame: .zero)
+
+        let time = NSTextField(labelWithString: FFFormat.dateCompact(run.startedAt))
+        time.font = FFDesign.Text.sm
+        time.textColor = .secondaryLabelColor
+        time.translatesAutoresizingMaskIntoConstraints = false
+        time.widthAnchor.constraint(equalToConstant: 112).isActive = true
+
+        let folder = NSTextField(labelWithString: run.folder)
+        folder.font = FFDesign.Text.sm
+        folder.lineBreakMode = .byTruncatingMiddle
+        folder.toolTip = run.folder
+        folder.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        folder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let count = NSTextField(labelWithString: "\(run.changes.count) 项")
+        count.font = FFDesign.Text.sm
+        count.textColor = .secondaryLabelColor
+        count.alignment = .right
+        count.translatesAutoresizingMaskIntoConstraints = false
+        count.widthAnchor.constraint(equalToConstant: 56).isActive = true
+
+        let status = NSTextField(labelWithString: Self.statusText(run.status))
+        status.font = FFDesign.Text.sm
+        status.textColor = Self.statusColor(run.status)
+        status.translatesAutoresizingMaskIntoConstraints = false
+        status.widthAnchor.constraint(equalToConstant: 64).isActive = true
+
+        let undo = NSButton(title: "撤销", target: self, action: #selector(undoTapped))
+        undo.bezelStyle = .rounded
+        undo.controlSize = .mini
+        undo.isEnabled = run.status != .undone
+        undo.setAccessibilityLabel("撤销 \(FFFormat.dateCompact(run.startedAt)) 的运行")
+
+        let row = NSStackView(views: [time, folder, count, status, undo])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.distribution = .fill
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("FFTagRunRowView 不支持从 XIB/Storyboard 加载")
+    }
+
+    static func statusText(_ status: TagRunRecord.TagRunStatus) -> String {
+        switch status {
+        case .applied: return "已应用"
+        case .partial: return "部分成功"
+        case .undone: return "已撤销"
+        }
+    }
+
+    static func statusColor(_ status: TagRunRecord.TagRunStatus) -> NSColor {
+        switch status {
+        case .applied: return .secondaryLabelColor
+        case .partial: return .systemOrange
+        case .undone: return .tertiaryLabelColor
+        }
+    }
+
+    @objc private func undoTapped() { onUndo?() }
+}
+
+// MARK: - 规则运行 toast
+
+/// 文件区顶部提示：「已按规则更新 N 项 · 撤销」。
+/// 6 秒自动消失；撤销按钮回调由 MainWindowController 注入（后台执行 undo）。
+final class FFTagRuleToast: FFDynamicBackgroundView {
+
+    static let preferredHeight: CGFloat = 34
+
+    private let label = NSTextField(labelWithString: "")
+    private let undoButton = NSButton(title: "撤销", target: nil, action: nil)
+    var onUndo: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        backgroundFillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.97)
+        fillCornerRadius = 10
+        borderStrokeWidth = 0.5
+        borderStrokeColor = .separatorColor
+
+        label.font = FFDesign.Text.caption
+        label.textColor = .labelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        undoButton.bezelStyle = .inline
+        undoButton.controlSize = .small
+        undoButton.contentTintColor = .controlAccentColor
+        undoButton.target = self
+        undoButton.action = #selector(undoTapped)
+        undoButton.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(label)
+        addSubview(undoButton)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            undoButton.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
+            undoButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            undoButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("FFTagRuleToast 不支持从 XIB/Storyboard 加载")
+    }
+
+    func configure(count: Int) {
+        label.stringValue = "已按规则更新 \(count) 项"
+        setAccessibilityLabel("\(label.stringValue)，可撤销")
+    }
+
+    @objc private func undoTapped() { onUndo?() }
 }
 
 // MARK: - 视图辅助

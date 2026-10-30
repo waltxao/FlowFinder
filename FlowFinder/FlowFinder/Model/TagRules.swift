@@ -172,6 +172,76 @@ enum TagRuleEngine {
     }
 }
 
+// MARK: - 规则可用性（R8）
+
+/// 规则可用性判定：`hasTag` / `missingTag` 引用了标签库中不存在的标签时，
+/// 规则会静默变成「永不命中」或「命中全部」——两者都必须在执行与 UI 两侧停用，
+/// 并明确告诉用户原因，不能留下死规则。
+///
+/// 纯函数、无状态：UI 与执行侧共用同一判定，避免两边口径漂移。
+enum TagRuleAvailability {
+
+    /// 规则引用但标签库中不存在的标签名（保持用户输入的大小写与顺序）。
+    static func missingReferences(in rule: TagRule, available: Set<String>) -> [String] {
+        let known = Set(available.map(TagIndexStore.normalize))
+        var missing: [String] = []
+        for reference in [rule.conditions.hasTag, rule.conditions.missingTag] {
+            guard let reference else { continue }
+            let trimmed = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = TagIndexStore.normalize(trimmed)
+            guard !key.isEmpty, !known.contains(key),
+                  !missing.contains(where: { TagIndexStore.normalize($0) == key }) else { continue }
+            missing.append(trimmed)
+        }
+        return missing
+    }
+
+    /// 规则不可用时的警告文案；可用返回 nil。
+    static func warning(for rule: TagRule, available: Set<String>) -> String? {
+        let missing = missingReferences(in: rule, available: available)
+        guard !missing.isEmpty else { return nil }
+        return "引用的标签「\(missing.joined(separator: "、"))」不存在，规则已停用"
+    }
+
+    /// 过滤出可执行规则（保留原顺序）。
+    static func usable(_ rules: [TagRule], available: Set<String>) -> [TagRule] {
+        rules.filter { warning(for: $0, available: available) == nil }
+    }
+}
+
+/// 目录加载完成后的自动运行门控（纯函数，便于测试）：
+/// 上限 5000 项、至少一条启用且标签可用的规则命中该目录。
+enum TagRuleAutoRunPolicy {
+    static func shouldRun(rules: [TagRule], availableTags: Set<String>,
+                          folder: String, entryCount: Int) -> Bool {
+        guard entryCount > 0, entryCount <= TagRuleService.maxEntriesPerRun else { return false }
+        return TagRuleAvailability.usable(rules, available: availableTags)
+            .contains { $0.isEnabled && TagRuleEngine.targets($0, folder: folder) }
+    }
+}
+
+/// 撤销结果 → UI 动作（纯映射，便于测试与 toast/汇总页共用）。
+enum TagRuleUndoPresentation {
+    enum Action: Equatable {
+        case dismiss
+        case showConflicts([TagUndoSkip])
+        case showError(String)
+    }
+
+    static func action(for result: TagUndoResult) -> Action {
+        switch result {
+        case .undone: return .dismiss
+        case .partial(let skips): return .showConflicts(skips)
+        case .failed(let message): return .showError(message)
+        }
+    }
+
+    /// 冲突清单每行：路径 · 标签 · 原因。
+    static func conflictLines(_ skips: [TagUndoSkip]) -> [String] {
+        skips.map { "\($0.path) · \($0.tag) · \($0.reason)" }
+    }
+}
+
 // MARK: - 规则存储
 
 /// 规则列表的落盘真值，与 `TagLibrary.json` 同目录的 `rules.json`。
@@ -401,12 +471,17 @@ final class TagRuleService {
 
     private let runLog: TagRunLogStore
     private let store: TagRuleStore
+    private let availableTags: () -> Set<String>
     private let readTags: (String) -> Set<String>
     private let writeTags: ([String], String) -> TagWriteOutcome
     private let lock = NSRecursiveLock()
+    private var observer: NSObjectProtocol?
 
     init(runLog: TagRunLogStore = .shared,
          store: TagRuleStore = .shared,
+         availableTags: @escaping () -> Set<String> = {
+             Set(TagLibraryStore.shared.tags.map(\.name))
+         },
          readTags: @escaping (String) -> Set<String> = { path in
              Set(TagService.shared.tags(for: path).map(\.name))
          },
@@ -420,15 +495,45 @@ final class TagRuleService {
          }) {
         self.runLog = runLog
         self.store = store
+        self.availableTags = availableTags
         self.readTags = readTags
         self.writeTags = writeTags
     }
 
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
     var recentRuns: [TagRunRecord] { runLog.records }
 
+    /// 订阅「目录加载完成」并自动运行规则。幂等：重复调用只保留一个观察者。
+    ///
+    /// 通知在主线程发出；这里只做轻量门控（规则快照 + 标签库快照），
+    /// 真正的预览/写入派发到后台，避免 xattr I/O 阻塞目录渲染。
+    func start() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: .paneDidFinishLoading, object: nil, queue: .main) { [weak self] note in
+                guard let self,
+                      let path = note.userInfo?["path"] as? String,
+                      let entries = note.userInfo?["entries"] as? [FileEntry],
+                      TagRuleAutoRunPolicy.shouldRun(rules: self.store.rules,
+                                                     availableTags: self.availableTags(),
+                                                     folder: path,
+                                                     entryCount: entries.count) else { return }
+                DispatchQueue.global(qos: .utility).async {
+                    _ = self.run(folder: path, entries: entries, trigger: .auto)
+                }
+            }
+    }
+
     /// 只读预览：返回将会发生的变更，不写任何东西。
+    ///
+    /// 引用标签缺失的规则在这里统一停用（R8）：missingTag 引用不存在的标签
+    /// 会命中全部文件，若照常执行会把标签从整目录删光。
     func preview(folder: String, entries: [FileEntry], rules: [TagRule]? = nil) -> [TagRuleChange] {
-        let active = rules ?? store.rules
+        let active = TagRuleAvailability.usable(rules ?? store.rules,
+                                                available: availableTags())
         guard !active.isEmpty else { return [] }
         return entries.flatMap { entry in
             TagRuleEngine.evaluate(
@@ -493,7 +598,7 @@ final class TagRuleService {
                                   status: failed == 0 ? .applied : .partial,
                                   conflicts: failed)
         runLog.append(record)
-        Self.postRulesDidApply(recordID: record.id, count: recorded.count)
+        Self.postRulesDidApply(recordID: record.id, count: recorded.count, folder: folder)
         return record
     }
 
@@ -540,10 +645,13 @@ final class TagRuleService {
 
     /// `.tagRulesDidApply` 与标签变更广播一致：非主线程调用改投主线程，
     /// UI 观察者不会被动跨线程刷新。
-    private static func postRulesDidApply(recordID: UUID, count: Int) {
+    ///
+    /// `folder` 供各窗口判断 toast 是否与当前打开的目录相关（多窗口去噪）。
+    private static func postRulesDidApply(recordID: UUID, count: Int, folder: String) {
         let post = {
             NotificationCenter.default.post(name: .tagRulesDidApply, object: nil,
-                                            userInfo: ["runID": recordID, "count": count])
+                                            userInfo: ["runID": recordID, "count": count,
+                                                       "folder": folder])
         }
         if Thread.isMainThread {
             post()
@@ -556,7 +664,7 @@ final class TagRuleService {
 // MARK: - 通知
 
 extension Notification.Name {
-    /// 规则批量执行完成（userInfo: runID / count），由规则 UI 与浏览器刷新消费。
+    /// 规则批量执行完成（userInfo: runID / count / folder），由规则 UI 与浏览器刷新消费。
     static let tagRulesDidApply = Notification.Name("TagRulesDidApply")
     /// 分栏一次目录加载结束（Task 8 自动运行规则的触发点）。
     static let paneDidFinishLoading = Notification.Name("PaneDidFinishLoading")

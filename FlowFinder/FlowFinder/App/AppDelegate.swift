@@ -86,6 +86,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // 补种默认标签。测试宿主不执行，避免任何用例写入真实标签库。
             TagCatalog.shared.reload()
 
+            // B3 Task 8：目录加载完成后自动运行标签规则。只在真实应用启动时订阅，
+            // 测试宿主不注册——否则用例加载临时目录会按用户规则改写真实文件标签。
+            TagRuleService.shared.start()
+
             let controller = MainWindowController()
             controller.showWindow(nil)
             self.mainWindowController = controller
