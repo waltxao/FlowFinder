@@ -658,4 +658,390 @@ final class SmartFolderTests: XCTestCase {
         try SavedSearchCodec.write(SmartFolder(url: url, name: "report", criteria: criteria), to: url)
         XCTAssertEqual(try XCTUnwrap(SavedSearchCodec.read(url: url)).criteria, criteria)
     }
+
+    // MARK: - Task 3：搜索结果 → 智能文件夹条件
+
+    func testCriteriaFromSearchKeywords() {
+        let criteria = SmartFolderCriteria.fromSearch(query: "报表 png", tags: ["工作"])
+        XCTAssertEqual(criteria.nameContains, "报表 png")
+        XCTAssertEqual(criteria.tags, ["工作"])
+        XCTAssertNil(criteria.extensions)
+        XCTAssertNil(criteria.minSize)
+        XCTAssertNil(criteria.modifiedAfter)
+    }
+
+    /// 空白查询不得变成「名称包含空串」这种伪条件；标签单独也能构成条件。
+    func testCriteriaFromSearchTrimsQueryAndDropsBlankName() {
+        XCTAssertEqual(SmartFolderCriteria.fromSearch(query: "  报表  ", tags: []).nameContains, "报表")
+        XCTAssertNil(SmartFolderCriteria.fromSearch(query: "  \n ", tags: ["工作"]).nameContains)
+        XCTAssertEqual(SmartFolderCriteria.fromSearch(query: "", tags: ["工作"]).tags, ["工作"])
+    }
+
+    // MARK: - Task 3：编辑器草稿（纯状态与校验）
+
+    private func makeDraft(_ mutate: (inout SmartFolderEditorDraft) -> Void) -> SmartFolderEditorDraft {
+        var draft = SmartFolderEditorDraft()
+        mutate(&draft)
+        return draft
+    }
+
+    func testEditorDraftRequiresName() {
+        let draft = makeDraft {
+            $0.name = "  "
+            $0.nameContains = "报表"
+        }
+        XCTAssertEqual(draft.validationMessage(), "请输入智能文件夹名称")
+    }
+
+    /// I7：空条件 = 匹配不到任何文件，编辑器必须拒绝保存（不是「匹配全部」）。
+    func testEditorDraftRequiresCriteriaBecauseEmptyMatchesNothing() {
+        let draft = makeDraft { $0.name = "空条件" }
+        XCTAssertEqual(draft.validationMessage(),
+                       "请至少设置一个条件（空条件不会匹配任何文件）")
+        XCTAssertTrue(SmartFolderEditorDraft.isEffectivelyEmpty(draft.criteria))
+    }
+
+    func testEditorDraftBuildsCriteriaFromFields() {
+        let draft = makeDraft {
+            $0.name = "报表"
+            $0.nameContains = " 报表 "
+            $0.extensionsText = "PNG, .pdf,, jpg"
+            $0.minSizeText = "100"
+            $0.maxSizeText = "10000"
+            $0.tags = ["工作", " ", "重要", "工作"]
+        }
+        XCTAssertNil(draft.validationMessage())
+        let criteria = draft.criteria
+        XCTAssertEqual(criteria.nameContains, "报表")
+        XCTAssertEqual(criteria.extensions, ["png", "pdf", "jpg"])
+        XCTAssertEqual(criteria.minSize, 100)
+        XCTAssertEqual(criteria.maxSize, 10_000)
+        XCTAssertNil(criteria.modifiedAfter)
+        XCTAssertNil(criteria.modifiedBefore)
+        XCTAssertEqual(criteria.tags, ["工作", "重要"])
+    }
+
+    func testEditorDraftRejectsInvalidSizesAndInvertedRange() {
+        let invalidText = makeDraft {
+            $0.name = "报表"
+            $0.minSizeText = "12abc"
+        }
+        XCTAssertEqual(invalidText.validationMessage(), "大小必须是数字（字节），留空表示不限")
+
+        let inverted = makeDraft {
+            $0.name = "报表"
+            $0.minSizeText = "100"
+            $0.maxSizeText = "10"
+        }
+        XCTAssertEqual(inverted.validationMessage(), "最小大小不能大于最大大小")
+
+        let overflow = makeDraft {
+            $0.name = "报表"
+            $0.maxSizeText = "999999999999999999999999999"
+        }
+        XCTAssertEqual(overflow.validationMessage(), "大小必须是数字（字节），留空表示不限")
+    }
+
+    /// 服务会拒绝含 `/` 或 `..` 的名称；编辑器应在落盘前以内联消息拦下同一输入。
+    func testEditorDraftRejectsInvalidNameCharacters() {
+        for name in ["a/b", "../报表"] {
+            let draft = makeDraft {
+                $0.name = name
+                $0.nameContains = "报表"
+            }
+            XCTAssertEqual(draft.validationMessage(), "名称不能包含「/」或「..」",
+                           "名称「\(name)」应被拒绝")
+        }
+    }
+
+    /// 日期条件按「整天」：起始日 00:00、结束日 23:59:59；「不限」时不产生日期条件。
+    func testEditorDraftDateRangeCoversWholeDays() throws {
+        let calendar = Calendar.current
+        let after = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 3, day: 1, hour: 15)))
+        let before = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 3, day: 10, hour: 9)))
+        let draft = makeDraft {
+            $0.name = "报表"
+            $0.isDateUnlimited = false
+            $0.modifiedAfter = after
+            $0.modifiedBefore = before
+        }
+        XCTAssertNil(draft.validationMessage())
+        let criteria = draft.criteria
+        XCTAssertEqual(criteria.modifiedAfter, calendar.startOfDay(for: after))
+        XCTAssertEqual(criteria.modifiedBefore,
+                       calendar.date(byAdding: DateComponents(day: 1, second: -1),
+                                     to: calendar.startOfDay(for: before)))
+
+        let unlimited = makeDraft {
+            $0.name = "报表"
+            $0.nameContains = "报表"
+            $0.isDateUnlimited = true
+            $0.modifiedAfter = after
+            $0.modifiedBefore = before
+        }
+        XCTAssertNil(unlimited.criteria.modifiedAfter)
+        XCTAssertNil(unlimited.criteria.modifiedBefore)
+    }
+
+    func testEditorDraftRejectsInvertedDateRange() throws {
+        let calendar = Calendar.current
+        let later = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 3, day: 10)))
+        let earlier = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 3, day: 1)))
+        let draft = makeDraft {
+            $0.name = "报表"
+            $0.isDateUnlimited = false
+            $0.modifiedAfter = later
+            $0.modifiedBefore = earlier
+        }
+        XCTAssertEqual(draft.validationMessage(), "起始日期不能晚于结束日期")
+    }
+
+    /// 编辑已有文件夹时，草稿 → criteria 必须无损往返（含日期、空字段）。
+    func testEditorDraftRoundTripsExistingCriteria() throws {
+        let calendar = Calendar.current
+        let after = calendar.startOfDay(for: Date(timeIntervalSince1970: 1_700_000_000))
+        let before = calendar.date(byAdding: DateComponents(day: 1, second: -1),
+                                   to: calendar.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000)))!
+        let criteria = SmartFolderCriteria(nameContains: "报表", extensions: ["png", "pdf"],
+                                           minSize: 100, maxSize: 10_000,
+                                           modifiedAfter: after, modifiedBefore: before,
+                                           tags: ["工作", "重要"])
+        var draft = SmartFolderEditorDraft(criteria: criteria)
+        draft.name = "报表"
+        XCTAssertFalse(draft.isDateUnlimited)
+        XCTAssertEqual(draft.criteria, criteria)
+        XCTAssertNil(draft.validationMessage())
+
+        let empty = SmartFolderEditorDraft(criteria: SmartFolderCriteria())
+        XCTAssertTrue(empty.isDateUnlimited)
+        XCTAssertEqual(empty.criteria, SmartFolderCriteria())
+    }
+
+    func testSaveActionTitles() {
+        XCTAssertEqual(SmartFolderSaveAction.create.title, "创建")
+        XCTAssertEqual(SmartFolderSaveAction.update.title, "保存")
+    }
+
+    // MARK: - Task 3：编辑器保存（temp-backed service）
+
+    private func makeTempServiceDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("editor-smarts-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func testEditorRefusesEmptyNameAndEmptyCriteria() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let service = SmartFolderService(directory: dir)
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil, initialCriteria: SmartFolderCriteria(), service: service)
+
+        XCTAssertEqual(editor.save(), .invalid("请输入智能文件夹名称"))
+        editor.draft.name = "报表"
+        XCTAssertEqual(editor.save(),
+                       .invalid("请至少设置一个条件（空条件不会匹配任何文件）"))
+        XCTAssertTrue(service.folders.isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+    }
+
+    func testEditorCreatesFolderFromSearchCriteria() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let service = SmartFolderService(directory: dir)
+        let initial = SmartFolderCriteria.fromSearch(query: "报表", tags: ["工作"])
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil, initialCriteria: initial, service: service)
+        XCTAssertEqual(editor.action, .create)
+        XCTAssertEqual(editor.draft.criteria, initial)
+
+        editor.draft.name = "报表智能夹"
+        var savedCallback: SmartFolder?
+        editor.onSave = { savedCallback = $0 }
+        guard case .saved(let folder) = editor.save() else {
+            return XCTFail("保存应成功")
+        }
+        XCTAssertEqual(folder.name, "报表智能夹")
+        XCTAssertEqual(folder.criteria, initial)
+        XCTAssertEqual(savedCallback, folder)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.url.path))
+        XCTAssertEqual(service.folders.map(\.name), ["报表智能夹"])
+        XCTAssertEqual(try XCTUnwrap(SavedSearchCodec.read(url: folder.url)).criteria, initial)
+    }
+
+    func testEditorUpdatesExistingFolderCriteriaAndName() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let service = SmartFolderService(directory: dir)
+        let original = try XCTUnwrap(service.create(name: "旧报表",
+                                                    criteria: SmartFolderCriteria(nameContains: "旧")))
+        let editor = FFSmartFolderEditorSheetController(
+            folder: original, initialCriteria: nil, service: service)
+        XCTAssertEqual(editor.action, .update)
+        XCTAssertEqual(editor.draft.name, "旧报表")
+        XCTAssertEqual(editor.draft.criteria, original.criteria)
+
+        editor.draft.name = "新报表"
+        editor.draft.nameContains = "新"
+        guard case .saved(let updated) = editor.save() else {
+            return XCTFail("更新应成功")
+        }
+        XCTAssertEqual(updated.name, "新报表")
+        XCTAssertEqual(updated.criteria, SmartFolderCriteria(nameContains: "新"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.url.path))
+        XCTAssertEqual(service.folders.map(\.name), ["新报表"])
+        XCTAssertEqual(try XCTUnwrap(SavedSearchCodec.read(url: updated.url)).criteria,
+                       SmartFolderCriteria(nameContains: "新"))
+    }
+
+    /// 服务缺少「只改条件」的入口：update 必须原地重写 sidecar，且不产生第二个文件。
+    func testServiceUpdateRewritesCriteriaInPlace() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let service = SmartFolderService(directory: dir)
+        let folder = try XCTUnwrap(service.create(name: "报表",
+                                                  criteria: SmartFolderCriteria(nameContains: "旧")))
+        let updated = try XCTUnwrap(service.update(folder, name: "报表",
+                                                   criteria: SmartFolderCriteria(tags: ["工作"])))
+        XCTAssertEqual(updated.url.standardizedFileURL, folder.url.standardizedFileURL)
+        XCTAssertEqual(updated.criteria.tags, ["工作"])
+        XCTAssertEqual(service.folders.map(\.criteria), [SmartFolderCriteria(tags: ["工作"])])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["报表.savedSearch"])
+    }
+
+    /// 无宿主的 headless 冒烟：编辑器窗口能按内容撑开，且命中数走注入的计数器。
+    func testEditorSheetBuildsAtUsableSize() throws {
+        let dir = try makeTempServiceDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let counter = FakeHitCounter()
+        counter.autoComplete = .count(3)
+        let editor = FFSmartFolderEditorSheetController(
+            folder: nil,
+            initialCriteria: SmartFolderCriteria(nameContains: "报表"),
+            service: SmartFolderService(directory: dir),
+            hitCounter: counter,
+            availableTags: { ["工作"] },
+            debounce: 0)
+        editor.loadWindow()
+        let window = try XCTUnwrap(editor.window)
+        defer { window.orderOut(nil) }
+
+        XCTAssertEqual(window.title, "新建智能文件夹")
+        let size = try XCTUnwrap(window.contentView?.frame.size)
+        XCTAssertEqual(size.width, 560)
+        XCTAssertGreaterThanOrEqual(size.height, 300)
+        XCTAssertLessThanOrEqual(size.height, 900)
+
+        // 命中数是 300ms 防抖后的异步回调；测试用 debounce 0 并等它落地。
+        let deadline = Date().addingTimeInterval(1)
+        while editor.hitCountState != .count(3), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(editor.hitCountState, .count(3))
+    }
+
+    // MARK: - Task 3：命中数状态与防抖
+
+    func testHitCountStateDisplayDoesNotFakeLargeOrUnindexedCounts() {
+        XCTAssertEqual(SmartFolderHitCountState.idle.displayText,
+                       "设置条件后显示预计命中数")
+        XCTAssertEqual(SmartFolderHitCountState.counting.displayText, "正在统计命中数…")
+        XCTAssertEqual(SmartFolderHitCountState.count(12).displayText, "预计命中 12 个文件")
+
+        let tooMany = SmartFolderHitCountState.tooMany(5000).displayText
+        XCTAssertTrue(tooMany.contains("超过 5000"), tooMany)
+        XCTAssertFalse(tooMany.contains("预计命中"), "超过上限时不得给出伪精确数：\(tooMany)")
+
+        let unindexed = SmartFolderHitCountState.unavailable("Spotlight 未对卷「数据」建立索引").displayText
+        XCTAssertTrue(unindexed.contains("Spotlight"), unindexed)
+        XCTAssertFalse(unindexed.contains("预计命中"), "未索引时不得给出数字：\(unindexed)")
+    }
+
+    /// 防抖：连续输入只统计最后一次条件（300ms 由默认值保证，测试用短延迟）。
+    func testHitCountModelDebouncesToLatestCriteria() {
+        let counter = FakeHitCounter()
+        counter.autoComplete = .count(0)
+        let model = SmartFolderHitCountModel(counter: counter, debounce: 0.05)
+        var states: [SmartFolderHitCountState] = []
+        let counted = expectation(description: "统计最后一次条件")
+        model.onChange = { state in
+            states.append(state)
+            if case .count = state { counted.fulfill() }
+        }
+        let first = SmartFolderCriteria(nameContains: "a")
+        let second = SmartFolderCriteria(nameContains: "b")
+        model.update(criteria: first)
+        model.update(criteria: second)
+        wait(for: [counted], timeout: 1)
+
+        XCTAssertEqual(counter.counted, [second], "只应统计最后一次输入")
+        XCTAssertEqual(states.first, .counting)
+        XCTAssertEqual(states.last, .count(0))
+
+        // 空条件不进入统计，直接回到 idle。
+        model.update(criteria: SmartFolderCriteria())
+        XCTAssertEqual(states.last, .idle)
+        XCTAssertEqual(counter.counted, [second])
+    }
+
+    /// 结果乱序：旧查询的迟到回调必须被丢弃，不能覆盖新条件的命中数。
+    func testHitCountModelIgnoresStaleCompletion() {
+        let counter = FakeHitCounter()
+        let model = SmartFolderHitCountModel(counter: counter, debounce: 0)
+        var counts: [Int] = []
+        let latest = expectation(description: "只接受最新条件的结果")
+        model.onChange = { state in
+            if case .count(let value) = state {
+                counts.append(value)
+                if value == 2 { latest.fulfill() }
+            }
+        }
+        let first = SmartFolderCriteria(nameContains: "a")
+        let second = SmartFolderCriteria(nameContains: "b")
+        let countedFirst = expectation(description: "首个条件已进入统计")
+        counter.onCount = { criteria in
+            if criteria == first { countedFirst.fulfill() }
+        }
+        model.update(criteria: first)
+        wait(for: [countedFirst], timeout: 1)
+
+        // 第二个条件让代次前进；随后再完成第一个条件的迟到回调。
+        let countedSecond = expectation(description: "第二个条件已进入统计")
+        counter.onCount = { criteria in
+            if criteria == second { countedSecond.fulfill() }
+        }
+        model.update(criteria: second)
+        wait(for: [countedSecond], timeout: 1)
+        counter.completion(for: first)?(.count(99))
+        counter.completion(for: second)?(.count(2))
+        wait(for: [latest], timeout: 1)
+        XCTAssertEqual(counts, [2], "旧条件的 99 不得覆盖新结果")
+    }
+}
+
+/// 命中数计数器替身：记录调用并允许测试手动完成。
+private final class FakeHitCounter: SmartFolderHitCounting {
+    private(set) var counted: [SmartFolderCriteria] = []
+    private var completions: [(criteria: SmartFolderCriteria,
+                               completion: (SmartFolderHitCountState) -> Void)] = []
+    var onCount: ((SmartFolderCriteria) -> Void)?
+    /// 非 nil 时在 count 调用内同步完成（用于只验证调度/防抖的用例）。
+    var autoComplete: SmartFolderHitCountState?
+
+    func count(criteria: SmartFolderCriteria,
+               completion: @escaping (SmartFolderHitCountState) -> Void) {
+        counted.append(criteria)
+        completions.append((criteria, completion))
+        onCount?(criteria)
+        if let autoComplete {
+            completion(autoComplete)
+        }
+    }
+
+    func cancel() {}
+
+    func completion(for criteria: SmartFolderCriteria) -> ((SmartFolderHitCountState) -> Void)? {
+        completions.last { $0.criteria == criteria }?.completion
+    }
 }

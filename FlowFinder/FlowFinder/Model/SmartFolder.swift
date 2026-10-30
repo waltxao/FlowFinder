@@ -559,6 +559,20 @@ final class SmartFolderService {
         }
         // 同名（含大小写完全相同）为无操作：否则 uniqueURL 会把自身文件当作重名冲突。
         guard trimmed != folder.name else { return folder }
+        return try update(folder, name: trimmed, criteria: folder.criteria)
+    }
+
+    /// 原地更新名称与条件（编辑器保存路径）。
+    ///
+    /// `rename` 只改名字、保留旧条件；编辑器改条件必须走这里，否则 `.savedSearch`
+    /// 的 sidecar 与 RawQuery 仍描述旧条件。改名走与 `rename` 相同的唯一化规则。
+    func update(_ folder: SmartFolder, name: String,
+                criteria: SmartFolderCriteria) throws -> SmartFolder? {
+        guard let trimmed = try validatedName(name) else { return nil }
+        // 源 URL 必须在服务目录内：否则删除源文件会波及用户的任意文件。
+        guard isContainedInDirectory(folder.url) else {
+            throw SmartFolderServiceError.folderOutsideDirectory(folder.url)
+        }
         let url = uniqueURL(for: trimmed, excluding: folder.url)
         guard isContainedInDirectory(url) else {
             throw SmartFolderServiceError.targetOutsideDirectory(url)
@@ -566,7 +580,7 @@ final class SmartFolderService {
         // 大小写不敏感卷上 `Report` → `report` 的目标就是源文件本身：
         // 写完后不能再 removeItem，否则会删掉刚写好的文件。
         let isInPlace = isSameFile(url, folder.url)
-        let updated = SmartFolder(url: url, name: trimmed, criteria: folder.criteria)
+        let updated = SmartFolder(url: url, name: trimmed, criteria: criteria)
         do {
             try writer(updated, url)
         } catch {

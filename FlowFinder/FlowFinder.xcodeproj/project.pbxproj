@@ -225,6 +225,7 @@
 		FFB400000000000000000002 /* FFVolumesFSEventsWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB400000000000000000001; };
 		FFB400000000000000000004 /* FFVolumesWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB400000000000000000003; };
 		FFB310000000000000000002 /* SmartFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB310000000000000000001; };
+		FFB310000000000000000008 /* FFSmartFolderSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB310000000000000000007; };
 		FFB31000000000000000000A /* SmartFolderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB310000000000000000009; };
 /* End PBXBuildFile section */
 
@@ -450,6 +451,7 @@
 		FFB400000000000000000001 /* FFVolumesFSEventsWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFVolumesFSEventsWatcher.swift; sourceTree = "<group>"; };
 		FFB400000000000000000003 /* FFVolumesWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFVolumesWatcherTests.swift; sourceTree = "<group>"; };
 		FFB310000000000000000001 /* SmartFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartFolder.swift; sourceTree = "<group>"; };
+		FFB310000000000000000007 /* FFSmartFolderSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSmartFolderSheets.swift; sourceTree = "<group>"; };
 		FFB310000000000000000009 /* SmartFolderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartFolderTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -630,6 +632,7 @@
 				FFB1A5000000000000000004 /* MainWindowController+ToolTabs.swift */,
 				FFB300000000000000000005 /* FFTagManagerPage.swift */,
 				FFB300000000000000000007 /* FFTagManagerSheets.swift */,
+				FFB310000000000000000007 /* FFSmartFolderSheets.swift */,
 				FFB000010000000000000001 /* FFTagRemovalSheet.swift */,
 				FFP900000000000000000004 /* FFOrganizeSheetController.swift */,
 		);
@@ -1097,6 +1100,7 @@
 				FFB0A4000000000000000001 /* FFDirectoryService.swift in Sources */,
 				FFB400000000000000000002 /* FFVolumesFSEventsWatcher.swift in Sources */,
 				FFB310000000000000000002 /* SmartFolder.swift in Sources */,
+				FFB310000000000000000008 /* FFSmartFolderSheets.swift in Sources */,
 		);
 		runOnlyForDeploymentPostprocessing = 0;
 	};

@@ -2288,6 +2288,11 @@ public class MainWindowController: NSWindowController {
             self, selector: #selector(handleOpenTagManager(_:)),
             name: .openTagManagerRequested, object: nil
         )
+        // B3 SF-3：侧栏「+」→ 打开智能文件夹编辑器（只响应来源窗口自己的请求）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleCreateSmartFolderRequested(_:)),
+            name: .createSmartFolderRequested, object: nil
+        )
         // B7 #4：文件夹右键「在新标签页中打开」（当前面板组末尾新建并激活）
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleFileListOpenInNewTab(_:)),
@@ -2379,6 +2384,20 @@ public class MainWindowController: NSWindowController {
         guard let source = notification.object as? NSWindow, source === window else { return }
         FFTagManagerToolPage.shared.pendingSection = .tags
         _ = openToolTab(.tagManager)
+    }
+
+    /// B3 SF-3：侧栏「+」新建智能文件夹。编辑器自行以 sheet 形式挂在当前窗口上。
+    @objc private func handleCreateSmartFolderRequested(_ notification: Notification) {
+        guard let source = notification.object as? NSWindow, source === window else { return }
+        presentSmartFolderEditor(folder: nil, initialCriteria: nil)
+    }
+
+    /// 打开智能文件夹编辑器（新建/编辑共用）。空条件由编辑器拒绝保存（I7）。
+    func presentSmartFolderEditor(folder: SmartFolder?, initialCriteria: SmartFolderCriteria?) {
+        guard let window, window.attachedSheet == nil else { return }
+        let editor = FFSmartFolderEditorSheetController(
+            folder: folder, initialCriteria: initialCriteria)
+        editor.present(asSheetFor: window)
     }
 
     /// B7 #4：文件夹「在新标签页中打开」→ 当前面板组末尾新建并激活

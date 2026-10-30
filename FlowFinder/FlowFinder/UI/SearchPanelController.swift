@@ -95,6 +95,8 @@ public class SearchPanelController: NSWindowController {
     private var resultsHeader: NSTextField!
     private var resultsHeaderContainer: NSView!
     private var progressIndicator: NSProgressIndicator!
+    /// B3 SF-3：「保存为智能文件夹」入口（结果表头右侧；空查询时随表头一起隐藏）。
+    private var saveAsSmartFolderButton: NSButton!
     /// 搜索进行中标志（用于正确判断进度条状态，而非依赖 isDisplayedWhenStopped）
     private var isSearching: Bool = false
     /// D1: 搜索代次计数器。每次发起新搜索自增；回调校验代次一致才应用结果，
@@ -245,6 +247,17 @@ public class SearchPanelController: NSWindowController {
         progressIndicator.translatesAutoresizingMaskIntoConstraints = false
         resultsHeaderContainer.addSubview(progressIndicator)
 
+        // B3 SF-3：从当前搜索保存为智能文件夹（关键词 → 名称包含，已选标签 → AND 标签条件）。
+        saveAsSmartFolderButton = NSButton(title: "保存为智能文件夹", target: self,
+                                           action: #selector(saveAsSmartFolderTapped))
+        saveAsSmartFolderButton.bezelStyle = .inline
+        saveAsSmartFolderButton.isBordered = false
+        saveAsSmartFolderButton.font = NSFont.systemFont(ofSize: 11)
+        saveAsSmartFolderButton.contentTintColor = NSColor.secondaryLabelColor
+        saveAsSmartFolderButton.setAccessibilityLabel("保存为智能文件夹")
+        saveAsSmartFolderButton.translatesAutoresizingMaskIntoConstraints = false
+        resultsHeaderContainer.addSubview(saveAsSmartFolderButton)
+
         // 内容索引状态栏（结果区表头下方，常驻显示索引状态 + 动作入口）
         contentIndexStatusBar = makeSolidContainer()
         contentIndexStatusBar.translatesAutoresizingMaskIntoConstraints = false
@@ -387,8 +400,14 @@ public class SearchPanelController: NSWindowController {
 
             resultsHeader.leadingAnchor.constraint(equalTo: resultsHeaderContainer.leadingAnchor, constant: 12),
             resultsHeader.centerYAnchor.constraint(equalTo: resultsHeaderContainer.centerYAnchor),
-            progressIndicator.trailingAnchor.constraint(equalTo: resultsHeaderContainer.trailingAnchor, constant: -12),
+            resultsHeader.trailingAnchor.constraint(lessThanOrEqualTo: progressIndicator.leadingAnchor,
+                                                    constant: -8),
+            progressIndicator.trailingAnchor.constraint(equalTo: saveAsSmartFolderButton.leadingAnchor,
+                                                        constant: -8),
             progressIndicator.centerYAnchor.constraint(equalTo: resultsHeaderContainer.centerYAnchor),
+            saveAsSmartFolderButton.trailingAnchor.constraint(equalTo: resultsHeaderContainer.trailingAnchor,
+                                                              constant: -12),
+            saveAsSmartFolderButton.centerYAnchor.constraint(equalTo: resultsHeaderContainer.centerYAnchor),
 
             contentIndexStatusBar.leadingAnchor.constraint(equalTo: resultsPane.leadingAnchor),
             contentIndexStatusBar.trailingAnchor.constraint(equalTo: resultsPane.trailingAnchor),
@@ -662,6 +681,22 @@ public class SearchPanelController: NSWindowController {
         let result = filteredResults[resultsTableView.clickedRow]
         onNavigateToPath?(result.path)
         close()
+    }
+
+    // MARK: - 智能文件夹（B3 SF-3）
+
+    /// 当前筛选面板勾选的标签（标签之间为 AND；排序保证保存结果稳定）。
+    private var selectedSearchTags: [String] {
+        Array(filterSidebar.config.enabledTags).sorted()
+    }
+
+    /// 从当前搜索打开「新建智能文件夹」编辑器：关键词 → 名称包含，已选标签 → 标签条件。
+    @objc private func saveAsSmartFolderTapped() {
+        guard let window else { return }
+        let criteria = SmartFolderCriteria.fromSearch(query: currentQuery,
+                                                      tags: selectedSearchTags)
+        let editor = FFSmartFolderEditorSheetController(folder: nil, initialCriteria: criteria)
+        editor.present(asSheetFor: window)
     }
 
     // MARK: - Search
