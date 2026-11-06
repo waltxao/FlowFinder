@@ -26,7 +26,7 @@
 
 | 项 | 当前值 | 证据 |
 |---|---|---|
-| 分支 / HEAD | `feat/v0.9-overhaul` / `f87d244`；领先 `origin` **129 提交未 push**；`main` 落后 `origin` 30 | 【静态】`git branch -avv` |
+| 分支 / HEAD | `feat/v0.9-overhaul` / **`1e8d657`**；领先 `origin` **133 提交未 push**；`main` 落后 `origin` 30。（11-06 初次盘点快照为 `f87d244` / 129，已过期，勿再引用） | 【静态】`git branch -avv`、`git log -1`、`git rev-list --count` |
 | 工作区 | **49 项**：29 个已跟踪文件改动（1736 增 / 1634 删）、20 个未跟踪文件与目录；含 11-01～11-02 全部修复 | 【静态】`git status --porcelain` |
 | 桌面副本 | `CFBundleVersion = 26110202`（11-02 部署） | 【静态】`defaults read` |
 | 文档记载的最新构建 | **26110201**（§1.58 增补）——**文档比实际构建落后一个版本** | 【静态】`grep 261102` 全仓 md 仅 1 处命中 |
@@ -39,7 +39,7 @@
 | 新增测试 | `FFDetailsDockRedesignTests.swift` 含 **8 条**用例，已注册 pbxproj 四处；历史文档写「预期 869/869」，与实测用例数不符，**以当轮输出为准** | 【静态】`grep` |
 | 测试通道 | agent 执行上下文**无法跑 XCTest**（`test runner hung`）。已排除外置卷、bundle id、宿主启动三因素，根因收敛到 `xcodebuild` 测试会话 XPC 握手 → **必须由用户在自己终端跑** | 【断言】11-01 镜像攻坚三轮 |
 | 编译验证（本轮实跑） | `xcodebuild -scheme FlowFinderTests build` → **BUILD SUCCEEDED**（36s）；`build-for-testing` → **TEST BUILD SUCCEEDED**（10s），产物 `/tmp/ff-r1-derived/`；第二轮红灯修复后 `build-for-testing` 再跑仍 **TEST BUILD SUCCEEDED** | 【静态】2026-11-06，日志 `/tmp/ff-r1-build.log`、`/tmp/ff-r1-bft.log`、`/tmp/ff-r1-bft-r2.log` |
-| 工作区（当前） | 本地提交 `dd16b45` / `c43360c` / `f50e51d` 已收口；领先 `origin/feat/v0.9-overhaul` **132 提交未 push**；工作区只剩 `?? goto-paste.png`（临时截图，有意排除） | 【静态】`git status --short`、`git rev-list --count` |
+| 工作区（当前） | 本地提交 `dd16b45` / `c43360c` / `f50e51d` / `1e8d657` 已收口；领先 `origin/feat/v0.9-overhaul` **133 提交未 push**；工作区只剩 `?? goto-paste.png`（临时截图，有意排除） | 【静态】`git status --short`、`git rev-list --count` |
 | 手动 XCTest 会话 | **本轮判定不可行，不再攻坚**：`build-for-testing` 产物中缺 `libXCTestBundleInject.dylib`、无 `.xctestconfiguration`，直接启动宿主缺关键注入库。编译级证据不能冒充回归通过 | 【静态】2026-11-06 产物核查 |
 | 工作区体量 | 顶层 24 个目录并存；主项目 2.6G，另有 `SMBFileManager` 3.8G、`评估视频` 7.3G、两版 UI 重做 draft；全仓 **511 份 md** | 【静态】`du` / `find` |
 | 文档体量 | `HANDOVER.md` 253KB、`REQUIREMENTS-LEDGER.md` 178KB，另有 5 份 AUDIT、8 份 PLAN/SPEC、STATUS、UI-VERIFY | 【静态】`ls -la docs/` |
@@ -70,7 +70,7 @@
 
 ## 5. 唯一下一步：基线收口（P0，需你在终端执行）
 
-**理由**：129 个未 push 提交 + 49 项未提交改动 + 一个文档没记录的构建，意味着继续开发建立在**不可判定、不可回滚**的地基上。规格不需要再讨论，先让状态可信。
+**当时的理由**：初次盘点时 129 个未 push 提交 + 49 项未提交改动 + 一个文档没记录的构建，意味着继续开发建立在**不可判定、不可回滚**的地基上。规格不需要再讨论，先让状态可信。（49 项改动已由 `dd16b45` 收口；push 仍冻结，见 §6）
 
 **2026-11-06 实施裁决**：agent 侧能取得的最高证据是编译级，因此把「全量回归」从提交前置条件改为**发布前门禁**。本地提交照做，但提交信息明确标注「未跑全量」，**不把 BUILD SUCCEEDED 冒充测试通过**。`feat/v0.9-overhaul` 的 HEAD 以 `git log -1` 为准，本文件不写死 hash 以免再次过期。
 
@@ -148,7 +148,7 @@ R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHero
 | 冻结项 | 原因 |
 |---|---|
 | 历史目录归档 / 文档瘦身 | 需要单独裁定范围与备份，且会牵动 511 份 md 的引用 |
-| push 到 `origin` / 合并 `main` | 132 提交未 push，需你明确确认 |
+| push 到 `origin` / 合并 `main` | 133 提交未 push，需你明确确认 |
 | B4 查重页 + 任务中心、B5/B6、性能项 | `STATUS` §10 已判定前置条件未满足 |
 | 仪表盘几何裁定、R2 行高、R3 剩余确认项 | 属 P1 之后的逐批确认，不参与本轮 |
 | 在工作区再建新的状态类文档 | 会制造第六套口径；只更新本文件 |
