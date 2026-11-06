@@ -32,8 +32,9 @@
 | 文档记载的最新构建 | **26110201**（§1.58 增补）——**文档比实际构建落后一个版本** | 【静态】`grep 261102` 全仓 md 仅 1 处命中 |
 | 最新 Release | `v0.8.0-b2` / `0.8.0-26102601`（10-26） | 【断言】HANDOVER 顶部 |
 | 全量 XCTest（第一轮） | **878 执行 / 871 通过 / 7 失败**（2026-11-06 19:21，用户终端，带历史 skip）。7 条全部落在 R3 底坞相关测试，已逐条定性并修复 | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.06_7-21-25-+0800.xcresult` |
-| 全量 XCTest（第二轮，最新） | **900 执行 / 897 通过 / 3 失败**（2026-11-06 20:09，用户终端，**未带 skip**）。3 条中仅 1 条是真缺陷（`FFDockActionTests`），另 2 条是历史 skip / 棘轮漂移；真缺陷已修，**待复跑** | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.06_8-09-56-+0800.xcresult` |
-| 两轮用例数差 22 的来源 | 第一轮跳过 `FFBatch2IntegrationTests` 整类（20 条）+ 2 条单项 = 878；第二轮无跳过 = 900。R1-A 的 5 条 XCTest 两轮全绿 | 【实机】两个 xcresult 的 Test Case 集合比对 |
+| 全量 XCTest（第二轮） | **900 执行 / 897 通过 / 3 失败**（2026-11-06 20:09，用户终端，**未带 skip**）。3 条中仅 1 条是真缺陷（`FFDockActionTests`），另 2 条是历史 skip / 棘轮漂移；真缺陷已修 | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.06_8-09-56-+0800.xcresult` |
+| **全量 XCTest（最新，门禁通过）** | **897 执行 / 897 通过 / 0 失败 / 0 skipped**（2026-11-07 06:58，用户终端，`result = Passed`）。三轮演进 878/871/7 → 900/897/3 → **897/897/0**；3 条 skip 均生效 | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.07_6-56-23-+0800.xcresult` |
+| 三轮用例数差的来源 | 第一轮跳过 `FFBatch2IntegrationTests` 整类（20 条）+ 2 条单项 = 878；第二轮无跳过 = 900；第三轮只跳 3 条单项 = 897。R1-A 的 5 条 XCTest 三轮全绿 | 【实机】三个 xcresult 的 Test Case 集合比对 |
 | 历史全量 | 864 / 864 / 0（11-01 15:34，用户终端） | 【断言】`/tmp/ff-1101-user-terminal-2.log` |
 | 后续回归 | 11-01 18:09 用户终端另跑 **865 执行 / 4 失败**，均为 `DuplicateScanBrowseRegressionTests` 异步 30s 超时 ×4，**未定性** | 【断言】11-01 工作日志 |
 | 新增测试 | `FFDetailsDockRedesignTests.swift` 含 **8 条**用例，已注册 pbxproj 四处；历史文档写「预期 869/869」，与实测用例数不符，**以当轮输出为准** | 【静态】`grep` |
@@ -60,7 +61,7 @@
 
 | 已验（可直接引用） | 未验（不得声称可用） |
 |---|---|
-| 两轮全量：878/871/7 与 900/897/3（11-06 用户终端）；R1-A 新增的 5 条 XCTest 两轮全部通过 | **修复后全量回归是否转绿（须用户终端按 §5 命令复跑）** |
+| **全量回归 897 / 897 / 0（11-07 用户终端，`** TEST SUCCEEDED **`）**；三轮演进 878/871/7 → 900/897/3 → 897/897/0；R1-A 5 条 XCTest 三轮全绿；11-06 那条真红灯在集合内确认转绿 | **R1-B 改完主窗口后的全量回归与真机目视**（门禁已解除，但接线尚未做） |
 | D0 智能文件夹崩溃：断言级 + 真机 + 全量三层验证 | `DuplicateScan` 异步超时 4 例定性 |
 | A1 图标对比度 8.41:1（R3 截图校验） | `⌘,` 失效排查 |
 | A6 关于页描述完整、R3 收起药丸全宽、240 卡结构 | R3-4 底条拖动调档（合成事件不可靠，需真人拖） |
@@ -79,7 +80,7 @@
 | 1 | 编译级验证（agent 侧） | `build` 与 `build-for-testing` 均 SUCCEEDED | ✅ 2026-11-06 完成 |
 | 2 | **本地提交** 11-01～11-02 全部改动（含新测试文件与文档） | `git status --porcelain` 清空；**不 push**，push 单独确认 | ✅ 本批次收口，`goto-paste.png` 等临时截图排除 |
 | 3 | 事实表与交接文档回填 | 构建号、证据等级与 `defaults read` / 日志一致 | ✅ 本批次完成 |
-| 4 | **你终端跑全量回归**（发布前门禁） | 11-06 已跑两轮：第一轮 7 失败（R3 底坞口径与死条件）、第二轮 3 失败（1 真缺陷 + 2 历史项），均已定性修复；**复跑确认 0 失败**后才解除 R1-B 门禁 | 部分完成，命令见下，详见 §5.3 |
+| 4 | **你终端跑全量回归**（发布前门禁） | 11-07 06:58 第三轮 **897 执行 / 897 通过 / 0 失败 / 0 skipped**，3 条 skip 均生效，11-06 两条真缺陷中的最后一条在集合内转绿 | ✅ **2026-11-07 完成，R1-B 门禁解除**（详见 §5.4） |
 
 ```bash
 cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
@@ -101,7 +102,7 @@ cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
 | 批次 | 状态 | 证据 |
 |---|---|---|
 | R1-A 规格地基 | **已完成** | RED：`swiftc -parse-as-library` 报 `cannot find 'FFR1HeroMetrics' in scope`；GREEN：`FF_R1_SPEC_VERIFY: PASS (22 assertions)`；`xcodebuild build` 与 `build-for-testing` 均 SUCCEEDED；`plutil -lint` OK，6 个新 ID 注册齐全 |
-| R1-B 窗口接线 | **未开始（有门禁）** | 前置：你终端全量回归 0 失败 + 真机目视。任务 6–10 见 `docs/superpowers/plans/2026-11-01-uiux-redo-locked-spec.md` |
+| R1-B 窗口接线 | **门禁已解除，任务 6 开工**（2026-11-07） | 前置全量 0 失败已满足（§5.4）；真机目视仍是任务 9 的完成判据。任务 6–12 见 `docs/superpowers/plans/2026-11-01-uiux-redo-locked-spec.md` |
 
 R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHeroHeaderView.swift`（56/32 两态组件，**未接线**）、`FFR1LayoutSpecTests.swift`（5 条 XCTest，待你终端跑）、`scripts/verify-r1-spec.swift`（22 条独立断言，agent 上下文可跑）。
 **未碰** `MainWindowController` / `PaneToolbar` / `PaneTabs`，现有界面行为零变更。R1-B 禁止在主窗口里再写 56/32/26/30 字面量，一律读令牌层。
@@ -121,7 +122,7 @@ R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHero
 | `FFDetailsDockRedesignTests.testLargeBodyFieldValuesAreNotCompressed` | 8.0 < 10 | **阈值过严**：R3-1 真机缺陷是压扁到 2–3px，11-01 已目视验收 240 卡两列六格可读 | 改测试 `FFDetailsDockRedesignTests.swift:134`：阈值 6（仍高于缺陷值 2 倍）；**真机可读性列为待复验项** |
 
 分类：断言 / 测试口径过时 4 条、实现缺陷 2 条、占位断言 1 条。
-附带发现：xcresult 有 **8318 条 runtimeWarnings**，均为 `PaneToolbar` 按钮宽度约束冲突的重复上报，属 R1-B 废除 26pt 工具栏行时一并处理，不影响本轮 7 条红灯的定性。
+附带发现：xcresult 有 **8318 条 runtimeWarnings**，不影响本轮 7 条红灯的定性。**归类更正见 §5.4**：当时记为「均为 PaneToolbar 按钮宽度冲突」，第三轮按类名统计后证实主因是详情栏大卡约束。
 
 **口径漂移的根源**：`FFDockLayoutPolicy.swift:26` 的 `preferredWidth` 仍返回旧固定几何（340/568/552/180/402），而 `FFToolsBar.swift:848` 的 `updateDockBarWidth()` 只把 `dockBarWidthProvider` 当存在性开关（`:850`）、**忽略其返回值**，实际宽度走 `:863` 的 R3 全宽三态。代码里同时存在两套数值，才让 4 条测试一直按旧口径写。R1-B 任务 11 清理这段死代码，否则下一轮还会重复踩。
 
@@ -139,9 +140,37 @@ R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHero
 
 **新发现（上一轮漏看）**：`xcresulttool get test-results summary` 的 `testFailures` 每个测试只保留**首条** `failureText`；`get test-results tests` 的 Test Case 子节点里 `testHardcodedTokenBudget` 实际有 **2 条 Failure Message**（字体 + 颜色）。以后定性红灯必须下钻到子节点，不能只看 summary。这也解释了 xcodebuild 输出里该测试名出现两次（一条失败断言一行）。
 
-**runtimeWarnings**：第二轮 9235 条（第一轮 8318），仍是 `PaneToolbar` / `FFLargeDetailsBody` 约束冲突重复上报，不影响红灯定性，随 R1-B 任务 8 废除 26pt 工具栏行一并处理。
+**runtimeWarnings**：第二轮 9235 条（第一轮 8318），不影响红灯定性。归类更正见 §5.4；处置随 R1-B 任务 8 一并排期。
 
 **验证状态（本轮实跑）**：`build-for-testing` → **TEST BUILD SUCCEEDED**（`/tmp/ff-r1-bft-r2.log`）；`scripts/verify-r1-spec.swift` → `FF_R1_SPEC_VERIFY: PASS (22 assertions)`。**全量 0 失败仍须你终端按 §5 命令复跑**；在此之前 R1-B 门禁不解除。
+
+## 5.4 2026-11-07 门禁通过（897 / 897 / 0）与警告归类更正
+
+**证据**：`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.07_6-56-23-+0800.xcresult`，用户终端 06:56–06:58（126s），`result = Passed`，**897 执行 / 897 通过 / 0 失败 / 0 skipped / 0 expectedFailure**，`testFailures = []`。
+
+| 核对项 | 结果 |
+|---|---|
+| §5 命令的 3 条 `-skip-testing` | 三条均不在 Test Case 集合内，确实跳过 |
+| `FFDockActionTests/testActionRowVisibilityFollowsSelection` | **在集合内且 Passed** —— 11-06 两轮未转绿的那条真红灯确认修复 |
+| `FFR1LayoutSpecTests` / `FFDockActionTests` | 5 条 / 4 条，全部 Passed |
+| `FFBatch2IntegrationTests` | 收窄跳过后保留 **19 条全绿**（整类跳过会白丢这 19 条覆盖） |
+| 全部非 Passed 用例 | 空数组 |
+
+**R1-B 门禁解除**：R1-A 规格地基与 R3 底坞修复都拿到实机全量绿。任务 6 起按 `docs/superpowers/plans/2026-11-01-uiux-redo-locked-spec.md` 推进；**任务 9 改完主窗口仍须用户真机目视**，且每完成一任务重跑 `build`，全部完成后再跑一次全量。
+
+**runtimeWarnings 归类更正（前两轮记错）**：第三轮 **8995 条**（11-06 两轮分别 8318 / 9235）。按消息内类名统计，主因不是 `PaneToolbar`：
+
+| 类名关键词 | 命中条数 | 占 8995 |
+|---|---|---|
+| `NSStackView.Edge` | 6304 | 70% |
+| `ExpandableDetailsBar` | 5700 | 63% |
+| `FFLargeDetailsBody` | 5491 | 61% |
+| `NSTextField` | 4202 | 47% |
+| `NSButton` | 2271 | 25% |
+| `PaneToolbar` | **833** | **9%** |
+| `GridView.trailing_containment` | 328 | 4% |
+
+单条消息可同时命中多个关键词，占比不求和。抽样原文是 `FFLargeDetailsBody` 内 `NSImageView.width == 110` 与 `NSStackView.trailing <= leading - 16` 的横向过约束。结论：前两轮「全是 PaneToolbar 按钮宽度冲突」是**错的**，R1-B 任务 8 废除 26pt 工具栏行只能消掉约 9%；主债务在详情栏大卡的图标 / 列宽约束，须单独排期。**此项不影响 0 失败结论**——runtimeWarnings 是布局警告，不是测试失败。
 
 ## 6. 冻结清单（P0 之前一律不动）
 

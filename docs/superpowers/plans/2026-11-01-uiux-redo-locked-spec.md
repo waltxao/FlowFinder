@@ -159,6 +159,7 @@
 
 > **裁定**：R1 四轴已于 2026-11-01 18:00 全部锁定，**不再澄清规格**。拆成两批：R1-A 只交付可独立验证的地基（不接线、零行为变更），R1-B 才改现有窗口结构。
 > **前置门禁**：R1-B 开工前必须在用户终端跑一次全量 XCTest（命令见 `docs/CURRENT.md` §5）并取得 0 失败；真机走查由用户目视确认。理由：agent 执行上下文的 XCTest 会话必然 hung，改主窗口却拿不到回归证据等于盲改。
+> **✅ 门禁已于 2026-11-07 06:58 满足**：`897 / 897 / 0`，3 条 skip 生效，11-06 最后一条真红灯在集合内转绿（`docs/CURRENT.md` §5.4）。真机目视保留为任务 9 的完成判据。
 
 ## R1-A · 规格地基（2026-11-06 已完成）
 
@@ -172,7 +173,7 @@
 
 **R1-A 边界**：不碰 `MainWindowController.swift`、`PaneToolbar.swift`、`PaneTabs.swift`，因此当前界面行为完全不变；新代码只在测试目标与独立脚本中执行。
 
-## R1-B · 窗口接线（待前置门禁通过后才动）
+## R1-B · 窗口接线（前置门禁已通过，2026-11-07 起推进）
 
 | 任务 | 文件路径 | 要做的 | 验证 |
 |---|---|---|---|
@@ -183,5 +184,6 @@
 | 10 | `docs/CURRENT.md`、`docs/REQUIREMENTS-LEDGER.md`、`docs/HANDOVER.md` | R1 状态从「已锁规格未开工」改为「部分完成 / 已完成」，附证据等级与真机截图路径 | `git diff -- docs/` 覆盖本轮全部改动；全量 XCTest 0 失败 |
 | 11 | `Model/FFDockLayoutPolicy.swift:26`、`UI/FFToolsBar.swift:848–863` | 清理 2026-11-06 红灯暴露的口径漂移根源：`preferredWidth` 仍返回旧固定几何 340/568/552/180/402，`updateDockBarWidth()` 却忽略 provider 返回值、实走 R3 全宽三态。删死分支或让 provider 真正生效，二选一 | 删除前后 `updateDockBarWidth()` 结果一致；全量 0 失败；`FFToolsBarV2Tests` 不再出现任何固定宽度字面量 |
 | 12 | `Tests/FlowFinderTests/FFBatch2IntegrationTests.swift:415–433`、`UI/DesignTokens.swift`、`UI/FFComponents.swift`、`UI/FFVisualTokens.swift` | 清理 2026-11-06 第二轮回归暴露的**棘轮漂移**：硬编码字体 130（预算 127）、颜色字面量 17（预算 9）。方向是**令牌化消去增量**，把计数压回预算内，不是把两个预算数字往上抬 | 按测试口径（`UI` 顶层 `.swift`）复算 fontCount ≤ 127 且 colorCount ≤ 9；从 §5 复跑命令中移除 `testHardcodedTokenBudget` 的跳过；全量 0 失败 |
+| 13 | `UI/ExpandableDetailsBar.swift`、`UI/FFLargeDetailsBody` 相关布局 | 清理 2026-11-07 归类更正后暴露的**约束冲突主债务**：第三轮 8995 条 runtimeWarnings 中 `NSStackView.Edge` 6304 / `ExpandableDetailsBar` 5700 / `FFLargeDetailsBody` 5491，抽样为 `NSImageView.width == 110` 与 `NSStackView.trailing <= leading - 16` 横向过约束。任务 8 废除 26pt 工具栏行只能消掉 `PaneToolbar` 的 833 条（9%），**不能替代本任务** | 全量后 runtimeWarnings 显著下降且无新增过约束；全量 0 失败；240 大卡两列六格真机不塌陷 |
 
 **R1-B 硬约束**：`FFR1Metrics.swift` 是唯一尺寸真源，禁止在 `MainWindowController` 里再写 56/32/26/30 字面量；每完成一个任务跑一次 `xcodebuild build`，任一编译失败立即停手；改完任务 9 必须由用户目视确认后才算完成，不以编译通过代替真机验收。
