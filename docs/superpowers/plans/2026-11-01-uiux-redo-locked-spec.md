@@ -181,5 +181,6 @@
 | 8 | `FlowFinder/FlowFinder/UI/PaneToolbar.swift:32`、`FFVisualTokens.swift:110` | 废除 26pt 工具栏行；搜索/排序/分组迁到 chrome 搜索展开与面板头 `overflowMenu`，视图切换/显示设置迁到 `FFR1PaneHeaderItem` 对应按钮 | 断言：旧 `toolbarHeight` 不再被布局引用；真机：原工具栏行消失且各功能仍可达 |
 | 9 | `FlowFinder/FlowFinder/UI/MainWindowController.swift` | 两栏各挂一个 `FFHeroHeaderView`，列表滚动触发 `setCollapsed(_:animated:)`；`NSAnimationContext` duration = `FFR1HeroMetrics.transitionDuration`；字体统一走 `FFDesign.Text` | 真机：下滚 56→32 换面包屑、回顶还原；0.2s 过渡；右侧 3 枚动作两态都在 |
 | 10 | `docs/CURRENT.md`、`docs/REQUIREMENTS-LEDGER.md`、`docs/HANDOVER.md` | R1 状态从「已锁规格未开工」改为「部分完成 / 已完成」，附证据等级与真机截图路径 | `git diff -- docs/` 覆盖本轮全部改动；全量 XCTest 0 失败 |
+| 11 | `Model/FFDockLayoutPolicy.swift:26`、`UI/FFToolsBar.swift:848–863` | 清理 2026-11-06 红灯暴露的口径漂移根源：`preferredWidth` 仍返回旧固定几何 340/568/552/180/402，`updateDockBarWidth()` 却忽略 provider 返回值、实走 R3 全宽三态。删死分支或让 provider 真正生效，二选一 | 删除前后 `updateDockBarWidth()` 结果一致；全量 0 失败；`FFToolsBarV2Tests` 不再出现任何固定宽度字面量 |
 
 **R1-B 硬约束**：`FFR1Metrics.swift` 是唯一尺寸真源，禁止在 `MainWindowController` 里再写 56/32/26/30 字面量；每完成一个任务跑一次 `xcodebuild build`，任一编译失败立即停手；改完任务 9 必须由用户目视确认后才算完成，不以编译通过代替真机验收。

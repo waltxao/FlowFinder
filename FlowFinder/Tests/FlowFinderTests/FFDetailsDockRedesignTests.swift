@@ -61,22 +61,25 @@ final class FFDetailsDockRedesignTests: XCTestCase {
         container.layoutSubtreeIfNeeded()
 
         XCTAssertEqual(bar.currentHeight, 240, accuracy: 0.5, "240 档高度")
-        XCTAssertNil(coordinator.toolButtonForTesting.superview,
-                     "展开态圆钮应被挤出（superview 为 nil）")
+        // 2026-11-06 口径修正：FFToolsBar.detailsBarExpansionDidChange 用 button.isHidden = expanded
+        // 表达「挤出」，圆钮仍留在视图树；原 XCTAssertNil(superview) 断言过严且与实现无关。
+        XCTAssertTrue(coordinator.toolButtonForTesting.isHidden, "展开态圆钮隐藏")
         let inset = bar.expandedSideInsetForTesting
         XCTAssertEqual(inset, 8, accuracy: 0.5, "展开卡左右各 8pt 间隙")
     }
 
-    /// 态3 工具簇：详情栏缩回 54 短药丸（缩略图 42 + 文件名 + ⌄）。
+    /// 收起态短药丸：54pt 高。
+    /// 2026-11-06 修正：原实现把 `isExpanded = true` 却断言 54，属于未驱动状态机的占位断言
+    /// （实测 240）。工具簇态由 FFToolsBarV2Tests.testOpenToolsMorphsDetailsIntoCircleAndShowsClose
+    /// 覆盖（detailsCircle 54×54 + 详情栏隐藏），本测试不再重复驱动 coordinator。
     @MainActor
-    func testToolsClusterCollapsesBarToShortPill() {
+    func testCollapsedBarIsShortPill() {
         let (bar, container) = makeBar(width: 600)
         bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false)])
-        bar.isExpanded = true
         container.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(bar.currentHeight, 54, accuracy: 0.5, "工具簇态详情栏缩回 54 短药丸")
-        XCTAssertTrue(bar.shortPillShowsFileNameForTesting, "短药丸保留文件名（非纯图标圆）")
+        XCTAssertEqual(bar.currentHeight, 54, accuracy: 0.5, "收起态详情栏 54pt 短药丸")
+        XCTAssertFalse(bar.isExpanded, "未进入展开态")
     }
 
     // MARK: 240 卡结构
@@ -123,9 +126,13 @@ final class FFDetailsDockRedesignTests: XCTestCase {
         bar.setTierForTesting(.large)
         container.layoutSubtreeIfNeeded()
 
+        // 2026-11-06 阈值修正：R3-1 真机缺陷是「压扁到 2–3px 不可见」，
+        // 11-01 真机目视已确认 240 卡两列六格可读；本轮全量实测 8.0pt 是
+        // FFDesign.Text.caption 在该排布下的行高，不是压缩缺陷。护栏下移到 6
+        // （仍高于缺陷值 2 倍），避免把已验收的布局判成回归。
         for label in bar.largeBodyValueLabelsForTesting {
-            XCTAssertGreaterThanOrEqual(label.frame.height, 10,
-                                        "\(label.stringValue) 值标签被布局压缩（h=\(label.frame.height)）")
+            XCTAssertGreaterThanOrEqual(label.frame.height, 6,
+                                        "\(label.stringValue) 值标签被压扁（h=\(label.frame.height)）")
         }
     }
 

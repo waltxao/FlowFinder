@@ -79,7 +79,7 @@ final class FFDetailsPillTests: XCTestCase {
         XCTAssertFalse(bar.standardBottomHandleHiddenForTesting)
     }
 
-    /// 大档 240：卡片 12pt 圆角、横向内边距 16（确认稿 A）
+    /// 大档 240：卡片 12pt 圆角、横向内边距 8（R3 全宽三态）
     @MainActor
     func testLargeTierIsCardWithFiftyTwoInset() {
         UserDefaults.standard.set(240.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
@@ -90,7 +90,10 @@ final class FFDetailsPillTests: XCTestCase {
 
         XCTAssertEqual(bar.currentHeight, 240, accuracy: 0.5)
         XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5)
-        XCTAssertEqual(bar.expandedSideInsetForTesting, 16, accuracy: 0.5)
+        // 2026-11-06 口径统一：本文件曾同时断言 132 档 8、240 档 16，
+        // 而 FFLargeDockCardTests / FFDetailsDockRedesignTests 断言 R3 口径 8。
+        // 实现已统一为 8（ExpandableDetailsBar.applyTier），此处同步，避免修一条坏一条。
+        XCTAssertEqual(bar.expandedSideInsetForTesting, 8, accuracy: 0.5)
     }
 
     /// 点击药丸/胶囊空白区域同样切换折叠展开
@@ -191,7 +194,7 @@ final class FFToolsBarV2Tests: XCTestCase {
         FFToolPageCatalog.entries(context: context).filter { $0.availability.isAvailable }
     }
 
-    /// 默认态：340pt 药丸 + 右侧 54pt 工具圆钮，同高同心
+    /// 默认态：R3 收起药丸全宽自适应（容器−78）+ 右侧 54pt 工具圆钮，同高同心
     @MainActor
     func testDefaultPillAndToolButtonShareHeight() {
         let (coordinator, container, bar, _) = makeCoordinator()
@@ -203,16 +206,18 @@ final class FFToolsBarV2Tests: XCTestCase {
         XCTAssertTrue(coordinator.closeButtonForTesting.isHidden)
         XCTAssertTrue(coordinator.clusterForTesting.isHidden)
 
-        XCTAssertEqual(bar.frame.width, 340, accuracy: 0.5)
+        // 2026-11-06 口径修正：旧断言 340 / -236 /「中间留空」属确认稿固定几何，
+        // 用户 2026-11-01 22:55 已裁定改 R3 全宽三态（收起 = 容器 − 78，紧贴圆钮）。
+        XCTAssertEqual(bar.frame.width, container.bounds.width - 78, accuracy: 0.5)
         XCTAssertEqual(button.frame.width, 54, accuracy: 0.5)
         XCTAssertEqual(button.frame.height, 54, accuracy: 0.5)
         XCTAssertEqual(button.frame.midY, bar.frame.midY, accuracy: 1,
                        "工具按钮与折叠详情栏同高同心")
         XCTAssertEqual(container.bounds.maxX - button.frame.maxX, 8, accuracy: 1)
-        XCTAssertGreaterThan(button.frame.minX - bar.frame.maxX, 8,
-                             "药丸固定 340，工具钮贴右，中间留空")
+        XCTAssertEqual(button.frame.minX - bar.frame.maxX, 8, accuracy: 1,
+                       "药丸右端紧贴圆钮，间隙 8")
         XCTAssertEqual(bar.cornerRadiusForTesting, 27, accuracy: 0.5)
-        XCTAssertEqual(coordinator.detailsBarTrailingConstraintForTesting.constant, -236, accuracy: 0.5)
+        XCTAssertEqual(coordinator.detailsBarTrailingConstraintForTesting.constant, -70, accuracy: 0.5)
     }
 
     /// 展开 132：工具按钮自动隐藏，卡片固定 568 宽（584 内容宽时两侧各 8）
@@ -231,26 +236,27 @@ final class FFToolsBarV2Tests: XCTestCase {
         XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5)
     }
 
-    /// 240 与双栏：固定宽度 552 / 180 / 402
+    /// 240 与双栏：R3 全宽三态——展开 = 容器 − 16，收起 = 容器 − 78
     @MainActor
     func testLargeAndDualDockKeepConfirmedWidths() {
         let (singleCoordinator, singleContainer, singleBar, _) = makeCoordinator()
         singleBar.update(with: FileEntry(path: "/tmp/a.txt", name: "a.txt", isDirectory: false))
         singleBar.setTierForTesting(.large)
         singleContainer.layoutSubtreeIfNeeded()
-        XCTAssertEqual(singleBar.frame.width, 552, accuracy: 0.5)
-        XCTAssertEqual(singleCoordinator.detailsBarTrailingConstraintForTesting.constant, -24, accuracy: 0.5)
+        // 2026-11-06 口径修正：旧固定 552 / 180 / 402 与 -24 已随确认稿几何废止。
+        XCTAssertEqual(singleBar.frame.width, singleContainer.bounds.width - 16, accuracy: 0.5)
+        XCTAssertEqual(singleCoordinator.detailsBarTrailingConstraintForTesting.constant, -8, accuracy: 0.5)
 
         let (dualCoordinator, dualContainer, dualBar, _) = makeCoordinator(
             containerWidth: 426, singlePane: false)
-        XCTAssertEqual(dualBar.frame.width, 180, accuracy: 0.5)
+        XCTAssertEqual(dualBar.frame.width, dualContainer.bounds.width - 78, accuracy: 0.5)
         dualBar.update(with: FileEntry(path: "/tmp/b.txt", name: "b.txt", isDirectory: false))
         dualBar.setTierForTesting(.standard)
         dualContainer.layoutSubtreeIfNeeded()
-        XCTAssertEqual(dualBar.frame.width, 402, accuracy: 0.5)
+        XCTAssertEqual(dualBar.frame.width, dualContainer.bounds.width - 16, accuracy: 0.5)
         dualBar.setTierForTesting(.large)
         dualContainer.layoutSubtreeIfNeeded()
-        XCTAssertEqual(dualBar.frame.width, 402, accuracy: 0.5)
+        XCTAssertEqual(dualBar.frame.width, dualContainer.bounds.width - 16, accuracy: 0.5)
         _ = dualCoordinator
     }
 

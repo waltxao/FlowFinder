@@ -2686,9 +2686,13 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         expandedTopC?.constant = usesBody ? 8 : topEdgeHeight
         expandedBottomC?.constant = usesBody ? -expandedHandleHeight : -statusBarHeight
         modulesTopC?.constant = large ? 44 : 0
-        // R3-2（2026-11-01）：单选大卡由卡内动作簇（topActs）负责，旧动作行只在
-        // 多选展开态（usesBody=false）显示，避免两簇并存。
-        dockActionRow.isHidden = !(large && !selectedFiles.isEmpty && !usesBody)
+        // R3-2（2026-11-01）：单选展开态由卡内动作簇（topActs）/ 132 档动作行负责，
+        // 旧动作行只在多选时出现，避免两簇并存。
+        // 2026-11-06 红灯修复：原式 `large && !usesBody` 是死条件——usesBody = large || standard，
+        // 两者互斥使 dockActionRow 恒隐藏，与台账「旧动作行仅多选展开态显示」矛盾。
+        // 动作行位于 expandedView 内，收起态随父视图隐藏，因此无需再叠 expanded 判定。
+        let multipleSelection = selectedCount > 1 && !selectedFiles.isEmpty
+        dockActionRow.isHidden = !multipleSelection
         standardActionRow.isHidden = !(standard && !selectedFiles.isEmpty)
         syncExpandedBodies()
 
@@ -2893,7 +2897,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         expandedView.isHidden = !expanded
         dividerIconToCol1?.isHidden = !expanded
         iconResizeHandle?.isHidden = !expanded
-        let inset: CGFloat = tierState.tier == .large ? 16 : 8
+        // R3 三态宽度（2026-11-01 22:55 用户裁定）：展开卡左右各 8。
+        // 旧 large 档 16 是确认稿固定几何残留，已随 340/568/552 一并废止。
+        let inset: CGFloat = 8
         expandedSideInset = inset
         expandedLeadingC?.constant = inset
         expandedTrailingC?.constant = -inset

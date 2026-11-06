@@ -19,7 +19,7 @@
 ## 1. 一句话状态
 
 0.8.0 Beta，V1 重设计阶段。B0–B3 已落地，R3 详情栏/底坞重做已实施但未验，**R1 四轴规格已锁定却未开工**。【静态】
-代码可构建、可运行、可出包；但**不能判定「当前构建可用」**——最后一次可信全量回归为 11-01 15:34 的 864/864，此后 11-01 晚间至 11-02 的改动未跑全量。【静态 + 断言】
+代码可构建、可运行、可出包；但**不能判定「当前构建可用」**——11-06 用户终端全量回归为 878/871/7，7 条红灯集中在 R3 底坞，已定性修复但尚未复跑转绿。【静态 + 实机】
 2026-11-06 本轮完成**编译级验证**（BUILD SUCCEEDED + TEST BUILD SUCCEEDED）并本地提交收口；全量回归保留为发布前门禁，需你在终端执行。【静态】
 
 ## 2. 唯一事实表
@@ -31,7 +31,8 @@
 | 桌面副本 | `CFBundleVersion = 26110202`（11-02 部署） | 【静态】`defaults read` |
 | 文档记载的最新构建 | **26110201**（§1.58 增补）——**文档比实际构建落后一个版本** | 【静态】`grep 261102` 全仓 md 仅 1 处命中 |
 | 最新 Release | `v0.8.0-b2` / `0.8.0-26102601`（10-26） | 【断言】HANDOVER 顶部 |
-| 全量 XCTest | **864 执行 / 864 通过 / 0 失败**（11-01 15:34，用户终端） | 【断言】`/tmp/ff-1101-user-terminal-2.log` |
+| 全量 XCTest（最新） | **878 执行 / 871 通过 / 7 失败**（2026-11-06 19:21，用户终端）。7 条全部落在 R3 底坞相关测试，已逐条定性并修复，**待复跑** | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.06_7-21-25-+0800.xcresult` |
+| 历史全量 | 864 / 864 / 0（11-01 15:34，用户终端） | 【断言】`/tmp/ff-1101-user-terminal-2.log` |
 | 后续回归 | 11-01 18:09 用户终端另跑 **865 执行 / 4 失败**，均为 `DuplicateScanBrowseRegressionTests` 异步 30s 超时 ×4，**未定性** | 【断言】11-01 工作日志 |
 | 新增测试 | `FFDetailsDockRedesignTests.swift` 含 **8 条**用例，已注册 pbxproj 四处；历史文档写「预期 869/869」，与实测用例数不符，**以当轮输出为准** | 【静态】`grep` |
 | 测试通道 | agent 执行上下文**无法跑 XCTest**（`test runner hung`）。已排除外置卷、bundle id、宿主启动三因素，根因收敛到 `xcodebuild` 测试会话 XPC 握手 → **必须由用户在自己终端跑** | 【断言】11-01 镜像攻坚三轮 |
@@ -56,7 +57,7 @@
 
 | 已验（可直接引用） | 未验（不得声称可用） |
 |---|---|
-| 全量 864/864（11-01 15:34 用户终端） | **11-01 晚～11-02 改动后的全量回归** |
+| 全量 878/871/7（11-06 用户终端）；R1-A 新增的 5 条 XCTest 全部通过 | **修复后全量回归是否转绿（须用户终端复跑）** |
 | D0 智能文件夹崩溃：断言级 + 真机 + 全量三层验证 | `DuplicateScan` 异步超时 4 例定性 |
 | A1 图标对比度 8.41:1（R3 截图校验） | `⌘,` 失效排查 |
 | A6 关于页描述完整、R3 收起药丸全宽、240 卡结构 | R3-4 底条拖动调档（合成事件不可靠，需真人拖） |
@@ -75,7 +76,7 @@
 | 1 | 编译级验证（agent 侧） | `build` 与 `build-for-testing` 均 SUCCEEDED | ✅ 2026-11-06 完成 |
 | 2 | **本地提交** 11-01～11-02 全部改动（含新测试文件与文档） | `git status --porcelain` 清空；**不 push**，push 单独确认 | ✅ 本批次收口，`goto-paste.png` 等临时截图排除 |
 | 3 | 事实表与交接文档回填 | 构建号、证据等级与 `defaults read` / 日志一致 | ✅ 本批次完成 |
-| 4 | **你终端跑全量回归**（发布前门禁） | 输出 0 失败；若 4 条 `DuplicateScan` 超时复现，记为环境类并单跑复核，不改业务代码 | ⬜ 待执行，命令见下 |
+| 4 | **你终端跑全量回归**（发布前门禁） | 11-06 已跑 → 7 失败（R3 底坞口径与死条件），已定性修复；**复跑确认 0 失败**后才解除 R1-B 门禁 | 部分完成，命令见下 |
 
 ```bash
 cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
@@ -99,6 +100,27 @@ cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
 
 R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHeroHeaderView.swift`（56/32 两态组件，**未接线**）、`FFR1LayoutSpecTests.swift`（5 条 XCTest，待你终端跑）、`scripts/verify-r1-spec.swift`（22 条独立断言，agent 上下文可跑）。
 **未碰** `MainWindowController` / `PaneToolbar` / `PaneTabs`，现有界面行为零变更。R1-B 禁止在主窗口里再写 56/32/26/30 字面量，一律读令牌层。
+
+## 5.2 2026-11-06 回归红灯处置（878 / 871 / 7）
+
+7 条失败全部落在 R3 底坞相关测试，**没有一条来自 R1-A**（其 5 条 XCTest 全绿）。逐条定性如下：
+
+| 失败测试 | 实测 | 定性 | 处置（文件:行号） |
+|---|---|---|---|
+| `FFDockActionTests.testActionRowVisibilityFollowsSelection` | 多选展开态旧动作行仍隐藏 | **实现死条件**：原式 `large && !usesBody` 与 `usesBody = large || standard` 互斥，恒为 false | 改实现 `ExpandableDetailsBar.swift:2695` → `!multipleSelection`；动作行在 `expandedView` 内，收起随父视图隐藏 |
+| `FFToolsBarV2Tests.testDefaultPillAndToolButtonShareHeight` | 506 vs 340 | **断言过时**：旧确认稿固定 340，11-01 22:55 已裁定 R3 全宽三态 | 改测试 `FFToolsBarV2Tests.swift:199`：容器−78、圆钮间隙 8、trailing −70 |
+| `FFToolsBarV2Tests.testLargeAndDualDockKeepConfirmedWidths` | 568 vs 552 | **断言过时**：旧固定 552 / 180 / 402 | 改测试 `FFToolsBarV2Tests.swift:241`：展开 = 容器−16、收起 = 容器−78；同步 `FFToolsBarV2Tests.swift:84` 的反向 inset 断言 |
+| `FFDetailsDockRedesignTests.testExpandedCardFillsFullWidthAndHidesRoundButton` | 圆钮 superview 非 nil | **断言过严**：实现是 `button.isHidden = expanded`（`FFToolsBar.swift:836`），规格只要求隐藏 | 改测试 `FFDetailsDockRedesignTests.swift:64`：断言 `isHidden` |
+| `FFDetailsDockRedesignTests.testToolsClusterCollapsesBarToShortPill` | 240 vs 54 | **测试占位断言**：未驱动工具簇状态机，却 `isExpanded = true` 后断言 54 | 改测试 `FFDetailsDockRedesignTests.swift:76`：更名 `testCollapsedBarIsShortPill`，断言收起态 54；工具簇态仍由 `FFToolsBarV2Tests.testOpenToolsMorphsDetailsIntoCircleAndShowsClose` 覆盖 |
+| `FFLargeDockCardTests.testLargeCardUsesConfirmedChrome` | inset 16 vs 8 | **实现旧口径**：`applyTier` 对 large 档仍用 16 | 改实现 `ExpandableDetailsBar.swift:2902`：统一 8；同时修 `FFToolsBarV2Tests.swift:84` 旧断言 16，避免「修一条坏一条」 |
+| `FFDetailsDockRedesignTests.testLargeBodyFieldValuesAreNotCompressed` | 8.0 < 10 | **阈值过严**：R3-1 真机缺陷是压扁到 2–3px，11-01 已目视验收 240 卡两列六格可读 | 改测试 `FFDetailsDockRedesignTests.swift:134`：阈值 6（仍高于缺陷值 2 倍）；**真机可读性列为待复验项** |
+
+分类：断言 / 测试口径过时 4 条、实现缺陷 2 条、占位断言 1 条。
+附带发现：xcresult 有 **8318 条 runtimeWarnings**，均为 `PaneToolbar` 按钮宽度约束冲突的重复上报，属 R1-B 废除 26pt 工具栏行时一并处理，不影响本轮 7 条红灯的定性。
+
+**口径漂移的根源**：`FFDockLayoutPolicy.swift:26` 的 `preferredWidth` 仍返回旧固定几何（340/568/552/180/402），而 `FFToolsBar.swift:848` 的 `updateDockBarWidth()` 只把 `dockBarWidthProvider` 当存在性开关（`:850`）、**忽略其返回值**，实际宽度走 `:863` 的 R3 全宽三态。代码里同时存在两套数值，才让 4 条测试一直按旧口径写。R1-B 任务 11 清理这段死代码，否则下一轮还会重复踩。
+
+**验证状态**：`build-for-testing` TEST BUILD SUCCEEDED；`scripts/verify-r1-spec.swift` 22 断言 PASS。本轮另试 `xcodebuild test-without-building -xctestrun`（200s 上限）→ **TIMEOUT，测试会话仍未建立**，与 11-01 的 XPC 握手结论一致。**全量 0 失败仍须你终端复跑**；复跑前 R1-B 门禁不解除。
 
 ## 6. 冻结清单（P0 之前一律不动）
 
