@@ -2669,6 +2669,14 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         syncLargeBodyContent()
     }
 
+    /// R3-2 / 2026-11-06：旧动作行只在多选展开态出现。
+    /// refresh()（含「无选中」「多选」两处提前 return）与 updateExpandedBodyState()
+    /// 共用此判定，避免显隐被不同分支各写一份而漂移。
+    private func syncDockActionRowVisibility() {
+        let multipleSelection = selectedCount > 1 && !selectedFiles.isEmpty
+        dockActionRow.isHidden = !multipleSelection
+    }
+
     private func updateExpandedBodyState() {
         guard largeBody != nil, standardBody != nil else { return }
         let expanded = tierState.tier != .collapsed
@@ -2691,8 +2699,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         // 2026-11-06 红灯修复：原式 `large && !usesBody` 是死条件——usesBody = large || standard，
         // 两者互斥使 dockActionRow 恒隐藏，与台账「旧动作行仅多选展开态显示」矛盾。
         // 动作行位于 expandedView 内，收起态随父视图隐藏，因此无需再叠 expanded 判定。
-        let multipleSelection = selectedCount > 1 && !selectedFiles.isEmpty
-        dockActionRow.isHidden = !multipleSelection
+        syncDockActionRowVisibility()
         standardActionRow.isHidden = !(standard && !selectedFiles.isEmpty)
         syncExpandedBodies()
 
@@ -2955,8 +2962,10 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     // MARK: - Refresh
 
     private func refresh() {
-        // 动作行只在 240 大档显示（确认稿 A 顶行动作）。
-        dockActionRow.isHidden = true
+        // 2026-11-06 第二轮红灯：旧写法在这里无条件置 true，而多选分支提前 return，
+        // 末尾的 updateExpandedBodyState() 永远走不到，多选展开态动作行恒隐藏。
+        // 显隐改为选中态单点判定，三条 return 路径都成立。
+        syncDockActionRowVisibility()
         // 文件变化时取消上一次的缩略图请求
         if let oldPath = thumbnailLoadPath, oldPath != entry?.path {
             ThumbnailManager.shared.cancelGeneration(for: oldPath)
@@ -3028,6 +3037,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             // 多选图标：缩略图堆叠（取前 4 个选中项的缩略图）
             multiIconView.update(with: Array(selectedFiles.prefix(4)))
             populateMultiSelectSummary()
+            // 从单选大卡切到多选时，也要把卡内动作簇/大卡布局退回旧展开体，
+            // 否则两簇并存，与 R3-2「旧动作行仅多选展开态显示」相矛盾。
+            updateExpandedBodyState()
             rearrangeFlow()
             return
         }

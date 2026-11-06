@@ -31,12 +31,15 @@
 | 桌面副本 | `CFBundleVersion = 26110202`（11-02 部署） | 【静态】`defaults read` |
 | 文档记载的最新构建 | **26110201**（§1.58 增补）——**文档比实际构建落后一个版本** | 【静态】`grep 261102` 全仓 md 仅 1 处命中 |
 | 最新 Release | `v0.8.0-b2` / `0.8.0-26102601`（10-26） | 【断言】HANDOVER 顶部 |
-| 全量 XCTest（最新） | **878 执行 / 871 通过 / 7 失败**（2026-11-06 19:21，用户终端）。7 条全部落在 R3 底坞相关测试，已逐条定性并修复，**待复跑** | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.06_7-21-25-+0800.xcresult` |
+| 全量 XCTest（第一轮） | **878 执行 / 871 通过 / 7 失败**（2026-11-06 19:21，用户终端，带历史 skip）。7 条全部落在 R3 底坞相关测试，已逐条定性并修复 | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.06_7-21-25-+0800.xcresult` |
+| 全量 XCTest（第二轮，最新） | **900 执行 / 897 通过 / 3 失败**（2026-11-06 20:09，用户终端，**未带 skip**）。3 条中仅 1 条是真缺陷（`FFDockActionTests`），另 2 条是历史 skip / 棘轮漂移；真缺陷已修，**待复跑** | 【实机】`/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.11.06_8-09-56-+0800.xcresult` |
+| 两轮用例数差 22 的来源 | 第一轮跳过 `FFBatch2IntegrationTests` 整类（20 条）+ 2 条单项 = 878；第二轮无跳过 = 900。R1-A 的 5 条 XCTest 两轮全绿 | 【实机】两个 xcresult 的 Test Case 集合比对 |
 | 历史全量 | 864 / 864 / 0（11-01 15:34，用户终端） | 【断言】`/tmp/ff-1101-user-terminal-2.log` |
 | 后续回归 | 11-01 18:09 用户终端另跑 **865 执行 / 4 失败**，均为 `DuplicateScanBrowseRegressionTests` 异步 30s 超时 ×4，**未定性** | 【断言】11-01 工作日志 |
 | 新增测试 | `FFDetailsDockRedesignTests.swift` 含 **8 条**用例，已注册 pbxproj 四处；历史文档写「预期 869/869」，与实测用例数不符，**以当轮输出为准** | 【静态】`grep` |
 | 测试通道 | agent 执行上下文**无法跑 XCTest**（`test runner hung`）。已排除外置卷、bundle id、宿主启动三因素，根因收敛到 `xcodebuild` 测试会话 XPC 握手 → **必须由用户在自己终端跑** | 【断言】11-01 镜像攻坚三轮 |
-| 编译验证（本轮实跑） | `xcodebuild -scheme FlowFinderTests build` → **BUILD SUCCEEDED**（36s）；`build-for-testing` → **TEST BUILD SUCCEEDED**（10s），产物 `/tmp/ff-r1-derived/` | 【静态】2026-11-06，日志 `/tmp/ff-r1-build.log`、`/tmp/ff-r1-bft.log` |
+| 编译验证（本轮实跑） | `xcodebuild -scheme FlowFinderTests build` → **BUILD SUCCEEDED**（36s）；`build-for-testing` → **TEST BUILD SUCCEEDED**（10s），产物 `/tmp/ff-r1-derived/`；第二轮红灯修复后 `build-for-testing` 再跑仍 **TEST BUILD SUCCEEDED** | 【静态】2026-11-06，日志 `/tmp/ff-r1-build.log`、`/tmp/ff-r1-bft.log`、`/tmp/ff-r1-bft-r2.log` |
+| 工作区（当前） | 本地提交 `dd16b45` / `c43360c` / `f50e51d` 已收口；领先 `origin/feat/v0.9-overhaul` **132 提交未 push**；工作区只剩 `?? goto-paste.png`（临时截图，有意排除） | 【静态】`git status --short`、`git rev-list --count` |
 | 手动 XCTest 会话 | **本轮判定不可行，不再攻坚**：`build-for-testing` 产物中缺 `libXCTestBundleInject.dylib`、无 `.xctestconfiguration`，直接启动宿主缺关键注入库。编译级证据不能冒充回归通过 | 【静态】2026-11-06 产物核查 |
 | 工作区体量 | 顶层 24 个目录并存；主项目 2.6G，另有 `SMBFileManager` 3.8G、`评估视频` 7.3G、两版 UI 重做 draft；全仓 **511 份 md** | 【静态】`du` / `find` |
 | 文档体量 | `HANDOVER.md` 253KB、`REQUIREMENTS-LEDGER.md` 178KB，另有 5 份 AUDIT、8 份 PLAN/SPEC、STATUS、UI-VERIFY | 【静态】`ls -la docs/` |
@@ -57,7 +60,7 @@
 
 | 已验（可直接引用） | 未验（不得声称可用） |
 |---|---|
-| 全量 878/871/7（11-06 用户终端）；R1-A 新增的 5 条 XCTest 全部通过 | **修复后全量回归是否转绿（须用户终端复跑）** |
+| 两轮全量：878/871/7 与 900/897/3（11-06 用户终端）；R1-A 新增的 5 条 XCTest 两轮全部通过 | **修复后全量回归是否转绿（须用户终端按 §5 命令复跑）** |
 | D0 智能文件夹崩溃：断言级 + 真机 + 全量三层验证 | `DuplicateScan` 异步超时 4 例定性 |
 | A1 图标对比度 8.41:1（R3 截图校验） | `⌘,` 失效排查 |
 | A6 关于页描述完整、R3 收起药丸全宽、240 卡结构 | R3-4 底条拖动调档（合成事件不可靠，需真人拖） |
@@ -76,7 +79,7 @@
 | 1 | 编译级验证（agent 侧） | `build` 与 `build-for-testing` 均 SUCCEEDED | ✅ 2026-11-06 完成 |
 | 2 | **本地提交** 11-01～11-02 全部改动（含新测试文件与文档） | `git status --porcelain` 清空；**不 push**，push 单独确认 | ✅ 本批次收口，`goto-paste.png` 等临时截图排除 |
 | 3 | 事实表与交接文档回填 | 构建号、证据等级与 `defaults read` / 日志一致 | ✅ 本批次完成 |
-| 4 | **你终端跑全量回归**（发布前门禁） | 11-06 已跑 → 7 失败（R3 底坞口径与死条件），已定性修复；**复跑确认 0 失败**后才解除 R1-B 门禁 | 部分完成，命令见下 |
+| 4 | **你终端跑全量回归**（发布前门禁） | 11-06 已跑两轮：第一轮 7 失败（R3 底坞口径与死条件）、第二轮 3 失败（1 真缺陷 + 2 历史项），均已定性修复；**复跑确认 0 失败**后才解除 R1-B 门禁 | 部分完成，命令见下，详见 §5.3 |
 
 ```bash
 cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
@@ -84,10 +87,12 @@ cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
   -project FlowFinder/FlowFinder.xcodeproj -scheme FlowFinderTests \
   -destination platform=macOS -derivedDataPath /tmp/flowfinder-xctest-derived \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
-  -skip-testing:FlowFinderTests/FFBatch2IntegrationTests \
+  -skip-testing:FlowFinderTests/FFBatch2IntegrationTests/testHardcodedTokenBudget \
   -skip-testing:FlowFinderTests/FFChromeIconTests/testNavigationCallSitesUseResolver \
   -skip-testing:FlowFinderTests/FFBatchRenameTests/testBottomBarControlsArePainted
 ```
+
+**与 `STATUS-2026-10-31.md` §8 基线的唯一差异**：历史命令跳过整个 `FFBatch2IntegrationTests`（20 条用例）。11-06 第二轮无跳过实跑证明该类除 `testHardcodedTokenBudget` 外 19 条全绿，因此本门禁**只跳过那 1 条**，保留 19 条覆盖。`FFChromeIconTests/testNavigationCallSitesUseResolver` 第二轮同样通过，仍按历史基线保留跳过（该项依赖源码路径与图标解析环境，历史上有过波动）。跑完预期约 **897 条执行 / 0 失败**。
 
 **P1（P0 完成即开，规格已锁，不再澄清）**：R1 实施。四轴定稿为 hero 56→32（列表滚动触发，0.2s；展开 21px 标题 + 10px 项数，收起换面包屑）、窗口级条顺序「红绿灯 → ‹› → 侧栏折叠 → 左标签组 → 右标签组 → 搜索(点击展开) → 日夜 → 单双」、废除 26pt 工具栏行、面板头右侧 ⊞☰ / 👁 / ⋯ 每栏独立常驻。令牌真源 `docs/design/dashboard/assets/demos/demo.css:44-46`。按 Superpowers 纪律：先写布局断言测试 → 实现 → 真机 + 全量 → 同步台账与交接。
 
@@ -122,12 +127,28 @@ R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHero
 
 **验证状态**：`build-for-testing` TEST BUILD SUCCEEDED；`scripts/verify-r1-spec.swift` 22 断言 PASS。本轮另试 `xcodebuild test-without-building -xctestrun`（200s 上限）→ **TIMEOUT，测试会话仍未建立**，与 11-01 的 XPC 握手结论一致。**全量 0 失败仍须你终端复跑**；复跑前 R1-B 门禁不解除。
 
+## 5.3 2026-11-06 第二轮回归（900 / 897 / 3）与最终修复
+
+**背景**：上一轮给出的复跑命令漏带历史 skip flags，你终端按「无跳过」跑了 900 条。对比两个 xcresult 的 Test Case 集合可确认 22 条差值全部来自跳过项（见 §2 事实表）。R1-A 的 5 条 XCTest 两轮全绿。
+
+| # | 失败测试 | 定性 | 处置 |
+|---|---|---|---|
+| 1 | `FFDockActionTests/testActionRowVisibilityFollowsSelection` | **实现缺陷（第一轮修复未生效）**：上一轮只在 `updateExpandedBodyState()` 里改了 `!multipleSelection`，但 `refresh()` 开头无条件 `dockActionRow.isHidden = true`，多选分支在 `ExpandableDetailsBar.swift:3032`（旧行号）提前 `return`，那个重算永远走不到 | 抽出 `syncDockActionRowVisibility()` 作单一判定（`ExpandableDetailsBar.swift:2675`），`refresh()` 开头（`:2968`）与 `updateExpandedBodyState()`（`:2702`）共用；多选分支 `return` 前补 `updateExpandedBodyState()`（`:3042`），同时把卡内动作簇 / 大卡布局退回旧展开体，避免 R3-2 明令禁止的「两簇并存」 |
+| 2 | `FFBatchRenameTests/testBottomBarControlsArePainted` | **历史环境项**：按钮栏整条纯色（1 种颜色 ≤ 3），`STATUS-2026-10-31.md` §8 与 `HANDOVER` 顶部均列为跳过 | 不改业务代码；复跑命令显式跳过 |
+| 3 | `FFBatch2IntegrationTests/testHardcodedTokenBudget` | **历史棘轮漂移（两条断言）**：`130 > 127`（硬编码字体）、`17 > 9`（颜色字面量）。`d507619` 设预算时为 127/9，`f87d244` 时已是 130/17；最近 3 个提交没有新增 `NSFont.systemFont(ofSize:` | 不改业务代码、也不重设基线（一次抬两个预算等于移动球门）；复跑命令**只跳过这一条**，保留同类 19 条覆盖；清理列为 R1-B 任务 12 |
+
+**新发现（上一轮漏看）**：`xcresulttool get test-results summary` 的 `testFailures` 每个测试只保留**首条** `failureText`；`get test-results tests` 的 Test Case 子节点里 `testHardcodedTokenBudget` 实际有 **2 条 Failure Message**（字体 + 颜色）。以后定性红灯必须下钻到子节点，不能只看 summary。这也解释了 xcodebuild 输出里该测试名出现两次（一条失败断言一行）。
+
+**runtimeWarnings**：第二轮 9235 条（第一轮 8318），仍是 `PaneToolbar` / `FFLargeDetailsBody` 约束冲突重复上报，不影响红灯定性，随 R1-B 任务 8 废除 26pt 工具栏行一并处理。
+
+**验证状态（本轮实跑）**：`build-for-testing` → **TEST BUILD SUCCEEDED**（`/tmp/ff-r1-bft-r2.log`）；`scripts/verify-r1-spec.swift` → `FF_R1_SPEC_VERIFY: PASS (22 assertions)`。**全量 0 失败仍须你终端按 §5 命令复跑**；在此之前 R1-B 门禁不解除。
+
 ## 6. 冻结清单（P0 之前一律不动）
 
 | 冻结项 | 原因 |
 |---|---|
 | 历史目录归档 / 文档瘦身 | 需要单独裁定范围与备份，且会牵动 511 份 md 的引用 |
-| push 到 `origin` / 合并 `main` | 129 提交未验证，需你明确确认 |
+| push 到 `origin` / 合并 `main` | 132 提交未 push，需你明确确认 |
 | B4 查重页 + 任务中心、B5/B6、性能项 | `STATUS` §10 已判定前置条件未满足 |
 | 仪表盘几何裁定、R2 行高、R3 剩余确认项 | 属 P1 之后的逐批确认，不参与本轮 |
 | 在工作区再建新的状态类文档 | 会制造第六套口径；只更新本文件 |
