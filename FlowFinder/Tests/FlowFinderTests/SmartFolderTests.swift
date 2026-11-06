@@ -1,3 +1,4 @@
+import CoreServices
 import Darwin
 import XCTest
 @testable import FlowFinder
@@ -53,13 +54,44 @@ final class SmartFolderTests: XCTestCase {
     }
 
     /// I7：空条件 = 匹配不到任何文件（两个出口一致），不会把整个卷列出来。
+    /// 谓词必须是 Spotlight 格式谓词（非 NSPredicate(value: false) 常量谓词），
+    /// 否则 NSMetadataQuery 赋值时会抛 NSInvalidArgumentException (D0 修复)。
     func testEmptyCriteriaPredicateAndRawQueryMatchNothing() {
         let criteria = SmartFolderCriteria()
         let predicate = SmartFolderQuery.predicate(for: criteria)
-        XCTAssertEqual(predicate.predicateFormat, "FALSEPREDICATE")
+        // 不能是常量谓词 FALSEPREDICATE——NSMetadataQuery 不接受。
+        XCTAssertNotEqual(predicate.predicateFormat, "FALSEPREDICATE")
+        XCTAssertTrue(predicate.predicateFormat.contains("kMDItemFSName"))
+        // 对任意文件求值为 false（永不匹配）。
         XCTAssertFalse(predicate.evaluate(with: ["kMDItemFSName": "任意.pdf"]))
         XCTAssertEqual(SmartFolderQuery.rawQuery(for: criteria), "false")
         XCTAssertEqual(SmartFolderQuery.criteria(fromRawQuery: "false"), criteria)
+    }
+
+    /// D0 回归（2026-11-01 补）：NSMetadataQuery 必须真正**接受**空条件谓词。
+    ///
+    /// 这是锁住 D0 的端到端判据——原来那条测试（FALSEPREDICATE 断言）验证的只是
+    /// 「对象是合法 NSPredicate 且求值为 false」，从未验证「NSMetadataQuery 接受它」，
+    /// 而 `NSPredicate(value: false)` 常量谓词正是在赋值 `query.predicate` 时抛
+    /// `NSInvalidArgumentException (Unknown kind of NSPredicate … FALSEPREDICATE)`。
+    ///
+    /// 若有人改回常量谓词，本测试的下述赋值会抛 ObjC 异常使测试 runner 崩溃——
+    /// 全量必红且 xcresult 记录 crash，不会被静默放过（Swift 无法 catch ObjC 异常，
+    /// 崩溃本身就是失败信号；类名断言则保证在崩溃前先给出可读的失败说明）。
+    func testEmptyCriteriaPredicateIsAcceptedByNSMetadataQuery() {
+        let predicate = SmartFolderQuery.predicate(for: SmartFolderCriteria())
+        // 可读性前置断言：不能是常量谓词（NSConstantPredicate）。
+        let className = String(cString: object_getClassName(predicate))
+        XCTAssertFalse(className.contains("Constant"),
+                       "空条件谓词是常量谓词（\(className)），NSMetadataQuery 赋值时会抛异常")
+        // 端到端判据：赋值不抛异常即通过。不调 start()，无真实搜索活动。
+        // ⚠️ 必须先设 searchScopes 再赋 predicate——与 SmartFolderQueryController.start
+        // 的真实顺序一致（SmartFolder.swift:1235-1240）。实测：未设 scope 时 setter 的
+        // kind 检查可能不触发，赋值静默通过，测试会漏掉回归（与 crash.log 复现实验一致）。
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryLocalComputerScope]
+        query.predicate = predicate
+        XCTAssertNotNil(query.predicate)
     }
 
     /// I6：标签必须精确相等；「工作台」不能命中「工作」。

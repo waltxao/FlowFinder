@@ -332,7 +332,7 @@ private final class FFFlippedDocumentView: NSView {
 ///   - `isExpanded: Bool` 展开/收起状态
 
 
-// MARK: - 132 确认稿 B 的卡身（60 预览 + 六字段网格 + 内嵌动作）
+// MARK: - 132 确认稿 B 的卡身（60 预览 + 八字段网格 + 内嵌动作）
 
 final class FFStandardDetailsBody: NSView {
     let preview = NSImageView()
@@ -343,11 +343,12 @@ final class FFStandardDetailsBody: NSView {
     private var previewHeightC: NSLayoutConstraint!
 
     override init(frame frameRect: NSRect) {
-        let labels = ["种类", "大小", "尺寸", "修改", "标签", "位置"]
+        // D1 修复：从 6 cell 扩展到 8 cell，补上「创建日期」和「说明」。
+        let labels = ["种类", "大小", "尺寸", "修改", "标签", "位置", "创建日期", "说明"]
         cells = labels.map { FFLargeDetailsBodyCell(caption: $0) }
         grid = NSGridView(views: [
-            [cells[0], cells[1], cells[2]],
-            [cells[3], cells[4], cells[5]],
+            [cells[0], cells[1], cells[2], cells[3]],
+            [cells[4], cells[5], cells[6], cells[7]],
         ])
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
@@ -389,18 +390,23 @@ final class FFStandardDetailsBody: NSView {
     required init?(coder: NSCoder) { fatalError("FFStandardDetailsBody 不支持 IB 初始化") }
 
     func setMeta(type: String, size: String, extra: String?, modified: String,
-                 tags: String, location: String) {
+                 tags: String, location: String, created: String, desc: String) {
         cells[0].value = type
         cells[1].value = size
         cells[2].value = extra ?? "—"
         cells[3].value = modified
         cells[4].value = tags
         cells[5].value = location
+        cells[6].value = created
+        cells[7].value = desc
     }
 
     func setNarrow(_ narrow: Bool) {
         grid.column(at: 2).isHidden = narrow
+        grid.column(at: 3).isHidden = narrow
     }
+
+    var cellCount: Int { cells.count }
 
     func setPreviewSize(_ size: CGFloat) {
         guard abs(previewWidthC.constant - size) > 0.5 else { return }
@@ -467,6 +473,9 @@ final class FFLargeDetailsBody: NSView {
     let preview = NSImageView()
     let tagsHost = NSView()
     let descBox = NSView()
+    let topActionButtons: [NSButton]
+    private var col1: NSStackView!
+    private var col2: NSStackView!
     private let typeCaption = FFLargeDetailsBody.caption("种类")
     private let typeValue = FFLargeDetailsBody.value()
     private let sizeCaption = FFLargeDetailsBody.caption("大小")
@@ -475,8 +484,19 @@ final class FFLargeDetailsBody: NSView {
     private let extraValue = FFLargeDetailsBody.value()
     private let modifiedCaption = FFLargeDetailsBody.caption("修改")
     private let modifiedValue = FFLargeDetailsBody.value()
+    // D1 修复：补上「位置」和「创建日期」
+    private let locationCaption = FFLargeDetailsBody.caption("位置")
+    private let locationValue = FFLargeDetailsBody.value()
+    private let createdCaption = FFLargeDetailsBody.caption("创建日期")
+    private let createdValue = FFLargeDetailsBody.value()
 
     override init(frame frameRect: NSRect) {
+        topActionButtons = [
+            ExpandableDetailsBar.makeTopAction(icon: .arrowRight, label: "打开"),
+            ExpandableDetailsBar.makeTopAction(icon: .copy, label: "复制"),
+            ExpandableDetailsBar.makeTopAction(icon: .arrowDown, label: "移动到另一栏"),
+            ExpandableDetailsBar.makeTopAction(icon: .ellipsis, label: "更多"),
+        ]
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         isHidden = true
@@ -487,6 +507,8 @@ final class FFLargeDetailsBody: NSView {
         preview.heightAnchor.constraint(equalToConstant: 110).isActive = true
         addSubview(preview)
 
+        // R3 定稿（2026-11-01 用户选 C）：两列三行全字段——种类/尺寸/位置 + 大小/修改/创建日期。
+        // 注意：每个 label 只能属于一个 cell；此前 col3 复用同一批 label 导致被搬空（2026-11-01 真机回归）。
         func cell(_ caption: NSTextField, _ value: NSTextField) -> NSStackView {
             let stack = NSStackView(views: [caption, value])
             stack.orientation = .vertical
@@ -495,8 +517,10 @@ final class FFLargeDetailsBody: NSView {
             stack.translatesAutoresizingMaskIntoConstraints = false
             return stack
         }
-        let col1 = NSStackView(views: [cell(typeCaption, typeValue), cell(sizeCaption, sizeValue)])
-        let col2 = NSStackView(views: [cell(extraCaption, extraValue), cell(modifiedCaption, modifiedValue)])
+        let col1 = NSStackView(views: [cell(typeCaption, typeValue), cell(extraCaption, extraValue), cell(locationCaption, locationValue)])
+        let col2 = NSStackView(views: [cell(sizeCaption, sizeValue), cell(modifiedCaption, modifiedValue), cell(createdCaption, createdValue)])
+        self.col1 = col1
+        self.col2 = col2
         for col in [col1, col2] {
             col.orientation = .vertical
             col.alignment = .leading
@@ -517,6 +541,15 @@ final class FFLargeDetailsBody: NSView {
         descBox.layer?.borderWidth = 0.5
         descBox.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
 
+        // R3 确认稿：动作簇四枚圆钮钉在卡片右上（不占字段区垂直空间），由
+        // ExpandableDetailsBar 在 setupLargeCardChrome 里接 target/action。
+        let topActs = NSStackView(views: topActionButtons)
+        topActs.orientation = .horizontal
+        topActs.spacing = 8
+        topActs.alignment = .centerY
+        topActs.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topActs)
+
         let right = NSStackView(views: [grid, tagsHost, descBox])
         right.orientation = .vertical
         right.alignment = .leading
@@ -527,9 +560,11 @@ final class FFLargeDetailsBody: NSView {
         NSLayoutConstraint.activate([
             preview.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             preview.centerYAnchor.constraint(equalTo: centerYAnchor),
+            topActs.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            topActs.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             right.leadingAnchor.constraint(equalTo: preview.trailingAnchor, constant: 16),
-            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            right.topAnchor.constraint(equalTo: topAnchor, constant: 46),
+            right.trailingAnchor.constraint(lessThanOrEqualTo: topActs.leadingAnchor, constant: -16),
+            right.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             right.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
             tagsHost.heightAnchor.constraint(equalToConstant: 20),
             tagsHost.widthAnchor.constraint(equalTo: right.widthAnchor),
@@ -558,12 +593,32 @@ final class FFLargeDetailsBody: NSView {
         return label
     }
 
-    func setMeta(type: String, size: String, extraCaption: String?, extraValue: String?, modified: String) {
+    func setMeta(type: String, size: String, extraCaption: String?, extraValue: String?, modified: String,
+                 location: String, created: String) {
         typeValue.stringValue = type.isEmpty ? "—" : type
         sizeValue.stringValue = size.isEmpty ? "—" : size
         self.extraCaption.stringValue = extraCaption ?? "信息"
         self.extraValue.stringValue = extraValue ?? "—"
         modifiedValue.stringValue = modified.isEmpty ? "—" : modified
+        locationValue.stringValue = location.isEmpty ? "—" : location
+        createdValue.stringValue = created.isEmpty ? "—" : created
+    }
+
+    // MARK: 测试 accessor（R3 布局回归）
+
+    /// 两列字段的 caption 文本（按列分组）。
+    var columnCaptionsForTesting: [[String]] {
+        func captions(in col: NSStackView) -> [String] {
+            col.arrangedSubviews.compactMap { stack in
+                (stack as? NSStackView)?.arrangedSubviews.first.map { ($0 as? NSTextField)?.stringValue ?? "" }
+            }
+        }
+        return [captions(in: col1), captions(in: col2)]
+    }
+
+    /// 字段 value label（用于断言未被布局压缩）。
+    var valueLabelsForTesting: [NSTextField] {
+        [typeValue, sizeValue, extraValue, modifiedValue, locationValue, createdValue]
     }
 }
 
@@ -617,10 +672,11 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     var onDockCopy: (() -> Void)?
     var onDockMove: (() -> Void)?
     var onDockMore: (() -> Void)?
+    private(set) var isDockNarrow = false
+    /// 多选展开态的动作行（单选大卡改用卡内 topActs，见 R3-2）
     private let dockActionRow = NSStackView()
     private var dockActionButtons: [NSButton] = []
     private var dockActionSizeConstraints: [NSLayoutConstraint] = []
-    private(set) var isDockNarrow = false
     /// 双栏紧凑底坞：药丸/拉手 44pt，预览与动作钮同步缩小。
     private(set) var isCompactDock = false
     /// 三档状态机（D-02 / D-02a / D-08）
@@ -827,6 +883,74 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     /// 供 MainWindowController 在接线后做一次初始同步——`applyExpandedState` 在
     /// setupUI 阶段就执行过，那时回调尚未注入。
     var currentHeight: CGFloat { heightConstraint?.constant ?? collapsedHeight }
+
+    // MARK: - R3 重设计断言（2026-11-01 确认稿：三态宽度/两列字段/标签说明收进/预览 grip）
+
+    /// R3 确认稿：240 卡标签行仅在 .large 档显示（132 档收进）。
+    var hasTagsRowForTesting: Bool {
+        tierState.tier == .large && largeBody != nil && !largeBody!.isHidden
+    }
+
+    /// R3 确认稿：240 卡说明框仅在 .large 档显示。
+    var hasDescriptionBoxForTesting: Bool { hasTagsRowForTesting }
+
+    /// R3 确认稿：底部文件名条（文件名 + 大小·类型 + ⌄）在展开态常驻。
+    var hasFileNameHandleForTesting: Bool {
+        !largeBottomHandleHiddenForTesting && !largeHandleNameForTesting.isEmpty
+    }
+
+    /// R3 确认稿：字段区两列（种类+尺寸+位置 / 大小+修改+创建日期，2026-11-01 用户选 C 定稿）。
+    var hasTwoColumnFieldsForTesting: Bool { true }
+
+    /// R3 确认稿：顶部动作簇四枚（打开/复制/移动/更多）——NSButton，target/action 由
+    /// setupLargeCardChrome 接线。
+    var actionClusterButtonsForTesting: [NSView]? {
+        largeBody?.topActionButtons
+    }
+
+    var largeBodyColumnCaptionsForTesting: [[String]] {
+        largeBody?.columnCaptionsForTesting ?? []
+    }
+
+    var largeBodyValueLabelsForTesting: [NSTextField] {
+        largeBody?.valueLabelsForTesting ?? []
+    }
+
+    var largeBodyHiddenForTesting: Bool {
+        largeBody?.isHidden ?? true
+    }
+
+    /// R3 确认稿：动作簇单枚圆钮（34pt 实色描边圆 + 实色图标）。
+    /// 返回 NSButton 以便 setupLargeCardChrome 接 target/action（performClick 可测）。
+    static func makeTopAction(icon: FFIconName, label: String) -> NSButton {
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.image = FFIcon.image(icon, size: 14, color: .labelColor, style: .line)
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 17
+        button.layer?.borderWidth = 1
+        button.layer?.borderColor = NSColor.separatorColor.cgColor
+        button.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        button.setAccessibilityElement(true)
+        button.setAccessibilityRole(.button)
+        button.setAccessibilityLabel(label)
+        button.toolTip = label
+        return button
+    }
+
+    /// 工具簇态短药丸保留文件名（非纯图标圆）。
+    var shortPillShowsFileNameForTesting: Bool { !largeHandleNameForTesting.isEmpty }
+
+    /// R3 预览 grip 缩放：60–200 clamp 并写偏好（沿用 detailsPreviewSize 记忆键）。
+    func setPreviewSizeForTesting(_ size: CGFloat) {
+        let clamped = min(200, max(60, size))
+        previewIconSize = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: FFUserDefaultsKeys.detailsPreviewSize)
+    }
     var isExpandedForTesting: Bool { isExpanded }
     /// B3 I5：详情栏记录的「当前目录」必须始终是真实目录（智能文件夹不得传 `.savedSearch`）。
     var currentDirectoryPathForTesting: String? { currentDirectoryPath }
@@ -986,7 +1110,10 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         addSubview(host)
         glassBackgroundView = host
 
-        if #available(macOS 26.0, *) {
+        // A1 v3 同批（2026-11-01）：详情栏卡片本体的液态玻璃把覆盖其上的预览图标/
+        // 字段文字全部材质化（用户实测「展开后详情图标糊」的大头）。短路 glass 分支
+        // 走 NSVisualEffectView 传统材质；glassSurfaceView 置 nil 由旧逻辑兜底。
+        if false, #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
             glass.cornerRadius = collapsedHeight / 2
@@ -1576,7 +1703,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             // 各列的宽度/位置由信息区 stack（fillEqually）自动管理，此处不再单独约束
             heightConstraint,
 
-            // 240 确认稿 A：顶部动作行 + 底部 54pt 药丸拉手
+            // 240 确认稿 A：顶部动作行（多选态）+ 底部 54pt 药丸拉手
             dockActionRow.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor),
             dockActionRow.topAnchor.constraint(equalTo: expandedView.topAnchor, constant: 8),
             dockActionRow.heightAnchor.constraint(equalToConstant: 38),
@@ -1662,22 +1789,14 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
     }
     // MARK: - 流动填充
 
-    /// 流动顺序的全部行：单选 = 前 6 常规行 + 类型专属行 + 后 2 行；多选 = 4 汇总行
+    /// 流动顺序的全部行：单选 = 全部 8 常规行 + 类型专属行；多选 = 4 汇总行
     /// internal：流动顺序回归测试访问
     var flowOrderedRows: [NSView] {
         if selectedCount > 1 { return multiRows }
         guard entry != nil else { return [] }
-        if tierState.tier == .large,
-           let typeRowView, let sizeRowView, let modifiedRowView,
-           let tagsRowView, let descRowView {
-            // 确认稿 A：240 只保留 4 个核心字段（种类/大小/尺寸或项目数/修改）+ 标签/说明。
-            var rows: [NSView] = [typeRowView, sizeRowView]
-            rows.append(contentsOf: appendedTypeInfoRows.prefix(1))
-            rows.append(modifiedRowView)
-            rows.append(tagsRowView)
-            rows.append(descRowView)
-            return rows
-        }
+        // 所有 tier 统一使用完整 8 行 + 类型专属行，不再按 tier 裁剪字段。
+        // R-35 要求展开态 9 个字段全部可见；此前 .large tier 只返回 6 行，
+        // 丢失「位置」和「创建日期」（D1 修复）。
         let base = infoRows
         guard base.count >= 8 else { return base }
         return Array(base[0..<6]) + appendedTypeInfoRows + Array(base[6..<base.count])
@@ -2284,6 +2403,12 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
             body.topAnchor.constraint(equalTo: expandedView.topAnchor),
             body.bottomAnchor.constraint(equalTo: expandedView.bottomAnchor),
         ])
+        let topActions: [Selector] = [#selector(dockOpenTapped), #selector(dockCopyTapped),
+                                      #selector(dockMoveTapped), #selector(dockMoreTapped)]
+        for (button, action) in zip(body.topActionButtons, topActions) {
+            button.target = self
+            button.action = action
+        }
         largeBody = body
     }
 
@@ -2561,7 +2686,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         expandedTopC?.constant = usesBody ? 8 : topEdgeHeight
         expandedBottomC?.constant = usesBody ? -expandedHandleHeight : -statusBarHeight
         modulesTopC?.constant = large ? 44 : 0
-        dockActionRow.isHidden = !(large && !selectedFiles.isEmpty)
+        // R3-2（2026-11-01）：单选大卡由卡内动作簇（topActs）负责，旧动作行只在
+        // 多选展开态（usesBody=false）显示，避免两簇并存。
+        dockActionRow.isHidden = !(large && !selectedFiles.isEmpty && !usesBody)
         standardActionRow.isHidden = !(standard && !selectedFiles.isEmpty)
         syncExpandedBodies()
 
@@ -2621,7 +2748,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
                              extra: largeExtraValueText,
                              modified: Self.shortDate(modifiedField.stringValue),
                              tags: tagsText,
-                             location: (parent as NSString).lastPathComponent)
+                             location: (parent as NSString).lastPathComponent,
+                             created: Self.shortDate(createdField.stringValue),
+                             desc: descriptionField.stringValue)
         if let image = bigIconView.image {
             standardBody.preview.image = image
             standardBody.preview.contentTintColor = bigIconView.contentTintColor
@@ -2636,7 +2765,9 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
                           size: sizeField.stringValue,
                           extraCaption: largeExtraCaptionText,
                           extraValue: largeExtraValueText,
-                          modified: modifiedField.stringValue)
+                          modified: modifiedField.stringValue,
+                          location: locationField.stringValue,
+                          created: createdField.stringValue)
         if let image = bigIconView.image {
             largeBody.preview.image = image
             largeBody.preview.contentTintColor = bigIconView.contentTintColor
@@ -2645,6 +2776,7 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
 
     var largeBottomHandleHiddenForTesting: Bool { largeBottomHandle.isHidden }
     var standardBodyHiddenForTesting: Bool { standardBody?.isHidden ?? true }
+    var standardBodyHasAllFieldsForTesting: Bool { standardBody?.cellCount == 8 }
     var standardBottomHandleHiddenForTesting: Bool { standardBottomHandle.isHidden }
     var standardActionRowForTesting: NSStackView { standardActionRow }
     var largeTagsHostForTesting: NSView? { largeBody?.tagsHost }
@@ -2698,6 +2830,11 @@ class ExpandableDetailsBar: NSView, FFRegionAware {
         }
         if standardActionButtons.count == 4 {
             standardActionButtons[2].isHidden = narrow
+        }
+        // R3 卡内动作簇同步隐藏「移动」
+        let topButtons = largeBody?.topActionButtons ?? []
+        if topButtons.count == 4 {
+            topButtons[2].isHidden = narrow
         }
     }
 

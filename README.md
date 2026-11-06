@@ -7,15 +7,15 @@
 **流方达** · macOS 原生文件管理器 — Swift & AppKit · Rust Core · 原生双栏
 
 ![Version](https://img.shields.io/badge/version-0.8.0--beta-blue)
-![Build](https://img.shields.io/badge/build-26102601-lightgrey)
+![Build](https://img.shields.io/badge/build-26103101-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-macOS-green)
 ![Swift](https://img.shields.io/badge/Swift-5.9+-F05138)
 ![Rust](https://img.shields.io/badge/Rust-2021+-DEA584)
 ![License](https://img.shields.io/badge/license-MIT-brightgreen)
 
-🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载最新版](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2) · 📖 [交接文档](docs/HANDOVER.md) · 📝 [变更日志](CHANGELOG.md)
+🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载最新版](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2) · 📖 [交接文档（先读 §0）](docs/HANDOVER.md) · 📝 [变更日志](CHANGELOG.md)
 
-**当前状态：** 0.8.0 Beta · 构建 `0.8.0-26102601` · 分支 `feat/v0.9-overhaul` · 最新 Release [`v0.8.0-b2`](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2)
+**当前状态：** 0.8.0 Beta · 开发构建 `0.8.0-26103101` · 分支 `feat/v0.9-overhaul` · 最新 Release [`v0.8.0-b2`](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2)（`26102601`）
 
 </div>
 
@@ -36,7 +36,7 @@ FlowFinder（中文名：**流方达**）是一款专为 macOS 打造的原生�
 - **Finder 级交互**：原生拖拽（同卷移动 / 跨卷复制 / Cmd 切换）、Quick Look 空格预览、双栏布局
 - **跨面板文件操作**：一键复制 / 移动到对侧面板，文件夹可在对侧打开（⌘⇧C / ⌘⇧X）
 - **APFS CoW 复制**：clonefile 零拷贝复制，APFS 卷内复制瞬时完成
-- **按类型自动打标签**：基于扩展名规则的本地标签生成，标签写入 macOS 原生标签属性（格式与访达的完全兼容修正中）
+- **标签与智能文件夹**：Finder 7 色 + 原生 xattr 单源、标签管理页、自动规则与历史撤销、FSEvents 外部改名同步；标准 `.savedSearch` 智能文件夹与 Spotlight 只读结果页
 - **双视图**：列表视图（可拖列宽 + 排序）+ 网格视图（缩略图），跟随系统深浅色主题
 - **可定制详情栏**：底部液态玻璃详情栏 54 / 132 / 240pt 三档，文件名与路径完整换行，图标 48–200pt 与右键预设
 - **底栏工具簇**：查重、批量重命名、批量整理、任务中心按当前选中上下文出现，带任务注水进度与弹性开合
@@ -122,9 +122,9 @@ FlowFinder Native 相较于原 Tauri + React 版本有显著性能提升：
 
 ## 更新日志
 
-### v0.8.0 Beta（2026-10-26，当前版本）
+### v0.8.0 Beta（2026-10-26 发布 b2；当前开发构建 2026-10-31）
 
-> 完整逐轮记录见 [CHANGELOG.md](CHANGELOG.md)。最新 Release 为 [`v0.8.0-b2`](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2)（2026-10-26，构建 `26102601`）；上一版 [`v0.8.0-b1`](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b1)（2026-10-22，构建 `26102209`）。
+> 完整逐轮记录见 [CHANGELOG.md](CHANGELOG.md)。最新 Release 为 [`v0.8.0-b2`](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2)（2026-10-26，构建 `26102601`）；当前开发构建 `0.8.0-26103101`，尚未发布；上一版 [`v0.8.0-b1`](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b1)（2026-10-22，构建 `26102209`）。
 
 **侧栏与搜索**
 - 侧栏保留 个人收藏 / 位置 / 标签 三段；收藏右键支持 显示简介 / 在新标签页中打开 / 在新窗口中打开 / 上移 / 下移 / 从边栏中移除
@@ -140,11 +140,15 @@ FlowFinder Native 相较于原 Tauri + React 版本有显著性能提升：
 - 第四轮 UI/UX 审计修复：菜单契约、设置接线、对话框、主题与对比度、zh-Hans 本地化
 - 标签新建 / 改色 / 删除；侧栏宽度拖动；列表 / 网格与显示设置
 
+**B3 标签与智能文件夹（2026-10-30–31）**
+- Finder 7 色 + 无色；标签库与标签管理页；自动规则、历史运行撤销；FSEvents 外部改名提示（含 `/Volumes`）；SMB/只读卷会话内可见
+- 标准 `.savedSearch`（XML plist + FinderInfo）智能文件夹；侧栏区块、编辑器与搜索保存；Spotlight 只读结果页
+
 **质量基线**
-- XCTest 最后全量 **542 条 0 失败**（2026-10-24；跳过 2 条既有环境测试）
-- 2026-10-25 新增 1 条回归单测通过（`testSearchEnterWithEmptyQueryDoesNotOpenFirstItem`，0.914s；全套未重跑）
-- 自检 **153 + 20 轮布局压力 0 失败**；Rust **200 通过**
-- 真机补验：六个收藏、侧栏拖宽、标签新建/改色/删除、收藏右键 6 项、双栏/本栏搜索（2026-10-25；本地取证，未随公开仓库上传）
+- XCTest 全量 **863 执行 / 861 通过 / 2 条既有失败**（2026-10-31，`/tmp/ff-final-full-regression.log`；失败为详情栏两条自 `3665842` 起的既有项）
+- `SmartFolderTests` **94/94**；B3 新增 200 条（663→863）
+- 自检 **153 + 20 轮布局压力 0 失败**（2026-10-24，未重跑）；Rust **206**（未重跑）
+- 真机补验：六个收藏、侧栏拖宽、标签新建/改色/删除、收藏右键 6 项、双栏/本栏搜索（2026-10-25；本地取证，未随公开仓库上传）；B3 智能文件夹 UI/深色/AX 仍待补
 
 ### v0.7.6（2026-08-28）
 
@@ -389,14 +393,14 @@ Tools），`xcodebuild` 不可用，Swift XCTest 无法运行 —— 这是环�
 
 > ⚠️ `make swift-test` 会先结束正在运行的 FlowFinder 进程；运行前请保存工作。
 
-**当前质量基线（2026-10-25）**
+**当前质量基线（2026-10-31）**
 
 | 项 | 当次实测值 |
 |---|---|
-| XCTest 全量 | 542 条 0 失败（2026-10-24；跳过 2 条既有环境测试） |
-| 2026-10-25 新增回归 | `testSearchEnterWithEmptyQueryDoesNotOpenFirstItem` 通过（0.914s；全套未重跑） |
-| 应用内自检 | 153 项 + 20 轮布局压力 0 失败 |
-| Rust | 200 通过 0 失败 |
+| XCTest 全量 | 863 执行 / 861 通过 / 2 条既有失败（2026-10-31，`/tmp/ff-final-full-regression.log`） |
+| B3 智能文件夹 | `SmartFolderTests` 94/94 |
+| 应用内自检 | 153 项 + 20 轮布局压力 0 失败（2026-10-24，未重跑） |
+| Rust | 206 通过（未重跑） |
 | Release 产物 | `0.8.0-26102601`：CFBundleShortVersionString 0.8.0 / CFBundleVersion 26102601；codesign 校验通过；DMG/ZIP sha256 校验 OK（2026-10-26） |
 
 ### 项目结构
@@ -443,7 +447,7 @@ FlowFinder/
 │   ├── ACCEPTANCE.md             # 验收口径
 │   ├── REQUIREMENTS.md           # 按旅程组织的功能清单
 │   └── HANDOVER.md               # 交接文档（先读这篇）
-├── resources/ai-tools/           # AI Skill / MCP 快照（交接与复盘用）
+├── resources/ai-tools/           # AI Skill / MCP 快照（当前 skills-2026-10-31；指引见 MCP-AND-SKILLS.md）
 ├── scripts/                      # 构建、打包、桌面副本部署与集成测试
 ├── Makefile                      # 构建自动化
 └── README.md

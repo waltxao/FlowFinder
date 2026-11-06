@@ -1,6 +1,6 @@
 # FlowFinder AI 资源清单（MCP / Skill / 插件）
 
-> 整理日期：2026-10-22（第二十二轮 R-29 收尾时按用户要求入库）；**2026-10-23 增补**（R4 全量修复收尾时新增 `skills-2026-10-23/` 快照，见 §一·b 与 §三·b）；**2026-10-25 更新**（`flowfinder-docs-sync` 增加提交/推送/README 收口与真机 AX 坑；`flowfinder-xctest-batch-verification` 增加单测/修饰符/双栏搜索补充；证据目录 `docs/images/audit-2026-10-25-sidebar-search/` 含个人文件名，仅本地留存、未随仓库上传）。
+> 整理日期：2026-10-22（第二十二轮 R-29 收尾时按用户要求入库）；**2026-10-23 增补**（R4 全量修复收尾时新增 `skills-2026-10-23/` 快照，见 §一·b 与 §三·b）；**2026-10-25 更新**（`flowfinder-docs-sync` 增加提交/推送/README 收口与真机 AX 坑；`flowfinder-xctest-batch-verification` 增加单测/修饰符/双栏搜索补充；证据目录 `docs/images/audit-2026-10-25-sidebar-search/` 含个人文件名，仅本地留存、未随仓库上传）；**2026-10-31 更新**（本轮使用/直接相关的 27 个 FlowFinder、macOS、设计、交付与 Skill 维护类 Skill 已整目录同步为 `skills-2026-10-31/`；新增 §一·d 当前快照与 §六「按任务选 Skill」接手指引；旧 `skills/` 与 `skills-2026-10-23/` 保留为历史快照）。
 > 本目录 `resources/ai-tools/` 是本项目开发协作所用 AI 资源的**项目内快照**，便于交接与追溯。
 > 运行时的权威来源仍是本机目录（见下表），此处为副本；更新副本时请整目录重新拷贝。
 
@@ -8,12 +8,15 @@
 
 ```
 resources/ai-tools/
-├── MCP-AND-SKILLS.md        # 本清单
-├── skills/                  # 2026-10-22 快照（15 个，源自 ~/.qoder-cn/skills/，历史轮次工作流）
-├── skills-2026-10-23/       # 2026-10-23 增补快照（19 个，源自 ~/.qoder/skills/，R4 审计/修复/验证工具链）
+├── MCP-AND-SKILLS.md        # 本清单 + 按任务选 Skill 指引
+├── skills-2026-10-31/       # 2026-10-31 当前快照（27 个，源自 ~/.qoder-cn/skills/，本轮使用/直接相关）
+├── skills/                  # 2026-10-22 历史快照（15 个，源自 ~/.qoder-cn/skills/）
+├── skills-2026-10-23/       # 2026-10-23 历史快照（19 个，源自 ~/.qoder/skills/）
 └── plugins/
     └── grillme-matt/0.1.0   # 拷问式开发工作流插件（源自 Qoder 插件缓存）
 ```
+
+> 交接时优先使用 `skills-2026-10-31/`；`skills/` 与 `skills-2026-10-23/` 只用于追溯旧工作流。
 
 ### 一·b、`skills-2026-10-23/`（19 个，484 KB）
 
@@ -58,6 +61,69 @@ resources/ai-tools/
 | flowfinder-docs-sync | 增加「提交、推送与 README」段：fetch/差异审阅/显式路径 add/分组提交/大文件与密钥检查/推送后回写哈希/README 徽章与 Release 资产核对/技能副本同步；增加「真机验证补充」：CGEvent 修饰符复位、双栏搜索语义、临时收藏右键清理、详情栏残留已知问题 |
 | flowfinder-xctest-batch-verification | 增加 2026-10-25 补充：单测不等于全量基线、Command 修饰符残留复位、真机会话禁用 `make swift-test`、双栏搜索先设范围再输入 |
 
+### 一·d、`skills-2026-10-31/`（当前快照，27 个，988 KB）
+
+来源：`~/.qoder-cn/skills/`（2026-10-31 运行时）。每个目录均与运行时副本 `diff -rq --exclude='.DS_Store'` 一致（27/27 通过）。
+
+**FlowFinder 专属（5 个）**
+
+| Skill | 用途 / 何时用 |
+|---|---|
+| flowfinder-docs-sync | 每次代码/测试/版本/设计决策变更后，同轮更新台账与交接；收尾、发版、交接触发 |
+| flowfinder-sdd-build-isolation | SDD/子代理多任务实施：只用 xcodebuild（-target + SYMROOT/OBJROOT），禁用 `make build` 与 `make swift-test`；新源/测试目标注册 |
+| flowfinder-ledger-claims-audit | 台账/R4 声称与当轮实测逐条对账，输出「冲突 / 成立 / 未验」三段 |
+| flowfinder-handover-baseline-audit | 接手/交接前只读体检：分支、桌面副本、证据、文档旧数字、镜像隔离 |
+| flowfinder-live-ui-regression | 收藏复点、清空搜索 Return 两条导航缺陷的真机复跑闭环 |
+
+**macOS / AppKit 验证与取证（7 个）**
+
+| Skill | 用途 / 何时用 |
+|---|---|
+| macos-app-ui-verification | 已运行 App 截图、像素测量、坐标点击、窗口遮挡/TCC 阻塞取证 |
+| macos-isolated-app-ui-verification | 独立 Bundle ID 临时副本、canonical PID、AX 几何 + 窗口截图、偏好恢复 |
+| macos-appkit-ui-testing | AppKit 布局回归 XCTest 编排 + 20 轮压力 + 实机验收 |
+| appkit-layout-tdd | AppKit 布局改动的红绿 TDD、只读帧快照与纯几何断言 |
+| macos-bundle-id-isolation-verification | 核对产物 Info.plist / codesign / lsappinfo，验证 Bundle ID 隔离是否真实 |
+| macos-app-crash-hang-forensics | `.ips` 抢救、UUID 对齐、`atos` 符号化、`sample` 区分卡死与阻塞 |
+| macos-app-crash-ips-triage | `.ips` faultingThread / usedImages 对齐与 2/2 复现 |
+
+**设计 / 视觉 / 图标（4 个）**
+
+| Skill | 用途 / 何时用 |
+|---|---|
+| visual-confirmation-loop | 真实比例、可切换状态的 HTML 对比稿；每轮只问一个问题 |
+| visual-confirmation-tdd-loop | 视觉/行为取舍 → 对比稿 → 冻结 → 失败测试 → 真机取证 → 文档同步 |
+| layered-product-redesign | 全产品重设计：L0 UI → L1 架构 → L2 功能 → L3 图标 → L4 页面逐层锁定 |
+| native-icon-library-migration | SF Symbols + Phosphor 图标迁移、名称校验、缓存/fallback、联系表回归 |
+
+**交付 / 审计 / 流程（7 个）**
+
+| Skill | 用途 / 何时用 |
+|---|---|
+| xcode-dated-build-number | `A.B.C-yymmddxx` 构建号：同日递增、跨日重置、make 接线与 UI 显示 |
+| iteration-build-version-stamp | 每轮迭代构建戳：fixture、Make 恰好递增一次、最终 `.app` 核验 |
+| feature-branch-github-release | 功能分支发 GitHub Release：`--target`、tag、资产、sha256、公开隐私 |
+| requirement-docs-code-audit | 需求/台账/代码漂移审计，按旅程输出覆盖矩阵与 P0/P1/P2 |
+| settings-wiring-audit | 只读审计设置项是否真正接线并改变行为（裸键/调用方/FFI/测试） |
+| plan-code-hypothesis-validation | 计划内嵌代码按「待验证假设」执行：RED/反事实探针、裁定与 errata |
+| web-access | 所有联网搜索、抓取、登录后操作的统一入口 |
+
+**Skill 维护 / 会话取证（3 个）**
+
+| Skill | 用途 / 何时用 |
+|---|---|
+| session-skill-update | 从来源会话创建/更新 Skill：有界读取、备份、diff/PyYAML/资源引用验证 |
+| skill-update-evidence-loop | 从会话取证更新 Skill，并对 references 中的 HTML/JS 做静态检查与浏览器几何断言 |
+| chat-session-evidence-verification | 只读核实会话证据，输出「已核实 / 与声称冲突 / 未读」三段式台账 |
+
+**方法论（1 个）**
+
+| Skill | 用途 / 何时用 |
+|---|---|
+| superpowers | brainstorming → writing-plans → TDD → subagent-driven-development → code review |
+
+> **最近使用**：本轮（2026-10-31 交接数据/仪表盘同步）直接使用 `flowfinder-docs-sync`；B3 收口与验收链路涉及 `flowfinder-sdd-build-isolation`、`flowfinder-ledger-claims-audit`、`flowfinder-live-ui-regression`、`macos-app-ui-verification`、`macos-isolated-app-ui-verification`、`visual-confirmation-*`、`iteration-build-version-stamp`、`feature-branch-github-release` 与 `superpowers`。
+
 ## 二、MCP 服务（Qoder 会话内使用，无法以文件形式入库，仅登记）
 
 | MCP | 在本项目中的用途 |
@@ -68,7 +134,7 @@ resources/ai-tools/
 | context7 | 第三方库文档查询（Swift/AppKit/Rust 相关） |
 | builtin（会话管理） | 跨会话交接与子任务 |
 
-## 三、Skill 快照（`skills/`，15 个，2026-10-22 历史快照）
+## 三、历史快照（`skills/`，15 个，2026-10-22；仅供追溯）
 
 | Skill | 用途 / 触发场景 |
 |---|---|
@@ -94,16 +160,51 @@ resources/ai-tools/
 | 插件 | 版本 | 说明 |
 |---|---|---|
 | grillme-matt | 0.1.0 | 完整拷贝（grill-with-docs / domain-modeling / to-spec / to-tickets / implement / tdd / code-review / dev-router）。`tdd` 与 `implement` 在 J3-10 等轮次实际驱动红绿循环 |
-| superpowers | 6.3.0 | 以用户级 Skill 形式快照于 `skills/superpowers`（插件缓存 772K 未整拷，SKILL.md 与 references 均在） |
+| superpowers | 6.3.0 | 当前快照见 `skills-2026-10-31/superpowers/`；历史快照 `skills/superpowers/` 仍保留。插件缓存未整拷，SKILL.md 与 references 均在 |
 
 ## 五、快照与运行时来源对照
 
 | 资源 | 项目内路径 | 运行时来源 |
 |---|---|---|
-| 15 个 Skill（2026-10-22） | `resources/ai-tools/skills/<name>/` | `~/.qoder-cn/skills/<name>/` |
-| 19 个 Skill（2026-10-23） | `resources/ai-tools/skills-2026-10-23/<name>/` | `~/.qoder/skills/<name>/` |
+| **27 个 Skill（2026-10-31，当前）** | `resources/ai-tools/skills-2026-10-31/<name>/` | `~/.qoder-cn/skills/<name>/` |
+| 15 个 Skill（2026-10-22，历史） | `resources/ai-tools/skills/<name>/` | `~/.qoder-cn/skills/<name>/` |
+| 19 个 Skill（2026-10-23，历史） | `resources/ai-tools/skills-2026-10-23/<name>/` | `~/.qoder/skills/<name>/` |
 | grillme-matt | `resources/ai-tools/plugins/grillme-matt/0.1.0/` | `~/.qoder-cn/plugins/cache/qoder-marketplace/grillme-matt/0.1.0/` |
-| superpowers 插件完整缓存 | 未整拷（skills/superpowers 已含核心） | `~/.qoder/plugins/cache/qoder-marketplace/superpowers/6.3.0/` |
+| superpowers 插件完整缓存 | 未整拷（当前快照已含核心） | `~/.qoder/plugins/cache/qoder-marketplace/superpowers/6.3.0/` |
 
-> 副本日期：2026-10-22 / 2026-10-23。Skill 会随插件更新演进，以运行时版本为准；本快照用于交接时理解「当时的工作流是什么」。
-> 交接提示：接手 Agent 若在本机运行，直接用运行时 Skill（名字见两份快照目录）；若在别的机器，把 `skills-2026-10-23/` 对应目录拷回自己的用户级 Skill 目录即可恢复同一套工具链（脚本相对路径以各 SKILL.md 的 base directory 为准）。
+> 副本日期：**2026-10-31（当前）** / 2026-10-22 / 2026-10-23（历史）。Skill 会随插件更新演进，以运行时版本为准。
+> 交接提示：优先把 `skills-2026-10-31/` 对应目录恢复为 `~/.qoder-cn/skills/<name>/`；历史快照只用于理解旧轮次工作流。
+
+## 六、按任务选 Skill（接手指引）
+
+| 你要做的事 | 首选 Skill | 配合 / 备注 |
+|---|---|---|
+| 改完代码/测试/版本/文档后收口 | `flowfinder-docs-sync` | 同轮更新台账与交接；只写当次实测数字 |
+| 多任务 SDD / 子代理实施 | `flowfinder-sdd-build-isolation` | `superpowers`（writing-plans / subagent-driven-development / TDD） |
+| 接手或交接前体检 | `flowfinder-handover-baseline-audit` | `flowfinder-ledger-claims-audit` |
+| 台账/R4 声称逐条对账 | `flowfinder-ledger-claims-audit` | 先跑 /tmp 镜像基线，再真机取证 |
+| 两条导航缺陷真机复跑 | `flowfinder-live-ui-regression` | `macos-app-ui-verification` |
+| 真机 UI、像素、窗口遮挡、TCC | `macos-app-ui-verification` | `macos-isolated-app-ui-verification` |
+| 隔离副本验收 / Bundle ID 隔离 | `macos-isolated-app-ui-verification` | `macos-bundle-id-isolation-verification` |
+| AppKit 布局回归 | `macos-appkit-ui-testing` | `appkit-layout-tdd` |
+| 崩溃 / 卡死取证 | `macos-app-crash-hang-forensics` | `macos-app-crash-ips-triage` |
+| UI 方案取舍 / 视觉确认 | `visual-confirmation-loop` | `visual-confirmation-tdd-loop` |
+| 全产品重设计 | `layered-product-redesign` | 逐层冻结，L0–L4 未过完不进入实现 |
+| 图标体系迁移 | `native-icon-library-migration` | SF Symbols + Phosphor + 联系表回归 |
+| 构建号 / 发布 | `xcode-dated-build-number` | `iteration-build-version-stamp`、`feature-branch-github-release` |
+| 需求 / 设置审计 | `requirement-docs-code-audit` | `settings-wiring-audit` |
+| 计划里含完整代码 | `plan-code-hypothesis-validation` | 先跑 RED/反事实探针，再按裁定实施 |
+| 会话沉淀 / 更新 Skill | `session-skill-update` | `skill-update-evidence-loop`、`chat-session-evidence-verification` |
+| 联网搜索 / 抓取 | `web-access` | 所有网络操作统一入口 |
+| 任何开发流程 | `superpowers` | 头脑风暴 → 计划 → TDD → 子代理 → 评审 |
+
+**最小必装集合（本机接手）**：`flowfinder-docs-sync`、`flowfinder-sdd-build-isolation`、`flowfinder-handover-baseline-audit`、`flowfinder-ledger-claims-audit`、`macos-app-ui-verification`、`macos-isolated-app-ui-verification`、`superpowers`。
+
+**恢复方法**：
+
+```bash
+rsync -a resources/ai-tools/skills-2026-10-31/<name>/ ~/.qoder-cn/skills/<name>/
+diff -rq --exclude='.DS_Store' ~/.qoder-cn/skills/<name> resources/ai-tools/skills-2026-10-31/<name>
+```
+
+**维护规则**：运行时 Skill 更新后，整目录重新拷贝到 `skills-2026-10-31/` 并跑上面的 `diff -rq`；不要只改副本。旧快照不删除，只标注历史。

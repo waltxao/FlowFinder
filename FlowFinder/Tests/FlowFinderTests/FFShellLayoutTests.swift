@@ -441,11 +441,21 @@ final class FFShellLayoutTests: XCTestCase {
         let defaults = UserDefaults.standard
         let oldHidden = defaults.object(forKey: "sidebar_hidden")
         defaults.removeObject(forKey: "sidebar_hidden")
+        // 侧栏宽度同样来自共享偏好域（com.flowfinder.native，与真机同 bundle id）。
+        // 真机拖动侧栏会写入 sidebar_width（如走查后 183.5 → 首帧 1400-183.5=1216.5 ≥ 1200
+        // 使本测试失败，2026-11-01 全量）。移除后回落到代码默认 220（1400-220=1180 < 1200）。
+        let oldSidebarWidth = defaults.object(forKey: "sidebar_width")
+        defaults.removeObject(forKey: "sidebar_width")
         defer {
             if let oldHidden {
                 defaults.set(oldHidden, forKey: "sidebar_hidden")
             } else {
                 defaults.removeObject(forKey: "sidebar_hidden")
+            }
+            if let oldSidebarWidth {
+                defaults.set(oldSidebarWidth, forKey: "sidebar_width")
+            } else {
+                defaults.removeObject(forKey: "sidebar_width")
             }
         }
 

@@ -906,6 +906,11 @@ public class SettingsWindowController: NSWindowController {
         let descLabel = NSTextField(labelWithString: "原生 macOS 文件管理器，双面板、标签、查重、按类型自动分类")
         descLabel.font = NSFont.systemFont(ofSize: 12)
         descLabel.textColor = NSColor.secondaryLabelColor
+        // 2026-11-01 审计 A6：单行 label 无宽度上限时按 intrinsic 宽画出容器右缘，
+        // 「按类型自动分类」尾部被裁（真机复现）。允许两行换行并限制在卡片内宽。
+        descLabel.lineBreakMode = .byWordWrapping
+        descLabel.maximumNumberOfLines = 2
+        descLabel.alignment = .center
         descLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let copyrightLabel = NSTextField(labelWithString: "© 2026 FlowFinder. 保留所有权利。")
@@ -936,6 +941,8 @@ public class SettingsWindowController: NSWindowController {
             infoStack.topAnchor.constraint(equalTo: infoContainer.topAnchor, constant: 16),
             infoStack.bottomAnchor.constraint(equalTo: infoContainer.bottomAnchor, constant: -16),
             buildLabel.widthAnchor.constraint(lessThanOrEqualTo: infoContainer.widthAnchor, constant: -32),
+            // A6：描述行同样限制在卡片内宽（intrinsic 宽超出时按两行换行，不再画出右缘）。
+            descLabel.widthAnchor.constraint(lessThanOrEqualTo: infoContainer.widthAnchor, constant: -32),
         ])
 
         let aboutRow = SettingsRowView(title: "", desc: "")

@@ -6,7 +6,7 @@ import Foundation
 /// 智能文件夹的搜索条件集合。
 ///
 /// 语义：不同条件之间为 AND；`extensions` 内部为 OR；`tags` 为 AND（全部命中）。
-/// 空条件表示「不匹配任何文件」（predicate = FALSEPREDICATE、RawQuery = `false`），
+/// 空条件表示「不匹配任何文件」（predicate = 永不匹配的格式谓词、RawQuery = `false`），
 /// 避免一个没有条件的智能文件夹列出整个卷。Task 3 的编辑器会拒绝保存空条件。
 struct SmartFolderCriteria: Equatable {
     var nameContains: String?
@@ -140,7 +140,12 @@ enum SmartFolderQuery {
         }
 
         // 空条件仍是「匹配不到任何文件」：不把排除文件夹当成唯一条件（那会列出全部文件）。
-        guard !parts.isEmpty else { return NSPredicate(value: false) }
+        // 不能用 NSPredicate(value: false)——它是常量谓词，NSMetadataQuery 赋值时会抛
+        // NSInvalidArgumentException (FALSEPREDICATE)。用一个 Spotlight 能解析但永不匹配的
+        // 格式谓词：文件名不可能包含 NUL 字符（\u{0}）。
+        guard !parts.isEmpty else {
+            return NSPredicate(format: "kMDItemFSName CONTAINS %@", "\u{0}")
+        }
         parts.insert(NSPredicate(format: "%K != %@", folderExclusionKey, folderContentType), at: 0)
         return NSCompoundPredicate(andPredicateWithSubpredicates: parts)
     }

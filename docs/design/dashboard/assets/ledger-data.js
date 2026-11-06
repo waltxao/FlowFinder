@@ -1,9 +1,226 @@
 // 自动生成：node docs/design/dashboard/scripts/extract-ledger.mjs --write
 window.DASHBOARD_LEDGER = {
-  "generatedAt": "2026-10-29T04:40:21.954Z",
+  "generatedAt": "2026-10-30T23:37:33.737Z",
   "source": "docs/REQUIREMENTS-LEDGER.md",
   "since": "2026-10-26",
   "entries": [
+    {
+      "date": "2026-10-31",
+      "text": "**完整交接指引补全（用户指令）** —— `docs/HANDOVER.md` 新增 **§0 交接指引**：适用对象/快照、先读顺序、当前状态、第一天接手清单、验证命令卡、工作方式、代码与文档地图、交接物清单、风险与坑、交接验收、每轮收尾；§11 精简清单改为指向 §0，并修正 `make build && make demo` 双递增风险与 Rust 200→206 表述；README 交接入口标注「先读 §0」。未改 Swift/Rust/测试/版本，XCTest 未重跑（基线 863/861）。未 commit/push。",
+      "moduleIds": [],
+      "batch": null
+    },
+    {
+      "date": "2026-10-31",
+      "text": "**技能快照与接手指引更新（用户指令）** —— 新增 `resources/ai-tools/skills-2026-10-31/`（**27 个，988 KB**，源自 `~/.qoder-cn/skills/`），逐目录 `diff -rq --exclude='.DS_Store'` **27/27 一致**；`MCP-AND-SKILLS.md` 增加 §一·d 当前快照、§六「按任务选 Skill」、最小必装集合、恢复命令与维护规则；旧 `skills/`（15 个）、`skills-2026-10-23/`（19 个）标为历史，不删除。未改 Swift/Rust/测试，XCTest 未重跑（基线 863/861）。未 commit/push。",
+      "moduleIds": [],
+      "batch": null
+    },
+    {
+      "date": "2026-10-31",
+      "text": "**交接数据与设计仪表盘统一 / 旧交接文档移除** —— 按既有 skip 列表复跑全量 **863 执行 / 861 通过 / 2 条既有失败**（`/tmp/ff-final-full-regression.log`），`SmartFolderTests` 94；统一 HANDOVER/台账/仪表盘版本 **26103101**、HEAD `f87d244`；仪表盘 `data.js` meta/标签管理验收/智能文件夹证据、`MODULE-INVENTORY.md`、`project-data.js`、`ledger-data.js`、`sync-data.js`、`data.test.mjs` 同步；删除 `docs/交接文案-2026-10-22.md`、`docs/交接文案-2026-10-23.md`、`docs/archive/2026-10/交接文案-2026-10-20.md`、`docs/design/archive/handover-legacy.html` 及仪表盘旧 handover 引用；仓库外旧 `flowfinder-handover/` 移至 `_archive/2026-10-31/`；`docs/HANDOVER.md` 为唯一交接入口；README/CHANGELOG 同步当前构建与 B3。**仪表盘 data tests 18/18、smoke ok**。未改 Swift/Rust；未 commit/push。",
+      "moduleIds": [
+        "list",
+        "tag-manager"
+      ],
+      "batch": "B3"
+    },
+    {
+      "date": "2026-10-31",
+      "text": "**B3 智能文件夹终审加固 + 部署** —— 终审修复 C1/I1–I7：外部 `.savedSearch` 非无损时改名改为字节级移动（`isLossless`，括号 AND/重复键/日期残余均判非无损）、返回/前进按路径重回虚拟源、「编辑条件…」入口、不可读文件行与外部变更重载、谓词与 Finder 文件语义一致、标题「名称 · 智能」、虚拟路径隔离（持久化/全局搜索/工具可用性）、上限提前截断；`$time.iso` 全串锚定。全量 **863/861（2 条既有失败）**，`SmartFolderTests` 94；`make build` → **0.8.0-26103101**。未验：真机 UI/深色/AX、SMB 未索引、超大结果分页、外部改名/删除刷新打开标签页。未 push。",
+      "moduleIds": [
+        "tabs"
+      ],
+      "batch": "B3"
+    },
+    {
+      "date": "2026-10-31",
+      "text": "**B3 智能文件夹 C1 残留收口（`$time.iso` 日期锚定）** —— 旧 `dateValue` 只检查前缀/后缀，`ISO8601DateFormatter` 会解析前缀并忽略尾随垃圾，`kMDItemUserTags == \"工作\" && kMDItemFSContentChangeDate >= $time.iso(2026-10-31T10:00:00Z && kMDItemFSName == \"*报表*\"cd)` 被判为无损，重写时丢掉 `iso(...)` 内的名称条件。现 `canonicalDate(fromISO:)` 要求括号内整串与 formatter 规范输出逐字符相等（`iso(_:)` 形式与小数秒形式），任何尾随内容、内部 `&`/`／`/`)` 或前后空白都返回 nil。效果：上述嵌套查询 `isLossless == false`、`modifiedAfter == nil`、标签「工作」保留、改名走字节级 `moveItem`；规范日期查询仍无损且日期精确恢复。**测试**：`SmartFolderTests` **94 条 0 失败**（上一轮 92 + 新增 2）。本行同时更正上一轮「`dateValue` 只接受完整比较」的表述。未 push。",
+      "moduleIds": [],
+      "batch": "B3"
+    },
+    {
+      "date": "2026-10-31",
+      "text": "**B3 智能文件夹 C1 残留收口（括号内 AND 组）** —— `SmartFolderQuery.parse` 对「去括号后仍含顶层 `&&`/`／／`、且未被扩展名 OR 组整体消费」的子句一律计为未识别；`stringValue` 改为锚定解析（引号字面量后只允许可选 `cd` 与空白），`numberValue` 只接受完整比较（`dateValue` 的前缀解析缺陷见上一行更正），括号内剩余文本不再被吞进名称/标签值（旧实现产出 `工作\" && kMDItemUserTags == \"账单` 这类垃圾值且判无损）。两条外部 RawQuery（名称 AND 组、标签 AND 组）均 `isLossless == false`、重命名前后字节一致。**行为说明**：外部 `.savedSearch` 若只有一个整体不可识别的组（仅非扩展名 OR 组，或仅括号内 AND 组），可识别条件为 0 → `parse` 返回 `nil` → 归入「无法读取」，不会退化成空条件或列出全量文件。**测试**：`SmartFolderTests` **92 条 0 失败**（上一轮 90 + 新增 2），连同 `FFSidebarB2Tests` 10、`PaneStateDeleteFilterTests` 7 合计 **109 条 0 失败**；全量未重跑（基线 846/844，2 条既有失败）。未 push。",
+      "moduleIds": [],
+      "batch": "B3"
+    },
+    {
+      "date": "2026-10-31",
+      "text": "**B3 智能文件夹整分支评审修复（C1 + I1–I7）** —— ① **C1 非无损**：`SmartFolder.isLossless`（sidecar 或 RawQuery 全子句识别）；非无损改名 `moveItem` 字节级搬动（不重写），`update`/编辑器拒绝（`notEditable`）；字节一致测试。② **I1**：`PaneState.smartFolderLocations` 路径→文件夹，`goBack`/`goForward` 重新进入虚拟源；导航测试。③ **I2**：侧栏「编辑条件…」（无损可用/非无损置灰 + tooltip）→ 窗口作用域 `.editSmartFolderRequested` → 同一编辑器；通知 payload 测试。④ **I3**：`unreadableFolders` → 侧栏禁用「无法读取」行（仅 Finder 显示）；`SmartFolderDirectoryWatcher`（FSEvents，注入式）+ 应用激活兜底 reload，内容不变不广播；服务级测试。⑤ **I4**：predicate/RawQuery 无条件 `kMDItemContentType != \"public.folder\"`；文件夹/文件对 + RawQuery 一致性测试。⑥ **I5**：`SmartFolderDisplay.headerTitle`「名称 · 智能」+ 面包屑 `setSmartFolder`；标题测试。⑦ **I6**：`SmartFolderActionPolicy.directoryPath` 守卫上次路径持久化、⌘⇧F 搜索根、工具上下文/目录工具；纯决策测试。⑧ **I7**：提取到 `maxResults` 停止并携带 `truncated`；纯截断测试。**测试**：聚焦 **104 条 0 失败**（SmartFolder 87 / Sidebar 10 / PaneStateDeleteFilter 7）；全量未重跑（基线 846/844，2 条既有失败）。**计划勘误 + 延后 minor M1/M3–M14** 见 `HANDOVER.md` §1.51 与 `.superpowers/sdd/2026-10-30-b3-smart-folders/final-fix-report.md`。未 push。",
+      "moduleIds": [
+        "sidebar",
+        "top-bar"
+      ],
+      "batch": "B3"
+    },
+    {
+      "date": "2026-10-30",
+      "text": "**B3 智能文件夹（.savedSearch + Spotlight 结果页）** —— Finder 格式真机验证（XML plist + FinderInfo + Saved Searches；探针命中已知文件）；新增 `SmartFolder` 条件/编解码、`SmartFolderService`（穿越校验/大小写改名/失败清理）、侧栏区块、编辑器 + 搜索保存、`PaneState.smartFolder` 虚拟源与只读守卫、未索引/部分索引提示、查询挂起/恢复、规则抑制。全量 **846/844（2 条既有失败）**，`SmartFolderTests` 80 条；`make build` → **0.8.0-26103004**。未验：真机 UI 走查、SMB 未索引、超大结果分页、外部改名/删除刷新、深色/AX。未 push。",
+      "moduleIds": [
+        "sidebar"
+      ],
+      "batch": "B3"
+    },
+    {
+      "date": "2026-10-30",
+      "text": "**B3 标签系统收口（Task 1–10，`9aba2e8..fb4faa6` + 本轮）** —— ① **xattr 单源**：文件侧只读写 `com.apple.metadata:_kMDItemUserTags`（`TagService`/`NativeTagIO`），旧 `com.flowfinder.tags` 仅作迁移来源并可写时删除；② **7 色 + 无色**：`TagColor` 修正 Finder 索引映射（1 灰…7 橙），全部 UI 只提供 7 色 + 无色；③ **标签库**：`TagLibrary.json`（新建/重命名/合并/删除/改色/排序，旧 `sidebarTags` 迁移）；④ **标签管理页**：窄 416 / 宽 800×560，列表 46pt + 详情 + 新建/合并/删除 sheet（影响文件数异步）；⑤ **规则**：模型/引擎/JSON/运行记录（保留 20 次）/历史撤销（逐项校验，冲突 sheet）/单次 ≤5000 上限（超限跳过并提示，可手动运行）；目录加载自动运行；⑥ **Finder 同步**：FSEvents 外部改名按路径配对检测 +「改名为/合并到/忽略」；**裁定 R9 新增 `/Volumes` 自包含 watcher**（`FFVolumesFSEventsWatcher`，FileEvents + 0.3s，不改 Rust，与主目录共用 `.fileSystemDidChange` 并按路径 0.5s 去重）；⑦ **SMB/只读**：会话覆盖层 + 每卷每会话提示一次（unsupported/readOnly 两套文案）；⑧ 设置「标签」组与侧栏/文件右键「管理标签…」直达。**测试**：全量 **754 条执行 / 752 通过 / 2 条既有失败**（详情栏 `testTypeSpecificRowsSurviveRepeatedRearrange`、`testExpandedInfoScrollsInsteadOfHidingRows`，`3665842` 起既有）；B3 新增 91 条，其中 `/Volumes` 纯函数/去重/启动前置 **13 条**（`FFVolumesWatcherTests`，聚焦 13/13）。**真机**：隔离 `com.flowfinder.b3`（CFFIXED_USER_HOME）与桌面副本启动日志均出现 `/Volumes` watcher running；深色证据主窗口/设置标签区/新建标签 sheet/文件简介；浅色标签管理宽窄/编辑/合并/删除沿用 Task 6–7。**未验**：可移除宗卷 TCC 未代授权，`/Volumes` 外部改名端到端未验；多文件 Finder 改名保守漏报（holder check）；SMB/只读真机未验；标签管理页/规则页深色与逐控件 AX 未重跑；智能文件夹转独立计划。`make build` → **0.8.0-26103003**，桌面副本已覆盖并重启，备份 `26103002` 在 `/tmp/ff-desktop-backup/`。未 push。",
+      "moduleIds": [
+        "sidebar",
+        "list",
+        "settings",
+        "tag-manager",
+        "sheets",
+        "states"
+      ],
+      "batch": "B3"
+    },
+    {
+      "date": "2026-10-30",
+      "text": "**网格 + 设置页深色走查（无代码改动）** —— 隔离 `com.flowfinder.darkcard` 26103002：网格视图深色通过（格子/白文件名/蓝色选中描边与名称胶囊/底坞同步）；设置页 7 子页稳态均深底白字，开关/分段/搜索框可读。观察到系统深切浅瞬间设置页一次浅色过渡帧后自愈；旧设置页 3 处控件压说明的布局问题与深浅无关，随 B5 修复。证据 `docs/images/audit-2026-10-30-dark-window/settings-grid-dark.png`；仪表盘 grid/settings 追加 26103002 深色证据。**B2 深色验收收口**；任务中心/查重/欢迎/Sheets/五状态等旧页随重设计做深色。未 push。",
+      "moduleIds": [
+        "dock",
+        "grid",
+        "settings",
+        "duplicate",
+        "tasks",
+        "welcome-preview",
+        "sheets",
+        "states"
+      ],
+      "batch": "B5"
+    },
+    {
+      "date": "2026-10-30",
+      "text": "**B2 主窗口深色渲染走查（无代码改动）** —— 隔离 `com.flowfinder.darkcard` 26103002 双栏深色：侧栏/标签条/顶部/列表/底坞均使用动态色，深色无破版；面包屑焦点环、侧栏非激活灰底、首次点击只切焦点均属系统行为，非稳定缺陷。证据 `docs/images/audit-2026-10-30-dark-window/main-window-dark.png`；仪表盘五个模块追加 26103002 深色证据并把 gaps 改为「深色隔离走查通过；逐条深色定稿待确认」。**剩余**：其余 11 模块深色逐屏验收与逐条深色定稿。未 push。",
+      "moduleIds": [
+        "dock",
+        "sidebar",
+        "tabs",
+        "top-bar",
+        "list"
+      ],
+      "batch": "B2"
+    },
+    {
+      "date": "2026-10-30",
+      "text": "**底坞深色 A 深玻璃（用户三选一定稿）** —— 新增 `FFDetailsCardPalette`（dark/light）：深底 tint、`#f2f5fa` 白字 / `#a8b2c2` 灰标签、0.16 边框、0.08 动作底、0.05 输入底、**0.14 输入框边框 / 0.12 发丝线**；`ExpandableDetailsBar` 玻璃上加 `cardTintView`，`refreshThemeColors` 同步 tint/边框/握把/图标手柄/说明框/底部发丝线，并在 `setupUI` 末尾补刷新。**验证**：`FFAccessibilityTests` 8/8（新增深色输入边框/发丝线断言）；全量 **650 条 648 通过 / 2 条既有失败**（两条详情栏旧行流断言在 HEAD `3665842` 同样失败，非本轮引入）。隔离真机 `com.flowfinder.darkcard` 源码重建：132 与 240 深色卡通过，像素量测发丝线 `white 0.12`、输入边框 `≈0.14`；卡片上方 18×3 白条经排除为列表行图标露边，非缺陷。证据 `docs/images/audit-2026-10-30-dark-dock/`。`make build` → **0.8.0-26103002**，桌面副本已部署；TCC 可移除宗卷仍未授权。**剩余 B2**：其余 15 模块深色逐屏。未 push。",
+      "moduleIds": [
+        "dock",
+        "list",
+        "states",
+        "icons"
+      ],
+      "batch": "B2"
+    },
+    {
+      "date": "2026-10-30",
+      "text": "**240 固定宽度桌面真机复验（无代码改动）** —— 桌面 26103001 单栏 900，左栏 Iris-Data 可读；选中文件夹→132→上拖 240，卡片按策略 **552pt**，六字段与卡内四动作正常。右侧 Desktop 仍因 TCC 未授权超时；双栏 240/深色未验。证据 `docs/images/audit-2026-10-30-b2-240/`。**剩余 B2 仅深色逐屏**。未 push。",
+      "moduleIds": [
+        "dock",
+        "states"
+      ],
+      "batch": "B2"
+    },
+    {
+      "date": "2026-10-30",
+      "text": "**大标题 56→32 收起 + 滚动偏移修复（`8e39841` / `8cc4209`）** —— `FFTitleHeaderPolicy.height(for:.collapsed)` 0→**32**；单栏滚动 >24pt 后标题区 56→32 并保留紧凑标题+计数，工具栏上移 24pt；修复 `reportVerticalScrollOffset` 读 overlay `verticalScroller.doubleValue` 恒 0 的问题，改读 clip 原点并抽 `FileListView.verticalOffset` 纯函数。**验证**：TitleHeader 7/7、滚动偏移 1、工具栏单行 2；全量 **647/647**（排除 19 项环境阻塞/既有失败）；隔离真机滚动日志 `mode=collapsed target=32`。`make build` → **0.8.0-26103001**，桌面副本已部署；**TCC 可移除宗卷仍未授权**。证据 `docs/images/audit-2026-10-30-title-32/`。**剩余 B2**：240 真机、深色逐屏。未 push。",
+      "moduleIds": [
+        "top-bar",
+        "states"
+      ],
+      "batch": "B2"
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**工具栏 26pt 单行 + 标题区去重（`6e23d52`）** —— `PaneToolbar` 72pt 两行 → **26pt 单行**：16pt 图标/22pt 按钮、左右 16、搜索 22（最小 70）、排序/分组同排、面包屑 ≤180；**移除「本栏」范围选择器**，范围移入「显示设置 → 搜索范围」，窄栏按 分组→排序 收进「更多」，修复「更多」按钮残留；`FFPaneTitleHeaderView` 移除 56pt 搜索胶囊（标题区只留 22pt 标题+计数），`titleHeroHeight` 104→**56**，搜索统一在工具栏（⌘F 仍聚焦工具栏）。**验证**：新增 `FFToolbarSingleRowTests`，更新 Shell/TitleHeader/ToolbarPreferences；**646/646 通过**（排除 19 项：`FFBatch2IntegrationTests` 与 `FFChromeIconTests.testNavigationCallSitesUseResolver` 外部卷 TCC 挂起、既有 paint 失败）。隔离真机 26102903：单栏 810 无重复搜索、双栏 1400 全控件同排、350 窄栏自动溢出。`make build` → **0.8.0-26102903**，桌面副本已部署并重启；**首启 TCC「可移除宗卷」弹窗未代点**，两栏暂超时，待用户允许后复验。证据 `docs/images/audit-2026-10-29-b2-toolbar/`。**未做**：标题收起 32pt、240 真机、深色逐屏。未 push。",
+      "moduleIds": [
+        "top-bar",
+        "settings",
+        "states",
+        "icons"
+      ],
+      "batch": null
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**元信息列定宽 + 桌面副本部署（`2340ae4`）** —— 两列自适应模式的「大小 · 日期」合并列由历史/默认 150 改为确认稿定宽：单栏 **168**、双栏 **138**（`FFColumnAdaptivePolicy.combinedMetaWidth`）；`FileListView.applyColumnFit` / `rebuildColumns` 初值接入，`setSinglePaneMode` 异步重算；锁定列仍按用户列宽。**验证**：`FFColumnAdaptivePolicyTests + FFShellLayoutTests` **45/45**；部署后真机双栏 1060（pane 426）合并列出现。`make build` → **0.8.0-26102902**，桌面副本已覆盖并重启（26102804→26102901→26102902）。证据 `docs/images/audit-2026-10-29-b2-meta/`。**未做**：工具栏 26pt 单行、240 固定宽度真机复验、深色逐屏。未 push。",
+      "moduleIds": [
+        "top-bar",
+        "list"
+      ],
+      "batch": null
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**B2 132 底坞校准（`79886b8`）** —— `FFMainWindowMetrics.Dock`：单栏药丸 300→340、132 卡 552→568、新增 240 卡 552（双栏 180/402 不变）；`FFDockLayoutPolicy.preferredWidth(isSinglePane:tier:)` + provider 按档取宽；132 卡片体 60 预览 + 3×2 六字段 + 卡内四动作 + 54 底拉手，双栏紧凑 44/50/30 且隐藏第三列；修复两处布局引擎重入崩溃（frame 变化同步改约束 → 延后一拍；`layout()` 内同步切 NSGridView 列 → 改状态变更/宽度落定后异步切）。**验证**：聚焦 27/27；全量 **664/665**（唯一失败为既有 `FFBatchRenameTests.testBottomBarControlsArePainted`，clean HEAD 同样失败）；隔离真机 `com.flowfinder.b2width`：药丸像素 338.5pt、132 卡 131.5pt 高/860 宽下 566.5pt（首选 568 被栏宽夹紧）、六字段与 4 动作、双栏 402×132/四字段；选中与单双栏切换无崩溃。证据 `docs/images/audit-2026-10-29-b2-132/`。**未做**：桌面副本未重部署（仍 26102804）、240 固定宽度未再真机复验、深色下卡片仍浅色玻璃（逐屏深色稿待做）。",
+      "moduleIds": [
+        "dock",
+        "list"
+      ],
+      "batch": "B2"
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**设计文案同步** —— 16 模块页的 mustMatch/gaps/交互与项目待办改为冻结口径（底坞 340/568/552/60/110、工具栏 26 单行、标签固定 7 色、列宽 168/138、网格沿用 B2、深色逐屏、单栏 hero-scroll、欢迎占栏）；归档 spec/proto/handover 加「已归档，以仪表盘为准」横幅。验证：data tests 18/18，smoke ok。",
+      "moduleIds": [
+        "dock",
+        "top-bar",
+        "list",
+        "grid",
+        "welcome-preview"
+      ],
+      "batch": "B2"
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**设计决策对账（停止重复确认）** —— 将此前错标为待确认的 7 项按既有确认稿回填：工具栏 26 单行、标签固定 7 色、元信息定宽 168/138、深色逐屏、单栏 hero-scroll 全局标签条、欢迎页占当前栏；底坞 340/568/552/60/110；网格沿用 B2 112×124/16/13（无独立稿，标注可再开）。16 模块设计全部 locked，待确认决策 0；决策卡改只读，不再逐项重问。验证：data tests 18/18，smoke ok。",
+      "moduleIds": [
+        "dock",
+        "tabs",
+        "top-bar",
+        "grid",
+        "welcome-preview"
+      ],
+      "batch": "B2"
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**设计决策 2/8 · 工具栏密度** —— 选定 A 26pt 单行（无「本栏」范围选择器）；`D-topbar-density` 转 confirmed，top-bar 设计状态转 locked。实现侧当前两行 30pt 待按稿收敛。验证：data tests 18/18，smoke ok。",
+      "moduleIds": [
+        "top-bar",
+        "list"
+      ],
+      "batch": null
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**设计决策 1/8 · 底坞几何** —— 选定 A 确认稿：药丸 340、132 卡 568×132（预览 60）、240 卡 552×240（预览 110）、双栏 180/402；`D-dock-geometry` 转 confirmed，dock 设计状态转 locked。实现侧 300/552/66 待按稿校准（132 未提交实现仍暂停）。验证：data tests 18/18，smoke ok。",
+      "moduleIds": [
+        "dock"
+      ],
+      "batch": null
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**决策卡可视预览** —— 8 张决策卡 16 个选项全部加 1:1 预览（dock 340/568/552 vs 300/552/66、toolbar 26 单行 vs 30 两行、7 色 vs 7+自定义、定宽 vs 自适应、网格 112 vs 缺稿、深色逐屏 vs 仅浅色、hero-scroll vs 当前 chrome、欢迎占栏 vs 自动分栏）；预览由 `assets/demos/preview-lab.html` 渲染，决策卡纵向堆叠，避免纯文字选型。验证：data tests 18/18，smoke ok。",
+      "moduleIds": [
+        "dock",
+        "top-bar",
+        "grid",
+        "welcome-preview"
+      ],
+      "batch": null
+    },
+    {
+      "date": "2026-10-29",
+      "text": "**设计仪表盘 v1（`docs/design-dashboard`）** —— 总览 + 16 模块 + 批次 + 台账 + 项目 + 归档 + 术语；`data.js` 16 模块/7 批次/8 决策/12 术语；台账从 Markdown 抽取 72 条（55 映射/17 未分类）；项目页由 HANDOVER 整理；决策卡 + localStorage 待记录 + 双口径阻塞；三页 live demo（主窗口/侧栏/底坞，340/568/552、预览 60/110、单 40/双 34）；其余静态帧；`check-sync` 与数据过期横幅。**验证**：data tests 17/17；smoke ok；check-sync OK。未改 App 代码、未 push；132 实现继续暂停。",
+      "moduleIds": [
+        "dock",
+        "sidebar"
+      ],
+      "batch": null
+    },
     {
       "date": "2026-10-28",
       "text": "**主窗口三件套保真（密度 / 全玻璃 / 侧栏）** —— ① `FFListDensity` 从 base/tagged 语义修正为按栏模式：紧凑 36/30、标准 40/34、宽松 44/38，`FileListView.setSinglePaneMode` 在 `applyPaneMode` 接线；② 新增 `FFWindowCanvasGradientView`（浅/深两套渐变）作为玻璃底，侧栏/顶栏透明、列表保持不透明白底；③ 侧栏标签改 18pt 彩色胶囊（标签色 14%/22%/30% 底，计数后缀，左对齐）；④ 设备行 44pt，名称 + 可用/总量 + 2pt 使用率条（≥85% 橙）。**验证**：全量 Swift 663/663 0 失败（`/tmp/ff-b3-full.log`，TCC 重授权 830s）；隔离真机 810×900 截图确认。证据 `docs/images/b2fix-2026-10-28/main-window-glass-sidebar.png`。**未覆盖**：132 底坞、30pt 工具栏、设置/工具页群、搜索/Sheets/状态条、深色逐屏。未 push。",

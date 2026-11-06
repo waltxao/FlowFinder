@@ -1,9 +1,9 @@
 window.DASHBOARD_DATA = {
   meta: {
     version: "1.0",
-    updatedAt: "2026-10-29",
-    lastSyncedCommit: "8cc4209",
-    desktopVersion: "26103001",
+    updatedAt: "2026-10-31",
+    lastSyncedCommit: "f87d244",
+    desktopVersion: "26103101",
     sourceDocs: ["docs/HANDOVER.md", "docs/REQUIREMENTS-LEDGER.md"]
   },
 
@@ -59,7 +59,8 @@ window.DASHBOARD_DATA = {
         "焦点栏切换时工具栏与底坞同步"
       ],
       states: ["单栏", "双栏", "焦点栏左/右", "浅色", "深色"],
-      gaps: ["单栏 chrome 已按 hero-scroll 落地：标题 56→32 收起 + 单行工具栏", "深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认"],
+      gaps: [
+        "2026-11-01 审计：hero 收起动画在产品代码零引用（grep 实测），真机无大标题区——ff-hero-scroll 确认稿未采纳，待裁定实施或废弃。","单栏 chrome 已按 hero-scroll 落地：标题 56→32 收起 + 单行工具栏", "深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/MainWindowController.swift", symbol: "MainWindowController.togglePaneMode" },
         { path: "FlowFinder/FlowFinder/UI/WindowShellCoordinator.swift", symbol: "WindowShellCoordinator" },
@@ -67,7 +68,7 @@ window.DASHBOARD_DATA = {
       ],
       ledgerTags: ["主窗口", "单栏", "双栏", "chrome", "玻璃"],
       evidence: [{ label: "26102804 真机 · 渐变玻璃 + 侧栏", path: "assets/evidence/main-window/26102804.png", version: "26102804", date: "2026-10-28" }, { label: "2026-10-30 隔离真机 · 深色主窗口", path: "assets/evidence/main-window/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
-      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
+      acceptance: { tests: "864/864（2026-11-01 全量；663 为 B3 当轮历史值）", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "sidebar",
@@ -77,7 +78,7 @@ window.DASHBOARD_DATA = {
       group: "window",
       designStatus: "locked",
       implStatus: "implemented",
-      batches: ["B2"],
+      batches: ["B2", "B3"],
       sourceMocks: ["ff-glass-scope", "ff-skeleton-direction"],
       sourceNote: "无（ff-glass-scope + ff-skeleton-direction 覆盖侧栏）。",
       demo: { type: "live", src: "assets/demos/sidebar.html", frame: [900, 720] },
@@ -96,15 +97,21 @@ window.DASHBOARD_DATA = {
         "容量告警显示橙色状态"
       ],
       states: ["默认", "标签筛选", "设备悬停", "容量告警", "空收藏"],
-      gaps: ["深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认", "智能文件夹区块已落地：.savedSearch 互操作 + Spotlight 只读结果页；真机 UI/深色/AX 走查待补"],
+      gaps: [
+        "2026-11-01 审计：标签行高代码为 24pt（SidebarView.swift:741/765）与本模块行高 30pt 声明不一致，以代码为准待定稿；侧栏默认 220、可拖 160–280，记忆值随使用变化。","深色隔离走查通过（26103002，动态色）；逐条深色定稿待确认", "智能文件夹区块已落地：.savedSearch 互操作 + Spotlight 只读结果页；真机 UI/深色/AX 走查待补"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/SidebarView.swift", symbol: "SidebarView" },
         { path: "FlowFinder/FlowFinder/UI/SidebarFavoritesStore.swift", symbol: "SidebarFavoritesStore" },
+        { path: "FlowFinder/FlowFinder/Model/SmartFolder.swift", symbol: "SmartFolderService / SavedSearchCodec" },
         { path: "FlowFinder/FlowFinder/UI/FFGlassView.swift", symbol: "FFGlassView" }
       ],
-      ledgerTags: ["侧栏", "标签", "设备", "容量条"],
-      evidence: [{ label: "26102804 真机 · 侧栏胶囊与容量条", path: "assets/evidence/sidebar/26102804.png", version: "26102804", date: "2026-10-28" }, { label: "2026-10-30 隔离真机 · 深色侧栏", path: "assets/evidence/sidebar/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
-      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
+      ledgerTags: ["侧栏", "标签", "设备", "容量条", "智能文件夹"],
+      evidence: [
+        { label: "26102804 真机 · 侧栏胶囊与容量条", path: "assets/evidence/sidebar/26102804.png", version: "26102804", date: "2026-10-28" },
+        { label: "2026-10-30 隔离真机 · 深色侧栏", path: "assets/evidence/sidebar/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" },
+        { label: "2026-10-30 Finder 格式门禁 · .savedSearch 命中", path: "assets/evidence/sidebar/2026-10-30-smartfolder-savedsearch.png", version: "26103004", date: "2026-10-30" }
+      ],
+      acceptance: { tests: "864 执行 / 864 通过（2026-11-01 用户终端全量）", screenshots: 3, docs: true, desktopVersion: "26103101" }
     },
     {
       id: "tabs",
@@ -140,7 +147,7 @@ window.DASHBOARD_DATA = {
       ],
       ledgerTags: ["标签条", "合并", "MRU", "工具标签"],
       evidence: [{ label: "2026-10-30 隔离真机 · 深色标签条", path: "assets/evidence/tabs/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
-      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
+      acceptance: { tests: "864/864（2026-11-01 全量；663 为 B3 当轮历史值）", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "top-bar",
@@ -259,7 +266,7 @@ window.DASHBOARD_DATA = {
       ],
       ledgerTags: ["网格", "112", "124", "间距", "缩略图"],
       evidence: [{ label: "2026-10-30 隔离真机 · 深色网格", path: "assets/evidence/grid/2026-10-30-dark.png", version: "26103002", date: "2026-10-30" }],
-      acceptance: { tests: "663/663", screenshots: 1, docs: true, desktopVersion: "26103002" }
+      acceptance: { tests: "864/864（2026-11-01 全量；663 为 B3 当轮历史值）", screenshots: 1, docs: true, desktopVersion: "26103002" }
     },
     {
       id: "dock",
@@ -275,24 +282,23 @@ window.DASHBOARD_DATA = {
       demo: { type: "live", src: "assets/demos/dock.html", frame: [900, 720] },
       responsibility: "底部单坞：折叠药丸与 132/240 展开卡片，承载详情与选中动作。",
       mustMatch: [
-        "药丸 340×54（确认稿单栏）/ 180×44（双栏）",
-        "132 卡 568×132",
-        "240 卡 552×240",
-        "预览 60（132）/ 110（240）",
-        "底栏 54pt"
+        "（2026-11-01 19:50 用户定稿推翻 demo 固定几何，以此为准）三态宽度：收起药丸=全宽−78（贴圆钮）、展开卡=全宽−16（圆钮隐藏）、工具簇=54 短药丸",
+        "240 卡：右上动作簇 →⧉↓···（34pt 圆）+ 左预览（60–200 grip）+ 字段两列三行（种类/尺寸/位置 + 大小/修改/创建日期）+ 标签行 + 说明框 + 底部文件名条 ⌄",
+        "132 档同构收进（预览 96、标签/说明隐藏）",
+        "底栏 54pt；高度 240 可拖（吸附 132/240/≤300）"
       ],
       interactions: [
-        "点击药丸/拉手循环 54→132→240",
+        "点击药丸任意处 = 切换展开/收起；底部文件名条 ⌄ 收起、拖动调高（吸附）",
         "仅焦点栏显示",
-        "动作：打开/复制/移动/更多",
+        "动作：打开/复制/移动/更多（单选=卡内簇；多选展开态=旧动作行）",
         "空格/⌘O 从卡片打开"
       ],
       states: ["未选择", "单选", "多选", "双栏焦点切换", "54 / 132 / 240"],
       gaps: [
-        "132 已校准：药丸 340、卡片 568×132、预览 60、动作行回卡内",
-        "240 固定宽度 552 已在 26103001 桌面真机复验（六字段 + 四动作）",
-        "深色卡片 A 深玻璃已实现：深底 tint、白字/灰标签、0.16 边框、0.12 发丝线、0.14 输入框边框",
-        "深色 132/240 已在隔离副本复验；桌面真机深色逐屏验收仍待其余 15 模块"
+        "2026-11-01 裁定：demo 固定几何（340/568/552）被用户 19:50 截图定稿推翻——本模块 mustMatch 已同步为全宽三态，旧 demo 仅作历史",
+        "R3-1/R3-2 已修（26110110）：字段两列三行可读、单动作簇；全量回归与真机终验待用户",
+        "遗留：预览 grip 拖拽 UI（60–200）、132 档真机八格、深色逐屏复验",
+        "窄面板 narrow 标志启动期卡死已修（MainWindowController.applyDockNarrowMode 跳过未落定宽度）"
       ],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/ExpandableDetailsBar.swift", symbol: "ExpandableDetailsBar.applyTier" },
@@ -310,7 +316,7 @@ window.DASHBOARD_DATA = {
         { label: "26102804 真机 · 240 展开卡片", path: "assets/evidence/dock/26102804.png", version: "26102804", date: "2026-10-28" },
         { label: "2026-10-30 桌面 26103001 · 240 固定宽度", path: "assets/evidence/dock/2026-10-30-card240-desktop.png", version: "26103001", date: "2026-10-30" }
       ],
-      acceptance: { tests: "648/650（2 条既有失败）", screenshots: 8, docs: true, desktopVersion: "26103002" }
+      acceptance: { tests: "全量待复跑（R3 后预期 869/869；R3-1/R3-2 新增 3 断言）", screenshots: 8, docs: true, desktopVersion: "26110110" }
     },
     {
       id: "settings",
@@ -338,7 +344,8 @@ window.DASHBOARD_DATA = {
         "修改外观与工具栏即时生效"
       ],
       states: ["外观", "通用", "快捷键", "高级"],
-      gaps: ["未开始（B5 重设计）", "旧设置页深色稳态通过（26103002）：7 个子页均深底白字；系统外观切换瞬间有短暂浅色过渡", "旧设置页存在控件压住说明的布局问题（默认操作/默认域/恢复默认快捷键），随 B5 重设计修复"],
+      gaps: [
+        "2026-11-01 审计：旧设置页已实现且真机 7 分区可用（⌘, 标签页形态，SettingsWindowController）；not_started 指确认稿新设计（416/800 独立页、分类侧栏 180pt）未实施。","未开始（B5 重设计）", "旧设置页深色稳态通过（26103002）：7 个子页均深底白字；系统外观切换瞬间有短暂浅色过渡", "旧设置页存在控件压住说明的布局问题（默认操作/默认域/恢复默认快捷键），随 B5 重设计修复"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/SettingsWindowController.swift", symbol: "SettingsWindowController" },
         { path: "FlowFinder/FlowFinder/UI/FFSettingsToolPage.swift", symbol: "FFSettingsToolPage" },
@@ -385,7 +392,7 @@ window.DASHBOARD_DATA = {
         { label: "隔离真机 · 深色设置标签区（入口 + 标签列表）", path: "assets/evidence/tag-manager/2026-10-30-settings-dark.png", version: "26103002", date: "2026-10-30" },
         { label: "隔离真机 · 深色新建标签 sheet（7 色 + 无色）", path: "assets/evidence/tag-manager/2026-10-30-new-sheet-dark.png", version: "26103002", date: "2026-10-30" }
       ],
-      acceptance: { tests: "763 执行 / 761 通过（2 条既有失败）", screenshots: 4, docs: true, desktopVersion: "26103003" }
+      acceptance: { tests: "864 执行 / 864 通过（2026-11-01 用户终端全量）", screenshots: 4, docs: true, desktopVersion: "26103101" }
     },
     {
       id: "duplicate",
@@ -409,7 +416,8 @@ window.DASHBOARD_DATA = {
       ],
       interactions: ["开始扫描", "按分组选择保留项", "单栏时切换到对比视图", "移到废纸篓"],
       states: ["初始", "扫描中", "结果分组", "空结果", "窄栏"],
-      gaps: ["未开始"],
+      gaps: [
+        "2026-11-01 审计：旧查重窗口已实现（DuplicateScanWindowController，历史真机扫描 14 组 32 文件）；not_started 指确认稿新查重页（分组列表 270pt）未实施。","未开始"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/DuplicateScanWindowController.swift", symbol: "DuplicateScanWindowController" },
         { path: "FlowFinder/FlowFinder/UI/DuplicateGroupView.swift", symbol: "DuplicateGroupView" },
@@ -440,7 +448,8 @@ window.DASHBOARD_DATA = {
       ],
       interactions: ["查看进行中任务", "停止任务", "撤销已完成任务", "查看失败项"],
       states: ["进行中", "全部", "任务完成", "任务失败"],
-      gaps: ["未开始"],
+      gaps: [
+        "2026-11-01 审计：任务中心控制器存在（TaskPanelWindowController），窗口可达性待复验；not_started 指标签页形态新设计未实施。","未开始"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/TaskPanelWindowController.swift", symbol: "TaskPanelWindowController" },
         { path: "FlowFinder/FlowFinder/UI/TaskCoordinator.swift", symbol: "TaskCoordinator" },
@@ -477,7 +486,8 @@ window.DASHBOARD_DATA = {
         "⌘O 打开、⌥⌘I 简介"
       ],
       states: ["欢迎-授权", "欢迎-完成", "预览-图片", "预览-空"],
-      gaps: ["未开始", "欢迎页按占当前栏实现（不自动分栏）"],
+      gaps: [
+        "2026-11-01 审计：旧欢迎页已实现（OnboardingWindowController，帮助菜单可重开，J1-04）；not_started 指确认稿新设计（pane 584pt）未实施。","未开始", "欢迎页按占当前栏实现（不自动分栏）"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/OnboardingWindowController.swift", symbol: "OnboardingWindowController" },
         { path: "FlowFinder/FlowFinder/UI/QuickLookPreviewView.swift", symbol: "QuickLookPreviewView" },
@@ -508,7 +518,8 @@ window.DASHBOARD_DATA = {
       ],
       interactions: ["批量重命名预览", "选择冲突处理方式", "应用到所有冲突", "取消/确认 sheet"],
       states: ["批量重命名", "冲突", "应用到所有冲突"],
-      gaps: ["未开始"],
+      gaps: [
+        "2026-11-01 审计：旧冲突三选与批量重命名已实现（J2-04/J3-04）；not_started 指确认稿新 sheet 样式未实施。","未开始"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/BatchRenameWindowController.swift", symbol: "BatchRenameWindowController" },
         { path: "FlowFinder/FlowFinder/UI/ConflictResolver.swift", symbol: "ConflictResolver" },
@@ -544,7 +555,8 @@ window.DASHBOARD_DATA = {
         "断线提供重试连接"
       ],
       states: ["空文件夹", "无搜索结果", "无权限", "只读卷", "网络卷断开", "部分失败"],
-      gaps: ["未开始"],
+      gaps: [
+        "2026-11-01 审计：旧空态描述符已实现（FFPaneStateDescriptor，J5-05）；not_started 指状态卡新设计未实施。","未开始"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FFErrorText.swift", symbol: "FFErrorText" },
         { path: "FlowFinder/FlowFinder/UI/FFPermissionGate.swift", symbol: "FFPermissionGate" },
@@ -579,7 +591,8 @@ window.DASHBOARD_DATA = {
         "空态图标与动作图标同源"
       ],
       states: ["工具栏", "侧栏", "文件类型", "空态"],
-      gaps: ["图标替换进行中"],
+      gaps: [
+        "2026-11-01 审计：底坞工具簇按钮图标白底白图对比度极低（zoom-corner 实测），用户无法辨认工具——修复批次 P1。","图标替换进行中"],
       codeMap: [
         { path: "FlowFinder/FlowFinder/UI/FFIcon.swift", symbol: "FFIcon" },
         { path: "FlowFinder/FlowFinder/UI/FFChromeIcon.swift", symbol: "FFChromeIcon" },
@@ -587,7 +600,7 @@ window.DASHBOARD_DATA = {
       ],
       ledgerTags: ["图标", "SF Symbols", "Lucide", "Phosphor", "统一"],
       evidence: [],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      acceptance: { tests: "864/864（2026-11-01 全量；663 为 B3 当轮历史值）", screenshots: 0, docs: true, desktopVersion: "26102804" }
     },
     {
       id: "motion-tokens",
@@ -624,7 +637,7 @@ window.DASHBOARD_DATA = {
       ],
       ledgerTags: ["动效", "令牌", "时长", "曲线", "行高"],
       evidence: [],
-      acceptance: { tests: "663/663", screenshots: 0, docs: true, desktopVersion: "26102804" }
+      acceptance: { tests: "864/864（2026-11-01 全量；663 为 B3 当轮历史值）", screenshots: 0, docs: true, desktopVersion: "26102804" }
     }
   ],
 
@@ -652,10 +665,10 @@ window.DASHBOARD_DATA = {
     },
     {
       id: "B3",
-      title: "标签系统",
+      title: "标签系统与智能文件夹",
       status: "accepted",
-      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销、智能文件夹 .savedSearch/Spotlight 结果页（863/861，2 条既有失败；/Volumes watcher 已接入）",
-      moduleIds: ["tag-manager"]
+      acceptance: "xattr 读写、外部改名、SMB 降级、规则可撤销、智能文件夹 .savedSearch/Spotlight 结果页（2026-10-31 全量 863/861，2 条既有失败；/Volumes watcher 已接入）",
+      moduleIds: ["tag-manager", "sidebar"]
     },
     {
       id: "B4",
@@ -835,13 +848,6 @@ window.DASHBOARD_DATA = {
       replacedBy: "仪表盘模块页 + live demo",
       link: "../archive/FLOWFINDER-PROTOTYPE-v2.html"
     },
-    {
-      title: "旧 handover HTML",
-      date: "2026-10-28",
-      source: "flowfinder-handover/flowfinder-handover.html",
-      replacedBy: "docs/HANDOVER.md + 项目页",
-      link: "../archive/handover-legacy.html"
-    }
   ],
 
   terms: [
@@ -855,7 +861,7 @@ window.DASHBOARD_DATA = {
     },
     {
       term: "实现状态",
-      definition: "模块代码的落地事实：未开始、进行中、已实现待验或验收通过。"
+      definition: "模块 V1 重设计页面的落地进度：未开始、进行中、已实现待验或验收通过。注意：这里的「未开始」只表示新设计页尚未实现，不代表该功能不存在——功能是否存在以 docs/STATUS-2026-10-31.md 为准。"
     },
     {
       term: "决策卡",

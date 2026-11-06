@@ -1,0 +1,248 @@
+[下午2:37:54.348] AppDelegate: applicationDidFinishLaunching
+[下午2:37:54.350] ThemeManager.applyMode: 收到 mode=浅色
+[下午2:37:54.351] ThemeManager.applyMode: NSApp.appearance 已设为=Optional(__C.NSAppearanceName(_rawValue: NSAppearanceNameAqua))
+[下午2:37:54.351] ThemeManager.applyMode: 即将发送 appearanceChanged 通知
+[下午2:37:54.351] ThemeManager.applyMode: 通知已发送完成
+[下午2:37:54.381] setupUI: started, window=(260.0, 128.0, 1400.0, 900.0)
+[下午2:37:54.402] createPaneContainer: side=left
+[下午2:37:54.414] [STATE-OVERLAY] mode=empty title=打开一个文件夹 showsRetry=false isMainThread=true
+[下午2:37:54.415] FileListView.init frame=(0.0, 0.0, 0.0, 0.0)
+[下午2:37:54.415] FileListView setup tableView type=FFQuickLookTableView side=left onSpaceKeySet=true
+[下午2:37:54.420] [STATE-OVERLAY] mode=empty title=打开一个文件夹 showsRetry=false isMainThread=true
+[下午2:37:54.425] FileListView.setBottomOverlayInset side=left barHeight=54.0 inset=62.0
+[下午2:37:54.425] createPaneContainer: side=right
+[下午2:37:54.428] [STATE-OVERLAY] mode=empty title=打开一个文件夹 showsRetry=false isMainThread=true
+[下午2:37:54.428] FileListView.init frame=(0.0, 0.0, 0.0, 0.0)
+[下午2:37:54.428] FileListView setup tableView type=FFQuickLookTableView side=left onSpaceKeySet=true
+[下午2:37:54.430] [STATE-OVERLAY] mode=empty title=打开一个文件夹 showsRetry=false isMainThread=true
+[下午2:37:54.433] FileListView.setBottomOverlayInset side=right barHeight=54.0 inset=62.0
+[下午2:37:54.435] FFGlass init level=component r=Optional(0.0)
+[下午2:37:54.461] NSEvent monitor installed: true
+[下午2:37:54.461] KeyEvent monitor installed: true
+[下午2:37:54.487] [GEO] 标签 side=left #0 frame=(34.0, 828.0, 100.0, 30.0)
+[下午2:37:54.488] [GEO] 标签 side=right #0 frame=(34.0, 828.0, 100.0, 30.0)
+[下午2:37:54.489] [LAYOUT] 单双栏应用 single=false active=left window=1400x900@260,128 visible=false sidebar=on single=false active=left split=0x0@0,0 panes=[L:0x0@0,0:in R:0x0@0,0:in] details=[L:0x0@0,0 R:0x0@0,0] lists=[L:0x0@0,0 R:0x0@0,0] → OK
+[下午2:37:54.528] windowDidBecomeKey: window is now key window
+[下午2:37:54.528] windowDidBecomeMain: window is now main window
+[下午2:37:54.534] Window state: isKey=true isMain=true isVisible=true frame=(260.0, 150.0, 1400.0, 900.0) ignoresMouseEvents=false
+[下午2:37:54.534] contentView: type=FFWindowRootView frame=(0.0, 0.0, 1400.0, 900.0) subviews=["NSVisualEffectView"]
+[下午2:37:54.576] [LAYOUT] 单双栏下一拍 single=false active=left window=1400x900@260,150 visible=true sidebar=on single=false active=left split=1180x864@0,0 panes=[L:590x864@0,0:in R:590x864@590,0:in] details=[L:558x54@8,8 R:558x54@8,8] lists=[L:574x784@0,0 R:574x784@0,0] → OK
+[下午2:37:54.578] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.578] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.585] [GEO] 标签 side=left #0 frame=(254.0, 864.0, 113.0, 30.0)
+[下午2:37:54.585] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.585] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.585] [GEO] 标签 side=right #0 frame=(844.0, 864.0, 113.0, 30.0)
+[下午2:37:54.588] [GEO] 标签 side=left #0 frame=(254.0, 864.0, 100.0, 30.0)
+[下午2:37:54.590] [GEO] 标签 side=right #0 frame=(844.0, 864.0, 100.0, 30.0)
+[下午2:37:54.601] [GEO] 启动 窗口=1400x900 侧栏=x=0..220 y=0..864 左卡片=x=228..802 y=8..864 左工具栏=x=228..802 y=792..864 右工具栏=x=818..1392 y=792..864 左标签条=x=220..810 y=864..900 右标签条=x=810..1304 y=864..900
+[下午2:37:54.601] FSEvents 文件系统监控已启动，监控路径: /Users/waltxao
+[下午2:37:54.601] [CACHE-DIAG] listDirectory: 缓存未命中，实时扫描 path=/tmp/ffv6/A cacheResult=-4
+[下午2:37:54.601] [CACHE-DIAG] listDirectory: 缓存未命中，实时扫描 path=/tmp/ffv6/A/深路径目录/中间层/末层 cacheResult=-4
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.602] [STATE-OVERLAY] mode=empty title=此文件夹为空 showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=loading title=正在加载… showsRetry=false isMainThread=true
+[下午2:37:54.603] [CACHE-DIAG] loadDirectory 完成 path=/tmp/ffv6/A/深路径目录/中间层/末层 files=1 全部=["内层.txt"]
+[下午2:37:54.603] [CACHE-DIAG] loadDirectory 完成 path=/tmp/ffv6/A files=5 全部=["深路径目录", "预览1.txt", "预览2.txt", "重复A.txt", "重复B.txt"]
+[下午2:37:54.603] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.603] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.604] [GEO] 标签 side=right #0 frame=(844.0, 864.0, 100.0, 30.0)
+[下午2:37:54.604] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.604] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.604] [GEO] 标签 side=left #0 frame=(254.0, 864.0, 100.0, 30.0)
+[下午2:37:54.604] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.604] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.604] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.604] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:37:54.606] windowDidResignKey: window lost key status
+[下午2:37:54.606] windowDidResignMain: window lost main status
+[下午2:37:54.610] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:37:54.612] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:37:54.614] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:37:54.622] [RENDER-DIAG] viewFor row=0 entry.name=内层.txt displayAs=内层.txt path=/tmp/ffv6/A/深路径目录/中间层/末层/内层.txt
+[下午2:37:54.654] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:37:54.656] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:37:54.658] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:37:54.661] [RENDER-DIAG] viewFor row=0 entry.name=内层.txt displayAs=内层.txt path=/tmp/ffv6/A/深路径目录/中间层/末层/内层.txt
+[下午2:40:45.959] windowDidBecomeMain: window is now main window
+[下午2:40:45.959] windowDidBecomeKey: window is now key window
+[下午2:40:46.025] windowDidResignKey: window lost key status
+[下午2:40:46.025] windowDidResignMain: window lost main status
+[下午2:40:46.801] windowDidBecomeMain: window is now main window
+[下午2:40:46.802] windowDidBecomeKey: window is now key window
+[下午2:40:46.862] windowDidResignKey: window lost key status
+[下午2:40:46.862] windowDidResignMain: window lost main status
+[下午2:40:47.314] windowDidBecomeMain: window is now main window
+[下午2:40:47.314] windowDidBecomeKey: window is now key window
+[下午2:51:43.116] windowDidResignKey: window lost key status
+[下午2:51:43.116] windowDidResignMain: window lost main status
+[下午2:52:09.462] windowDidBecomeMain: window is now main window
+[下午2:52:09.463] windowDidBecomeKey: window is now key window
+[下午2:52:15.174] [RENDER-DIAG] viewFor row=0 entry.name=内层.txt displayAs=内层.txt path=/tmp/ffv6/A/深路径目录/中间层/末层/内层.txt
+[下午2:52:15.184] [RENDER-DIAG] viewFor row=0 entry.name=内层.txt displayAs=内层.txt path=/tmp/ffv6/A/深路径目录/中间层/末层/内层.txt
+[下午2:52:15.195] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.196] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.196] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.196] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.196] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.196] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.867] [RENDER-DIAG] viewFor row=0 entry.name=内层.txt displayAs=内层.txt path=/tmp/ffv6/A/深路径目录/中间层/末层/内层.txt
+[下午2:52:15.869] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.869] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.869] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.869] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.869] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.869] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:15.878] [RENDER-DIAG] viewFor row=0 entry.name=内层.txt displayAs=内层.txt path=/tmp/ffv6/A/深路径目录/中间层/末层/内层.txt
+[下午2:52:17.255] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:17.256] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:17.256] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:17.263] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:17.264] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:17.265] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:17.277] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:17.277] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:17.277] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:17.277] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:17.277] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:17.277] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.030] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:19.031] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:19.031] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:19.037] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.037] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.037] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.037] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.037] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.037] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.040] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:19.041] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:19.042] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:19.900] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:19.900] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:19.901] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:19.904] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.904] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.904] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.904] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.904] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.904] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:19.910] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:19.911] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:19.912] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:21.019] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:21.020] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:21.020] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:21.024] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:21.026] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:21.027] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:21.034] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.034] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.034] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.034] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.034] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.034] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.622] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:21.623] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:21.624] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:21.633] [RENDER-DIAG] viewFor row=0 entry.name=深路径目录 displayAs=深路径目录 path=/tmp/ffv6/A/深路径目录
+[下午2:52:21.635] [RENDER-DIAG] viewFor row=1 entry.name=预览1.txt displayAs=预览1.txt path=/tmp/ffv6/A/预览1.txt
+[下午2:52:21.637] [RENDER-DIAG] viewFor row=2 entry.name=预览2.txt displayAs=预览2.txt path=/tmp/ffv6/A/预览2.txt
+[下午2:52:21.647] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.647] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.647] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.647] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.647] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:21.647] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:52:23.047] windowDidResignKey: window lost key status
+[下午2:52:23.047] windowDidResignMain: window lost main status
+[下午2:52:47.977] windowDidBecomeMain: window is now main window
+[下午2:52:47.977] windowDidBecomeKey: window is now key window
+[下午2:53:39.746] windowDidResignKey: window lost key status
+[下午2:53:39.746] windowDidResignMain: window lost main status
+[下午2:57:54.976] windowDidBecomeMain: window is now main window
+[下午2:57:54.977] windowDidBecomeKey: window is now key window
+[下午2:57:58.230] windowDidResignKey: window lost key status
+[下午2:57:58.231] windowDidResignMain: window lost main status
+[下午2:58:17.921] windowDidBecomeMain: window is now main window
+[下午2:58:17.921] windowDidBecomeKey: window is now key window
+[下午2:58:19.252] shouldSelectRow row=1 firstResponder=true
+[下午2:58:19.253] shouldSelectRow row=1 firstResponder=true
+[下午2:58:19.253] selectionDidChange selectedRows=1 indexes isReloading=false filesCount=5
+[下午2:58:19.270] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:58:19.270] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午2:58:20.567] windowDidResignKey: window lost key status
+[下午2:58:20.567] windowDidResignMain: window lost main status
+[下午2:58:28.705] windowDidBecomeMain: window is now main window
+[下午2:58:28.705] windowDidBecomeKey: window is now key window
+[下午2:58:29.935] handleQuickLookRequest side=left
+[下午2:58:29.935] handleQuickLook selectedCount=1
+[下午2:58:29.935] handleQuickLook previewableCount=4 firstSelected=/tmp/ffv6/A/预览1.txt
+[下午2:58:29.935] handleQuickLook -> togglePreview files=4 idx=0
+[下午2:58:29.954] togglePreview: files=4 idx=0 panelVisible=false
+[下午2:58:30.033] windowDidResignKey: window lost key status
+[下午2:58:30.040] togglePreview: makeKeyAndOrderFront called -> visible=true
+[下午2:58:35.628] windowDidBecomeKey: window is now key window
+[下午2:58:42.131] windowDidResignKey: window lost key status
+[下午3:04:39.802] windowDidResignMain: window lost main status
+[下午3:05:01.568] windowDidBecomeMain: window is now main window
+[下午3:05:09.591] windowDidBecomeKey: window is now key window
+[下午3:05:17.499] selectionDidChange selectedRows=0 indexes isReloading=false filesCount=5
+[下午3:05:17.506] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午3:05:17.507] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午3:05:17.680] shouldSelectRow row=0 firstResponder=true
+[下午3:05:17.680] shouldSelectRow row=1 firstResponder=true
+[下午3:05:17.680] shouldSelectRow row=2 firstResponder=true
+[下午3:05:17.680] shouldSelectRow row=3 firstResponder=true
+[下午3:05:17.680] shouldSelectRow row=4 firstResponder=true
+[下午3:05:19.457] shouldSelectRow row=0 firstResponder=true
+[下午3:05:19.457] shouldSelectRow row=1 firstResponder=true
+[下午3:05:19.457] shouldSelectRow row=2 firstResponder=true
+[下午3:05:19.457] shouldSelectRow row=3 firstResponder=true
+[下午3:05:19.457] shouldSelectRow row=4 firstResponder=true
+[下午3:05:20.732] shouldSelectRow row=0 firstResponder=true
+[下午3:05:20.732] shouldSelectRow row=1 firstResponder=true
+[下午3:05:20.732] shouldSelectRow row=2 firstResponder=true
+[下午3:05:20.732] shouldSelectRow row=3 firstResponder=true
+[下午3:05:20.732] shouldSelectRow row=4 firstResponder=true
+[下午3:05:22.335] windowDidResignKey: window lost key status
+[下午3:05:22.335] windowDidResignMain: window lost main status
+[下午3:05:32.599] windowDidBecomeMain: window is now main window
+[下午3:05:32.599] windowDidBecomeKey: window is now key window
+[下午3:05:38.170] windowDidResignKey: window lost key status
+[下午3:05:38.170] windowDidResignMain: window lost main status
+[下午3:05:39.567] windowDidBecomeMain: window is now main window
+[下午3:05:39.568] windowDidBecomeKey: window is now key window
+[下午3:05:46.504] windowDidResignKey: window lost key status
+[下午3:05:46.505] windowDidResignMain: window lost main status
+[下午3:05:53.941] windowDidBecomeMain: window is now main window
+[下午3:05:53.941] windowDidBecomeKey: window is now key window
+[下午3:06:03.018] windowDidResignKey: window lost key status
+[下午3:06:03.019] windowDidResignMain: window lost main status
+[下午3:06:31.108] windowDidBecomeMain: window is now main window
+[下午3:06:31.108] windowDidBecomeKey: window is now key window
+[下午3:06:40.483] shouldSelectRow row=2 firstResponder=true
+[下午3:06:40.484] shouldSelectRow row=2 firstResponder=true
+[下午3:06:40.484] selectionDidChange selectedRows=1 indexes isReloading=false filesCount=5
+[下午3:06:40.493] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午3:06:40.493] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午3:06:41.246] selectionDidChange selectedRows=0 indexes isReloading=false filesCount=5
+[下午3:06:41.252] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午3:06:41.252] [STATE-OVERLAY] mode=content title= showsRetry=false isMainThread=true
+[下午3:06:48.697] windowDidResignKey: window lost key status
+[下午3:06:48.698] windowDidResignMain: window lost main status

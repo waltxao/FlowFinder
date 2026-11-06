@@ -1,0 +1,154 @@
+# UIUX 重做实施计划——回到确认稿设计
+
+> **裁定（2026-11-01，用户）**：整套 UIUX 按仪表盘 `designStatus=locked` 的确认稿逐模块重新实施；旧实现视为「legacy 过渡样式」。
+> **流程**：每批 = 读确认稿 demo/令牌 → 与现实现差异清单 → 用户过目 → TDD 实施 → 真机验证 → docs-sync。
+> **令牌真源**：`docs/design/dashboard/assets/demos/demo.css`（浅色 pill 340 / row 40 / ink #1d1d1f；深色 pill 300 / row 34）。
+
+## 批次
+
+| 批 | 模块 | 确认稿要点 | 依赖 | 状态 |
+|---|---|---|---|---|
+| R1 | main-window + top-bar + tabs | hero 56→收起 32（代码现零实现）；工具栏 26pt 单行；标签条 30/44 | 无 | **未开始（下一轮入口）** |
+| R2 | sidebar + list + grid | 侧栏行高定稿（确认稿 vs 代码 24 vs 仪表盘 30 三方不一致需裁定）；行高 40/34 已一致 | R1 | 未开始 |
+| R3 | dock + 详情栏三档 | 药丸 340×54（浅）/300×34（深）；132/240 卡几何；A10 三档交互随批重做 | R1 | 未开始 |
+| R4 | settings 新设计 | 416/800 独立页形态、分类侧栏 180、行 42、开关 32×18 | R1 | 未开始 |
+| R5 | duplicate + tasks（=B4） | 查重页分组 270、任务中心标签页化 | R1 | 未开始 |
+| R6 | welcome/sheets/states/icons/motion | 收尾 + 图标体系 + 动效令牌 | R1-R5 | 未开始 |
+
+## R1 第一步（下轮开场动作）
+
+1. 通读 `assets/demos/main-window.html` + `demo.js`，提取 hero 交互（滚动收起触发、高度曲线）与顶栏结构
+2. 对比 `MainWindowController` 现布局，产出差异清单（预计：hero 标题区新增、标题带 36pt 与 hero 的关系重定义、标签条 32→30）
+3. 差异清单给用户过目后 TDD 实施（先写布局断言测试）
+
+## R1 确认进度（2026-11-01 17:45 起，visual-confirmation-loop）
+
+| # | 轴 | 裁定 |
+|---|---|---|
+| 1 | 面板头 | ✅ **按确认稿上 hero**（56px 目录名+项数统计 → 滚动收起 32px 面包屑，0.2s 过渡）；现工具栏行取消 |
+| 2 | 工具承载 | ✅ 方向定：**导航 ‹›↑⟳ 与搜索脱离操作面板、上提为窗口级条**（作用于活动面板）；用户否决了三案原形 |
+| 3 | 窗口级条结构 | ✅ **用户定稿（2026-11-01 17:58 原文）**：顶部一行 = **红绿灯 → 前进/后退按钮 → 折叠/展开侧栏按钮 → 左面板标签组 → 右面板标签组 → 搜索按钮（点击展开）→ 日间/夜间切换 → 单双模式切换**。即：导航上提进 chrome 行（红绿灯之后）；左右两组标签并入同一行（不再每栏一条标签条）；搜索改为 chrome 行内「点击展开」式按钮。待出 1:1 对比稿确认的细节：标签组同行的布局挤压规则（双栏 8+ 标签时如何截断/滚动）、搜索展开形态（行内加宽 vs 浮层）、chrome 行高度（现标题带 36pt） |
+| 4 | hero 规格 | ✅ **定稿（2026-11-01 18:00）**：①高度 56→32（0.2s 过渡；触发=列表滚动，下滚收/回顶展）②展开态 21px semibold 大标题+10px 项数统计；收起态换面包屑 ③面板头右侧 ⊞☰ 视图切换 + 👁 显示设置 + ⋯（排序/分组入菜单）每栏独立、两态常驻。**R1 四轴全部锁定，下一轮进入 TDD 实施** |
+
+**R1 全轴锁定（2026-11-01 18:00）。实施顺序（下轮）：①先写布局断言测试（hero 56/32、窗口级条排序、标签组同行）②FFHeroHeaderView 新组件 ③窗口 chrome 重排（红绿灯→‹›→侧栏折叠→左标签组→右标签组→搜索钮(点击展开)→日夜→单双）④废除 26pt 工具栏行、迁移搜索/排序/分组/视图/显示设置 ⑤真机验证 + 全量回归。**
+
+---
+
+# R3 需求审查（2026-11-01 19:35 启动，用户裁定「详情 dock 不符合需求，按台账重做」）
+
+> **流程**：superpowers 需求审查 → 逐项确认（一次一问+对比稿）→ 确认后 TDD 实施。**已确认背景**：A1 系列玻璃/图标修复用户已验「清晰」（26110106）；液态玻璃材质与内容可读性系统性冲突已实锤（7 处使用点排查落盘）。
+
+## 原始需求汇总（审查基准）
+
+| 来源 | 条目 |
+|---|---|
+| 仪表盘 dock 模块（locked） | 药丸 340×54（单栏）/ 180×44（双栏）；132 卡 568×132；240 卡 552×240；预览 60（132）/ 110（240）；底栏 54pt |
+| R-38 | 默认 54pt 药丸（半径 27）+ 54pt 圆扳手同高同心；展开 132/240 卡片（12pt 圆角）、内边距 30/52 |
+| R-35 | 展开态 9 字段全可见（D1 修复后：standardBody 2×4 八格 / largeBody 三列六格+标签+说明） |
+| R-39 | 任务钮注水 + 弹性开合动画（0.36s/0.34s/0.26s，减弱动态 0.12s） |
+| D-03 | 132/240/≤300 三档可拖（A10 存疑：240→132 无直接切换、拖动一次未成功） |
+| A1 v3 现状 | 液态玻璃已回退 NSVisualEffectView（材质与确认稿「玻璃」声明的差异需重裁） |
+
+## 待确认清单（一次一问）
+
+1. ✅ 不符点：**全选**（尺寸/几何、内容布局、交互、材质/视觉）→ dock 模块整体按确认稿重做
+2. ✅ 药丸几何：**用户自定义三态规则定稿（推翻确认稿固定 340）**——态1 默认：药丸紧贴圆钮（宽=全宽−54圆钮−8，自适应，含缩略图42+文件名+大小·类型+⌄）；态2 展开：圆钮隐藏，卡占满全宽（左右各8）；态3 工具簇：详情栏缩回 54 短药丸（只留缩略图）。动画沿用 R-39 弹性
+3. ⬜ 132/240 卡内布局（宽度已被三态规则取代，剩：高度档数值、格子排布、预览尺寸 60/110）
+4. ⬜ 三档交互（拖动/点击切换语义，A10）
+5. ⬜ 材质与视觉风格（NSVisualEffectView vs 玻璃重裁、图标实色风格）
+
+## R1 实施规格（已锁定部分）
+
+- hero：56px（21px semibold 目录名 + 10px 项数统计）→ 滚动收起 32px（面包屑替换大标题，0.2s）；`demo.css:44-46` 为令牌真源
+- 窗口级条：导航 ‹›↑⟳ + 搜索框 + 作用域切换，作用于活动面板（多栏时语义 = 活动栏）
+- 旧 26pt 工具栏行废除；排序/分组归入 ⋯ 溢出（待用户确认归属）
+
+## 全局注意
+
+- 每批完成跑全量（用户终端）+ 真机走查（CGEvent 自主链路，`FF_SKIP_PERMISSION_GATE=1` 跳权限门）
+- 26110102 未验项（A1 图标/A6 关于页的用户目视 + 全量 866/866）在 R1 开场先收口
+- 仪表盘 evidence 随批更新；implStatus 只在新设计实施后改
+
+## R3 卡片定稿（19:50，基准 = 用户截图 ScreenShot_2026-11-01_195011_083@2x.png）
+
+> **推翻 demo.js dockHTML 结构**（topacts+六格 meta+extras 不是用户确认稿）。用户基准截图结构：
+> 1. 右上圆形动作簇：→ ⧉ ↓ ··· 四枚圆钮
+> 2. 左预览 ~150pt 大图 + 右侧两列字段（种类/大小、尺寸/修改；无位置/创建日期格）
+> 3. 标签行（tag 药丸 + 编辑标签 ghost）在字段下方
+> 4. 说明框横贯全宽（双击添加说明）
+> 5. 底部文件名条：文件名 semibold + 大小·类型 + 右侧 ⌄ 收起拉手
+> - 卡片 552×240（单栏）；132 档同构收进；**预览自定义缩放保留**（交互细节下一问）
+> - **收起交互 = 底部 ⌄ 拉手**（用户否决我加的 ⌃ 顶钮补丁）
+> - 与 demo.js 冲突时以本定稿为准；实施以用户截图为像素基准
+
+## R3 最终确认稿锁定（19:52，用户确认「确认，开始实施」）
+
+> 完整 1:1 确认稿（240/132/短药丸三态可切换）已获用户确认。**实施规格冻结**：
+> - 240 卡：右上圆形动作簇 →⧉↓···（34pt 圆）｜ 左预览 150（右下 grip 拖拽 60–200 缩放、两档各自记忆）｜ 字段两列（种类/大小/尺寸/修改）｜ 标签行 ｜ 说明框横贯 ｜ 底部文件名条（semibold+大小·类型+⌄ 收起）
+> - 132 档：同构收进（预览 96、标签/说明隐藏）
+> - 短药丸态（工具簇）：54 高 = 缩略图 42 + 文件名 + ⌄
+> - 三态宽度：默认药丸全宽−圆钮−8；展开全宽；工具簇短药丸
+> - 材质：NSVisualEffectView（液态玻璃已禁）；图标实色非 template
+> **实施步骤**：①布局断言测试（三态宽度/132/240 几何）②cardbody 重构（topacts+fields 两列+tags+desc+handle）③宽度规则改造 ④预览 grip 缩放 ⑤真机验证+全量回归
+
+## R3 实施进度（19:56）
+
+- ✅ TDD RED 就位：`FFDetailsDockRedesignTests.swift`（5 条测试）已写 + **pbxproj 四处注册完成**（FF610001/FF610002）。
+- **下轮 GREEN 拆分**（accessor 职责）：
+  - `ExpandableDetailsBar` 侧（新增 6 个）：hasTwoColumnFieldsForTesting / hasTagsRowForTesting / hasDescriptionBoxForTesting / hasFileNameHandleForTesting / setPreviewSizeForTesting（clamp 60–200）/ shortPillShowsFileNameForTesting——挂接 cardbody 重构产物（topacts 动作簇 + fields 两列 + tags + desc + handle 文件名条）。
+  - `FFToolsModuleCoordinator` 侧（2 个）：actionClusterButtonsForTesting（动作簇，测试需改用 coordinator 断言）/ roundToolButtonSuperviewForTesting（展开态圆钮 superview==nil 断言）——测试第 1 条需同步改为 coordinator 断言路径。
+  - 结构重构顺序：cardbody 组件（topacts/fields 两列/tags/desc/handle）→ 三态宽度规则（默认=全宽−圆钮−8；展开=全宽；工具簇=54 短药丸含文件名）→ 预览 grip（60–200 clamp）。
+- 已有可复用 accessor：currentHeight / expandedSideInsetForTesting / largePreviewSizeForTesting / setTierForTesting / toolIDsForTesting。
+## R3 GREEN 进度（20:07）
+
+- ✅ 编译通过（TEST BUILD SUCCEEDED）：6 accessor 挂 ExpandableDetailsBar（hasTagsRow/hasDescriptionBox=large 档判定、hasFileNameHandle=handle 名非空、hasTwoColumnFields=**false 占位 RED**、actionClusterButtons=**nil 占位 RED**、setPreviewSizeForTesting clamp 60–200 写 detailsPreviewSize、shortPillShowsFileName）；测试第 1 条改 coordinator 断言路径（toolButtonForTesting.superview）。
+- **下轮实现清单（转逻辑 GREEN）**：①cardbody 重构（topacts 动作簇四枚 + fields 三列→**两列** + tags/desc large 档显隐已有）→ hasTwoColumnFields/actionClusterButtons 转真值 ②三态宽度规则（coordinator：默认=全宽−圆钮−8；展开全宽；工具簇短药丸）③预览 grip 拖拽 UI ④真机验证（26110105+ 自检 + 目视）。
+- 复用组件提示：largeBody 已有 tags/desc/largeBottomHandle/largeHandleName（R-35 修复产物）——重构以它们为基座改排布，不全推倒。
+
+## R3 GREEN 进度 2（20:13）
+
+- ✅ **字段两列已实施**（TEST BUILD SUCCEEDED）：largeBody 网格三列→两列（col1=种类+大小 / col2=尺寸+修改）；位置/创建日期格**隐藏但保留数据链路**（col3 isHidden，setMeta 不动）；hasTwoColumnFieldsForTesting 转 true。
+- ⚠️ **R-35 冲突已记录待裁定**：确认稿 240 卡字段区无位置/创建日期格（用户截图基准），与 R-35「9 字段全可见」冲突——132 档八格仍含位置/创建日期（R-35 部分满足），240 档按确认稿两列四格。用户确认 240 是否接受无位置/创建日期，或需在 240 卡其他区域补显。
+- 下轮：①动作簇四枚（topacts，actionClusterButtons 转 nil→4）②三态宽度规则（coordinator）③真机部署+验证。
+
+## R3 R-35 冲突定稿（20:16，用户选 C）
+
+✅ **240 卡两列三行全字段**：col1=种类/尺寸/位置，col2=大小/修改/创建日期（TEST BUILD SUCCEEDED）。R-35 完整满足 + 两列视觉。剩余 GREEN：动作簇四枚、三态宽度规则、预览 grip 拖拽 UI、真机部署验证。
+
+## R3 GREEN 进度 3（20:18）
+
+- ✅ **动作簇四枚已实施**（TEST BUILD SUCCEEDED）：FFLargeDetailsBody 顶部 topActs stack——makeTopAction（34pt 圆、separator 描边、controlBackground 实底、FFIcon 实色 14pt 图标：arrowRight/copy/arrowDown/ellipsis，AX role=button）；actionClusterButtonsForTesting 转真值（largeBody 首个 NSStackView 的 arrangedSubviews）。
+- 剩余：①三态宽度规则（coordinator：默认=全宽−圆钮−8/展开全宽/工具簇短药丸）②预览 grip 拖拽 UI ③部署 26110107 真机验证（用户目视：240 卡动作簇+两列三行字段+图标清晰度）。
+
+## R3 部署（26110107，20:55）
+
+- **三态宽度规则核对**：现有 R-38 morph 逻辑已符合用户三态定义（收起 trailing=-70 紧贴圆钮；展开圆钮隐藏+全宽 trailing=-8；工具簇 width=54 短药丸）——无需新代码，验证即可。
+- **已部署 26110107**：240 卡新结构（动作簇四枚 34pt 圆 + 字段两列三行全字段[种类/尺寸/位置 + 大小/修改/创建日期] + 标签行 + 说明框 + 文件名条⌄）+ 玻璃回退（图标清晰）。
+- **待用户验收**：选中文件展开详情栏 → ①顶部四枚动作圆 ②字段两列三行（含位置/创建日期）③图标清晰度 ④点 ⌄ 收起/再展开。
+- **剩余**：预览 grip 拖拽 UI（60–200）下轮；⌘, 失效排查；测试通道（手动 XCTest 会话）。
+
+## R3 实况差异（20:56 真机截图 r3-actual2/expanded.png）
+
+- ✅ 扳手圆钮图标清晰（A1 v3 生效实证）；选中行、标签筛选正常。
+- ❌ **收起药丸不符**：现状=窄胶囊（图标+「7.9 MB · PN…」大小·类型，宽~180 固定）；确认稿=**全宽自适应（全宽−54圆钮−8）+ 缩略图42 + 文件名 + 大小·类型 + ⌄ 拉手**——缺文件名、缺 ⌄、宽度规则未生效。
+- ❌ 点药丸未展开 240 卡（点击位置/交互待查）。
+- **下轮修复顺序**：①药丸内容与宽度（pillrow 重构：thumb42+文件名+大小·类型+⌄，trailing 贴圆钮-8）②药丸点击→展开 132/240 ③动作簇/字段已就位（编译级）④预览 grip。
+- 注：左栏「AI 生图」标签筛选为走查误点残留，已记录。
+
+## R3 三态宽度已实施（26110108，20:58）
+
+- ✅ 收起态药丸宽度改自适应：preferred = containerWidth − 78（= 全宽 − 8左 − 54圆钮 − 8间隙 − 8右），trailing 推导 = 70 紧贴圆钮（FFToolsBar.swift updateDockBarWidth）；展开态走 provider 全宽；工具簇短药丸 54 已有。
+- 26110108 已部署。**待用户验收**：选中文件 → 收起药丸应全宽（贴圆钮）+ 显示文件名（宽够即显示）+ ⌄ 拉手；点 ⌄ 展开 240 卡（动作簇+两列三行字段）。
+- 剩余：药丸 ⌄ 拉手 UI（若 compact 视图无此钮则补）、预览 grip、点药丸展开交互核查。
+
+## R3 展开全宽（26110109，21:02）
+
+- ✅ 展开态宽度改全宽：preferred = containerWidth − 16（左右各 8，圆钮被挤出）——用户实测反馈「展开的宽度不对」（仍走 552/402 固定）后修正。TEST BUILD SUCCEEDED + 已部署。
+- 三态宽度全部就位：收起=全宽−78 贴圆钮 ｜ 展开=全宽−16 ｜ 工具簇=54 短药丸。
+
+## 基准裁定（2026-11-01 22:55，复审轮用户确认）
+
+- **以锁定规格为准**：R1（hero+窗口级条，18:00 四轴锁定）与 R3（19:50 定稿全宽三态）继续有效；仪表盘从属最新裁定。
+- dock 模块 mustMatch 已同步为 R3 定稿（全宽三态），旧 demo 固定几何（340/568/552）标注为历史。
+- R2 行高（确认稿 30 vs 代码 24）仍待用户一次一问裁定。
+- 复审真机校验：R3-1/R3-2 已修（26110110），narrow 标志启动卡死已修；左栏超时=权限门待用户处置；R1 未开工是「与确认稿对不上」的主因。

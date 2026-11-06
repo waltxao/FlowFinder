@@ -54,6 +54,13 @@ final class FFColumnAdaptivePolicyTests: XCTestCase {
     }
 
     func testColumnMenuHasLockEntryAndTogglesPreference() {
+        // 前提受控：FFListColumnsState.isLocked 读写共享偏好域（com.flowfinder.native，
+        // 与真机副本同 bundle id）。真机在显示设置里改列会写入 list_columns_locked = true
+        // （2026-11-01 全量失败根因之一：测试开始时锁定态已是 on）。
+        let oldLocked = FFListColumnsState.isLocked
+        FFListColumnsState.isLocked = false
+        defer { FFListColumnsState.isLocked = oldLocked }
+
         let menu = FFListColumnMenu.build(target: nil,
                                           action: #selector(NSApplication.terminate(_:)))
         let lockItem = menu.items.first { ($0.representedObject as? String) == FFListColumnMenu.lockToken }

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>FlowFinder 设计原稿 × 真机 · 逐稿对照（2026-11-01）</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1d1d1f;
+    --muted: #6e6e73;
+    --line: #e5e5ea;
+    --card: #f7f7f9;
+    --red: #c0392b;
+    --amber: #b8860b;
+    --green: #2d7a3e;
+    --blue: #2f6fbf;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 40px 32px 80px;
+    background: var(--bg); color: var(--fg);
+    font: 15px/1.65 -apple-system, "SF Pro Text", "PingFang SC", sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.3px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 28px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; padding-top: 18px; border-top: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  .note { background: var(--card); border-left: 3px solid var(--blue); padding: 12px 16px; border-radius: 4px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 14px 0 8px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--card); font-weight: 600; }
+  td.n { color: var(--muted); width: 34px; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .t-diff { background: #fdecea; color: var(--red); }
+  .t-pass { background: #e8f5ea; color: var(--green); }
+  .t-na   { background: #eee; color: var(--muted); }
+  .t-todo { background: #fff6e0; color: var(--amber); }
+  figure { margin: 22px 0 6px; }
+  figure img { width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; }
+  figcaption { font-size: 13px; color: var(--muted); margin-top: 7px; }
+  figcaption b { color: var(--fg); }
+  code { background: var(--card); padding: 1px 5px; border-radius: 3px; font-size: 12.5px; }
+  .k { font-weight: 600; }
+  ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>设计原稿 × 真机 · 逐稿对照</h1>
+<div class="sub">
+  2026-11-01 · 桌面副本 <code>0.8.0-26103101</code> · 27 份 <code>docs/design/mocks/ff-*.html</code> 逐份打开截图<br>
+  左＝设计原稿（Chrome 1920×915 视口，自动裁边）｜右＝真机窗口截图（AX 定位 + <code>screencapture</code>）
+</div>
+
+<div class="note">
+  <b>读法</b>：每张图左半是原稿、右半是真机，同一比例缩放。判定分四档——
+  <span class="tag t-diff">DIFF</span> 已目视确认存在结构或数值差异 ·
+  <span class="tag t-pass">PASS</span> 已核对一致 ·
+  <span class="tag t-na">N/A</span> 原稿不是界面（架构图／规格表／历史原型／未实现）·
+  <span class="tag t-todo">待目视</span> 图已生成，本轮未逐张核对，不下结论。
+</div>
+
+<h2>一、贯穿性结论（比单张差异更重要）</h2>
+
+<h3>1. 原稿是「独立卡片页 + 渐变底」，真机是「面板内标签页 + 白底」</h3>
+<p>
+  这一条在 <b>标签管理页</b>、<b>设置页</b> 两组里最明显：原稿把整个页面画成一张带紫色渐变背景的独立卡片，
+  内容浮在卡片上；真机则把它塞进左右面板中的一个标签页，白底、三栏。
+  <b>这不是细节偏差，是页面形态的差异</b>——用户看到的「气质」完全不同。
+</p>
+
+<h3>2. 大标题缺「总大小」</h3>
+<p>
+  原稿：<code>桌面</code> + <code>13 项 · 36.6 MB</code>；真机：<code>Documents</code> + <code>13 项</code>。
+  项数有，总大小没有。见第 01 组。
+</p>
+
+<h3>3. 真机多出一条 26pt 工具栏行</h3>
+<p>
+  原稿里标签条下面直接是大标题，工具入口在右上角一个「工具」字样；真机在标签条与大标题之间插了一整行
+  工具栏（返回／前进／上级／刷新／面包屑／搜索／排序／分组／视图／显示设置）。<code>ACCEPTANCE</code> 写的还是「双行 72pt」，
+  三份文档对这条行的描述都不一致。
+</p>
+
+<h3>4. 列表列数不一致</h3>
+<p>
+  原稿画 3 列（名称／大小／修改日期），真机是 4 列（名称／类型／大小／修改日期）。
+  <code>V-01</code> 要求四列齐全，原稿却是三列——<b>原稿与验收标准本身冲突</b>。
+</p>
+
+<h2>二、逐稿对照表</h2>
+
+<table>
+<thead>
+<tr><th class="n">#</th><th>原稿</th><th>主题</th><th>对应真机界面</th><th>判定</th><th>说明</th></tr>
+</thead>
+<tbody>
+<tr><td class="n">1</td><td><code>ff-hero-scroll</code></td><td>大标题滚动行为</td><td>单栏模式</td><td><span class="tag t-diff">DIFF</span></td><td>大标题缺总大小；真机多一条工具栏行</td></tr>
+<tr><td class="n">2</td><td><code>ff-240-content</code></td><td>240 卡片内容</td><td>单栏 · 详情展开</td><td><span class="tag t-todo">待目视</span></td><td>真机未拉到 240 档，截图为 132 档</td></tr>
+<tr><td class="n">3</td><td><code>ff-architecture</code></td><td>架构图</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>非界面原稿</td></tr>
+<tr><td class="n">4</td><td><code>ff-columns</code></td><td>列宽 168/138</td><td>双栏列表</td><td><span class="tag t-diff">DIFF</span></td><td>原稿 3 列，真机 4 列（与 <code>V-01</code> 冲突）</td></tr>
+<tr><td class="n">5</td><td><code>ff-design-spec-summary</code></td><td>规格汇总</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>非界面原稿</td></tr>
+<tr><td class="n">6</td><td><code>ff-details-home</code></td><td>详情栏主页</td><td>双栏 · 详情展开</td><td><span class="tag t-todo">待目视</span></td><td>已知丢「位置」「创建日期」（D1）</td></tr>
+<tr><td class="n">7</td><td><code>ff-dock-tiers</code></td><td>底坞档位</td><td>整窗含底坞</td><td><span class="tag t-todo">待目视</span></td><td>药丸宽实测 ≈177，令牌 180</td></tr>
+<tr><td class="n">8</td><td><code>ff-duplicate-tab</code></td><td>查重页</td><td>查重窗口</td><td><span class="tag t-todo">待目视</span></td><td>真机为独立窗口，原稿为标签页</td></tr>
+<tr><td class="n">9</td><td><code>ff-geometry-fix</code></td><td>几何修正</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>数值修正稿</td></tr>
+<tr><td class="n">10</td><td><code>ff-glass-dock</code></td><td>玻璃底坞</td><td>整窗含底坞</td><td><span class="tag t-todo">待目视</span></td><td>—</td></tr>
+<tr><td class="n">11</td><td><code>ff-glass-scope</code></td><td>玻璃范围</td><td>双栏主窗口</td><td><span class="tag t-todo">待目视</span></td><td>侧栏亚克力、操作区实体</td></tr>
+<tr><td class="n">12</td><td><code>ff-icons</code></td><td>图标体系</td><td>工具栏 / 侧栏</td><td><span class="tag t-todo">待目视</span></td><td>工具圆钮对比度实测 1.05:1</td></tr>
+<tr><td class="n">13</td><td><code>ff-merge-rule</code></td><td>标签合并规则</td><td>标签条</td><td><span class="tag t-todo">待目视</span></td><td>—</td></tr>
+<tr><td class="n">14</td><td><code>ff-motion</code></td><td>动效</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>动画无法静态截图</td></tr>
+<tr><td class="n">15</td><td><code>ff-pages-rest</code></td><td>欢迎 / 预览 / Sheets / 五状态</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>仪表盘记 B5「未开始」</td></tr>
+<tr><td class="n">16</td><td><code>ff-pill-card-refine</code></td><td>药丸 / 卡片精修</td><td>双栏 · 详情展开</td><td><span class="tag t-todo">待目视</span></td><td>—</td></tr>
+<tr><td class="n">17</td><td><code>ff-proto-v1</code></td><td>原型 v1</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>历史原型</td></tr>
+<tr><td class="n">18</td><td><code>ff-proto-v2</code></td><td>原型 v2</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>历史原型</td></tr>
+<tr><td class="n">19</td><td><code>ff-proto-v3</code></td><td>原型 v3</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>历史原型</td></tr>
+<tr><td class="n">20</td><td><code>ff-rowheight</code></td><td>行高</td><td>双栏列表</td><td><span class="tag t-pass">PASS</span></td><td>实测 38 = <code>relaxed</code> 双栏，与令牌 <code>[44,38]</code> 一致</td></tr>
+<tr><td class="n">21</td><td><code>ff-settings-tab</code></td><td>设置页</td><td>设置（面板标签）</td><td><span class="tag t-diff">DIFF</span></td><td>原稿独立卡片页、约 5 分区；真机面板内标签页、7 分区</td></tr>
+<tr><td class="n">22</td><td><code>ff-skeleton-direction</code></td><td>骨架方向</td><td>双栏主窗口</td><td><span class="tag t-todo">待目视</span></td><td>—</td></tr>
+<tr><td class="n">23</td><td><code>ff-tabs-dualpane</code></td><td>双栏标签</td><td>标签条</td><td><span class="tag t-todo">待目视</span></td><td>—</td></tr>
+<tr><td class="n">24</td><td><code>ff-tag-colors</code></td><td>标签 7 色</td><td>侧栏标签区</td><td><span class="tag t-todo">待目视</span></td><td>—</td></tr>
+<tr><td class="n">25</td><td><code>ff-tag-manager-tab</code></td><td>标签管理页</td><td>标签管理（面板标签）</td><td><span class="tag t-diff">DIFF</span></td><td>原稿单卡片列表；真机三栏（列表／详情／规则），多出两个区块</td></tr>
+<tr><td class="n">26</td><td><code>ff-tag-sync</code></td><td>标签同步</td><td>—</td><td><span class="tag t-na">N/A</span></td><td>xattr 机制说明，无界面</td></tr>
+<tr><td class="n">27</td><td><code>ff-tool-tabs</code></td><td>工具标签页</td><td>设置 / 标签管理标签</td><td><span class="tag t-todo">待目视</span></td><td>—</td></tr>
+</tbody>
+</table>
+
+<p class="sub">
+  统计：<b>DIFF 4</b> · <b>PASS 1</b> · <b>N/A 8</b> · <b>待目视 14</b>。
+  「待目视」不是通过，也不是失败——图都在下面，需要逐张核对才能定性。
+</p>
+
+<h2>三、27 组并排对照</h2>
+
+<figure><img src="01-hero-scroll.jpg" alt="01"><figcaption><b>01 ff-hero-scroll</b> · 大标题滚动 ｜ <span class="tag t-diff">DIFF</span> 原稿「13 项 · 36.6 MB」vs 真机「13 项」；真机多一条工具栏行</figcaption></figure>
+<figure><img src="02-240-content.jpg" alt="02"><figcaption><b>02 ff-240-content</b> · 240 卡片内容 ｜ <span class="tag t-todo">待目视</span> 真机截图为 132 档</figcaption></figure>
+<figure><img src="03-architecture.jpg" alt="03"><figcaption><b>03 ff-architecture</b> · 架构图 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="04-columns.jpg" alt="04"><figcaption><b>04 ff-columns</b> · 列宽 ｜ <span class="tag t-diff">DIFF</span> 原稿 3 列 vs 真机 4 列</figcaption></figure>
+<figure><img src="05-design-spec-summary.jpg" alt="05"><figcaption><b>05 ff-design-spec-summary</b> · 规格汇总 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="06-details-home.jpg" alt="06"><figcaption><b>06 ff-details-home</b> · 详情栏主页 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="07-dock-tiers.jpg" alt="07"><figcaption><b>07 ff-dock-tiers</b> · 底坞档位 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="08-duplicate-tab.jpg" alt="08"><figcaption><b>08 ff-duplicate-tab</b> · 查重页 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="09-geometry-fix.jpg" alt="09"><figcaption><b>09 ff-geometry-fix</b> · 几何修正 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="10-glass-dock.jpg" alt="10"><figcaption><b>10 ff-glass-dock</b> · 玻璃底坞 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="11-glass-scope.jpg" alt="11"><figcaption><b>11 ff-glass-scope</b> · 玻璃范围 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="12-icons.jpg" alt="12"><figcaption><b>12 ff-icons</b> · 图标体系 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="13-merge-rule.jpg" alt="13"><figcaption><b>13 ff-merge-rule</b> · 标签合并规则 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="14-motion.jpg" alt="14"><figcaption><b>14 ff-motion</b> · 动效 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="15-pages-rest.jpg" alt="15"><figcaption><b>15 ff-pages-rest</b> · 欢迎/预览/Sheets/五状态 ｜ <span class="tag t-na">N/A</span> 未实现</figcaption></figure>
+<figure><img src="16-pill-card-refine.jpg" alt="16"><figcaption><b>16 ff-pill-card-refine</b> · 药丸/卡片精修 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="17-proto-v1.jpg" alt="17"><figcaption><b>17 ff-proto-v1</b> · 历史原型 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="18-proto-v2.jpg" alt="18"><figcaption><b>18 ff-proto-v2</b> · 历史原型 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="19-proto-v3.jpg" alt="19"><figcaption><b>19 ff-proto-v3</b> · 历史原型 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="20-rowheight.jpg" alt="20"><figcaption><b>20 ff-rowheight</b> · 行高 ｜ <span class="tag t-pass">PASS</span> 实测 38 = relaxed 双栏</figcaption></figure>
+<figure><img src="21-settings-tab.jpg" alt="21"><figcaption><b>21 ff-settings-tab</b> · 设置页 ｜ <span class="tag t-diff">DIFF</span> 独立卡片页 vs 面板内标签页；5 分区 vs 7 分区</figcaption></figure>
+<figure><img src="22-skeleton-direction.jpg" alt="22"><figcaption><b>22 ff-skeleton-direction</b> · 骨架方向 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="23-tabs-dualpane.jpg" alt="23"><figcaption><b>23 ff-tabs-dualpane</b> · 双栏标签 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="24-tag-colors.jpg" alt="24"><figcaption><b>24 ff-tag-colors</b> · 标签 7 色 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+<figure><img src="25-tag-manager-tab.jpg" alt="25"><figcaption><b>25 ff-tag-manager-tab</b> · 标签管理页 ｜ <span class="tag t-diff">DIFF</span> 单卡片列表 vs 三栏面板</figcaption></figure>
+<figure><img src="26-tag-sync.jpg" alt="26"><figcaption><b>26 ff-tag-sync</b> · 标签同步 ｜ <span class="tag t-na">N/A</span></figcaption></figure>
+<figure><img src="27-tool-tabs.jpg" alt="27"><figcaption><b>27 ff-tool-tabs</b> · 工具标签页 ｜ <span class="tag t-todo">待目视</span></figcaption></figure>
+
+<h2>四、方法与局限</h2>
+<ul>
+  <li><b>原稿侧</b>：Chrome 视口固定 1920×915，逐份 <code>open -a "Google Chrome"</code> 后 <code>screencapture -R</code>，再按非白像素包围盒自动裁边（忽略边缘 40px 以避开滚动条）。</li>
+  <li><b>真机侧</b>：桌面副本 <code>0.8.0-26103101</code>，AX 树定位 + <code>screencapture -l&lt;windowID&gt;</code>。</li>
+  <li><b>局限一</b>：真机只有 10 个状态被截图，多个原稿复用同一张真机图，不能据此判断细粒度差异。</li>
+  <li><b>局限二</b>：14 组标「待目视」——图已生成但本轮未逐张核对，不下结论。</li>
+  <li><b>局限三</b>：原稿是 1114×860 级的设计帧，真机是 1400×900 或 843×900，缩放比例不同，<b>不能做像素级测量</b>，只能看结构与比例。</li>
+  <li><b>局限四</b>：深色模式未逐稿对照。</li>
+</ul>
+
+<p class="sub">生成于 2026-11-01 · 证据原图在 <code>/tmp/ff-audit-20261031/</code>（<code>m-*.png</code> 原稿、<code>c-*.png</code> 裁边、<code>app-*.png</code> / <code>shot-*.png</code> 真机）</p>
+
+</div>
+</body>
+</html>

@@ -646,4 +646,17 @@ final class FFTaskButtonTests: XCTestCase {
         XCTAssertNil(coordinator.toolButtonForTesting.waterProgressForTesting)
         XCTAssertEqual(coordinator.toolButtonForTesting.accessibilityLabel(), "工具")
     }
+
+    /// 2026-11-01 审计 A1 v2：NSGlassEffectView vibrancy 把 template 图标重映射为亮白
+    /// （实测 lum 155→255），语义色 tint 全部失效。图标必须用非 template 实色图。
+    func testToolCircleIconTintMeetsContrast() {
+        let button = FFRoundToolButton()
+        XCTAssertFalse(button.iconIsTemplateForTesting,
+                       "圆钮图标必须非 template（vibrancy 会重映射语义色致不可见）")
+
+        let toolCircle = FFGlassCircleButton(icon: .scanSearch, iconSize: 22,
+                                             label: "测试工具", help: nil)
+        XCTAssertFalse(toolCircle.iconIsTemplateForTesting,
+                       "工具圆钮同基类，同样必须非 template")
+    }
 }

@@ -100,6 +100,21 @@ final class FFDetailsBarV2Tests: XCTestCase {
 
     @MainActor
     func testExpandedInfoScrollsInsteadOfHidingRows() {
+        // 前提受控：ExpandableDetailsBar 的展开档位来自共享偏好域（com.flowfinder.native，
+        // 与真机副本同 bundle id）。真机使用会把 FFDetailsBarLastExpandedTier 写成 240，
+        // 使本测试的 isExpanded 展开到 .large 而 standardBody 不激活（2026-11-01 全量 6 失败根因之一）。
+        // 本测试验证 132（standard）档：先固定偏好，结束后恢复。
+        let defaults = UserDefaults.standard
+        let oldTier = defaults.object(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
+        defaults.set(132.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
+        defer {
+            if let oldTier {
+                defaults.set(oldTier, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
+            } else {
+                defaults.removeObject(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
+            }
+        }
+
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 400))
         let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 420, height: 132))
         container.addSubview(bar)
@@ -108,11 +123,14 @@ final class FFDetailsBarV2Tests: XCTestCase {
         bar.layoutSubtreeIfNeeded()
         bar.rearrangeFlow()
 
-        XCTAssertTrue(bar.infoScrollViewForTesting.hasVerticalScroller,
-                      "信息区必须允许纵向滚动")
-        let rows = bar.infoColumns.filter { !$0.isHidden }.flatMap { $0.arrangedSubviews }
-        XCTAssertEqual(rows.count, 8, "所有信息行都应保留在列里，不再隐藏末行")
-        XCTAssertTrue(rows.allSatisfy { !$0.isHidden })
+        // D1 修复：展开态使用 body 卡片（standardBody），不再用流动布局的 infoColumns。
+        // 验证 standardBody 可见且包含全部 8 个字段（含「位置」「创建日期」）。
+        XCTAssertEqual(bar.currentTier, .standard,
+                       "固定 lastExpanded=132 后，展开应停在 standard 档")
+        XCTAssertFalse(bar.standardBodyHiddenForTesting,
+                      "132 展开态应显示 standardBody")
+        XCTAssertTrue(bar.standardBodyHasAllFieldsForTesting,
+                      "standardBody 应包含全部 8 个字段（含位置和创建日期）")
     }
 
     @MainActor

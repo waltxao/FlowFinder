@@ -55,7 +55,7 @@ docs/design/
 │   └── tests/
 │       ├── data.test.mjs
 │       └── smoke.mjs
-└── archive/                        # 旧 spec v1 / proto v1–v3 / 旧 handover HTML
+└── archive/                        # 旧 spec v1 / proto v1–v3（旧 handover HTML 已于 2026-10-31 移除）
 ```
 
 ---
@@ -351,7 +351,7 @@ window.LEDGER_MAP = [
 **Files:** Create `scripts/extract-project.mjs`, `data/project.json`; Modify `assets/app.js`.
 
 **Interfaces:**
-- `extract-project.mjs` 从 `docs/HANDOVER.md` 抽取：架构/技术栈/版本历史/已实现/待办（按 `##` 标题分节），补入旧 `flowfinder-handover/flowfinder-handover.html` 独有的架构图与技术栈数据（人工整理为 `project.extra`）。
+- `extract-project.mjs` 从 `docs/HANDOVER.md` 抽取：架构/技术栈/版本历史/已实现/待办（按 `##` 标题分节）。**2026-10-31 更新：旧 `flowfinder-handover/flowfinder-handover.html` 已移除，不再作为补遗来源。**
 - 项目页渲染这些节；版本区显示 `meta.desktopVersion`、当前 HEAD、最近 release。
 - 批次页：手动 `batches` + 只读模块汇总（`moduleIds` 的 implStatus 计数），不计算批次状态。
 
@@ -366,7 +366,7 @@ window.LEDGER_MAP = [
 **Files:** Modify `assets/app.js`, `assets/data.js`; Move old drafts to `docs/design/archive/`.
 
 **Interfaces:**
-- 归档页列出：右侧检查器、132 同宽 340、旧 v3 原型、旧 handover HTML；每条含日期/来源/替代项/链接。
+- 归档页列出：右侧检查器、132 同宽 340、旧 v3 原型；每条含日期/来源/替代项/链接。**2026-10-31 更新：旧 handover HTML 已移除，不再进入归档页。**
 - 术语页渲染 `data.terms`（≥12 条：模块页、设计状态、实现状态、决策卡、冻结、证据、数据过期、规格级一致、五件套验收、待记录、批次、台账条目）。
 
 - [ ] **Step 1:** 测试：归档 ≥4 条、术语 ≥12 条且无空定义。
@@ -378,7 +378,7 @@ git mv docs/design/FLOWFINDER-DESIGN-SPEC-v1.html docs/design/archive/ 2>/dev/nu
 mv docs/design/FLOWFINDER-PROTOTYPE-v1.html docs/design/archive/
 mv docs/design/FLOWFINDER-PROTOTYPE-v2.html docs/design/archive/
 mv docs/design/FLOWFINDER-PROTOTYPE-v3.html docs/design/archive/
-mv flowfinder-handover/flowfinder-handover.html docs/design/archive/handover-legacy.html
+# 2026-10-31：旧 handover HTML 已移除，原仓库外 flowfinder-handover/ 已移至 _archive/2026-10-31/
 ```
 - [ ] **Step 4:** 验证归档页链接全部可打开（file 存在）。
 - [ ] **Step 5:** Commit：`docs(design): archive superseded drafts and add glossary`

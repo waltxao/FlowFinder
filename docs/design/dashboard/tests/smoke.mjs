@@ -628,7 +628,7 @@ if (!confirmedDom.includes('data-decision-status="confirmed"')) {
 if (confirmedDom.includes('data-card-state="pending-record"') || confirmedDom.includes('data-selected-option=')) {
   fail('confirmed decision still renders local pending-record selection');
 }
-if (confirmedDom.includes('待记录')) fail('confirmed decision page must not show 待记录');
+if (confirmedDom.includes('data-record-chip="pending"')) fail('confirmed decision page must not show pending-record chip');
 
 // confirmed 夹具只在浏览器内存里改状态；data.js 必须仍是 pending。
 const reloadedData = loadData();

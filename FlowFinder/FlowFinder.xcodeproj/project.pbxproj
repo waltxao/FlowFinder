@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FF610002 /* FFDetailsDockRedesignTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF610001 /* FFDetailsDockRedesignTests.swift */; };
 		FFC000020000000000000002 /* FFPillButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC000010000000000000001; };
 		FFC100020000000000000002 /* FFPermissionGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC100010000000000000001; };
 		FFC200020000000000000002 /* FFPaneDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC200010000000000000001; };
@@ -230,6 +231,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		FF610001 /* FFDetailsDockRedesignTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFDetailsDockRedesignTests.swift; sourceTree = "<group>"; };
 		FFC000010000000000000001 /* FFPillButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPillButton.swift; sourceTree = "<group>"; };
 		FFC100010000000000000001 /* FFPermissionGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPermissionGate.swift; sourceTree = "<group>"; };
 		FFC200010000000000000001 /* FFPaneDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneDrag.swift; sourceTree = "<group>"; };
@@ -780,6 +782,7 @@
 				FFF300010000000000000001 /* FFDetailsLayoutTests.swift */,
 				FFFC00010000000000000001 /* FFDetailsBarV2Tests.swift */,
 				FFFE00010000000000000001 /* FFToolsBarV2Tests.swift */,
+				FF610001 /* FFDetailsDockRedesignTests.swift */,
 				FFF500010000000000000001 /* FFSearchEmptyStateTests.swift */,
 				FFF600010000000000000001 /* FFDuplicateLayoutTests.swift */,
 				FFF700010000000000000001 /* FFTagSelectorDialogTests.swift */,
@@ -1149,6 +1152,7 @@
 				FFF300020000000000000002 /* FFDetailsLayoutTests.swift in Sources */,
 				FFFC00020000000000000002 /* FFDetailsBarV2Tests.swift in Sources */,
 				FFFE00020000000000000002 /* FFToolsBarV2Tests.swift in Sources */,
+				FF610002 /* FFDetailsDockRedesignTests.swift in Sources */,
 				FFF500020000000000000002 /* FFSearchEmptyStateTests.swift in Sources */,
 				FFF600020000000000000002 /* FFDuplicateLayoutTests.swift in Sources */,
 				FFF700020000000000000002 /* FFTagSelectorDialogTests.swift in Sources */,
@@ -1309,7 +1313,7 @@
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26103101;
+				CURRENT_PROJECT_VERSION = 26110202;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -1354,7 +1358,7 @@
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26103101;
+				CURRENT_PROJECT_VERSION = 26110202;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (

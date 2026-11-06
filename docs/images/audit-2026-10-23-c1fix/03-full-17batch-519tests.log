@@ -1,0 +1,50 @@
+MIRROR=/private/tmp/ff-fix-mirror
+PROJECT=/private/tmp/ff-fix-mirror/FlowFinder/FlowFinder.xcodeproj
+SCHEME=FlowFinderTests
+CLASSES=84
+BATCHES=17
+BATCH_SIZE=5
+DERIVED=/tmp/flowfinder-xctest-derived
+BATCH 1: ContentIndexBridgeTests DeleteConfirmFlowTests DuplicateScanBrowseRegressionTests FFAXVirtualizationTests FFAccentSelectionTests 
+BATCH 1 status=0 tests=23 failure_assertions=0 failed_tests=0 class=OK :: ContentIndexBridgeTests DeleteConfirmFlowTests DuplicateScanBrowseRegressionTests FFAXVirtualizationTests FFAccentSelectionTests 
+BATCH 2: FFAccentSourceTests FFAccessibilityTests FFActivePaneIntegrationTests FFAppSettingsTests FFAreaResolverControlTests 
+BATCH 2 status=0 tests=36 failure_assertions=0 failed_tests=0 class=OK :: FFAccentSourceTests FFAccessibilityTests FFActivePaneIntegrationTests FFAppSettingsTests FFAreaResolverControlTests 
+BATCH 3: FFBatch2IntegrationTests FFBatch4Tests FFBatchRenamePatternTests FFBatchRenameTests FFBreadcrumbSegmentsTests 
+BATCH 3 status=0 tests=48 failure_assertions=0 failed_tests=0 class=OK :: FFBatch2IntegrationTests FFBatch4Tests FFBatchRenamePatternTests FFBatchRenameTests FFBreadcrumbSegmentsTests 
+BATCH 4: FFBuildInfoTests FFDedupTaskLifecycleTests FFDesignFoundationTests FFDestructivePolicyTests FFDetailsBarLayoutTests 
+BATCH 4 status=0 tests=16 failure_assertions=0 failed_tests=0 class=OK :: FFBuildInfoTests FFDedupTaskLifecycleTests FFDesignFoundationTests FFDestructivePolicyTests FFDetailsBarLayoutTests 
+BATCH 5: FFDetailsBarTypeRowsFlowTests FFDetailsFlowLayoutTests FFDetailsIntegrationTests FFDetailsLayoutTests FFDetailsPhase4PolicyTests 
+BATCH 5 status=0 tests=40 failure_assertions=0 failed_tests=0 class=OK :: FFDetailsBarTypeRowsFlowTests FFDetailsFlowLayoutTests FFDetailsIntegrationTests FFDetailsLayoutTests FFDetailsPhase4PolicyTests 
+BATCH 6: FFDividerGlowMathTests FFDragGeometryCacheTests FFDragIntegrationTests FFDragPerformanceStructureTests FFDropResolverTests 
+BATCH 6 status=0 tests=41 failure_assertions=0 failed_tests=0 class=OK :: FFDividerGlowMathTests FFDragGeometryCacheTests FFDragIntegrationTests FFDragPerformanceStructureTests FFDropResolverTests 
+BATCH 7: FFDuplicateLayoutTests FFErrorTextTests FFFileDropPolicyTests FFFinderCommentStoreTests FFGlowSpecTests 
+BATCH 7 status=0 tests=26 failure_assertions=0 failed_tests=0 class=OK :: FFDuplicateLayoutTests FFErrorTextTests FFFileDropPolicyTests FFFinderCommentStoreTests FFGlowSpecTests 
+BATCH 8: FFIconFoundationTests FFInstanceGuardTests FFInteractionPolicyTests FFKeyboardContractTests FFLocalizationTests 
+BATCH 8 status=0 tests=19 failure_assertions=0 failed_tests=0 class=OK :: FFIconFoundationTests FFInstanceGuardTests FFInteractionPolicyTests FFKeyboardContractTests FFLocalizationTests 
+BATCH 9: FFMenuContractTests FFMetadataServiceTests FFMotionTests FFNewFolderRenameTests FFOrganizeExecutionTests 
+BATCH 9 status=0 tests=28 failure_assertions=0 failed_tests=0 class=OK :: FFMenuContractTests FFMetadataServiceTests FFMotionTests FFNewFolderRenameTests FFOrganizeExecutionTests 
+BATCH 10: FFOrganizePlannerTests FFPaneStateDescriptorTests FFPaneStateOverlayViewTests FFPaneWidthMathTests FFPerformancePolicyTests 
+BATCH 10 status=0 tests=26 failure_assertions=0 failed_tests=0 class=OK :: FFOrganizePlannerTests FFPaneStateDescriptorTests FFPaneStateOverlayViewTests FFPaneWidthMathTests FFPerformancePolicyTests 
+BATCH 11: FFRadiusTokensTests FFRenameCollisionTests FFSearchEmptyStateTests FFSearchScopeTests FFSettingsPolishTests 
+BATCH 11 status=0 tests=25 failure_assertions=0 failed_tests=0 class=OK :: FFRadiusTokensTests FFRenameCollisionTests FFSearchEmptyStateTests FFSearchScopeTests FFSettingsPolishTests 
+BATCH 12: FFShellCoordinatorTests FFShellLayoutTests FFShortcutSettingsTests FFStartupPathTests FFTabReorderTests 
+BATCH 12 status=0 tests=54 failure_assertions=0 failed_tests=0 class=OK :: FFShellCoordinatorTests FFShellLayoutTests FFShortcutSettingsTests FFStartupPathTests FFTabReorderTests 
+BATCH 13: FFTagPhase5Tests FFTagSelectorDialogTests FFTaskPanelTests FFTaskServiceTests FFToolPageAccessibilityTests 
+BATCH 13 status=0 tests=22 failure_assertions=0 failed_tests=0 class=OK :: FFTagPhase5Tests FFTagSelectorDialogTests FFTaskPanelTests FFTaskServiceTests FFToolPageAccessibilityTests 
+BATCH 14: FFToolPageCatalogTests FFToolRegistryTests FFToolbarPreferencesTests FFToolbarRow2MergeTests FFTopBarLayoutTests 
+BATCH 14 status=0 tests=23 failure_assertions=0 failed_tests=0 class=OK :: FFToolPageCatalogTests FFToolRegistryTests FFToolbarPreferencesTests FFToolbarRow2MergeTests FFTopBarLayoutTests 
+BATCH 15: FFVisualTokensTests FFWindowChromeTests FileEntryAccessibilityTests FlowFinderTests PaneStateDeleteFilterTests 
+BATCH 15 status=0 tests=47 failure_assertions=0 failed_tests=0 class=OK :: FFVisualTokensTests FFWindowChromeTests FileEntryAccessibilityTests FlowFinderTests PaneStateDeleteFilterTests 
+BATCH 16: PaneStateFlowTests PaneStoreTests PaneTabsStorePlaceholderTests SearchPanelDetailsTests SidebarFavoritesStoreTests 
+BATCH 16 status=0 tests=34 failure_assertions=0 failed_tests=0 class=OK :: PaneStateFlowTests PaneStoreTests PaneTabsStorePlaceholderTests SearchPanelDetailsTests SidebarFavoritesStoreTests 
+BATCH 17: SidebarNavigationPosterTests SidebarToolPageToggleTests SidebarToolPageViewTests ThumbnailCachePathTests 
+BATCH 17 status=0 tests=11 failure_assertions=0 failed_tests=0 class=OK :: SidebarNavigationPosterTests SidebarToolPageToggleTests SidebarToolPageViewTests ThumbnailCachePathTests 
+TOTAL_TESTS=519
+TOTAL_FAILED_TESTS=0
+TOTAL_FAILURE_ASSERTIONS=0
+HUNG_BATCHES=0
+BUILD_FAILURES=0
+INCOMPLETE_BATCHES=0
+SKIPPED=none
+LOGS=/tmp/flowfinder-xctest-batches/2026-10-23-c1fix
+COVERAGE: complete

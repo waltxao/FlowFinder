@@ -2229,6 +2229,18 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         }
     }
 
+    /// 主题切换时重解析 layer 颜色：cgColor 只在赋值时刻解析，
+    /// 运行时切深色后不重解析会残留浅色（走查 D-A1：容量条行渲染异常）。
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.capacityTrack.layer?.backgroundColor =
+                NSColor.labelColor.withAlphaComponent(0.10).cgColor
+            let fillColor = self.usageRatio >= 0.85 ? NSColor.systemOrange : FFAccent.current
+            self.capacityFill.layer?.backgroundColor = fillColor.cgColor
+        }
+    }
+
     private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -2662,6 +2674,17 @@ private class TagFlowView: NSView {
 
     // MARK: - Tag Row Creation (行式：色点 + 名称 + 计数，DESIGN-SPEC §5.2)
 
+    /// 标签文字动态色：浅色用原色；深色向白混合 40%（Finder 深色行为）。
+    /// 固定 hex 标签色（如 Finder 红/绿）在深底 + 同色 14% tint 上对比度不足（走查 D-A1）。
+    private static func adaptiveTagTextColor(_ base: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            guard isDark, let blended = base.usingColorSpace(.sRGB)?
+                .blended(withFraction: 0.4, of: .white) else { return base }
+            return blended
+        }
+    }
+
     /// 创建标签行：色点 + 名称 + 右侧计数，整行铺满侧栏宽度
     /// 常态透明，悬停 6% 底，筛选态 15% 强调色底 + 名称加粗（不再使用药丸底）
     private func makeTagRow(tag: Tag) -> NSView {
@@ -2678,12 +2701,13 @@ private class TagFlowView: NSView {
         row.tagColor = tagColor
         row.toolTip = tag.name
 
-        // 名称：标签色文字，胶囊底色由 TagRowView 统一绘制
+        // 名称：标签色文字，胶囊底色由 TagRowView 统一绘制。
+        // 深色模式向白混合提亮（Finder 行为）：固定 hex 在深底上对比度 < 4.5:1（2026-11-02 走查 D-A1）。
         let label = NSTextField(labelWithString: tag.name)
         label.font = isHighlighted
             ? NSFont.boldSystemFont(ofSize: 12)
             : NSFont.systemFont(ofSize: 12)
-        label.textColor = tagColor
+        label.textColor = Self.adaptiveTagTextColor(tagColor)
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
         label.setContentHuggingPriority(.required, for: .horizontal)
@@ -2692,7 +2716,7 @@ private class TagFlowView: NSView {
         // 计数：同色系弱化，跟在名称后（胶囊内）
         let countLabel = NSTextField(labelWithString: "")
         countLabel.font = FFDesign.Text.xs
-        countLabel.textColor = tagColor.withAlphaComponent(0.75)
+        countLabel.textColor = Self.adaptiveTagTextColor(tagColor).withAlphaComponent(0.75)
         countLabel.alignment = .left
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.setContentHuggingPriority(.required, for: .horizontal)

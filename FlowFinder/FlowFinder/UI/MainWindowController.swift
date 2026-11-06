@@ -3662,12 +3662,18 @@ public class MainWindowController: NSWindowController {
     }
 
     /// B2 §3.6：焦点栏窄于 380 时动作条只留打开/复制/更多。
+    /// 宿主宽度未落定（0/1pt，启动早期）时跳过——否则 narrow=true 会卡死到下一次 resize
+    /// （2026-11-01 真机：窗口打开后无 resize 事件，「移动」钮一直缺失）。
     func applyDockNarrowMode() {
         let threshold = FFMainWindowMetrics.Dock.narrowPaneThreshold
-        let leftWidth = leftContentHost?.bounds.width ?? threshold
-        let rightWidth = rightContentHost?.bounds.width ?? threshold
-        leftDetailsBar?.setDockNarrow(leftWidth < threshold)
-        rightDetailsBar?.setDockNarrow(rightWidth < threshold)
+        let leftWidth = leftContentHost?.bounds.width ?? 0
+        let rightWidth = rightContentHost?.bounds.width ?? 0
+        if leftWidth > 1 {
+            leftDetailsBar?.setDockNarrow(leftWidth < threshold)
+        }
+        if rightWidth > 1 {
+            rightDetailsBar?.setDockNarrow(rightWidth < threshold)
+        }
     }
 
     func updateDockVisibility() {

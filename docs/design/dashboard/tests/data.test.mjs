@@ -40,14 +40,14 @@ test('data.js loads through a fake window and passes schema validation', () => {
 test('module inventory matches MODULE-INVENTORY.md', () => {
   const expected = [
     { id: 'main-window', order: 1, designStatus: 'locked', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
-    { id: 'sidebar', order: 2, designStatus: 'locked', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
+    { id: 'sidebar', order: 2, designStatus: 'locked', implStatus: 'implemented', batches: ['B2', 'B3'], demoType: 'live' },
     { id: 'tabs', order: 3, designStatus: 'locked', implStatus: 'implemented', batches: ['B1', 'B2'], demoType: 'live' },
     { id: 'top-bar', order: 4, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
     { id: 'list', order: 5, designStatus: 'locked', implStatus: 'implemented', batches: ['B2'], demoType: 'live' },
     { id: 'grid', order: 6, designStatus: 'locked', implStatus: 'implemented', batches: ['B2'], demoType: 'static' },
     { id: 'dock', order: 7, designStatus: 'locked', implStatus: 'in_progress', batches: ['B2'], demoType: 'live' },
     { id: 'settings', order: 8, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
-    { id: 'tag-manager', order: 9, designStatus: 'locked', implStatus: 'not_started', batches: ['B3'], demoType: 'static' },
+    { id: 'tag-manager', order: 9, designStatus: 'locked', implStatus: 'implemented', batches: ['B3'], demoType: 'static' },
     { id: 'duplicate', order: 10, designStatus: 'locked', implStatus: 'not_started', batches: ['B4'], demoType: 'static' },
     { id: 'tasks', order: 11, designStatus: 'locked', implStatus: 'not_started', batches: ['B4'], demoType: 'static' },
     { id: 'welcome-preview', order: 12, designStatus: 'locked', implStatus: 'not_started', batches: ['B5'], demoType: 'static' },
@@ -182,7 +182,7 @@ test('all eight decisions have two concrete options and an existing module', () 
 
 test('tokens and meta carry the confirmed values', () => {
   assert.match(data.meta.lastSyncedCommit, /^[0-9a-f]{7,}$/);
-  assert.equal(data.meta.desktopVersion, '26103001');
+  assert.equal(data.meta.desktopVersion, '26103101');
   assert.deepEqual(data.meta.sourceDocs, ['docs/HANDOVER.md', 'docs/REQUIREMENTS-LEDGER.md']);
 
   assert.deepEqual(data.tokens.rowHeight, {
@@ -444,7 +444,7 @@ test('project page data has five non-empty sections', () => {
 });
 
 test('archive entries have resolvable local links', () => {
-  assert.ok(data.archive.length >= 6, `archive only ${data.archive.length}`);
+  assert.ok(data.archive.length >= 5, `archive only ${data.archive.length}`);
   for (const entry of data.archive) {
     assert.ok(entry.title && entry.date && entry.source && entry.replacedBy);
     assert.ok(entry.link, `${entry.title} missing link`);

@@ -1,0 +1,115 @@
+Command line invocation:
+    /Applications/Xcode-beta.app/Contents/Developer/usr/bin/xcodebuild test -project FlowFinder/FlowFinder.xcodeproj -scheme FlowFinderTests -destination platform=macOS -derivedDataPath /tmp/flowfinder-xctest-derived "-only-testing:FlowFinderTests/DuplicateScanBrowseRegressionTests" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+
+Build settings from command line:
+    CODE_SIGN_IDENTITY = -
+    CODE_SIGNING_REQUIRED = NO
+
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:macOS, arch:arm64, id:00008132-001958DC21F0801C, name:My Mac }
+{ platform:macOS, arch:x86_64, id:00008132-001958DC21F0801C, name:My Mac }
+note: Using codesigning identity override: -
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (2 targets)
+    Target 'FlowFinderTests' in project 'FlowFinder'
+        ➜ Explicit dependency on target 'FlowFinder' in project 'FlowFinder'
+    Target 'FlowFinder' in project 'FlowFinder' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode-beta.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode-beta.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode-beta.app/Contents/Developer/usr/bin/actool --version --output-format xml1
+
+ExecuteExternalTool /Applications/Xcode-beta.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: 3d341eca2e9e2685b400a011b3770db7
+Build description path: /tmp/flowfinder-xctest-derived/Build/Intermediates.noindex/XCBuildData/3d341eca2e9e2685b400a011b3770db7.xcbuilddata
+ClangStatCache /Applications/Xcode-beta.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /tmp/flowfinder-xctest-derived/SDKStatCaches.noindex/macosx27.0-26A5378i-45874285e5972fffeae925c4ab065928.sdkstatcache
+    cd /tmp/ff-fix-mirror/FlowFinder/FlowFinder.xcodeproj
+    /Applications/Xcode-beta.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk -o /tmp/flowfinder-xctest-derived/SDKStatCaches.noindex/macosx27.0-26A5378i-45874285e5972fffeae925c4ab065928.sdkstatcache
+
+ProcessInfoPlistFile /tmp/flowfinder-xctest-derived/Build/Products/Debug/FlowFinder.app/Contents/Info.plist /tmp/ff-fix-mirror/FlowFinder/FlowFinder/Resources/Info.plist (in target 'FlowFinder' from project 'FlowFinder')
+    cd /tmp/ff-fix-mirror/FlowFinder
+    builtin-infoPlistUtility /tmp/ff-fix-mirror/FlowFinder/FlowFinder/Resources/Info.plist -producttype com.apple.product-type.application -genpkginfo /tmp/flowfinder-xctest-derived/Build/Products/Debug/FlowFinder.app/Contents/PkgInfo -expandbuildsettings -platform macosx -additionalcontentfile /tmp/flowfinder-xctest-derived/Build/Intermediates.noindex/FlowFinder.build/Debug/FlowFinder.build/assetcatalog_generated_info.plist -o /tmp/flowfinder-xctest-derived/Build/Products/Debug/FlowFinder.app/Contents/Info.plist
+/tmp/ff-fix-mirror/FlowFinder/FlowFinder.xcodeproj: warning: User-supplied CFBundleIdentifier value 'com.flowfinder.native' in the Info.plist must be the same as the PRODUCT_BUNDLE_IDENTIFIER build setting value 'com.flowfinder.native.fulltest'. (in target 'FlowFinder' from project 'FlowFinder')
+
+ProcessInfoPlistFile /tmp/flowfinder-xctest-derived/Build/Products/Debug/FlowFinder.app/Contents/PlugIns/FlowFinderTests.xctest/Contents/Info.plist /tmp/flowfinder-xctest-derived/Build/Intermediates.noindex/FlowFinder.build/Debug/FlowFinderTests.build/empty-FlowFinderTests.plist (in target 'FlowFinderTests' from project 'FlowFinder')
+    cd /tmp/ff-fix-mirror/FlowFinder
+    builtin-infoPlistUtility /tmp/flowfinder-xctest-derived/Build/Intermediates.noindex/FlowFinder.build/Debug/FlowFinderTests.build/empty-FlowFinderTests.plist -producttype com.apple.product-type.bundle.unit-test -expandbuildsettings -platform macosx -o /tmp/flowfinder-xctest-derived/Build/Products/Debug/FlowFinder.app/Contents/PlugIns/FlowFinderTests.xctest/Contents/Info.plist
+
+PruneExplicitPrecompiledModules /tmp/flowfinder-xctest-derived/Build/Intermediates.noindex/ExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules /tmp/flowfinder-xctest-derived/SDKExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules /tmp/flowfinder-xctest-derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+
+2026-10-23 10:34:47.225434+0800 FlowFinder[19283:4166726] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:47.225609+0800 FlowFinder[19283:4166726] [Application] Error registering app with AppIntents framework: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:47.239249+0800 FlowFinder[19283:4166708] ApplePersistenceIgnoreState: Existing state will not be touched. New state will be written to /var/folders/zj/fs3hfxms3y19y854qqmtwgn40000gn/T/com.flowfinder.native.savedState
+2026-10-23 10:34:47.259292+0800 FlowFinder[19283:4166708] [FlowFinder] L2 directory cache initialized at /Users/waltxao/Library/Application Support/FlowFinder/dir_cache.db
+2026-10-23 10:34:47.260184+0800 FlowFinder[19283:4166708] [FlowFinder] Content index initialized at /Users/waltxao/Library/Application Support/FlowFinder/content_index.sqlite
+Test Suite 'Selected tests' started at 2026-10-23 上午10:34:47.272.
+Test Suite 'FlowFinderTests.xctest' started at 2026-10-23 上午10:34:47.273.
+Test Suite 'DuplicateScanBrowseRegressionTests' started at 2026-10-23 上午10:34:47.273.
+Test Case '-[FlowFinderTests.DuplicateScanBrowseRegressionTests testBrowseSheetReappearsAfterDeleteAndRescan]' started.
+2026-10-23 10:34:47.362227+0800 FlowFinder[19283:4166708] [REPRO] === A1 首次浏览：childWindows=0 attachedSheet=nil
+2026-10-23 10:34:47.474431+0800 FlowFinder[19283:4166762] [Common] Unable to obtain a task name port right for pid 644: (os/kern) failure (0x5)
+2026-10-23 10:34:48.264628+0800 FlowFinder[19283:4166726] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:48.264715+0800 FlowFinder[19283:4166726] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:49.171521+0800 FlowFinder[19283:4166708] [REPRO] wait(A1 首次浏览) 完成，耗时 1.0s
+2026-10-23 10:34:50.316403+0800 FlowFinder[19283:4166726] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:50.316481+0800 FlowFinder[19283:4166726] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:50.517939+0800 FlowFinder[19283:4166708] [REPRO] wait(A1 首次浏览·脱离) 完成，耗时 1.1s
+2026-10-23 10:34:50.518017+0800 FlowFinder[19283:4166708] [REPRO] A1 首次浏览 关闭后 childWindows=0
+2026-10-23 10:34:50.518071+0800 FlowFinder[19283:4166708] [REPRO] === A2 二次浏览：childWindows=0 attachedSheet=nil
+2026-10-23 10:34:52.122676+0800 FlowFinder[19283:4166708] [REPRO] wait(A2 二次浏览) 完成，耗时 1.1s
+2026-10-23 10:34:53.474315+0800 FlowFinder[19283:4166708] [REPRO] wait(A2 二次浏览·脱离) 完成，耗时 1.1s
+2026-10-23 10:34:53.474413+0800 FlowFinder[19283:4166708] [REPRO] A2 二次浏览 关闭后 childWindows=0
+2026-10-23 10:34:54.350432+0800 FlowFinder[19283:4166726] [Connection] Will NOT re-try to establish the connection
+2026-10-23 10:34:54.350552+0800 FlowFinder[19283:4166726] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:54.350584+0800 FlowFinder[19283:4166726] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-10-23 10:34:54.553759+0800 FlowFinder[19283:4166708] [REPRO] wait(B 扫描完成) 完成，耗时 1.1s
+2026-10-23 10:34:54.553891+0800 FlowFinder[19283:4166708] [REPRO] === B 扫描后浏览：childWindows=0 attachedSheet=nil
+2026-10-23 10:34:56.083955+0800 FlowFinder[19283:4166708] [REPRO] wait(B 扫描后浏览) 完成，耗时 1.0s
+2026-10-23 10:34:57.429978+0800 FlowFinder[19283:4166708] [REPRO] wait(B 扫描后浏览·脱离) 完成，耗时 1.1s
+2026-10-23 10:34:57.430089+0800 FlowFinder[19283:4166708] [REPRO] B 扫描后浏览 关闭后 childWindows=0
+2026-10-23 10:34:58.819442+0800 FlowFinder[19283:4166708] [REPRO] wait(C 删除确认弹窗出现) 完成，耗时 1.1s
+2026-10-23 10:35:00.133773+0800 FlowFinder[19283:4166708] [REPRO] wait(C 自动重扫完成) 完成，耗时 1.0s
+2026-10-23 10:35:01.141131+0800 FlowFinder[19283:4166708] [REPRO] wait(C 无残留 sheet) 完成，耗时 1.0s
+2026-10-23 10:35:01.141225+0800 FlowFinder[19283:4166708] [REPRO] === C 删除轮后浏览：childWindows=0 attachedSheet=nil
+2026-10-23 10:35:02.656168+0800 FlowFinder[19283:4166708] [REPRO] wait(C 删除轮后浏览) 完成，耗时 1.0s
+2026-10-23 10:35:04.006141+0800 FlowFinder[19283:4166708] [REPRO] wait(C 删除轮后浏览·脱离) 完成，耗时 1.1s
+2026-10-23 10:35:04.006255+0800 FlowFinder[19283:4166708] [REPRO] C 删除轮后浏览 关闭后 childWindows=0
+Test Case '-[FlowFinderTests.DuplicateScanBrowseRegressionTests testBrowseSheetReappearsAfterDeleteAndRescan]' passed (16.779 seconds).
+Test Suite 'DuplicateScanBrowseRegressionTests' passed at 2026-10-23 上午10:35:04.053.
+	 Executed 1 test, with 0 failures (0 unexpected) in 16.779 (16.779) seconds
+Test Suite 'FlowFinderTests.xctest' passed at 2026-10-23 上午10:35:04.053.
+	 Executed 1 test, with 0 failures (0 unexpected) in 16.779 (16.780) seconds
+Test Suite 'Selected tests' passed at 2026-10-23 上午10:35:04.053.
+	 Executed 1 test, with 0 failures (0 unexpected) in 16.779 (16.781) seconds
+2026-10-23 10:35:04.341 xcodebuild[19263:4166603] [MT] IDETestOperationsObserverDebug: 17.322 elapsed -- Testing started completed.
+2026-10-23 10:35:04.341 xcodebuild[19263:4166603] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-10-23 10:35:04.341 xcodebuild[19263:4166603] [MT] IDETestOperationsObserverDebug: 17.322 sec, +17.322 sec -- end
+
+Test session results, code coverage, and logs:
+	/tmp/flowfinder-xctest-derived/Logs/Test/Test-FlowFinderTests-2026.10.23_10-34-46-+0800.xcresult
+
+** TEST SUCCEEDED **
+
+Testing started

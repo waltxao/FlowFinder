@@ -20,9 +20,8 @@ final class FFWaterFillIconView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
 
-        baseIcon.image = FFChromeIcon.image(icon, size: size)
+        baseIcon.image = FFIcon.image(icon, size: size, color: .labelColor, style: .line)
         baseIcon.imageScaling = .scaleProportionallyUpOrDown
-        baseIcon.contentTintColor = .secondaryLabelColor
         baseIcon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(baseIcon)
 
@@ -105,6 +104,8 @@ class FFGlassCircleButton: NSView {
     var isTaskModeForTesting: Bool { isTaskMode }
     var waterProgressForTesting: Double? { isTaskMode ? waterIcon.progressForTesting : nil }
     var isPressedForTesting: Bool { isPressed }
+    /// A1 v2 对比度审计：暴露图标是否 template（vibrancy 会重映射 template 内容）。
+    var iconIsTemplateForTesting: Bool { iconView.image?.isTemplate ?? true }
 
     init(icon: FFIconName, iconSize: CGFloat, label: String, help: String? = nil) {
         normalLabel = label
@@ -128,9 +129,12 @@ class FFGlassCircleButton: NSView {
         hoverOverlay.layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(hoverOverlay)
 
-        iconView.image = FFChromeIcon.image(icon, size: iconSize)
+        // A1 v2（2026-11-01）：NSGlassEffectView 的 vibrancy 会把 template 图标按材质
+        // 重映射为亮白——secondaryLabel/labelColor 语义色全部失效（实测 lum 155→255）。
+        // 改用非 template 实色图（isTemplate=false），颜色烘焙进位图，不受 vibrancy 影响。
+        iconView.image = FFIcon.image(icon, size: iconSize, color: .labelColor, style: .line)
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.contentTintColor = .secondaryLabelColor
+        iconView.contentTintColor = nil
         iconView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iconView)
 
@@ -170,34 +174,22 @@ class FFGlassCircleButton: NSView {
         host.layer?.masksToBounds = true
         addSubview(host)
 
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = Self.radius
-            glass.appearance = NSApp.appearance
-            glass.translatesAutoresizingMaskIntoConstraints = false
-            host.addSubview(glass)
-            NSLayoutConstraint.activate([
-                glass.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-                glass.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-                glass.topAnchor.constraint(equalTo: host.topAnchor),
-                glass.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-            ])
-        } else {
-            let effect = NSVisualEffectView()
-            effect.material = .underWindowBackground
-            effect.blendingMode = .withinWindow
-            effect.state = .active
-            effect.appearance = NSApp.appearance
-            effect.translatesAutoresizingMaskIntoConstraints = false
-            host.addSubview(effect)
-            NSLayoutConstraint.activate([
-                effect.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-                effect.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-                effect.topAnchor.constraint(equalTo: host.topAnchor),
-                effect.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-            ])
-        }
+        // A1 v3（2026-11-01）：NSGlassEffectView 液态玻璃会把覆盖内容材质化——
+        // 实色/非 template 图标实测仍被冲淡（lum≈157，白底不可辨）。暂退回
+        // NSVisualEffectView 传统材质，图标对比恢复；玻璃样式随 R3 底坞重做再议。
+        let effect = NSVisualEffectView()
+        effect.material = .underWindowBackground
+        effect.blendingMode = .withinWindow
+        effect.state = .active
+        effect.appearance = NSApp.appearance
+        effect.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(effect)
+        NSLayoutConstraint.activate([
+            effect.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            effect.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            effect.topAnchor.constraint(equalTo: host.topAnchor),
+            effect.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
 
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -240,7 +232,7 @@ class FFGlassCircleButton: NSView {
         super.mouseEntered(with: event)
         hovering = true
         hoverOverlay.layer?.backgroundColor = FFAccent.current.withAlphaComponent(0.12).cgColor
-        iconView.contentTintColor = .labelColor
+        // A1 v2：实色图不走 tint，hover 用 overlay 高亮即可（原 tint 切换已无意义）。
         NSCursor.pointingHand.set()
     }
 
@@ -248,7 +240,6 @@ class FFGlassCircleButton: NSView {
         super.mouseExited(with: event)
         hovering = false
         hoverOverlay.layer?.backgroundColor = NSColor.clear.cgColor
-        iconView.contentTintColor = .secondaryLabelColor
         NSCursor.arrow.set()
     }
 
@@ -444,34 +435,21 @@ final class FFDetailsCircleView: NSView {
         host.layer?.masksToBounds = true
         addSubview(host)
 
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = FFGlassCircleButton.radius
-            glass.appearance = NSApp.appearance
-            glass.translatesAutoresizingMaskIntoConstraints = false
-            host.addSubview(glass)
-            NSLayoutConstraint.activate([
-                glass.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-                glass.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-                glass.topAnchor.constraint(equalTo: host.topAnchor),
-                glass.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-            ])
-        } else {
-            let effect = NSVisualEffectView()
-            effect.material = .underWindowBackground
-            effect.blendingMode = .withinWindow
-            effect.state = .active
-            effect.appearance = NSApp.appearance
-            effect.translatesAutoresizingMaskIntoConstraints = false
-            host.addSubview(effect)
-            NSLayoutConstraint.activate([
-                effect.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-                effect.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-                effect.topAnchor.constraint(equalTo: host.topAnchor),
-                effect.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-            ])
-        }
+        // A1 v3 同批（2026-11-01）：NSGlassEffectView 液态玻璃把覆盖内容材质化致图标发糊，
+        // 与 FFGlassCircleButton 同因同修——回退 NSVisualEffectView 传统材质。
+        let effect = NSVisualEffectView()
+        effect.material = .underWindowBackground
+        effect.blendingMode = .withinWindow
+        effect.state = .active
+        effect.appearance = NSApp.appearance
+        effect.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(effect)
+        NSLayoutConstraint.activate([
+            effect.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            effect.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            effect.topAnchor.constraint(equalTo: host.topAnchor),
+            effect.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
 
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -877,7 +855,15 @@ final class FFToolsModuleCoordinator {
         }
         let containerWidth = container.bounds.width
         guard containerWidth > 0 else { return }
-        let preferred = provider(detailsBar.currentTier)
+        // R3 三态宽度（2026-11-01 确认稿）：
+        // 收起态药丸右端紧贴圆钮——宽 = 容器宽 − 78，trailing 推导 = 70；
+        // 展开态卡片占满全宽（圆钮被挤出）——宽 = 容器宽 − 16（左右各 8），trailing 推导 = 8。
+        let preferred: CGFloat
+        if detailsBar.isExpanded {
+            preferred = containerWidth - 16
+        } else {
+            preferred = containerWidth - 78
+        }
         detailsBarTrailingConstraint.constant = FFDockLayoutPolicy.trailingConstant(
             containerWidth: containerWidth,
             preferredWidth: preferred)

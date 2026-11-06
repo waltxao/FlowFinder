@@ -1,90 +1,251 @@
-# FlowFinder 交接文档（大改前基线）
+# FlowFinder 交接文档
 
-> **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）· **2026-10-27 增补**（B0 可靠性批次 + 真机验收，见 §1.36）· **2026-10-28 增补**（B1 壳与标签系统，见 §1.37；B2 主窗口部分验收，见 §1.38）· **2026-10-30 增补**（底坞深色 A 见 §1.47；B2 深色走查见 §1.48–§1.49；**B3 标签系统见 §1.50；智能文件夹见 §1.51**）
-> **当前版本：** **0.8.0-26103101 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；桌面副本已于 2026-10-31 部署为 **26103101**，旧 26102804/26102901/26102902/26102903/26103001/26103002/26103003/26103004 备份在 `/tmp/ff-desktop-backup/`；**首启触发「可移除宗卷」TCC 弹窗，仍需用户点允许**）；**当前分支：`feat/v0.9-overhaul`（B2 已合并；B3 标签系统已本地提交 `9aba2e8..fb4faa6`，智能文件夹 `a32a2b3..948a0cf`，均已收口；设计仪表盘 v1 已合并；132 校准 `79886b8`、列宽 `2340ae4`、工具栏单行 `6e23d52`、标题 32pt `8e39841`、滚动偏移 `8cc4209`、底坞深色 A `4e6341d` 已提交；未 push）**
-> **最新 Release：** https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2（0.8.0 Beta · 构建 0.8.0-26102601）
-> **本地路径：** `/Volumes/Iris-Data/文件管理系统/flowfinder-native`
-> **代码规模：** Swift 118 文件 / 46,900+ 行（2026-10-24 工具模块后，未逐个文件复核）；Rust 24 文件 / 13,529 行（不变）
-> **AI 资源快照：** `resources/ai-tools/`（2026-10-22 起；**2026-10-23 增补 `skills-2026-10-23/` 19 个 FlowFinder/macOS 工具链 Skill；2026-10-25 更新 `flowfinder-docs-sync` 与 `flowfinder-xctest-batch-verification`**），清单与运行时来源对照见 `resources/ai-tools/MCP-AND-SKILLS.md`——接手 Agent 的工具链从这里恢复
-> **验证基线（2026-10-30，B3 收口）：** 全量 Swift **863 条执行 / 861 通过 / 2 条既有失败**（`/tmp/b3-t10-full.log`；失败为 `FFDetailsBarTypeRowsFlowTests.testTypeSpecificRowsSurviveRepeatedRearrange` 与 `FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows`，自 `3665842` 起既有；跳过 `FFBatch2IntegrationTests`、`FFChromeIconTests/testNavigationCallSitesUseResolver`、`FFBatchRenameTests/testBottomBarControlsArePainted` 三项环境/既有项）；B3 新增 200 条（663→863，含智能文件夹 94 条），其中 `/Volumes` watcher 纯函数测试 13 条。`make build` 产物 **0.8.0-26103101**；`/Volumes` 与主目录 watcher 在桌面副本启动日志中均进入 running（§1.50）。Rust **206 项**（未重跑）。历史基线：Swift 663（2026-10-28，`/tmp/ff-b3-full.log`）、608、592、542（2026-10-24）；**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 复跑，26102407 后未重跑）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。
-> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push；2026-10-28 本地 ff 合入 `feat/v0.9-overhaul`（HEAD `a3986e6`）并删除 `feat/v1-b0`，仍未 push。B1 在 `feat/v1-b1` 上按 T1–T7 本地提交，2026-10-28 本地 ff 合入 `feat/v0.9-overhaul`（HEAD `e876e10`）并删除 `feat/v1-b1`，仍未 push。**B2 在 `feat/v1-b2` 上按 T1–T6 本地提交，底坞展开卡片仍有一个未解视觉缺陷，暂未合并。**
+> **2026-11-06 状态更正（唯一入口已迁移）**：本文件顶部及 §1.x 的版本号、回归数字均为各轮历史值，**当前状态的唯一入口是 `docs/CURRENT.md`**。本轮核实：桌面副本 `26110202`（11-02 部署，本文件 §1.58 只记到 26110201）、最后一次可信全量回归 864/864（11-01 用户终端）、`feat/v0.9-overhaul` 有 49 项改动未提交。历史章节保留不改，只作实现细节索引。
 
-本文档是大改前的**唯一交接入口**。产品定义看 `PRODUCT.md`，视觉看 `DESIGN-SPEC.md`，
+> **整理日期：** 2026-10-18（基线）· **2026-10-20 增补**（交互大改五轮，见 §1.5）· **2026-10-21 增补**（0.8.0 Beta 顶栏修复，见 §1.9）· **2026-10-22 增补**（第二轮整改见 §1.11；AX 行虚拟化见 §1.18；批量整理见 §1.21；UI 缺陷逐条修复见 §1.25–§1.26）· **2026-10-23 增补**（第四轮 UI/UX 审计 R4 全量修复，见 §1.27；接手复跑 + 四轮真机实测见 §1.28；缺陷修复 + macOS 26 液态玻璃适配见 §1.29）· **2026-10-24 增补**（详情栏重做见 §1.30；工具模块第一版见 §1.31，已被 §1.32 取代；药丸详情栏 + 独立圆形工具簇见 §1.32）· **2026-10-25 增补**（侧栏/搜索真机审计 + 两个导航缺陷修复 + 剩余测试项收口，见 §1.34）· **2026-10-26 增补**（v0.8.0-b2 发布，见 §1.35）· **2026-10-27 增补**（B0 可靠性批次 + 真机验收，见 §1.36）· **2026-10-28 增补**（B1 壳与标签系统，见 §1.37；B2 主窗口部分验收，见 §1.38）· **2026-10-30 增补**（底坞深色 A 见 §1.47；B2 深色走查见 §1.48–§1.49；**B3 标签系统见 §1.50；智能文件夹见 §1.51**）· **2026-10-31 增补**（B3 收口复跑与仪表盘/交接数据统一，见 §1.52；技能快照与接手指引见 §1.53；**完整交接指引见 §0**）· **2026-11-01 增补（第二次）**（**D0 智能文件夹崩溃 + D1 详情栏吞行已改代码，待全量验证**，见 §1.55）  
+> **当前版本：** **0.8.0-26103101 Beta**（版本规则 `A.B.C-yymmddxx`，见 §1.11 D-09；**2026-10-24 起 `make build` 每次构建后自动覆盖桌面副本并重启**；桌面副本已于 2026-10-31 部署为 **26103101**，旧 26102804/26102901/26102902/26102903/26103001/26103002/26103003/26103004 备份在 `/tmp/ff-desktop-backup/`；**首启触发「可移除宗卷」TCC 弹窗，仍需用户点允许**）；**当前分支：`feat/v0.9-overhaul`（B2 已合并；B3 标签系统已本地提交 `9aba2e8..fb4faa6`，智能文件夹 `a32a2b3..19d5422`，均已收口；当前 HEAD `f87d244`；设计仪表盘 v1 已合并；132 校准 `79886b8`、列宽 `2340ae4`、工具栏单行 `6e23d52`、标题 32pt `8e39841`、滚动偏移 `8cc4209`、底坞深色 A `4e6341d` 已提交；未 push）**  
+> **最新 Release：** <https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2（0.8.0> Beta · 构建 0.8.0-26102601）  
+> **本地路径：** `/Volumes/Iris-Data/文件管理系统/flowfinder-native`  
+> **代码规模：** Swift 118 文件 / 46,900+ 行（2026-10-24 工具模块后，未逐个文件复核）；Rust 24 文件 / 13,529 行（不变）  
+> **AI 资源快照：** `resources/ai-tools/`（2026-10-22 起；**2026-10-31 当前快照 `skills-2026-10-31/` 27 个 FlowFinder/macOS/设计/交付/Skill 维护类 Skill，988 KB，27/27 与 `~/.qoder-cn/skills/` diff 一致**；旧 `skills/` 15 个、`skills-2026-10-23/` 19 个标为历史），清单、按任务选 Skill 指引与运行时来源见 `resources/ai-tools/MCP-AND-SKILLS.md`——接手 Agent 的工具链从这里恢复  
+> **验证基线（2026-10-31，B3 收口复跑）：** 全量 Swift **863 条执行 / 861 通过 / 2 条既有失败**（`/tmp/ff-final-full-regression.log`；失败为 `FFDetailsBarTypeRowsFlowTests.testTypeSpecificRowsSurviveRepeatedRearrange` 与 `FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows`，自 `3665842` 起既有，非 B3 引入；跳过 `FFBatch2IntegrationTests`、`FFChromeIconTests/testNavigationCallSitesUseResolver`、`FFBatchRenameTests/testBottomBarControlsArePainted` 三项环境/既有项）；B3 新增 200 条（663→863，含智能文件夹 94 条），其中 `/Volumes` watcher 纯函数测试 13 条。`make build` 产物 **0.8.0-26103101**；`/Volumes` 与主目录 watcher 在桌面副本启动日志中均进入 running（§1.50）。Rust **206 项**（未重跑）。历史基线：Swift 846/844（2026-10-30 智能文件夹 Task 5 当轮，`/tmp/ff-b3sf-regression.log`）、763/761（2026-10-30 B3 标签 Task 10 当轮，`/tmp/b3-t10-full.log`）、663（2026-10-28，`/tmp/ff-b3-full.log`）、542（2026-10-24）；**应用内自检 `FF_SELFTEST=1` 153 / 失败 0 + 布局压力 20 轮 0 失败**（2026-10-24 复跑，26102407 后未重跑）。**Release 包 `0.8.0-26102601`：CFBundleVersion 26102601、codesign 通过、DMG/ZIP sha256 校验 OK（2026-10-26）**。  
+> **推送状态（2026-10-26）：** 历史 §1.x 中的「未提交 / 未推送」均为当轮状态；R-25…R-39 与本轮修复已推送到 `origin/feat/v0.9-overhaul`（功能提交 `1ccba73`），并随 `v0.8.0-b2` 快进 `main`（发布提交与 tag 见 §1.35）。**2026-10-27 起 B0 在 `feat/v1-b0` 上按任务本地提交（Task 1–7），未 push；2026-10-28 本地 ff 合入 `feat/v0.9-overhaul`（HEAD `a3986e6`）并删除 `feat/v1-b0`，仍未 push。B1 在 `feat/v1-b1` 上按 T1–T7 本地提交，2026-10-28 本地 ff 合入 `feat/v0.9-overhaul`（HEAD `e876e10`）并删除 `feat/v1-b1`，仍未 push。**&#x42;2 在 `feat/v1-b2` 上按 T1–T6 本地提交，底坞展开卡片仍有一个未解视觉缺陷，暂未合并。\**
+
+本文档是**唯一交接入口**。产品定义看 `PRODUCT.md`，视觉看 `DESIGN-SPEC.md`，  
 验收看 `ACCEPTANCE.md`，功能清单看 `REQUIREMENTS.md`。
 
-> **同步纪律（2026-10-21 起，强制）：** 每次代码 / 行为 / 版本修改，必须在**同一轮**更新
-> `REQUIREMENTS-LEDGER.md`（ID、状态、验证证据）与本文件（当前版本、验证基线、§1.x 轮次、未验项）；
-> 需要时同步 `SPEC-*.md` / `PLAN-*.md` / `CHANGELOG.md`。**没有更新这两份文档视为任务未完成。**
-> 只认当次实测数字，不复用旧数字。历史章节 §1.5–§1.10 中的 190 / 258 / 282 / 135 / 335 / 164 是当轮实测值；
+> **同步纪律（2026-10-21 起，强制）：** 每次代码 / 行为 / 版本修改，必须在**同一轮**更新  
+> `REQUIREMENTS-LEDGER.md`（ID、状态、验证证据）与本文件（当前版本、验证基线、§1.x 轮次、未验项）；  
+> 需要时同步 `SPEC-*.md` / `PLAN-*.md` / `CHANGELOG.md`。**没有更新这两份文档视为任务未完成。**  
+> 只认当次实测数字，不复用旧数字。历史章节 §1.5–§1.10 中的 190 / 258 / 282 / 135 / 335 / 164 是当轮实测值；  
 > **当前基线以顶部「验证基线」一行为准**（不在本段重复数字）。
+
+---
+
+## 0. 交接指引（先读这一节）
+
+> **适用对象**：第一次接手 FlowFinder 的工程师或 Agent。  
+> **交接快照**：2026-11-01（真机走查更新）· `0.8.0-26103101` · 分支 `feat/v0.9-overhaul` · HEAD `f87d244` · 桌面副本 `26103101` · 最新 Release `v0.8.0-b2`（`26102601`）。  
+> **唯一入口**：本文件。需求状态的唯一清单是 `docs/REQUIREMENTS-LEDGER.md`；不要另建交接文档。
+
+### 0.1 一句话交接
+
+FlowFinder 是一个 macOS 原生双面板文件管理器（Swift/AppKit UI + Rust core FFI），当前处于 0.8.0 Beta 的 V1 重设计阶段。B0–B3 已落地并本地提交（B2/B3 仍有未验项），B4 查重与任务中心尚未开始。代码可构建、可运行、可出包；全量 XCTest 当前为 **864 执行 / 864 通过 / 0 失败**（2026-11-01，用户终端）。
+
+> **✅ P0 已收口（2026-11-01 接手轮）**：零条件智能文件夹崩溃（`NSMetadataQuery (FALSEPREDICATE)`）**已修复并三层验证**——断言级（单文件实测 + 对照组复现）、真机（26110101 点击显示空结果页）、全量（864/864）。D1 详情栏吞行同轮修复收口。详见 §1.55。
+> **接手者注意**：① 全量 XCTest 在 agent 环境跑不了（`test runner hung`），必须由用户在自己终端按 §0.5 执行（约 100s）；② GUI 测试凡触 `UserDefaults.standard` 都隐式依赖真机使用痕迹——判断测试为何变红先 `defaults read com.flowfinder.native`；③ B4 查重与任务中心是下一批次。
+
+### 0.2 先读顺序（约 45 分钟）
+
+| 顺序 | 文档                                                                                                                                    | 重点                     |
+| -- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| 1  | 本文件 §0、§1、§6、§7、§8、§11                                                                                                                | 当前状态、构建/测试、平台坑、债务、接手清单 |
+| 2  | `docs/REQUIREMENTS-LEDGER.md` §0、§2.5 C、§3 最近 10 条                                                                                    | 当前基线、发布/工作区状态、逐轮变更     |
+| 3  | `docs/PRODUCT.md`、`docs/DESIGN-SPEC.md` §1、`docs/ACCEPTANCE.md`                                                                       | 产品取舍、视觉基准、验收口径         |
+| 4  | `docs/superpowers/specs/2026-10-30-b3-tags-design.md`、`docs/superpowers/plans/2026-10-30-b3-tags.md`、`2026-10-30-b3-smart-folders.md` | B3 标签与智能文件夹的设计、任务、勘误   |
+| 5  | `resources/ai-tools/MCP-AND-SKILLS.md` §六                                                                                             | 按任务选 Skill；本机工具链恢复方式   |
+| 6  | `docs/design/dashboard/index.html`                                                                                                    | UI 设计仪表盘；模块差距与证据       |
+
+### 0.3 当前状态（只认这份快照）
+
+| 项          | 当前值                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 版本 / 构建    | `0.8.0-26110101 Beta`；桌面副本已部署 26110101（含 D0/D1 修复；旧包备份 `/tmp/ff-desktop-backup/FlowFinder-26103101.app`）                                                |
+| 分支 / HEAD  | `feat/v0.9-overhaul` / `f87d244`；本地领先 origin，未 push（工作区含未提交的 D0/D1 修复 + 4 个测试修复）                                                                  |
+| 最新 Release | `v0.8.0-b2`，构建 `0.8.0-26102601`（2026-10-26）                                                                                                                   |
+| 全量 XCTest  | **864 执行 / 864 通过 / 0 失败**（2026-11-01 15:34 用户终端复跑，`/tmp/ff-1101-user-terminal-2.log`）。原 2 条既有失败已修（§1.55），另有 4 个测试文件偏好受控化修复 |
+| 既有失败       | **已清零**。原 2 条（`testTypeSpecificRowsSurviveRepeatedRearrange`、`testExpandedInfoScrollsInsteadOfHidingRows`）随 D1 修复转绿；全量首跑暴露的 6 失败为共享偏好域污染 ×3 + 断言过时 ×1，已修（§1.55 第五次增补） |
+| **P0 崩溃**   | **已修复并验证（2026-11-01 接手轮，构建 26110101）**：①断言级——真实代码区间单文件编译实测 `NSMetadataQuery` 完整接受修复谓词（含 `start()`），对照组精确复现 crash.log 同文异常；②真机——点击零条件智能文件夹显示空结果页「没有匹配项」，不再退出（§1.55 第四次增补） |
+| 全量复跑能力   | **agent 环境不可用**（4 次尝试 0 用例：沙箱 2 次 + 非沙箱 Bash 2 次，均 `test runner hung before establishing connection`）——**全量必须由用户在自己的终端按 §0.5 跑**（用户终端实测约 100s）。本轮日志 `/tmp/ff-1101-full-regression.log`、`/tmp/ff-1101-user-terminal{,-2}.log` |
+| 全量跳过项      | `FFBatch2IntegrationTests`、`FFChromeIconTests/testNavigationCallSitesUseResolver`、`FFBatchRenameTests/testBottomBarControlsArePainted`（环境/既有项）                |
+| 应用内自检      | 153 项 + 20 轮布局压力 0 失败（2026-10-24，未重跑）                                                                                                                         |
+| Rust       | 206 项（未重跑）                                                                                                                                                    |
+| B3 状态      | 标签系统与智能文件夹已收口；真机 UI/深色/AX、SMB 未索引、TCC `/Volumes` 逐文件事件仍未验                                                                                                     |
+| 下一批次       | **B4 查重页 + 任务中心标签页**；之后 B5 设置/欢迎/预览/Sheets/五状态，B6 可访问性/10k 性能/回归                                                                                              |
+
+### 0.4 第一天接手清单（按顺序执行）
+
+1. **只读体检**：`git status --branch --short`、`git log --oneline -5`。确认未提交文件、ahead 状态与 HEAD；不要清理未知改动、不要 stash 用户工作区。
+2. **读文档**：按 §0.2 顺序读；先读本文件 §1.50/§1.51 的 B3 未验项，再决定要不要动代码。
+3. **确认版本**：`make version`；`plutil -extract CFBundleVersion raw ~/Desktop/FlowFinder.app/Contents/Info.plist` 应为 `26103101`。
+4. **跑全量测试**：不要跑 `make swift-test`（内含 `pkill`，会杀掉用户正在用的实例）。使用 §0.5 的 xcodebuild 命令，跑完还原预编译 Rust 库。
+   > **2026-11-01 第二次更新**：此前记的 2 条既有失败（详情栏两条）本轮已改代码修 D1，
+   > **预期转绿**。若仍红，说明 §1.55 的修法无效，先看 §1.55 的「验证要点」再动手。
+   > **沙箱内跑不了**（`test runner hung`），必须在非沙箱终端执行。
+5. **启动桌面副本**：双击 `~/Desktop/FlowFinder.app`。确认版本走 **`设置 → 关于`**，应显示 `版本 0.8.0-26103101 Beta`。
+   > **2026-11-01 更正**：此前写「确认**侧栏版本标签**」是错的——`SidebarView.swift` 里已无任何版本标签，
+   > AX 树中侧栏只有「个人收藏 / 位置 / 标签 / 智能文件夹」。按旧步骤会找不到而误以为启动错包。
+   > `F-11` 因此只满足「关于页」一半，侧栏一半失效（见 `docs/STATUS-2026-10-31.md` §4.1）。
+
+   首启可能弹「可移除宗卷」TCC 提示，**不要代用户点击系统弹窗**。
+6. **走主旅程**：双栏导航 / 跨栏复制 / 标签筛选 / 搜索 / Quick Look；再走 B3：标签管理、规则、智能文件夹、只读结果页、SMB 会话降级。
+7. **对照基线**：任何新失败先与 §0.3 的 2 条既有失败区分；不要把手动操作异常直接写成代码回归。
+8. **汇报后再改代码**：先向用户报告「当前基线 / 差异 / 建议」，确认范围后再进入设计或实现。
+
+### 0.5 验证命令卡
+
+```bash
+cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
+
+# 版本与桌面副本
+make version
+plutil -extract CFBundleVersion raw ~/Desktop/FlowFinder.app/Contents/Info.plist
+
+# 全量 XCTest（约 95s；跳过 3 项环境/既有项）
+/Applications/Xcode-beta.app/Contents/Developer/usr/bin/xcodebuild test \
+  -project FlowFinder/FlowFinder.xcodeproj -scheme FlowFinderTests \
+  -destination platform=macOS -derivedDataPath /tmp/flowfinder-xctest-derived \
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
+  -skip-testing:FlowFinderTests/FFBatch2IntegrationTests \
+  -skip-testing:FlowFinderTests/FFChromeIconTests/testNavigationCallSitesUseResolver \
+  -skip-testing:FlowFinderTests/FFBatchRenameTests/testBottomBarControlsArePainted
+
+# xcodebuild 会重写预编译 Rust 库；跑完必须还原，避免把二进制改动带进提交
+git restore --source=HEAD -- \
+  FlowFinder/FlowFinder/Libraries/libflowfinder_core.a \
+  FlowFinder/FlowFinder/Libraries/libflowfinder_core.dylib
+```
+
+> `make build` 会递增构建号并自动覆盖/重启 `~/Desktop/FlowFinder.app`；只做测试或小改时优先用 xcodebuild。`make demo` 会再次递增构建号，`make build` 后不要接着跑。
+
+### 0.6 工作方式（用户长期约定）
+
+1. **一次一问**：执行前先问，一次只问一个；追问到 99% 信心再动手。
+2. **可视化确认**：凡用户可见的布局/交互/设置取舍，先做 1:1 可切换 HTML 对比稿；不要只用文字选项。
+3. **TDD**：先写失败测试看到红，再写最小实现变绿；跑相关测试与全量回归。
+4. **SDD / 子代理**：多任务实施按 SDD 拆分；子代理必须用 `flowfinder-sdd-build-isolation` 的 xcodebuild 隔离方式，避免递增构建号或杀用户实例。
+5. **文档同轮**：改代码/测试/版本/行为，同一轮更新 `REQUIREMENTS-LEDGER.md` 与本文件；行为或版本变化同步 `CHANGELOG.md`；UI/版本数据同步设计仪表盘。
+6. **不主动 commit / push**：默认只改工作区；用户明确要求才提交或推送。提交前还原 xcodebuild 重写的预编译库。
+7. **不碰用户实例**：真机验证优先用独立 Bundle ID 副本；绝不代点 TCC/系统弹窗；绝不跑会 `pkill` 用户的命令。
+8. **不碰用户数据**：测试只用临时目录与合成 `.savedSearch`；不要读写用户真实 `~/Library/Saved Searches`，不要删除用户文件。
+
+### 0.7 代码与文档地图
+
+| 区域                    | 入口                                                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 窗口 / 双栏 / 底坞          | `FlowFinder/FlowFinder/UI/MainWindowController*.swift`、`PaneState.swift`、`FileListView.swift`                        |
+| 侧栏 / 标签条              | `SidebarView.swift`、`PaneTabs.swift`、`FFPaneContentHostView.swift`                                                   |
+| 标签系统                  | `Model/TagSystem.swift`、`Model/TagRules.swift`、`UI/FFTagManagerPage.swift`、`UI/FFTagManagerSheets.swift`             |
+| 智能文件夹                 | `Model/SmartFolder.swift`、`UI/FFSmartFolderSheets.swift`、`SidebarView.swift`、`PaneState.swift`                       |
+| FSEvents / `/Volumes` | `App/AppDelegate.swift`、`Service/FFVolumesFSEventsWatcher.swift`                                                     |
+| Rust core             | `rust-core/`（B3 未改 Rust；见 §3、§7.3）                                                                                   |
+| 测试                    | `FlowFinder/Tests/FlowFinderTests/`；B3 重点 `TagSystemTests`、`TagRuleTests`、`SmartFolderTests`、`FFVolumesWatcherTests` |
+| 文档                    | 本文件、`REQUIREMENTS-LEDGER.md`、`PRODUCT.md`、`DESIGN-SPEC.md`、`ACCEPTANCE.md`、`REQUIREMENTS.md`                         |
+| 设计仪表盘                 | `docs/design/dashboard/`（`data.js` 为模块/证据数据）                                                                         |
+| AI 工具链                | `resources/ai-tools/MCP-AND-SKILLS.md`（当前快照 `skills-2026-10-31/`）                                                    |
+
+**交接物清单**
+
+| 交接物     | 位置 / 状态                                                                                            |
+| ------- | -------------------------------------------------------------------------------------------------- |
+| 源码与分支   | `/Volumes/Iris-Data/文件管理系统/flowfinder-native`，`feat/v0.9-overhaul`，HEAD `f87d244`（本地 ahead，未 push） |
+| 桌面可运行副本 | `~/Desktop/FlowFinder.app`，`0.8.0-26103101`                                                        |
+| 旧版备份    | `/tmp/ff-desktop-backup/`（`/tmp` 可能被系统清理，长期留存需自行转存）                                                |
+| 全量测试证据  | `/tmp/ff-final-full-regression.log`（863/861/2）；同目录可查 B3 轮次日志（`/tmp` 可能被清理，重要日志请转存）                 |
+| 需求与交接   | `docs/REQUIREMENTS-LEDGER.md`、本文件                                                                  |
+| 设计仪表盘   | `docs/design/dashboard/`（`data.js`、证据、模块清单）                                                        |
+| 设计与计划   | `docs/design/mocks/`、`docs/superpowers/specs/`、`docs/superpowers/plans/`                           |
+| AI 工具链  | `resources/ai-tools/skills-2026-10-31/`（27 个，27/27 diff 一致）                                        |
+| 发布资产    | GitHub Release `v0.8.0-b2`（`26102601`）；当前开发构建 26103101 未发布                                         |
+| SDD 工作区 | `.superpowers/sdd/2026-10-30-b3-tags/`、`.../2026-10-30-b3-smart-folders/`（gitignored，本地证据与裁定）      |
+
+> 不含：用户真实文件、个人收藏、真实 `~/Library/Saved Searches`、TCC 授权状态、`/tmp` 之外的临时副本。这些属于用户环境，接手时不要清理或覆盖。
+
+### 0.8 风险与坑（交接必读）
+
+- **TCC 可移除宗卷**：未授权时 `/Volumes` 读写可能超时，桌面副本可能显示读取失败；不要把它当代码回归，也不要代点授权。
+- **智能文件夹格式**：必须是 XML plist + `FinderInfo`（32 字节，byte[9]=0x10）并放在 `~/Library/Saved Searches`；binary plist 或无 FinderInfo 会被 Finder 当普通文件。外部非无损 `.savedSearch` 改名走字节级移动，不要重写。
+- **标签 xattr**：唯一数据源是 `com.apple.metadata:_kMDItemUserTags`；Finder 索引映射是 1 灰、2 绿、3 紫、4 蓝、5 黄、6 红、7 橙，不要再用旧的反向映射。旧 `com.flowfinder.tags` 只作迁移来源。
+- **全量测试的 2 条失败**：详情栏两条是既有失败，不是 B3 回归；修它们要单独开轮并先复现。
+- **构建副作用**：`make build` 递增版本并覆盖桌面副本；xcodebuild 重写 `Libraries/libflowfinder_core.{a,dylib}`，提交前必须还原。
+- **已知未修小问题**：外部删除已选目录后详情栏可能残留已删项；末项「下移」菜单未置灰。验证时不要误判。
+- **仪表盘证据版本**：部分模块截图来自 26102804/26103001/26103002/26103004，与当前 26103101 不一致会触发过期提示；这是真实证据版本，不要为了消除提示伪造版本号。
+
+
+### 0.9 交接验收（下一位接手者自检）
+
+- [ ] 能说出当前版本、HEAD、桌面副本、最新 Release 与全量测试基线。
+- [ ] 能复现 863/861/2，并指出 2 条既有失败与 3 项跳过。
+- [ ] 能启动桌面副本并确认版本标签；知道 TCC 弹窗不能代点。
+- [ ] 能找到标签系统、智能文件夹、FSEvents 的代码与测试入口。
+- [ ] 能说明 B3 已完成范围与未验项；知道下一批次是 B4。
+- [ ] 知道改代码必须同轮更新台账/交接/仪表盘，且默认不 commit/push。
+- [ ] 知道 `make build`、`make demo`、`make swift-test`、xcodebuild 的副作用与隔离方式。
+
+### 0.10 每轮交接结束前
+
+1. 更新本文件顶部「当前版本 / 验证基线」与对应 §1.x 轮次。
+2. 更新 `REQUIREMENTS-LEDGER.md` §0 与 §3 变更记录。
+3. 行为/版本变化同步 `CHANGELOG.md`；UI/版本数据同步设计仪表盘。
+4. 若使用/更新了 Skill，同步 `resources/ai-tools/skills-2026-10-31/` 与 `MCP-AND-SKILLS.md`，并跑 `diff -rq`。
+5. 记录未验项、已知限制、下一步；没有实测证据的内容不要写成「已完成」。
 
 ---
 
 ## 1. 一句话现状
 
-能日常使用的双面板文件管理器；当前 **0.8.0 Beta（构建 `0.8.0-26102601`，分支 `feat/v0.9-overhaul`）**，最新 Release **`v0.8.0-b2`**。
-2026-10-20 完成交互层五轮重做 + 回归修复 + 标签拖拽重做；2026-10-24 完成详情栏/工具簇/任务注水；
-2026-10-25 完成侧栏/搜索真机审计、修复两个导航缺陷并补齐剩余测试项；2026-10-26 打包并发布 b2。
-XCTest 最后全量 **542 条 0 失败**（2026-10-24；10-25 新增 1 条回归单测通过，全套未重跑），自检 **153 + 20 轮**，Rust **200**。
-结构债务（巨型文件、双真值源）仍保留。推送与发布记录见台账 §2.5 C 和 §1.35。
+能日常使用的双面板文件管理器；当前 **0.8.0 Beta（构建 `0.8.0-26103101`，分支 `feat/v0.9-overhaul`，HEAD `f87d244`）**，最新 Release **`v0.8.0-b2`**（构建 26102601）。  
+2026-10-30–31 完成 B3：Finder 7 色 + 原生 xattr 单源、标签管理页、规则与历史撤销、FSEvents 外部改名同步（含 `/Volumes`）、SMB 会话降级；`.savedSearch` 智能文件夹 + Spotlight 只读结果页。  
+XCTest 全量 **863 条执行 / 861 通过 / 2 条既有失败**（2026-10-31，日志 `/tmp/ff-final-full-regression.log`），自检 **153 + 20 轮**（2026-10-24，未重跑），Rust **206**（未重跑）。  
+结构债务（巨型文件、双真值源）仍保留；B4 查重与任务中心未开始。推送与发布记录见台账 §2.5 C 和 §1.35。
 
 ### 1.5 2026-10-20 交互大改（五轮，接手必读）
 
-今天在 v0.9 分支上完成五轮重做，规格 `docs/SPEC-2026-10-20.md`（§1.1–§1.14），
-**逐条台账 `docs/REQUIREMENTS-LEDGER.md`（R-01..R-14，含验证证据分级）**。
+今天在 v0.9 分支上完成五轮重做，规格 `docs/SPEC-2026-10-20.md`（§1.1–§1.14），  
+**逐条台账 `docs/REQUIREMENTS-LEDGER.md`（R-01..R-14，含验证证据分级）**。  
 CHANGELOG「未发版」段有完整记录。六个新模块：
 
-| 新文件 | 职责 |
-|---|---|
-| `UI/FFInteractionPolicy.swift` | **交互决策表**（区域 4 种 × 状态 4 维 → 意图 6 种，纯函数可穷举）——「按下去发生什么」的唯一真相源 |
-| `UI/FFRegionResolver.swift` | 视图自我声明区域（`FFRegionAware`）→ 统一翻译成意图 |
-| `UI/FFPaneDrag.swift` | 标签级跨窗口拖拽（窗口级 local monitor 自管；**不用 NSDraggingSession**——标签条在标题栏带内，mouseDown 会被系统先抢） |
-| `UI/FFListColumns.swift` | 列表列定义 / 可见性与列宽持久化 / 三个开列入口 / Finder 说明缓存 |
-| `UI/FFWindowShape.swift` | 窗口 12pt 连续曲率圆角（`cornerCurve = .continuous`；**CAShapeLayer 遮罩会让整窗空白，勿再试**） |
-| `UI/FFPaneModeAnimator.swift` | 单双面板切换过渡（0.36s 弹性；面板本体无位移动画，NSSplitView 限制） |
+| 新文件                            | 职责                                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------------- |
+| `UI/FFInteractionPolicy.swift` | **交互决策表**（区域 4 种 × 状态 4 维 → 意图 6 种，纯函数可穷举）——「按下去发生什么」的唯一真相源                         |
+| `UI/FFRegionResolver.swift`    | 视图自我声明区域（`FFRegionAware`）→ 统一翻译成意图                                                  |
+| `UI/FFPaneDrag.swift`          | 标签级跨窗口拖拽（窗口级 local monitor 自管；**不用 NSDraggingSession**——标签条在标题栏带内，mouseDown 会被系统先抢） |
+| `UI/FFListColumns.swift`       | 列表列定义 / 可见性与列宽持久化 / 三个开列入口 / Finder 说明缓存                                            |
+| `UI/FFWindowShape.swift`       | 窗口 12pt 连续曲率圆角（`cornerCurve = .continuous`；**CAShapeLayer 遮罩会让整窗空白，勿再试**）           |
+| `UI/FFPaneModeAnimator.swift`  | 单双面板切换过渡（0.36s 弹性；面板本体无位移动画，NSSplitView 限制）                                         |
 
 **交互模型速记**（详见台账 R-01/R-08/R-11）：
 
 - **拖窗口** = 侧栏空白 + 标签条空白（卡片留白已移出白名单，只做调宽把手）
-- **拖标签** = 搬这个标签：条内 20pt 缓冲重排；出缓冲 1:1 标签浮层；
-  落点分流（标签条=并入 / 操作区=单栏拆双栏·双栏并入 / 窗口外=新窗口）；
+- **拖标签** = 搬这个标签：条内 20pt 缓冲重排；出缓冲 1:1 标签浮层；  
+  落点分流（标签条=并入 / 操作区=单栏拆双栏·双栏并入 / 窗口外=新窗口）；  
   源面板搬空 → 面板折叠（跨窗口则源窗口关掉）
 - **新面板按落点侧**（拖右出右、拖左出左），窗口向该侧加宽并钳制到屏幕内
 - 调宽把手 = 中缝/侧栏缝的卡片外沿 ±6pt（标题带以下），优先级高于一切手势
 
 **当日修掉的三个高危 bug**（复现手法记在台账/日志，勿回归）：
 
-1. **点击失效（含全系统）**：press 类手势绝不能消费 mouseDown——吞掉后拖出窗口外
+1. **点击失效（含全系统）**：press 类手势绝不能消费 mouseDown——吞掉后拖出窗口外  
    松手 mouseUp 回不来，系统认为鼠标还按着，**整个 OS 的点击都失灵**
-2. **启动卡顿 1–2 分钟**：渲染路径禁止同步 xattr（`cachedTags` 只读缓存 +
+2. **启动卡顿 1–2 分钟**：渲染路径禁止同步 xattr（`cachedTags` 只读缓存 +  
    预热完成后广播刷新），冷启动 → 内容就绪 4 秒
 3. `addGlobalMonitorForEvents` **需要辅助功能权限**，本机未授予——别指望它兜底
 
-**遗留（台账标明）**：① 面板切换「真位移」未做（裁定走自管布局，单独一轮）；
-② 跨窗口拖拽手感需人工复验（合成事件三重干扰：CGEvent y 为屏幕顶部原点 /
+**遗留（台账标明）**：① 面板切换「真位移」未做（裁定走自管布局，单独一轮）；  
+② 跨窗口拖拽手感需人工复验（合成事件三重干扰：CGEvent y 为屏幕顶部原点 /  
 TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不变。
 
 ### 1.6 2026-10-20 回归修复与测试护栏（第六轮）
 
-用户实测暴露的四个回归，**先写失败测试再修**；XCTest 通道实测可用
+用户实测暴露的四个回归，**先写失败测试再修**；XCTest 通道实测可用  
 （新增 18 条，修前 19 处失败，修后 162 条全绿）。
 
-| 回归 | 根因 | 修法 | 护栏 |
-|---|---|---|---|
-| 单标签拖回自己的标签条 → 出现「占位 + 标签」两个 | `PaneTabsStore.add/insert` 不清理只剩占位的列表 | `removeLonePlaceholder()`：真实标签进来前清掉占位 | `PaneTabsStorePlaceholderTests` 4 条 |
-| 拖出的新窗口继承当前双栏模式，右侧多一个空占位 | `detachTabToNewWindow` 用默认初始化，读全局 `single_pane_mode` | `MainWindowController(startsWithSinglePane: true, showImmediately: false, runsSelfTests: false)`，装配完再显示 | 自检 ⑥（拖出新窗为单栏） |
-| 标签条 20pt 缓冲内重排失效 / 指示线错位 | 判定与指示线在 stack / strip / window 三套坐标间混用 | 抽出纯函数 `FFTabReorder.insertionIndex`；两处都先转到 strip 坐标 | `FFTabReorderTests` 3 条 |
-| 侧栏行、标签条按钮、发现药丸点不动 | 控件在 `.window` / `.title` 内被解析成 `dragWindow`，mouseDown 被当拖窗口 | `FFAreaResolver` 遇 `NSControl` / 点击手势只对 `.window` / `.title` 短路；`.panel` / `.tab` 保留（否则文件列表上的落点会丢） | `FFAreaResolverControlTests` 6 条 |
+| 回归                          | 根因                                                          | 修法                                                                                                      | 护栏                                  |
+| --------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| 单标签拖回自己的标签条 → 出现「占位 + 标签」两个 | `PaneTabsStore.add/insert` 不清理只剩占位的列表                       | `removeLonePlaceholder()`：真实标签进来前清掉占位                                                                   | `PaneTabsStorePlaceholderTests` 4 条 |
+| 拖出的新窗口继承当前双栏模式，右侧多一个空占位     | `detachTabToNewWindow` 用默认初始化，读全局 `single_pane_mode`        | `MainWindowController(startsWithSinglePane: true, showImmediately: false, runsSelfTests: false)`，装配完再显示 | 自检 ⑥（拖出新窗为单栏）                       |
+| 标签条 20pt 缓冲内重排失效 / 指示线错位    | 判定与指示线在 stack / strip / window 三套坐标间混用                      | 抽出纯函数 `FFTabReorder.insertionIndex`；两处都先转到 strip 坐标                                                     | `FFTabReorderTests` 3 条             |
+| 侧栏行、标签条按钮、发现药丸点不动           | 控件在 `.window` / `.title` 内被解析成 `dragWindow`，mouseDown 被当拖窗口 | `FFAreaResolver` 遇 `NSControl` / 点击手势只对 `.window` / `.title` 短路；`.panel` / `.tab` 保留（否则文件列表上的落点会丢）      | `FFAreaResolverControlTests` 6 条    |
 
-顺带修掉：按压反馈取错面板侧（按命中视图反查 `paneSide(containing:)`）；
-窗口拖动加 4pt 阈值、未超阈值时 mouseUp 放行（标签条空白点击不再被吞）。
-另加 `FFInteractionPolicyTests` 5 条锁定决策表既有行为（缓冲内重排 / 出缓冲搬标签 /
-标题与窗口拖动 / 面板按压 / 把手优先），合计 18 条。
+顺带修掉：按压反馈取错面板侧（按命中视图反查 `paneSide(containing:)`）；  
+窗口拖动加 4pt 阈值、未超阈值时 mouseUp 放行（标签条空白点击不再被吞）。  
+另加 `FFInteractionPolicyTests` 5 条锁定决策表既有行为（缓冲内重排 / 出缓冲搬标签 /  
+标题与窗口拖动 / 面板按压 / 把手优先），合计 18 条。  
 测试文件：`FlowFinder/Tests/FlowFinderTests/InteractionRegressionTests.swift`。
 
-**仍未验**：物理拖拽手感（同上三重干扰）、桌面副本上的控件点击。
-决策表里 `sidebarVisible` / `singlePane` 两个维度与 `.activateTab` /
-`.marqueeSelect` / `.handledByControl` 三个意图目前是「有定义、无消费」，
+**仍未验**：物理拖拽手感（同上三重干扰）、桌面副本上的控件点击。  
+决策表里 `sidebarVisible` / `singlePane` 两个维度与 `.activateTab` /  
+`.marqueeSelect` / `.handledByControl` 三个意图目前是「有定义、无消费」，  
 清理留到真位移那一轮一起做。
 
 ### 1.7 2026-10-20 标签拖拽重做（第七轮，路线 B）
@@ -100,44 +261,44 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 
 重做落地（详见 `SPEC-2026-10-20-DRAG-REDO.md` / `PLAN-2026-10-20-DRAG-REDO.md`）：
 
-| 新模块 | 职责 |
-|---|---|
-| `UI/FFDropResolver.swift` | 纯落点决策：reorder / merge / split / newWindow / returnToSource |
-| `UI/FFDragGeometryCache.swift` | 每窗口屏幕坐标几何；按 `NSApp.orderedWindows` 前到后排序 |
-| `UI/FFDragOverlay.swift` | 完整胶囊浮层 + 1px 描边；frame-based，不参与 Auto Layout |
-| `UI/FFPaneDrag.swift` | 60Hz 帧调度、几何快照、resolver 接入；窗口拖动改 `performDrag` |
+| 新模块                            | 职责                                                         |
+| ------------------------------ | ---------------------------------------------------------- |
+| `UI/FFDropResolver.swift`      | 纯落点决策：reorder / merge / split / newWindow / returnToSource |
+| `UI/FFDragGeometryCache.swift` | 每窗口屏幕坐标几何；按 `NSApp.orderedWindows` 前到后排序                   |
+| `UI/FFDragOverlay.swift`       | 完整胶囊浮层 + 1px 描边；frame-based，不参与 Auto Layout                |
+| `UI/FFPaneDrag.swift`          | 60Hz 帧调度、几何快照、resolver 接入；窗口拖动改 `performDrag`              |
 
-已确认行为：单栏拖右半 → 新面板在右、原面板保留其余标签；目标单栏拆双栏保留目标标签；
-窗口内无效区域（侧栏/红绿灯/标题空白/“+”）→ 回原位、不新建窗；最后标签允许拖出，
+已确认行为：单栏拖右半 → 新面板在右、原面板保留其余标签；目标单栏拆双栏保留目标标签；  
+窗口内无效区域（侧栏/红绿灯/标题空白/“+”）→ 回原位、不新建窗；最后标签允许拖出，  
 无窗口时 Dock 点击重开；跨窗口标签条按指针左右半插入。
 
-**验证**：`make swift-test` **190 条 0 失败**；`FF_SELFTEST=1` **135 项 0 失败**
-（拖拽 10 步 + 决策表 71 + 区域 7 + 行为 4 + 焊接 21 + 外壳 22）。
-**未验**：真实拖拽 60fps 采样、活动标签浮层/窗口拖动手感（合成事件在本机仍不可靠）。
+**验证**：`make swift-test` **190 条 0 失败**；`FF_SELFTEST=1` **135 项 0 失败**  
+（拖拽 10 步 + 决策表 71 + 区域 7 + 行为 4 + 焊接 21 + 外壳 22）。  
+**未验**：真实拖拽 60fps 采样、活动标签浮层/窗口拖动手感（合成事件在本机仍不可靠）。  
 窗口拖动默认走原生 `performDrag`；`FF_NATIVE_WINDOW_DRAG=0` 回退到 60Hz 自管拖动。
 
 ### 1.6 2026-10-21 UI/UX 与结构整改（UIUX-REDO，历史）
 
 > **布局/视觉部分已被 §1.7 取代；** `PaneStore`/`MetadataService`/任务/工具/性能层继续保留。
 
-规格 `docs/SPEC-2026-10-20-UIUX-REDO.md`（D-01..D-12），计划
-`docs/PLAN-2026-10-20-UIUX-REDO.md`（Task 1–11）。本轮按「原地绞杀」分片落地，
+规格 `docs/SPEC-2026-10-20-UIUX-REDO.md`（D-01..D-12），计划  
+`docs/PLAN-2026-10-20-UIUX-REDO.md`（Task 1–11）。本轮按「原地绞杀」分片落地，  
 不提交、不推送，全部改动留在工作区。
 
 **已落地模块**
 
-| 模块 | 文件 | 作用 |
-|---|---|---|
-| 视觉常量 | `UI/FFVisualTokens.swift`、`UI/FFContrast.swift` | 4/8/12/16/24 间距、28pt 状态栏/行高、系统强调色、对比度工具 |
-| 快捷键契约 | `UI/FFKeyboardContract.swift`、`UI/FFShortcutSettings.swift` | Finder 基线键位、设置页默认值/冲突检测；⌘1/⌘2 聚焦面板，⌥⌘1/⌥⌘2 切列表/图标 |
-| 统一状态栏 | `UI/FFStatusBarText.swift`、`UI/FFStatusBarView.swift` | 单行 Active/选择/磁盘摘要 + 仅选中时出现「详情 ⌘I」 |
-| 面板真值 | `Model/PaneStore.swift`、`UI/WindowFocusModel.swift` | 粒度变更（files/selection/filter/viewMode）、单一 activePane |
-| 性能策略 | `UI/FFPerformancePolicy.swift` | 标签计数只在目录/文件集合变化时刷新；任务仅变化时发布 |
-| 按需详情 | `Bridge/MetadataService.swift`、`UI/FFDetailsPopoverController.swift` | ⌘I popover、generation token、关闭即取消；选中不再同步读媒体 |
-| 工具协议 | `UI/FFToolProtocol.swift`、`FFToolRegistry.swift`、`FFToolPopoverController.swift` | `FFTool`/上下文/可用性/注册表；工具浮层显示活动面板与选择 |
-| 任务真值 | `Bridge/TaskService.swift`、`UI/TaskProgressBar.swift`、`UI/TaskPanelWindowController.swift` | 复制/移动/查重/批量写进度；任务中心合并应用任务与系统任务 |
-| 协调器接缝 | `UI/PaneCoordinator.swift`、`ToolCoordinator.swift`、`TaskCoordinator.swift`、`SidebarCoordinator.swift`、`WindowShellCoordinator.swift` | 面板/工具/任务/侧栏状态所有权从 MainWindowController 分出 |
-| 安全默认 | `UI/FFDestructivePolicy.swift` | 冲突默认跳过；查重结果零勾选（需显式「选择重复项」）；永久删除明确不可撤销 |
+| 模块    | 文件                                                                                                                                   | 作用                                                  |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| 视觉常量  | `UI/FFVisualTokens.swift`、`UI/FFContrast.swift`                                                                                      | 4/8/12/16/24 间距、28pt 状态栏/行高、系统强调色、对比度工具             |
+| 快捷键契约 | `UI/FFKeyboardContract.swift`、`UI/FFShortcutSettings.swift`                                                                          | Finder 基线键位、设置页默认值/冲突检测；⌘1/⌘2 聚焦面板，⌥⌘1/⌥⌘2 切列表/图标   |
+| 统一状态栏 | `UI/FFStatusBarText.swift`、`UI/FFStatusBarView.swift`                                                                                | 单行 Active/选择/磁盘摘要 + 仅选中时出现「详情 ⌘I」                   |
+| 面板真值  | `Model/PaneStore.swift`、`UI/WindowFocusModel.swift`                                                                                  | 粒度变更（files/selection/filter/viewMode）、单一 activePane |
+| 性能策略  | `UI/FFPerformancePolicy.swift`                                                                                                       | 标签计数只在目录/文件集合变化时刷新；任务仅变化时发布                         |
+| 按需详情  | `Bridge/MetadataService.swift`、`UI/FFDetailsPopoverController.swift`                                                                 | ⌘I popover、generation token、关闭即取消；选中不再同步读媒体         |
+| 工具协议  | `UI/FFToolProtocol.swift`、`FFToolRegistry.swift`、`FFToolPopoverController.swift`                                                     | `FFTool`/上下文/可用性/注册表；工具浮层显示活动面板与选择                  |
+| 任务真值  | `Bridge/TaskService.swift`、`UI/TaskProgressBar.swift`、`UI/TaskPanelWindowController.swift`                                           | 复制/移动/查重/批量写进度；任务中心合并应用任务与系统任务                      |
+| 协调器接缝 | `UI/PaneCoordinator.swift`、`ToolCoordinator.swift`、`TaskCoordinator.swift`、`SidebarCoordinator.swift`、`WindowShellCoordinator.swift` | 面板/工具/任务/侧栏状态所有权从 MainWindowController 分出           |
+| 安全默认  | `UI/FFDestructivePolicy.swift`                                                                                                       | 冲突默认跳过；查重结果零勾选（需显式「选择重复项」）；永久删除明确不可撤销               |
 
 **性能止血**
 
@@ -169,7 +330,7 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 
 ### 1.7 2026-10-21 双操作区结构回归（LAYOUT-ROLLBACK，接手必读）
 
-用户在真机验收后判定 UIUX-REDO 的“单行工具栏 + 全局底栏 + 独立详情浮层”是失败改造。
+用户在真机验收后判定 UIUX-REDO 的“单行工具栏 + 全局底栏 + 独立详情浮层”是失败改造。  
 本轮以 HEAD `732a5f4` 为视觉参考，外科式恢复旧结构，保留后台/性能改造。
 
 **恢复**
@@ -182,9 +343,9 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 **新增**
 
 - 第二行应用级逐项开关：`FFToolbarRow2Preferences`，视图选项齿轮内勾选，左右一致，默认全开。
-- 三边微光：`FFPaneGlow` 原生 layer 阴影（无描边），向下偏移让底部/左右更明显，顶部标签区保持干净；
+- 三边微光：`FFPaneGlow` 原生 layer 阴影（无描边），向下偏移让底部/左右更明显，顶部标签区保持干净；  
   参数取 `FFGlowSpec`（blur 9 / opacity .50）。第一版渐变描边实测仍是硬边，已淘汰。
-- 强调色唯一来源：`FFAccent`；首次启动清除旧粉色 `#ff375f`，默认系统强调色；
+- 强调色唯一来源：`FFAccent`；首次启动清除旧粉色 `#ff375f`，默认系统强调色；  
   标签下划线、面包屑、选中行、拖拽浮层全部统一。
 - 详情栏元数据异步化：PDF/AV/目录不再同步读取；图片分辨率由 `MetadataService` 后台读。
 
@@ -206,7 +367,7 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 
 ### 1.8 2026-10-21 UI/UX 全界面精修（第十轮，接手必读）
 
-规格 `docs/SPEC-2026-10-21-UIUX-POLISH.md`，计划 `docs/PLAN-2026-10-21-UIUX-POLISH.md`，
+规格 `docs/SPEC-2026-10-21-UIUX-POLISH.md`，计划 `docs/PLAN-2026-10-21-UIUX-POLISH.md`，  
 逐条台账 `docs/REQUIREMENTS-LEDGER.md`（R-17，U-01..U-13）。
 
 **圆角与层级**
@@ -240,6 +401,7 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 2. **⌘I 被右键菜单抢占**：右键“显示简介”带 Cmd+I，实际打开旧独立简介窗口。移除该键位，⌘I 回到区内详情栏；`FFAccessibilityTests` 增 1 条。
 3. **辅助窗口白底白字**：搜索/查重/设置单例复用后静态 `cgColor` 不随主题刷新。新增 `FFSolidSurfaceView`，在窗口迁移/布局/外观变化时按有效外观解析背景与边框；幂等辅助窗口响应 ⌘W。
 
+
 **验证**
 
 - `make build` BUILD SUCCEEDED；XCTest **282 条 0 失败**；`FF_SELFTEST=1` **135 项 0 失败**。
@@ -249,7 +411,7 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 
 **P-01 圆角回归修复（2026-10-21 追加）**
 
-真机像素扫描发现左面板左上/右上为直角、右面板左上圆角但右上直角：`SquircleView` 只设了 `cornerRadius`，而整幅工具栏/列表背景作为子视图盖住了圆角。新增 `FFPaneContentClipView`（12pt、`.continuous`、`masksToBounds = true`），工具栏/列表/网格进入裁切层；外层 `SquircleView` 保留背景与微光阴影，详情浮层留在裁切层外。自测中三处“直接子视图找 FileListView”的假设改为 `leftFileListView`，自检覆盖恢复 135 项。
+真机像素扫描发现左面板左上/右上为直角、右面板左上圆角但右上直角：`SquircleView` 只设了 `cornerRadius`，而整幅工具栏/列表背景作为子视图盖住了圆角。新增 `FFPaneContentClipView`（12pt、`.continuous`、`masksToBounds = true`），工具栏/列表/网格进入裁切层；外层 `SquircleView` 保留背景与微光阴影，详情浮层留在裁切层外。自测中三处“直接子视图找 FileListView”的假设改为 `leftFileListView`，自检覆盖恢复 135 项。  
 验证：XCTest **282 条 0 失败**；`FF_SELFTEST=1` **135 项 0 失败**；真机截图四个顶角均为连续曲率。
 
 **P-04 1060 宽度修复（2026-10-21 追加）**
@@ -264,14 +426,14 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 
 ### 1.9 2026-10-21 0.8.0 Beta 顶栏与交互修复（第十一轮，接手必读）
 
-规格 `docs/SPEC-2026-10-21-UI-FIX-BETA.md`，计划 `docs/PLAN-2026-10-21-UI-FIX-BETA.md`，
-台账 `docs/REQUIREMENTS-LEDGER.md`（R-18，D-01..D-09）。**版本按用户明确纠正为 0.8.0 (8001) Beta，
+规格 `docs/SPEC-2026-10-21-UI-FIX-BETA.md`，计划 `docs/PLAN-2026-10-21-UI-FIX-BETA.md`，  
+台账 `docs/REQUIREMENTS-LEDGER.md`（R-18，D-01..D-09）。**版本按用户明确纠正为 0.8.0 (8001) Beta，  
 不是 0.9.0**；分支名 `feat/v0.9-overhaul` 仅为历史命名。
 
 **顶栏（A1 焊死式）**
 
 - 标题带 36→30；活动标签 28 / 非活动 24；全部中心线 16pt（与红绿灯、侧栏三图标、＋ 对齐）。
-- 活动标签与面板同色，由 `PaneTabStripBackdrop` + `FFTabSilhouette` 绘制 9pt 内凹肩线；
+- 活动标签与面板同色，由 `PaneTabStripBackdrop` + `FFTabSilhouette` 绘制 9pt 内凹肩线；  
   去掉下划线、整圈描边与标签自身背景；新增 12pt folder 图标。
 - 关闭 × 只活动/hover 出现，＋ 与 × 统一 24pt 命中；侧栏三图标 hover 底色，间距 4pt。
 - 隐藏侧栏：首个标签左缘 112（标签条容器 78），动画完成与 `splitViewDidResizeSubviews` 后重算；修掉停在 x=0 压红绿灯的根因。
@@ -279,17 +441,17 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 
 **行为**
 
-- 红绿灯关闭：`FFWindowChrome` 在窗口级 mouseDown 监视器最前放行标准窗口按钮；
+- 红绿灯关闭：`FFWindowChrome` 在窗口级 mouseDown 监视器最前放行标准窗口按钮；  
   物理点击实测关窗成功、进程存活（`[WINDOWCHROME]`）。
 - 同目录拖放：`FFFileDropPolicy` 过滤同父目录、自身、子目录；列表与网格都接入，不再弹冲突窗。
-- 版本治理：启动检测同 Bundle ID 的其它进程（`FFInstanceGuard` + NSAlert）；关于页显示构建时间与路径；
+- 版本治理：启动检测同 Bundle ID 的其它进程（`FFInstanceGuard` + NSAlert）；关于页显示构建时间与路径；  
   `make swift-test` 改用 `/tmp/flowfinder-xctest-derived`；8 个旧副本已移入废纸篓。
 
 **验证**
 
-- `make build` BUILD SUCCEEDED；XCTest **301 条 0 失败**；`FF_SELFTEST=1` **153 项 0 失败**
+- `make build` BUILD SUCCEEDED；XCTest **301 条 0 失败**；`FF_SELFTEST=1` **153 项 0 失败**  
   （决策表 71 / 区域 7 / 行为 4 / 焊接 35 / 侧栏避让 4 / 外壳 22 / 落点 10）。
-- AX 实测：＋ 新建标签；物理点击关窗（窗口数 1→0，进程仍存活）；隐藏侧栏后首标签左缘 112（容器 78）、>102；
+- AX 实测：＋ 新建标签；物理点击关窗（窗口数 1→0，进程仍存活）；隐藏侧栏后首标签左缘 112（容器 78）、>102；  
   侧栏读到 `0.8.0 (8001) Beta`；双开时 `[INSTANCE]` 检测到另一进程并返回 1000（继续打开）。
 - 当前运行：`~/Desktop/FlowFinder.app`（0.8.0 / 8001），缓存构建同源。
 
@@ -307,95 +469,97 @@ TCC 弹窗 / 窗口遮挡）；③ 标签重命名、AI 整理卡等旧债务不
 
 ### 1.10 2026-10-21 后续 UI 重做 v2（设计已确认；Phase 0–7 已完成）
 
-规格 `docs/SPEC-2026-10-21-UI-REDESIGN-V2.md`，实施计划
-`docs/PLAN-2026-10-21-UI-REDESIGN-V2.md`（Phase 0–7），台账 R-19。
-用户列了 12 项，设计已逐项确认。Phase 0 加 Debug 诊断与回归测试；Phase 1 落地尺寸三档、
-顶栏 token 与 SF/Phosphor 图标；Phase 2 完成全局顶栏 C2、隐藏侧栏修复；Phase 3 完成
-面板宽度模型、比例缩放、分栏把手与首帧定位；Phase 4 完成详情浮层 v2；
-Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完成构建/测试/自检/产物收口。
-图二 bug 两次 Record & Replay：一次只捕到 Qoder，一次捕到 FlowFinder 但 12 张截图均正常，
+规格 `docs/SPEC-2026-10-21-UI-REDESIGN-V2.md`，实施计划  
+`docs/PLAN-2026-10-21-UI-REDESIGN-V2.md`（Phase 0–7），台账 R-19。  
+用户列了 12 项，设计已逐项确认。Phase 0 加 Debug 诊断与回归测试；Phase 1 落地尺寸三档、  
+顶栏 token 与 SF/Phosphor 图标；Phase 2 完成全局顶栏 C2、隐藏侧栏修复；Phase 3 完成  
+面板宽度模型、比例缩放、分栏把手与首帧定位；Phase 4 完成详情浮层 v2；  
+Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完成构建/测试/自检/产物收口。  
+图二 bug 两次 Record & Replay：一次只捕到 Qoder，一次捕到 FlowFinder 但 12 张截图均正常，  
 未复现；诊断日志 + 20 轮压力保留。
 
 **已确认**
 
-- 顶栏改为窗口级全局栏：红绿灯 → 侧栏开关 → 面板 1 标签组 → 面板 2 标签组 → 分隔线 →
-  皮肤 → 单双栏。C2 密度：44pt 顶栏 / 38pt 标签 / 6pt 顶部空条 / 22pt 共用中线 /
+- 顶栏改为窗口级全局栏：红绿灯 → 侧栏开关 → 面板 1 标签组 → 面板 2 标签组 → 分隔线 →  
+  皮肤 → 单双栏。C2 密度：44pt 顶栏 / 38pt 标签 / 6pt 顶部空条 / 22pt 共用中线 /  
   13pt 标签文字 / 16pt 图标 / 10pt 内凹。侧栏隐藏时右侧按钮不再消失，面板内工具栏保持 8pt 缩进。
-- 详情栏保留浮层：高度 132–300 可拖；左侧预览独立列 96–200 可拖（默认 132）；
-  基础字段 类型/大小/修改/创建/位置/标签/说明；去掉所有者/权限/磁盘与“在 Finder/更多”；
-  类型专属字段（文件夹项目数、图片尺寸、视频时长/分辨率、音频时长/比特率、PDF 页数、
+- 详情栏保留浮层：高度 132–300 可拖；左侧预览独立列 96–200 可拖（默认 132）；  
+  基础字段 类型/大小/修改/创建/位置/标签/说明；去掉所有者/权限/磁盘与“在 Finder/更多”；  
+  类型专属字段（文件夹项目数、图片尺寸、视频时长/分辨率、音频时长/比特率、PDF 页数、  
   应用版本、压缩包文件数）按类型显示。文件名换行可编辑，位置换行可复制，标签可删可加。
 - 隐藏侧栏面包屑/搜索右移已在实机确认，根因是 `leadingInset=112` 同时作用于面板工具栏。
-- 面板宽度：侧栏宽度只由侧栏缝决定；窗口缩放时两栏等比、侧栏不变；分栏拖拽不碰侧栏；
-  两栏首选 400、软最小到硬下限 360；单↔双按隐藏面板宽度收窄/恢复，侧栏宽度不变。
+- 面板宽度：侧栏宽度只由侧栏缝决定；窗口缩放时两栏等比、侧栏不变；分栏拖拽不碰侧栏；  
+  两栏首选 400、软最小到硬下限 360；单↔双按隐藏面板宽度收窄/恢复，侧栏宽度不变。  
   分栏把手命中/双击 50/50/吸附点待确认。
-- 侧栏工具入口：移到全局顶栏最前（红绿灯 → 工具 → 折叠侧栏 → 标签组…）；侧栏品牌区
+- 侧栏工具入口：移到全局顶栏最前（红绿灯 → 工具 → 折叠侧栏 → 标签组…）；侧栏品牌区  
   只保留名称/版本，不再有“工具”药丸；分组菜单保留。
-- 视觉尺寸：设置 > 外观提供 紧凑/舒适/大 三档，默认舒适（正文 13 / 行 30 / 图标 18 /
+- 视觉尺寸：设置 > 外观提供 紧凑/舒适/大 三档，默认舒适（正文 13 / 行 30 / 图标 18 /  
   标签 13）；顶栏 C2 44/38 固定，仅标签文字 12/13/14 随档位。
-- 图标库：混合方案——系统 chrome 用 SF Symbols，文件类型/自定义图标用 Phosphor（MIT，
+- 图标库：混合方案——系统 chrome 用 SF Symbols，文件类型/自定义图标用 Phosphor（MIT，  
   6 权重）；不采用 Lucide（现状）、Tabler（偏硬）、Iconoir（偏淡）、Remix（自定义许可）。
-- 设置页：保留 7 分区与功能，只统一视觉；A 原生分组卡片（12pt 卡片 / 40pt 行 /
+- 设置页：保留 7 分区与功能，只统一视觉；A 原生分组卡片（12pt 卡片 / 40pt 行 /  
   24–28pt 控件 / 正文 13 / 说明 11）；外观页新增界面尺寸三档。
-- 文件标签：访达原生标签；设置 > 标签管理为唯一新建/改名/改色/删除/排序/合并入口；
-  改名/改色/删除同步所有已打文件（删除二次确认）；侧栏列表带计数、⌘多选 AND；
+- 文件标签：访达原生标签；设置 > 标签管理为唯一新建/改名/改色/删除/排序/合并入口；  
+  改名/改色/删除同步所有已打文件（删除二次确认）；侧栏列表带计数、⌘多选 AND；  
   右键/⌥⌘T 选择器批量打标签，详情栏使用同一选择器。
 
 **图二空白 bug（Phase 0 结果）**
 
 - 触发面：隐藏/显示侧栏、切单/双栏、拖标签；用户不记得精确步骤。
 - CUA 连续交替侧栏/单双栏压测：AX 表格/行数正常，未稳定复现。
-- 新增 `FFLayoutDiagnostics`（`FFPaneModeAnimator.swift`）：侧栏显隐完成、单双栏应用、
-  拖出新窗口后及各自下一拍输出 `[LAYOUT]` 只读快照（window / split / wrapper / clip /
+- 新增 `FFLayoutDiagnostics`（`FFPaneModeAnimator.swift`）：侧栏显隐完成、单双栏应用、  
+  拖出新窗口后及各自下一拍输出 `[LAYOUT]` 只读快照（window / split / wrapper / clip /  
   list / detailsBar / isHidden / superview）。**不触发布局、不重绘**。
-- `FFShellLayoutTests` 新增 3 条：诊断零误报、`showImmediately:false` 新窗口布局、
+- `FFShellLayoutTests` 新增 3 条：诊断零误报、`showImmediately:false` 新窗口布局、  
   20 轮交替侧栏/单双栏 × 左右活动面板；全量 **XCTest 305 条 0 失败**。
-- `FF_SELFTEST=1`：既有 153 项 + 新增 `runLayoutStressSelfTest` **20 轮/80 快照 0 失败**；
+- `FF_SELFTEST=1`：既有 153 项 + 新增 `runLayoutStressSelfTest` **20 轮/80 快照 0 失败**；  
   日志 0 条 `ANOMALY`。
-- **新证据**：拖出新窗口刚 `showWindow` 时，主分栏首帧 50/50（侧栏 700 / 面板 700），
+- **新证据**：拖出新窗口刚 `showWindow` 时，主分栏首帧 50/50（侧栏 700 / 面板 700），  
   随后才收敛到侧栏 220 左右；该帧内容与详情栏均正常。是否与空白 bug 同源尚未证实。
-- **根因仍未确定**；禁止用延迟或强制重绘掩盖。Phase 2 重做全局顶栏时消除首帧瞬态，
+- **根因仍未确定**；禁止用延迟或强制重绘掩盖。Phase 2 重做全局顶栏时消除首帧瞬态，  
   真机若复现，直接读 `/tmp/ff-debug.log` 的 `[LAYOUT]` + `ANOMALY`。
 
 **Phase 1 设计基础（已完成）**
 
-- `FFSizeLevel` / `FFSizePreference`：紧凑 12/28/16、舒适 13/30/18、大 14/32/20
-  （正文字号/行高/图标）；默认舒适，持久化键 `ff_ui_size_level`；
+- `FFSizeLevel` / `FFSizePreference`：紧凑 12/28/16、舒适 13/30/18、大 14/32/20  
+  （正文字号/行高/图标）；默认舒适，持久化键 `ff_ui_size_level`；  
   `FFVisualTokens.rowHeight/iconSize/Font.body` 改为随偏好计算；设置 > 外观新增三档控件。
 - `FFTopBarMetrics`：44 栏 / 38 标签 / 6 空条 / 22 中线 / 13 标签字 / 16 图标 / 10 内凹 / 16 边距。
-- 图标：`FFIconResolver` 为全部 104 个 `FFIconName` 建立映射；系统 chrome 用 SF Symbols，
-  文件类型/文件夹用 Phosphor（`Resources/Icons/Phosphor/regular|duotone`，MIT 许可证随包）；
-  标签用 SF `tag`/`tag.fill`（Phosphor 无 tags）。`FFIcon.missingSymbols()` /
+- 图标：`FFIconResolver` 为全部 104 个 `FFIconName` 建立映射；系统 chrome 用 SF Symbols，  
+  |  |  |  
+  | --- | --- |  
+  文件类型/文件夹用 Phosphor（`Resources/Icons/Phosphor/regular|duotone`，MIT 许可证随包）；  
+  标签用 SF `tag`/`tag.fill`（Phosphor 无 tags）。`FFIcon.missingSymbols()` /  
   `missingAssets()` 作为自检；104 图标联系表人工核对无破图。
-- 焊接自检的“＋/× 与标签中线对齐”改为比较 alignment rect，避开 NSButton 对 SF Symbol
+- 焊接自检的“＋/× 与标签中线对齐”改为比较 alignment rect，避开 NSButton 对 SF Symbol  
   自动加的内边距（raw frame 会比 24×24 大）。
 - 验证：XCTest **312 条 0 失败**；自检 **153 项 + 20 轮/80 快照 0 失败**。
-- **已知未联动**：文件列表行高仍由旧“列表密度”（26/30/36）控制，未与“界面尺寸”合并；
+- **已知未联动**：文件列表行高仍由旧“列表密度”（26/30/36）控制，未与“界面尺寸”合并；  
   留到 Phase 6 统一。旧 Lucide SVG 已无调用点，暂留资源，Phase 7 清理。
 
 **Phase 2 全局顶栏（已完成）**
 
-- `FFGlobalTopBar`（`PaneTabs.swift`）：44pt 窗口级顶栏，顺序 工具→侧栏→左标签→右标签→
+- `FFGlobalTopBar`（`PaneTabs.swift`）：44pt 窗口级顶栏，顺序 工具→侧栏→左标签→右标签→  
   分隔线→主题→单双栏；标签组按左右面板实际 frame 手动对齐，跨分栏不再依赖 Auto Layout。
-- C2 指标：标签 38 / 空条 6 / 内容 22 中线 / 内凹 10 / 顶栏键命中 28 / 图标 16。
+- C2 指标：标签 38 / 空条 6 / 内容 22 中线 / 内凹 10 / 顶栏键命中 28 / 图标 16。  
   活动标签内容相对标签框上移 3pt（NSStackView flipped，约束用负值）。
 - 工具入口从侧栏品牌区迁到顶栏最前；侧栏品牌只留名称/版本；侧栏顶部控制行已删除。
 - 隐藏侧栏：工具/侧栏键常驻，标签组右移让位；面板工具栏始终 8pt，面包屑/搜索不再右移。
-- 新窗口：`prepareForInitialDisplay()` 在显示前完成侧栏/分栏定位；拖出新窗口首帧
+- 新窗口：`prepareForInitialDisplay()` 在显示前完成侧栏/分栏定位；拖出新窗口首帧  
   从 700pt（50/50）变为 1120pt，`[LAYOUT]` 可验证。
-- 验证：XCTest **316 条 0 失败**；自检 **155 项 + 20 轮/80 快照 0 失败**；
+- 验证：XCTest **316 条 0 失败**；自检 **155 项 + 20 轮/80 快照 0 失败**；  
   实机 1400 双栏/隐藏侧栏截图通过。
-- **未验**：1060 窗口、深色主题、真实全屏（测试中快捷键被其它 App 抢走）；
-  `DuplicateScanBrowseRegressionTests` 依赖 NSOpenPanel，全量套件偶发 30s 超时（单独通过），
+- **未验**：1060 窗口、深色主题、真实全屏（测试中快捷键被其它 App 抢走）；  
+  `DuplicateScanBrowseRegressionTests` 依赖 NSOpenPanel，全量套件偶发 30s 超时（单独通过），  
   属已知抖动，与本轮顶栏改动无关。
 
 **Phase 3 面板宽度（已完成）**
 
-- `FFPaneWidthMath`：首选最小 400、硬下限 360，按窗口宽度软降；25/50/75 吸附（12pt），
+- `FFPaneWidthMath`：首选最小 400、硬下限 360，按窗口宽度软降；25/50/75 吸附（12pt），  
   双击 50/50。
-- `FFSplitView`：12pt 热区、拖动 `pt` 浮标（挂在 mainContainer，不能放进 NSSplitView，
+- `FFSplitView`：12pt 热区、拖动 `pt` 浮标（挂在 mainContainer，不能放进 NSSplitView，  
   否则会被当成第 3 个面板）、双击/吸附；命中限制在分栏自身 bounds 内。
-- 宽度记忆：侧栏宽度只由侧栏拖拽写；面板宽度/比例只由中缝拖拽/双击写；
+- 宽度记忆：侧栏宽度只由侧栏拖拽写；面板宽度/比例只由中缝拖拽/双击写；  
   窗口缩放、单双切换、程序化 setPosition 都不写 `sidebar_width`。
 - 窗口缩放：侧栏按偏好宽度钉住，两栏按记忆比例伸缩；单↔双往返侧栏宽度不变。
 - 启动/新窗：`applyInitialSplitPositions()` 在显示前同步设置分隔线，消除首帧 50/50。
@@ -408,7 +572,7 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 - 展开高度 132–300（默认 132）；预览列 96–200（默认 132），图标随列宽缩放。
 - 视觉改为实体表面（与面板同色）+ 12pt 连续圆角 + 0.5pt 边框 + 柔和阴影，去掉第二层玻璃。
 - 名称两行换行、单击编辑、Enter 保存、Esc 取消；位置两行换行、点击复制。
-- 字段：类型/大小/修改/创建/位置/标签/说明；移除文件来源、磁盘可用、EXIF/相机、编码/帧率/格式、
+- 字段：类型/大小/修改/创建/位置/标签/说明；移除文件来源、磁盘可用、EXIF/相机、编码/帧率/格式、  
   构建号/Bundle ID、字数等；类型专属保留并补齐 ZIP 内含文件数（读 EOCD，不调外部命令）。
 - 列表底部按详情栏高度让位（FileListView 内部补 8pt），最后一行不被浮层盖住。
 - 验证：XCTest **329 条 0 失败**；自检 **164 项 + 20 轮** 0 失败。
@@ -416,23 +580,23 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 
 **Phase 5 文件标签（已完成）**
 
-- `TagCatalog`（`TagIndexStore.swift`）是标签定义/排序唯一真值：新建（同名合并）、
+- `TagCatalog`（`TagIndexStore.swift`）是标签定义/排序唯一真值：新建（同名合并）、  
   改名/改色/删除同步所有文件、上下排序；删除前异步统计影响文件数。
-- `TagIndexStore.mutateTag` 跨文件改名/改色/删除；`removeDefinition` 只删定义（批量
+- `TagIndexStore.mutateTag` 跨文件改名/改色/删除；`removeDefinition` 只删定义（批量  
   删除完成后的收尾）。
 - 侧栏 ⌘ 点选多标签 AND，再次点选取消；高亮改为集合；计数仍按当前目录。
-- `TagSelectorDialog` 支持多路径：只应用增删差异，不覆盖各文件其它标签；
+- `TagSelectorDialog` 支持多路径：只应用增删差异，不覆盖各文件其它标签；  
   右键标签子菜单批量/混合态/清除所有/管理；⌥⌘T、文件菜单、详情栏标签按钮共用。
 - 设置 > 标签管理：新建/改名/改色/删除/上下排序；改名到已存在名称时合并。
-- 验证：XCTest **334 条 0 失败**（AND、跨文件改名/删除、批量、合并 5 条）；
+- 验证：XCTest **334 条 0 失败**（AND、跨文件改名/删除、批量、合并 5 条）；  
   自检 **164 项 + 20 轮** 0 失败。
 - **未验**：设置页标签管理器视觉、真实 Finder 双向互通、全局计数（当前按目录）。
 
 **Phase 6 设置视觉（已完成）**
 
-- `FFSettingsMetrics`：12pt 卡片 / 40pt 行 / 26pt 控件（switch 24）/ 16pt 内边距 /
+- `FFSettingsMetrics`：12pt 卡片 / 40pt 行 / 26pt 控件（switch 24）/ 16pt 内边距 /  
   行距 2 / 标题 13 / 说明 11。
-- 分区卡片 12pt 连续圆角、标题 13 semibold、图标 16；行 hover 8pt 圆角；
+- 分区卡片 12pt 连续圆角、标题 13 semibold、图标 16；行 hover 8pt 圆角；  
   popup/segmented/textField/button 统一 26pt，switch/slider 24pt。
 - 保留 7 分区与全部功能；标签管理接入 `TagCatalog`；外观“界面尺寸”三档沿用。
 - 验证：XCTest **335 条 0 失败**；自检 164 + 20 轮 0 失败。
@@ -442,9 +606,9 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 
 - `make build`：Rust + Swift Debug BUILD SUCCEEDED。
 - XCTest **335 条 0 失败**；自检 **164 项 + 20 轮/80 快照** 0 失败。
-- 产物：`/tmp/FlowFinder-0.8.0-Beta-r19.app`；**已按用户确认执行 `make demo`
+- 产物：`/tmp/FlowFinder-0.8.0-Beta-r19.app`；**已按用户确认执行 `make demo`  
   覆盖桌面副本** `~/Desktop/FlowFinder.app`（2026-10-21 21:14，0.8.0 / 8001），并启动成功。
-- 未运行 `make swift-test`（内含 `pkill -f "MacOS/FlowFinder"`，会杀用户副本）；等价使用
+- 未运行 `make swift-test`（内含 `pkill -f "MacOS/FlowFinder"`，会杀用户副本）；等价使用  
   `xcodebuild test`。
 - **未提交、未推送。**
 - 未验：1060/深色/真实全屏/真实拖拽浮标/详情展开态/设置与标签管理器视觉/Finder 互通。
@@ -457,96 +621,97 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 
 ### 1.11 2026-10-22 第二轮整改（第十三轮 R-20，接手必读）
 
-用户看完第十二轮产物后提 4 项：① 红绿灯没跟按钮/标签对齐；② 标签整体太高，操作面板上边缘要上移；
-③ 工具面板要重构并放回品牌隔壁；④ 移除操作面板的新建文件夹按钮，第二行显示设置按钮并入显示设置。
-按「可视化对比稿 → 一次一问 → 锁定 → TDD」推进，规格 `SPEC-2026-10-21-UI-ROUND2.md`，
+用户看完第十二轮产物后提 4 项：① 红绿灯没跟按钮/标签对齐；② 标签整体太高，操作面板上边缘要上移；  
+③ 工具面板要重构并放回品牌隔壁；④ 移除操作面板的新建文件夹按钮，第二行显示设置按钮并入显示设置。  
+按「可视化对比稿 → 一次一问 → 锁定 → TDD」推进，规格 `SPEC-2026-10-21-UI-ROUND2.md`，  
 计划 `PLAN-2026-10-21-UI-ROUND2.md`（Task 1–4 全部执行）。实现跨 2026-10-21 深夜至 2026-10-22 凌晨。
 
 **已确认决策（用户原话/选项）**
 
-| ID | 决策 |
-|---|---|
+| ID   | 决策                                                                                 |
+| ---- | ---------------------------------------------------------------------------------- |
 | D-01 | 顶栏 36 / 活动标签 30 / 非活动 26 / 顶部空条 6 / 内容共用中线 18pt；红绿灯中心移到 18pt；操作面板上边缘上移 8pt（可视化选 A） |
-| D-02 | 工具入口从顶栏删除，放回品牌右侧「工具」胶囊（「位置还是放回品牌隔壁」） |
-| D-03 | 工具页做成侧栏内页面（选 1 侧栏页 + 分组纵向列表），文件区保持可见 |
-| D-04 | 「这个是工具页面的入口，其他操作是右键菜单负责的」——页面不显示路径/选中/活动面板 |
-| D-05 | 工具页只列 5 个可用工具（查重 / 批量重命名 / 任务中心 / 设置 / 关于），AI 不进页面 |
-| D-07 | 第二行删新建文件夹与齿轮，眼睛改名为唯一「显示设置」，菜单合并显示项 + 第二行显示 + 显示列（可视化选 A） |
-| D-09 | 版本规则 `A.B.C-yymmddxx`：每次迭代构建自动更新内部构建号 |
+| D-02 | 工具入口从顶栏删除，放回品牌右侧「工具」胶囊（「位置还是放回品牌隔壁」）                                               |
+| D-03 | 工具页做成侧栏内页面（选 1 侧栏页 + 分组纵向列表），文件区保持可见                                               |
+| D-04 | 「这个是工具页面的入口，其他操作是右键菜单负责的」——页面不显示路径/选中/活动面板                                         |
+| D-05 | 工具页只列 5 个可用工具（查重 / 批量重命名 / 任务中心 / 设置 / 关于），AI 不进页面                                 |
+| D-07 | 第二行删新建文件夹与齿轮，眼睛改名为唯一「显示设置」，菜单合并显示项 + 第二行显示 + 显示列（可视化选 A）                           |
+| D-09 | 版本规则 `A.B.C-yymmddxx`：每次迭代构建自动更新内部构建号                                              |
 
 **改了什么**
 
-- 顶栏：`FFTopBarMetrics` 36/30/6/18 + `tabContentOffset 3`；`FFInteractionPolicy` 36/30/26/命中 28；
-  `FFGlobalTopBar` 去掉 `toolButton`，侧栏开关成为最左控件；`MainWindowController.alignTrafficLightsToTopBar()`
+- 顶栏：`FFTopBarMetrics` 36/30/6/18 + `tabContentOffset 3`；`FFInteractionPolicy` 36/30/26/命中 28；  
+  `FFGlobalTopBar` 去掉 `toolButton`，侧栏开关成为最左控件；`MainWindowController.alignTrafficLightsToTopBar()`  
   在 `windowDidBecomeKey` / `handleWindowLayout()` / `updateGlobalTopBarLayout()` / 首帧后重对齐系统按钮。
-- 工具页：新增 `UI/FFToolPage.swift`（`FFToolPageCatalog` + `SidebarToolPageView` + `FFToolRowView`），
-  删除 `UI/FFToolPopoverController.swift`（浮层被侧栏页取代）；`SidebarView` 新增 `toolPill` 与
-  `toggleToolPage/showToolPage/closeToolPage`，胶囊位置随侧栏宽度在名称行/版本行之间换行（阈值 200pt）；
+- 工具页：新增 `UI/FFToolPage.swift`（`FFToolPageCatalog` + `SidebarToolPageView` + `FFToolRowView`），  
+  删除 `UI/FFToolPopoverController.swift`（浮层被侧栏页取代）；`SidebarView` 新增 `toolPill` 与  
+  `toggleToolPage/showToolPage/closeToolPage`，胶囊位置随侧栏宽度在名称行/版本行之间换行（阈值 200pt）；  
   `FFPillButton` 新增 `isSelected`（强调色底/字）与可调高度；`FFIcon` 新增 `.wrench`。
-- 第二行：`FFToolbarRow2Item` 删 `newFolder`（旧偏好值自动忽略）；`PaneToolbar` 删新建文件夹按钮、
-  齿轮按钮与悬停气泡，`displaySettingsButton`（眼睛）成为唯一入口，菜单由 `makeDisplaySettingsMenu()` 组装；
-  `MainWindowController` 删 `paneToolbarDidClickNewFolder` 与 `setFolderSelectionCount` 调用。
+- 第二行：`FFToolbarRow2Item` 删 `newFolder`（旧偏好值自动忽略）；`PaneToolbar` 删新建文件夹按钮、  
+  齿轮按钮与悬停气泡，`displaySettingsButton`（眼睛）成为唯一入口，菜单由 `makeDisplaySettingsMenu()` 组装；  
+  `MainWindowController` 删 `paneToolbarDidClickNewFolder` 与 `setFolderSelectionCount` 调用。  
   新建文件夹仍走文件菜单 / 右键菜单 / ⇧⌘N。
-- 版本：新增 `scripts/bump-version.sh`（`CFBundleVersion = yymmddxx`，同日再构建自动 +1，旧值 `8001` 重置为当日 01），
-  `lib-version.sh` 导出 `FF_DISPLAY_VERSION`，`Makefile` 的 `build`/`release`/`beta` 前置递增并新增 `bump-version` 目标，
+- 版本：新增 `scripts/bump-version.sh`（`CFBundleVersion = yymmddxx`，同日再构建自动 +1，旧值 `8001` 重置为当日 01），  
+  `lib-version.sh` 导出 `FF_DISPLAY_VERSION`，`Makefile` 的 `build`/`release`/`beta` 前置递增并新增 `bump-version` 目标，  
   `FFBuildInfo.displayVersion` 改为 `0.8.0-26102201 Beta` 格式。
+
 
 **当轮实测数字**
 
 - XCTest **349 条 0 失败**（2026-10-22，`xcodebuild test -scheme FlowFinderTests -destination platform=macOS`）。
-- 应用内自检 **163 项 0 失败**（POLICY 71 + REGION 7 + BEHAVIOR 4 + WELD 35 + AVOID 5 + WIDTH 9 + SHELL 22 + 落点 10）
+- 应用内自检 **163 项 0 失败**（POLICY 71 + REGION 7 + BEHAVIOR 4 + WELD 35 + AVOID 5 + WIDTH 9 + SHELL 22 + 落点 10）  
   **+ 布局压力 20 轮 0 失败**；AVOID 由 6 降为 5 是因为顶栏工具键已删除，对应断言随之移除。
 - `make build` BUILD SUCCEEDED，输出 `✓ 版本 0.8.0-26102201`；产物 `~/Library/Caches/FlowFinderBuild/Products/Debug/FlowFinder.app`。
-- 按用户指令执行 `make demo`：构建号递增为 **0.8.0-26102202**，已覆盖 `~/Desktop/FlowFinder.app` 并启动；
-  `codesign --verify` 通过（valid on disk / satisfies Designated Requirement）；在**最终产物**上重跑自检
+- 按用户指令执行 `make demo`：构建号递增为 **0.8.0-26102202**，已覆盖 `~/Desktop/FlowFinder.app` 并启动；  
+  `codesign --verify` 通过（valid on disk / satisfies Designated Requirement）；在**最终产物**上重跑自检  
   **163 项 0 失败 + 20 轮布局压力 0 失败**（日志 `/tmp/ff-debug.log`）。
-- 测试污染修复：`FFVisualTokensTests` 增加 `accent_color` 快照/恢复（用户曾在设置里选过石墨色，
+- 测试污染修复：`FFVisualTokensTests` 增加 `accent_color` 快照/恢复（用户曾在设置里选过石墨色，  
   使「默认跟随系统强调色」断言读到了真实偏好）。
 
 **未验项（下一轮或人工必须补）**
 
 - 真机走查已完成一半（2026-10-22，用户点「允许」后）：
-  - 【实机】窗口截图 + 像素测量：红绿灯红色圆中心 **17.5pt**、活动标签文字中心 **17.5pt**（规范 18pt，误差 0.5）；
+  - 【实机】窗口截图 + 像素测量：红绿灯红色圆中心 **17.5pt**、活动标签文字中心 **17.5pt**（规范 18pt，误差 0.5）；  
     侧栏版本行实测 `0.8.0-26102201 Beta`；品牌旁为 24pt「工具」胶囊；第二行只剩一个「显示设置」按钮（AX `id 36`）。
-  - 【实机】展开显示设置菜单：显示隐藏文件 / 隐藏文件标签 / 隐藏文件后缀 / 显示系统文件 + 「显示列」7 项 +
+  - 【实机】展开显示设置菜单：显示隐藏文件 / 隐藏文件标签 / 隐藏文件后缀 / 显示系统文件 + 「显示列」7 项 +  
     「第二行显示」4 项（搜索 / 排序 / 分组 / 列表 / 图标），**没有新建文件夹**。
-- 【实机】工具页打开态（2026-10-22 补）：点品牌旁胶囊后 AX 读到 `工具 / 返回收藏` +
-  整理（重复文件扫描可用、批量重命名禁用「先选择文件」）/ 任务（任务中心）/ 系统（设置、关于 FlowFinder）共 5 行，
+- 【实机】工具页打开态（2026-10-22 补）：点品牌旁胶囊后 AX 读到 `工具 / 返回收藏` +  
+  整理（重复文件扫描可用、批量重命名禁用「先选择文件」）/ 任务（任务中心）/ 系统（设置、关于 FlowFinder）共 5 行，  
   文件区与双栏不受影响；截图 `/tmp/ff-toolpage-26102202.png`。
-- 【实机】窄侧栏（2026-10-22 补）：`sidebar_width=180` 重启后名称完整、版本号截断
+- 【实机】窄侧栏（2026-10-22 补）：`sidebar_width=180` 重启后名称完整、版本号截断  
   `0.8.0-26102202…`、「工具」胶囊换到版本号所在行；截图 `/tmp/ff-narrow-180.png`（已恢复 206pt）。
 - 需人工确认：红绿灯物理点击关窗、极矮窗口下工具页滚动、工具胶囊与工具行的 VoiceOver 可操作性。
 - 桌面副本已覆盖为 `0.8.0-26102202 Beta` 并启动成功（`make demo`），用户可直接在桌面副本实测四项。
 - **未提交、未推送。**
-- 权限门槛备忘：启动后 macOS 首次会弹「访问桌面文件夹」的 TCC 授权框，它会让 Computer Use 超时；
+- 权限门槛备忘：启动后 macOS 首次会弹「访问桌面文件夹」的 TCC 授权框，它会让 Computer Use 超时；  
   `FF_SKIP_PERMISSION_GATE=1` 只跳过应用自己的权限门，挡不住系统 TCC。授权后即可正常自动化。
 
 ---
 
 ### 1.12 2026-10-22 批次 1：设置接线 / 终端入口 / 工具页无障碍（第十四轮 R-21）
 
-用户要求「全部接线」并逐项确认行为。审计纠正：`startup_location` 与 `default_view_mode`
+用户要求「全部接线」并逐项确认行为。审计纠正：`startup_location` 与 `default_view_mode`  
 原本已接线；真正失效的是 5 个控件 + 2 个孤儿键，完整会话只缺活动面板。
 
-- 新增 `FFAppSettings`（集中读取 + 可注入 UserDefaults）、`FFDragBehaviorPolicy`、`FFSortPolicy`、
-  `FFSelectionRestore`、`MoveConfirmation`、`FFUpdateDecision`、`FFUpdateChecker`、
+- 新增 `FFAppSettings`（集中读取 + 可注入 UserDefaults）、`FFDragBehaviorPolicy`、`FFSortPolicy`、  
+  `FFSelectionRestore`、`MoveConfirmation`、`FFUpdateDecision`、`FFUpdateChecker`、  
   `FFSMBConnectionStore`/`FFSMBURL`/`FFSMBStatusText`。
-- 设置：移动前确认（与既有删除确认拆分）、默认操作行为三选、文件夹优先排序、刷新保持选中、
-  启动检查更新（完整版本戳比较 + 24h 节流 + 关于页手动检查）、SMB 默认域（对话框新增域字段）、
+- 设置：移动前确认（与既有删除确认拆分）、默认操作行为三选、文件夹优先排序、刷新保持选中、  
+  启动检查更新（完整版本戳比较 + 24h 节流 + 关于页手动检查）、SMB 默认域（对话框新增域字段）、  
   SMB 自动重连（持久化 + 启动重连 + 底部状态条 + 重试）。
 - 完整会话：`last_active_pane` 持久化并在「上次打开的位置」时恢复活动面板。
 - 终端入口：`NSWorkspace` 打开 Terminal，删除 osascript。
 - 无障碍：工具胶囊 AX button/label/pressed + Space/Return；工具行接入 keyViewLoop、焦点环。
-- 验证：XCTest **368 条 0 失败**；自检 **163 + 20 轮**；`make build` 出 `0.8.0-26102203`；
+- 验证：XCTest **368 条 0 失败**；自检 **163 + 20 轮**；`make build` 出 `0.8.0-26102203`；  
   设置页真机 AX + 截图 `/tmp/ff-batch1-settings.png`。
 - 未验：真实 SMB 断线提示、更新提示（需新 Release）、移动确认/终端实际点击、工具页 Tab 人工走查。
 
 ### 1.13 2026-10-22 批次 2：功能回归测试 6 组（第十五轮 R-22）
 
-- 新增 `FFBatch2IntegrationTests` 15 条：跨栏 ⌘⇧C/⌘⇧X/在另一侧打开、搜索过滤与清空、
-  ⌘F 聚焦、Tab 环含胶囊与工具行、文本编辑 ⌘C 隔离、Finder 标签 plist 写入/读回、
+- 新增 `FFBatch2IntegrationTests` 15 条：跨栏 ⌘⇧C/⌘⇧X/在另一侧打开、搜索过滤与清空、  
+  ⌘F 聚焦、Tab 环含胶囊与工具行、文本编辑 ⌘C 隔离、Finder 标签 plist 写入/读回、  
   文件夹优先、刷新保持/清除选中、硬编码棘轮、隐私用途声明。
-- 测试钩子：`FFSearchPolicy`、`PaneToolbar.searchFieldForTesting`、
+- 测试钩子：`FFSearchPolicy`、`PaneToolbar.searchFieldForTesting`、  
   `MainWindowController.keyViewLoopForTesting()`。
 - 环境坑：测试目录必须用 `/tmp`；`/var/folders` 在 XCTest harness 下会被 Rust 枚举为 0 条。
 - 验证：XCTest **383 条 0 失败**；自检 **163 + 20 轮**；`make build` 出 `0.8.0-26102204`。
@@ -556,8 +721,8 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 
 ### 1.14 2026-10-22 批次 3：文档与代码对齐（第十六轮 R-23）
 
-- `REQUIREMENTS.md` 重写为 2.1：按 R-19…R-22 的实现更新状态，保留未实现项为 backlog，
-  新增本轮能力清单与宣称对照；`ACCEPTANCE.md` 重写为 1.1：侧栏 220/180–280、
+- `REQUIREMENTS.md` 重写为 2.1：按 R-19…R-22 的实现更新状态，保留未实现项为 backlog，  
+  新增本轮能力清单与宣称对照；`ACCEPTANCE.md` 重写为 1.1：侧栏 220/180–280、  
   详情 54/132–300、行高 26/30/36（标签 44/48/56）、顶栏 36/30/26/18，新增设置/更新/SMB/无障碍验收。
 - `README.md` 修 5 处过期宣称；R-19 PLAN 的台账编号改为 R-19；代码规模更新为 Swift 111 文件 / 约 43,800 行。
 - 本批无代码、无测试变更；基线仍为 XCTest 383 / 自检 163 + 20 轮 / 版本 0.8.0-26102204。
@@ -566,7 +731,7 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 
 ### 1.15 2026-10-22 批次 4：首次引导 / 崩溃日志 / Tab 环 / AI 命名（第十七轮 R-24）
 
-- `OnboardingWindowController`：首次启动独立欢迎窗口（双栏图示、权限状态、⌘⇧C/⌘F/Space）；
+- `OnboardingWindowController`：首次启动独立欢迎窗口（双栏图示、权限状态、⌘⇧C/⌘F/Space）；  
   「开始使用」写 `onboarding_completed`，「稍后再看」只关本次；帮助菜单可重开。
 - `FFCrashLog`：未捕获异常写入 `~/Library/Logs/FlowFinder/crash.log`。
 - keyViewLoop 接入侧栏收藏列表；工具注册表去掉 AI 字样（按类型自动打标签 / 自动整理）。
@@ -574,8 +739,8 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 - 验证：XCTest **389 条 0 失败**；自检 **163 + 20 轮**；版本 `0.8.0-26102209`。
 - 未验：帮助菜单重开引导的自动化点击；崩溃日志未人为触发。
 - 收口（2026-10-22）：`make demo` 覆盖桌面副本为 `0.8.0-26102209`（签名验证通过），最终产物自检 **163 + 20 轮** 0 失败。
-- 发布（2026-10-22）：GitHub Release `v0.8.0-b1`（Prerelease），产物 DMG / ZIP / SHA256；
-  https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b1
+- 发布（2026-10-22）：GitHub Release `v0.8.0-b1`（Prerelease），产物 DMG / ZIP / SHA256；  
+  <https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b1>
 
 ---
 
@@ -595,17 +760,17 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 
 #### 未实现
 
-| 项 | 现状 |
-|---|---|
-| R-02 单双面板真位移动画 | 仅窗口宽度 + 透明度动画，面板 frame 无位移；用户已裁定自管布局，未实施 |
-| J2-08 双栏同步导航 / J2-09 目录差异对比 | 未实现 |
-| J3-10 按日期/类型批量整理 | ✅ 已完成（R-29，见 §1.21） |
-| C-01 字体令牌 | 两套令牌 + 122 处硬编码 |
-| R-06 图标线宽 1.75 | SVG 烘焙，不可参数化 |
+| 项                           | 现状                                       |
+| --------------------------- | ---------------------------------------- |
+| R-02 单双面板真位移动画              | 仅窗口宽度 + 透明度动画，面板 frame 无位移；用户已裁定自管布局，未实施 |
+| J2-08 双栏同步导航 / J2-09 目录差异对比 | 未实现                                      |
+| J3-10 按日期/类型批量整理            | ✅ 已完成（R-29，见 §1.21）                      |
+| C-01 字体令牌                   | 两套令牌 + 122 处硬编码                          |
+| R-06 图标线宽 1.75              | SVG 烘焙，不可参数化                             |
 
 #### 未验证
 
-真实拖拽手感/60fps、红绿灯物理点击、1060/深色/高对比/全屏、SMB 真实断线、更新提示、QuickLook、VoiceOver 完整走查（含文件列表逐行/列朗读）、详情/设置/标签管理器截图、冷启动与 10,000 行 ≥55fps 正式测量、Finder 标签/说明人眼互通。1 万行常驻内存已由 R-26 在 Release 实测 174.9→185.2MB；详情栏文件说明的界面文本输入手势未实机点击；J2-07 递归 500 条截断提示未加；J3-10 重名冲突「跳过」场景未单独实机构造验证。
+真实拖拽手感/60fps、红绿灯物理点击、1060/深色/高对比/全屏、SMB 真实断线、更新提示、QuickLook、VoiceOver 完整走查（含文件列表逐行/列朗读）、详情/设置/标签管理器截图、冷启动与 10,000 行 ≥55fps 正式测量、Finder 标签/说明人眼互通。1 万行常驻内存已由 R-26 在 Release 实测 174.9→185.2MB；详情栏文件说明的界面文本输入手势未实机点击；J2-07 递归 500 条截断提示未加；J3-10 重名冲突「跳过」场景未单独实机构造验证。  
 测试环境：`DuplicateScanBrowseRegressionTests.testBrowseSheetReappearsAfterDeleteAndRescan` 全量并发下偶发失败（单跑与复跑全量通过）；`testDeleteIsNonBlocking` 在测试宿主移动真实文件到废纸篓时曾超时。2026-10-22 R-29 复跑全量 422 条 0 失败。
 
 #### 发布与工作区
@@ -671,28 +836,11 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 
 ### 1.22 2026-10-22 项目文件夹整理与 AI 资源入库（用户指令）
 
-- docs 归档：2026-10-18～10-21 的 11 份 PLAN、9 份 SPEC 及 `AUDIT-2026-10-19.md`、`交接文案-2026-10-20.md` 共 **21 份**移入 `docs/archive/2026-10/`（git mv 保留历史）；docs 根层只留 REQUIREMENTS / REQUIREMENTS-LEDGER / HANDOVER / ACCEPTANCE / DESIGN-SPEC / PRODUCT、当前批次 `PLAN/SPEC-2026-10-22-BATCH1.md`、`images/`、`index.html`。
+- docs 归档：2026-10-18～10-21 的 11 份 PLAN、9 份 SPEC 及 `AUDIT-2026-10-19.md`、`交接文案-2026-10-20.md` 共 **21 份**移入 `docs/archive/2026-10/`（git mv 保留历史）；docs 根层只留 REQUIREMENTS / REQUIREMENTS-LEDGER / HANDOVER / ACCEPTANCE / DESIGN-SPEC / PRODUCT、当前批次 `PLAN/SPEC-2026-10-22-BATCH1.md`、`images/`、`index.html`。其中 `交接文案-2026-10-20.md` 已于 2026-10-31 随旧交接文档一并移除，当前只保留 `docs/HANDOVER.md`。
 - 构建产物清理（用户确认）：删除 `build/`（127M）与 `build_stale_0021/`（135M）——Makefile 产物已改写 `~/Library/Caches/FlowFinderBuild/`，两目录不再被引用；`build-beta/`（v0.8.0-b1 发布资产）保留。释放约 262M。
 - AI 资源入库：新增 `resources/ai-tools/`——`skills/`（15 个本项目相关用户级 Skill 快照，源自 `~/.qoder-cn/skills/`）、`plugins/grillme-matt/0.1.0`（插件完整拷贝）、`MCP-AND-SKILLS.md`（MCP 服务登记 + Skill 用途表 + 快照来源对照）。清单详见该文件。
 - 未提交、未推送（连同 R-25…R-29）。
 
----
-
-### 1.23 2026-10-22 P0 数据安全修复（第二十三轮 R-30，接手必读）
-
-用户确认「按计划执行」后完成第 0 批两条 P0：
-
-- **重命名覆盖**：`PaneViewModel.renameFile` 在 FFI 前检查目标存在；目标存在且 `fileResourceIdentifier` 不是同一文件时拒绝并提示「已存在同名文件，请换一个名称」。只大小写变化的重命名仍允许。后端正向 `ff_rename` 未改；这是 UI 层止损。
-- **查重零保留**：新增 `FFDuplicateSelectionPolicy.canMarkForDeletion`；`DuplicateGroupView` 试图删除最后一项时拒绝、恢复行状态并 beep。每组至少保留一个。
-- **永久删除确认**：`DeleteConfirmDialog.isPermanent` 强制确认、忽略并隐藏「不再询问」、副标题固定「此操作无法撤销」；查重窗口传 `isPermanent: true`。永久删除失败项收集后在 sheet 中列出，不再静默。
-- 测试：新增 4 条（`FFRenameCollisionTests` 2 条 + `FFDestructivePolicyTests` 2 条）；全量 **426 条：424 通过 + 1 条既有测试宿主废纸篓超时**；自检 **163 + 20 轮** 0 失败。全量串跑存在既有跨测试套件挂起，本轮按测试类分 15 批执行。
-- 构建：`make build` 成功，版本 **0.8.0-26102222**；**未执行 `make demo`**，桌面副本仍为 26102221。
-- 未验：重命名冲突的界面错误横幅/内联编辑回退手势、查重零保留的 beep/行状态恢复、永久删除失败 sheet 均未实机点击。
-- **审计纠偏**：R-26 的 AX 行虚拟化不能按「已完成」计——独立副本系统 AX 树仍暴露每行 4 个 cell，选中后额外出现同名 disabled 行；已降级为部分完成，排入下一批 P1。
-
-**测试环境坑（新）**：测试宿主与桌面副本同 Bundle ID，会触发单实例提示；测试源码在外置卷时 `testHardcodedTokenBudget` 会卡在目录 `open`。当前验证方式：把工程镜像到内置盘 `/tmp`，在镜像里改测试宿主 Bundle ID，按测试类分批跑。产品工程与桌面实例不动。
-
----
 
 ### 1.24 2026-10-22 P1 UI 状态与入口修复（第二十四轮 R-31）
 
@@ -732,123 +880,124 @@ Phase 5 完成文件标签系统；Phase 6 完成设置页视觉 A；Phase 7 完
 ### 1.26 2026-10-22 F-02 详情栏流动布局（第二十八轮 R-35，接手必读）
 
 - **症状**：展开详情栏只剩「名称 + 创建日期」，其余 7 个字段不可见；无滚动条可救（`hasVerticalScroller` 已按 D-06 关闭）。
-- **根因**：`rearrangeFlow()` 由 `layout()` 推迟到本轮布局遍历内执行，却用**子视图 frame**当可用空间——
-  实测栏 `bounds` 132pt、`contentModules` 108pt，而 `infoScrollView` 仍是折叠态 30pt（约束已 active，
-  引擎尚未把新 frame 下发到子视图）。`FFDetailsFlowLayout` 于是按 30pt 只给每列排 1 行；
-  遍历结束后没有任何事件再触发重排，错误布局固化。
+- **根因**：`rearrangeFlow()` 由 `layout()` 推迟到本轮布局遍历内执行，却用**子视图 frame**当可用空间——  
+  实测栏 `bounds` 132pt、`contentModules` 108pt，而 `infoScrollView` 仍是折叠态 30pt（约束已 active，  
+  引擎尚未把新 frame 下发到子视图）。`FFDetailsFlowLayout` 于是按 30pt 只给每列排 1 行；  
+  遍历结束后没有任何事件再触发重排，错误布局固化。  
   教训：**布局回调里只能读自身 bounds 与已知常量，不能读后代 frame**；先前「改成读 clip 高度」无效正是踩同一坑。
-- **修复**：新增 `infoAreaSizeForFlow`（高 = `bounds.height - 6 - 18`，宽 = `bounds.width - 8×2 - 图标区 - 8`），
-  行高改在脱离视图层级的 `flowMeasureRig` 里按该宽度测量，删掉布局内的递归 `layoutSubtreeIfNeeded()`，
+- **修复**：新增 `infoAreaSizeForFlow`（高 = `bounds.height - 6 - 18`，宽 = `bounds.width - 8×2 - 图标区 - 8`），  
+  行高改在脱离视图层级的 `flowMeasureRig` 里按该宽度测量，删掉布局内的递归 `layoutSubtreeIfNeeded()`，  
   把 8/8/6 缩进提成 `expandedSideInset` / `iconDividerWidth` 常量，让推导口径与约束同源。
-- **回归**：`FFDetailsLayoutTests.testExpandedDetailsFlowFitsAllRowsIntoVisibleHeight`
-  ——刻意不 flush 布局、直接调 `rearrangeFlow()` 复现「子视图未重排」时刻；改前红（0 行 ≠ 8 行），改后绿。
-  既有 `testRowsStayAttachedWithScrollableOverflow` 仍断言「应具备纵向滚动能力」，与 D-06 冲突，
+- **回归**：`FFDetailsLayoutTests.testExpandedDetailsFlowFitsAllRowsIntoVisibleHeight`  
+  ——刻意不 flush 布局、直接调 `rearrangeFlow()` 复现「子视图未重排」时刻；改前红（0 行 ≠ 8 行），改后绿。  
+  既有 `testRowsStayAttachedWithScrollableOverflow` 仍断言「应具备纵向滚动能力」，与 D-06 冲突，  
   已按新契约改写（`hasVerticalScroller == false` + 可见列总高 ≤ 可视高度）并更名 `testRowsStayAttachedWhenBarShrinks`。
-- **验证**：全量 16 批 **435 条 0 失败**；自检 153 通过 / 0 失败 + 布局压力 20 轮 0 失败；
-  独立副本（`com.flowfinder.f02.live`，DEBUG `0.8.0-26102235`）实机 760 / 1400 / 1600 三种宽度截图见
+- **验证**：全量 16 批 **435 条 0 失败**；自检 153 通过 / 0 失败 + 布局压力 20 轮 0 失败；  
+  独立副本（`com.flowfinder.f02.live`，DEBUG `0.8.0-26102235`）实机 760 / 1400 / 1600 三种宽度截图见  
   `docs/images/audit-2026-10-22/15~17-f02-after-*.png`。
 - **未做**：磁盘可用空间（`_ = diskFree`）仍未展示；长名/长路径尾部截断归 F-07。
-- **桌面副本（2026-10-22 用户授权后）**：覆盖为 **0.8.0-26102235** 并启动（PID 13208，窗口 1400×900，侧栏版本标签实测 `0.8.0-26102235 Beta`）。
-  部署方式：直接复制 `make build` 已产出的 Debug 包（`~/Library/Caches/FlowFinderBuild/Products/Debug/FlowFinder.app`，二进制 22:23 晚于全部源码），
+- **桌面副本（2026-10-22 用户授权后）**：覆盖为 **0.8.0-26102235** 并启动（PID 13208，窗口 1400×900，侧栏版本标签实测 `0.8.0-26102235 Beta`）。  
+  部署方式：直接复制 `make build` 已产出的 Debug 包（`~/Library/Caches/FlowFinderBuild/Products/Debug/FlowFinder.app`，二进制 22:23 晚于全部源码），  
   未重跑 `make demo` 以免多递增一次构建号；`codesign --verify --deep` 通过（adhoc），旧 26102221 包备份在 `/tmp/ff-desktop-backup/`。
 
 ### 1.27 2026-10-23 第四轮 UI/UX 审计全量修复（R4-01…R4-32，接手必读）
 
-审计：`docs/AUDIT-2026-10-23-UIUX-R4.md`（32 条确认 + 24 条通过 + 撤回/Blocked 各有记录）。
+审计：`docs/AUDIT-2026-10-23-UIUX-R4.md`（32 条确认 + 24 条通过 + 撤回/Blocked 各有记录）。  
 用户指令「开始全量修复」→ 按审计 §9 的五批全部做完，**未提交、未推送、未覆盖桌面副本**。
 
-- **第 1 批 R4-01 本地化根因**：工程此前**没有任何 `.lproj`**，中文界面里的 `Cancel`/`OK`/`bytes`/24 小时制
-  来自系统默认本地化与未指定 locale 的 formatter。新增 `Resources/zh-Hans.lproj/InfoPlist.strings`、
+- **第 1 批 R4-01 本地化根因**：工程此前**没有任何 `.lproj`**，中文界面里的 `Cancel`/`OK`/`bytes`/24 小时制  
+  来自系统默认本地化与未指定 locale 的 formatter。新增 `Resources/zh-Hans.lproj/InfoPlist.strings`、  
   Info.plist 补 `CFBundleDevelopmentRegion` 与 `CFBundleLocalizations`，formatter 统一中文 locale；`FFLocalizationTests` 6 条。
-- **第 2 批 R4-03/R4-02**：面板工具栏改「溢出分级」（`PaneToolbar.swift`，窄面板把分组/范围/排序收进「更多」，
-  下拉宽度由策略写死并有测试守住）；被宽度挤掉的列在「显示列」菜单标明原因；
+- **第 2 批 R4-03/R4-02**：面板工具栏改「溢出分级」（`PaneToolbar.swift`，窄面板把分组/范围/排序收进「更多」，  
+  下拉宽度由策略写死并有测试守住）；被宽度挤掉的列在「显示列」菜单标明原因；  
   任务中心终态成为事实终点，迟到进度不能把已完成任务改回「进行中」（`TaskService.swift:65`）。
-- **第 3 批 R4-06/07/08/09/10/11**：新增 `FFNaming` 作为除侧栏/工具注册表外所有入口的唯一叫法来源；
-  侧栏开关改名避开 AppKit 保留的 `toggleSidebar:`（恒置灰的根因）；注册窗口菜单（`MainMenu.swift:24`）；
+- **第 3 批 R4-06/07/08/09/10/11**：新增 `FFNaming` 作为除侧栏/工具注册表外所有入口的唯一叫法来源；  
+  侧栏开关改名避开 AppKit 保留的 `toggleSidebar:`（恒置灰的根因）；注册窗口菜单（`MainMenu.swift:24`）；  
   省略号统一 `…`；撤销/重做回「编辑」菜单并补校验；批量重命名入口禁用时写明阈值。`FFMenuContractTests` 17 条。
-- **第 4 批 R4-04/05/13–18**：主题卡与设置侧栏选中态、未实现协议置灰 + tooltip、文件管理分区名/病句/伪设置行、
-  网络存储页容器与空态统一、快捷键页、关于页文案、全局搜索筛选与复选框外观、⇧⌘N 新建文件夹进入内联重命名并选中新项。
+- **第 4 批 R4-04/05/13–18**：主题卡与设置侧栏选中态、未实现协议置灰 + tooltip、文件管理分区名/病句/伪设置行、  
+  网络存储页容器与空态统一、快捷键页、关于页文案、全局搜索筛选与复选框外观、⇧⌘N 新建文件夹进入内联重命名并选中新项。  
   `FFSettingsPolishTests` 15 条、`FFNewFolderRenameTests` 2 条。
-- **第 5 批 R4-21…R4-31 + R4-12/19/32**：详情栏位置 tooltip / 说明占位 / 目录大小异步汇总、任务面板条纹与按钮可用性、
-  「定位」按钮、侧栏「位置」去重、主题卡铺满、小字对比度 **2.26→5.89**、⌘⇧.、详情栏显隐归位「显示」菜单、
+- **第 5 批 R4-21…R4-31 + R4-12/19/32**：详情栏位置 tooltip / 说明占位 / 目录大小异步汇总、任务面板条纹与按钮可用性、  
+  「定位」按钮、侧栏「位置」去重、主题卡铺满、小字对比度 **2.26→5.89**、⌘⇧.、详情栏显隐归位「显示」菜单、  
   查重窗口只读路径框与最小尺寸 **600×400→720×480**、标签选择弹窗可点色点。
 - **R4-32 是修 R4-12 时新抓到的独立缺陷类**（见 §7.2），影响面不止批量重命名。
 
 **本轮三个必须带走的教训：**
 
-1. **新测试文件没注册 pbxproj 会变成假绿**：症状是 `Executed 0 tests … ** TEST SUCCEEDED **`。
+1. **新测试文件没注册 pbxproj 会变成假绿**：症状是 `Executed 0 tests … ** TEST SUCCEEDED **`。  
    `FFMenuContractTests` 首跑即中招（见 §7.1）。任何新测试类跑完必须确认 `Executed N tests` 不是 0。
-2. **`cacheDisplay(in:to:)` 不合成容器 `layer.backgroundColor`**：用它验背景色必得假绿，
-   但它适合验「子视图有没有画出来」——`FFBatchRenameTests.testBottomBarControlsArePainted` 就是这么用的
+2. **`cacheDisplay(in:to:)` 不合成容器 `layer.backgroundColor`**：用它验背景色必得假绿，  
+   但它适合验「子视图有没有画出来」——`FFBatchRenameTests.testBottomBarControlsArePainted` 就是这么用的  
    （整条按钮栏纯色即失败），绕开了窗口遮挡。
 3. **动态色在构建期解析一次 = 钉死**（R4-32），已提为 `FFDynamicBackgroundView`，见 §7.2。
 
-**本轮取证限制（下一个接手的人必须知道）**：本机被用户自有窗口完全遮挡，
-`NSRunningApplication.activate` + AXRaise 也无法把隔离副本置顶，所以**整屏目视截图与坐标点击不可用**；
-可靠手段只有 `screencapture -x -o -l<windowID>`（窗口自身 surface）、AX frame（`/tmp/ffgeom.swift`）
+**本轮取证限制（下一个接手的人必须知道）**：本机被用户自有窗口完全遮挡，  
+`NSRunningApplication.activate` + AXRaise 也无法把隔离副本置顶，所以**整屏目视截图与坐标点击不可用**；  
+可靠手段只有 `screencapture -x -o -l<windowID>`（窗口自身 surface）、AX frame（`/tmp/ffgeom.swift`）  
 和进程内位图。任何「看不见」的结论先怀疑遮挡，再怀疑布局。
 
-**基线（2026-10-23 收口后以最终源码复跑实测）**：XCTest **17 批 516 条净 0 失败**（BATCH1 一条废纸篓类异步等待超时属环境抖动，单独复跑 16.8s 通过）、
-应用内自检 **153 通过 + 20 轮布局压力 0 失败**、Rust core **200 通过 0 失败**。
-**桌面副本（2026-10-23 用户授权后）**：`make build` 出 **0.8.0-26102301**（R4 全量），
-走 `flowfinder-desktop-copy-deploy` 门禁（新鲜度 + `codesign --verify --deep` 通过）备份旧包到
-`/tmp/ff-desktop-backup/FlowFinder-26102235.app` 后覆盖；实机取证 **PID 16478、窗口 260,30 1400×900、
+**基线（2026-10-23 收口后以最终源码复跑实测）**：XCTest **17 批 516 条净 0 失败**（BATCH1 一条废纸篓类异步等待超时属环境抖动，单独复跑 16.8s 通过）、  
+应用内自检 **153 通过 + 20 轮布局压力 0 失败**、Rust core **200 通过 0 失败**。  
+**桌面副本（2026-10-23 用户授权后）**：`make build` 出 **0.8.0-26102301**（R4 全量），  
+走 `flowfinder-desktop-copy-deploy` 门禁（新鲜度 + `codesign --verify --deep` 通过）备份旧包到  
+`/tmp/ff-desktop-backup/FlowFinder-26102235.app` 后覆盖；实机取证 **PID 16478、窗口 260,30 1400×900、  
 侧栏版本标签实测 `0.8.0-26102301 Beta`**。未重跑 `make demo`（避免多递增一次构建号）。
 
 **本轮遗留观察（未修，已定性）**：
 
-1. `FF_SELFTEST=1` 的 20 轮布局压力下，某栏目录加载会超过 10s 守卫并弹出「目录响应超时（磁盘或网络无响应），可重试」
-   （日志 `/tmp/ff-debug.log`：9:51:25.713 `mode=loading` → 9:51:35.657 `mode=error`，前置 `[CACHE-DIAG] listDirectory … cacheResult=-4`）。
-   同一副本**去掉自检、正常启动复跑：0 次超时**，两栏均到 `mode=content`；且直接执行二进制启动时系统报
-   `sandbox_extension_issue_file_to_process failed … (Operation not permitted)`，说明受保护目录的枚举在压力轮次里被拖住。
+1. `FF_SELFTEST=1` 的 20 轮布局压力下，某栏目录加载会超过 10s 守卫并弹出「目录响应超时（磁盘或网络无响应），可重试」  
+   （日志 `/tmp/ff-debug.log`：9:51:25.713 `mode=loading` → 9:51:35.657 `mode=error`，前置 `[CACHE-DIAG] listDirectory … cacheResult=-4`）。  
+   同一副本**去掉自检、正常启动复跑：0 次超时**，两栏均到 `mode=content`；且直接执行二进制启动时系统报  
+   `sandbox_extension_issue_file_to_process failed … (Operation not permitted)`，说明受保护目录的枚举在压力轮次里被拖住。  
    判定：**自检压力路径 + 非 LaunchServices 启动的环境产物，不是常规使用缺陷**。
-2. 但暴露一个真实的诊断文案问题：10s 守卫无论根因是磁盘、网络、权限还是主线程排队，一律写「磁盘或网络无响应」，
-   会把用户往错方向引；同毫秒内 `[STATE-OVERLAY]` 被重复写 6–8 次，说明错误态在每轮布局里都被重设。
+2. 但暴露一个真实的诊断文案问题：10s 守卫无论根因是磁盘、网络、权限还是主线程排队，一律写「磁盘或网络无响应」，  
+   会把用户往错方向引；同毫秒内 `[STATE-OVERLAY]` 被重复写 6–8 次，说明错误态在每轮布局里都被重设。  
    两条都归下一轮（提示分级 + overlay 幂等），本轮未改。
-3. **R4-08 只修了一半**：注册窗口菜单后窗口清单已恢复（副本实测「窗口」菜单末尾出现 `FlowFinder` 条目），
-   但「进入全屏幕」实测仍不存在（只有系统注入的「填充 / 居中 / 全屏幕平铺」），且全库没有任何
-   `collectionBehavior` / `toggleFullScreen` 声明——要支持全屏得先确认自绘顶栏与 `titlebarAppearsTransparent`
+3. **R4-08 只修了一半**：注册窗口菜单后窗口清单已恢复（副本实测「窗口」菜单末尾出现 `FlowFinder` 条目），  
+   但「进入全屏幕」实测仍不存在（只有系统注入的「填充 / 居中 / 全屏幕平铺」），且全库没有任何  
+   `collectionBehavior` / `toggleFullScreen` 声明——要支持全屏得先确认自绘顶栏与 `titlebarAppearsTransparent`  
    在全屏下的行为，属独立改动，归下一轮。
 
 **2026-10-23 接手复核修正（不改写上方当轮记录，以本节实测为准）**
 
-| 上方原文 | 复核结论（2026-10-23 接手轮实测） |
-|---|---|
-| 遗留观察 1「正常启动 0 次超时…不是常规使用缺陷」 | **定性不成立**。全新身份副本首启两栏同时「目录响应超时（磁盘或网络无响应）」，重试后仍超时；`sample` 显示工作线程 100% 停在 `open()`（`bulk_read.rs:114`），主线程空闲。见 §1.28 C1 |
-| 遗留观察 2「10s 守卫文案一刀切」 | 可达性已证实（首启即触发），归 §1.28 C1 一并修 |
-| 第 4 批 R4-18「进入内联重命名并选中新项」 | **半条不成立**：只选中新项，不进入行内编辑（两次新建、截图与 AX 均无编辑框）。见 §1.28 C3 |
-| 遗留观察 3「『进入全屏幕』实测仍不存在」 | **记录不准确**：26102301 的「显示」菜单里有「进入全屏幕」（全库仍无 `toggleFullScreen`/`collectionBehavior`，即系统注入项）。应表述为「系统注入项存在、工程未声明全屏支持、行为未测」。见 §1.28 C2 |
-| 第 4 批 R4-05「置灰并在 tooltip 写明尚未实现」 | **机制写错**：实测与代码都是**内联提示标签**（「FTP 暂未支持，目前只能连接 SMB 共享。」）+ 禁用「连接」按钮，`ConnectServerDialog.swift` 全文无 `toolTip`。见 §1.28 C16 |
-| P3 R4-27「小字对比度 2.26→5.89」 | **待复算**：深色下实测侧栏分组标题 1.88、详情栏「46 项」1.84（同法对照选中项 9.30）。口径不同（1x 截图、取最暗/最亮 4% 均值），但明显低于 5.89，需按原口径复测后定性。见 §1.28 C14 |
+| 上方原文                             | 复核结论（2026-10-23 接手轮实测）                                                                                                           |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 遗留观察 1「正常启动 0 次超时…不是常规使用缺陷」      | **定性不成立**。全新身份副本首启两栏同时「目录响应超时（磁盘或网络无响应）」，重试后仍超时；`sample` 显示工作线程 100% 停在 `open()`（`bulk_read.rs:114`），主线程空闲。见 §1.28 C1            |
+| 遗留观察 2「10s 守卫文案一刀切」              | 可达性已证实（首启即触发），归 §1.28 C1 一并修                                                                                                     |
+| 第 4 批 R4-18「进入内联重命名并选中新项」        | **半条不成立**：只选中新项，不进入行内编辑（两次新建、截图与 AX 均无编辑框）。见 §1.28 C3                                                                            |
+| 遗留观察 3「『进入全屏幕』实测仍不存在」            | **记录不准确**：26102301 的「显示」菜单里有「进入全屏幕」（全库仍无 `toggleFullScreen`/`collectionBehavior`，即系统注入项）。应表述为「系统注入项存在、工程未声明全屏支持、行为未测」。见 §1.28 C2 |
+| 第 4 批 R4-05「置灰并在 tooltip 写明尚未实现」 | **机制写错**：实测与代码都是**内联提示标签**（「FTP 暂未支持，目前只能连接 SMB 共享。」）+ 禁用「连接」按钮，`ConnectServerDialog.swift` 全文无 `toolTip`。见 §1.28 C16            |
+| P3 R4-27「小字对比度 2.26→5.89」        | **待复算**：深色下实测侧栏分组标题 1.88、详情栏「46 项」1.84（同法对照选中项 9.30）。口径不同（1x 截图、取最暗/最亮 4% 均值），但明显低于 5.89，需按原口径复测后定性。见 §1.28 C14                  |
 
 ---
 
 ### 1.28 2026-10-23 接手复跑 + 四轮真机实测（接手实测轮，接手必读）
 
-**范围**：基线全量复跑 + 五份独立 Bundle ID 副本、四轮真机实测，逐条核对 R4 审计与台账声称。
+**范围**：基线全量复跑 + 五份独立 Bundle ID 副本、四轮真机实测，逐条核对 R4 审计与台账声称。  
 本轮**未改产品代码、未 commit、未覆盖桌面副本**。证据：`docs/images/audit-2026-10-23-takeover/`（26 个文件）。
 
-**基线复跑（当次实测）**：Rust **200 通过 / 0 失败**（3.49s）；Swift XCTest **17 批 516 条 / 失败测试 0 / 失败断言 0 / 挂起 0 / 构建失败 0 / COVERAGE complete**（BATCH1 本轮一次通过，未复现上轮的废纸篓类超时）；
-应用内自检 **7 类 153 + 落点 ①–⑩ 全 PASS + 20 轮布局压力 0 失败**。
+**基线复跑（当次实测）**：Rust **200 通过 / 0 失败**（3.49s）；Swift XCTest **17 批 516 条 / 失败测试 0 / 失败断言 0 / 挂起 0 / 构建失败 0 / COVERAGE complete**（BATCH1 本轮一次通过，未复现上轮的废纸篓类超时）；  
+应用内自检 **7 类 153 + 落点 ①–⑩ 全 PASS + 20 轮布局压力 0 失败**。  
 **153 与 163 的口径差已解释**：`[SELFTEST] ①…⑩` 是独立打印的 PASS 行，不在 7 类汇总里，**163 = 153 + 10**（本轮日志 `FAIL` 计数 0）。
 
-**取证环境**：macOS 27.2；Qoder 窗口常年压在副本之上，`front-assert` 持续 `OWNERSHIP=MISMATCH`、**坐标点击全程不可用**；
+**取证环境**：macOS 27.2；Qoder 窗口常年压在副本之上，`front-assert` 持续 `OWNERSHIP=MISMATCH`、**坐标点击全程不可用**；  
 可用手段仍只有 PID-exact AX（`ax-window.swift` / 自定义 AX 工具）、`screencapture -l<windowID>`、进程内 `cacheDisplay`、`sample`。
 
 **本轮必须带走的四条教训**
 
-1. **AX 设置选中行会崩溃（P1）**：任何 AX 客户端（含 VoiceOver）对文件列表 `setAccessibilitySelectedRows` 触发
-   `EXC_BREAKPOINT/SIGTRAP` —— `FFQuickLookTableView.setAccessibilitySelectedRows(_:)` 的 `$0.accessibilityIndex()`
-   （`FileListView.swift:153`），2/2 独立副本复现、偏移一致。根因方向：`accessibilityRows()/accessibilitySelectedRows()`
-   用 `unsafeBitCast` 把 `FFAXRowElement` 伪装成 `NSAccessibilityRow`（`:134-149`），回写时收到的对象未必是自家元素。
+1. **AX 设置选中行会崩溃（P1）**：任何 AX 客户端（含 VoiceOver）对文件列表 `setAccessibilitySelectedRows` 触发  
+   `EXC_BREAKPOINT/SIGTRAP` —— `FFQuickLookTableView.setAccessibilitySelectedRows(_:)` 的 `$0.accessibilityIndex()`  
+   （`FileListView.swift:153`），2/2 独立副本复现、偏移一致。根因方向：`accessibilityRows()/accessibilitySelectedRows()`  
+   用 `unsafeBitCast` 把 `FFAXRowElement` 伪装成 `NSAccessibilityRow`（`:134-149`），回写时收到的对象未必是自家元素。  
    这条同时**阻塞了 R4-21/31 等需要「先选中一行」的验收**。
-2. **首启受保护目录卡在 `open(2)`（C1）**：`sample` 显示 `com.flowfinder.dirlist` 线程 1648/1648 采样停在 `open()` →
-   `bulk_read::list_dir_bulk_native`（`bulk_read.rs:114`）；主线程空闲、应用不卡死，但 10s 守卫先弹「磁盘或网络无响应」，
+2. **首启受保护目录卡在 `open(2)`（C1）**：`sample` 显示 `com.flowfinder.dirlist` 线程 1648/1648 采样停在 `open()` →  
+   `bulk_read::list_dir_bulk_native`（`bulk_read.rs:114`）；主线程空闲、应用不卡死，但 10s 守卫先弹「磁盘或网络无响应」，  
    重试会再排一个同样会卡死的请求。预置 `/tmp` 路径的同一副本首帧即出内容 → 与受保护目录（TCC/iCloud）强相关。
-3. **共享偏好会被副本改写**：副本与桌面共享 `~/Library/Preferences/com.flowfinder.native.json`（Rust 侧固定文件名）。
+3. **共享偏好会被副本改写**：副本与桌面共享 `~/Library/Preferences/com.flowfinder.native.json`（Rust 侧固定文件名）。  
    本轮一次误点把 `appearance.theme` 改成 `2`，收尾已 diff 并还原到原始 md5。**今后每轮收尾必须 diff + 还原该文件**。
-4. **「工具窗口为键窗口 → 菜单/快捷键全废」本轮又绊了 3 次**（设置 ⌘,、工具 › 重复文件扫描…、⌘T）：
+4. **「工具窗口为键窗口 → 菜单/快捷键全废」本轮又绊了 3 次**（设置 ⌘,、工具 › 重复文件扫描…、⌘T）：  
    驱动前**先关掉所有工具窗口**并确认为主窗口为键窗口，再读菜单。
+
 
 **与台账冲突（C 清单，修复队列见台账 §3「2026-10-23 接手实测」行）**
 
@@ -1027,6 +1176,7 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 - 工具态：仅折叠时可开；详情缩成 left 8 的 54pt 图标圆；原按钮变 54pt ×；N 个独立 54pt 玻璃圆右对齐紧贴 ×（默认间隙 8）。
 - 仅列**当前可用的文件工具**：文件夹无选中 3、选中 ≥2 个 4、空路径 1；**设置/关于是应用命令，不进入工具簇**；执行后自动回默认；选中/目录/活动面板变化只刷新，不关闭；关闭只认 ×。
 - 窄面板：间隙 8 → 2 → 横向滚动（内容右对齐）。
+
 
 **实现落点**
 - `ExpandableDetailsBar`：`updatePillShape()` 在布局/档位变化时把栏体、玻璃、描边圆角同步为**折叠 27 / 展开 12**；`compactView` 改为 `FFPillPassThroughView`（整块穿透命中），空白点击由 `FFMouseInterceptorView.onClick` → `handleGripClick()`；新增 `onExpansionChanged`；收起态隐藏状态栏；compact 填满 54 并垂直居中，左右 20；展开内边距按档位 30/52。
@@ -1375,6 +1525,10 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 - **测试（本轮实测）**：全量 **863 条执行 / 861 通过 / 2 条既有失败**（仍为 `FFDetailsBarTypeRowsFlowTests.testTypeSpecificRowsSurviveRepeatedRearrange` 与 `FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows`）；智能文件夹 `SmartFolderTests` 94 条、相关 Pane/Sidebar/Shell/TagRule 回归全绿。按任务书跳过 3 项环境/既有项。
 - **部署**：`make build` → **0.8.0-26103101**，桌面副本已覆盖并重启；备份 26103004。
 - **未验 / 已知限制**：
+  0. **🔴 2026-11-01 补充：本节的「已完成」结论已被推翻。** 打开零条件智能文件夹会让应用直接崩溃
+     （`NSMetadataQuery (FALSEPREDICATE)`，2/2 复现）。上面「测试 94 条全绿」之所以没发现，是因为
+     `SmartFolderTests.swift:59` 断言的正是那个会崩的谓词。完整根因与修法见 **§1.54**。
+     本条优先于下面所有未验项。
   1. 智能文件夹 UI（侧栏区块、编辑器、结果页、只读拖放）未做真机截图走查；编辑器离屏渲染与纯逻辑测试通过，真机链路待补。
   2. 未索引探测只覆盖本地卷；SMB/外接卷未建立索引时无法进入「不可用」态（会显示空结果）；不可用页无重试，索引开启后需重开标签页。
   3. 结果上限 5000 在主线程提取后才截断；超大结果集仍可能卡顿；未做分页。
@@ -1391,11 +1545,42 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
   7. **I6 虚拟路径隔离**：`SmartFolderActionPolicy.directoryPath` + `.lastPathPersistence` / `.globalSearchRoot` 决策；上次路径持久化、⌘⇧F 全局搜索根、工具上下文（目录类工具显示「先进入文件夹」）均走真实目录；纯函数/工具可用性测试。
   8. **I7 结果截取**：`NSMetadataQuery` 提取在 `maxResults` 处停止并携带 `truncated` 标志，纯映射 `entries(fromItems:truncated:)` 输出截断说明；纯截断测试。
 - **测试（2026-10-31 修复轮实测）**：`SmartFolderTests` **87 条 0 失败**、`FFSidebarB2Tests` **10 条 0 失败**、`PaneStateDeleteFilterTests` **7 条 0 失败**（合计 **104 条 0 失败**，命令见 `.superpowers/sdd/2026-10-30-b3-smart-folders/final-fix-report.md`）。全量未重跑；基线仍为 846/844（2 条既有失败）。
+|  |  |  |
+| --- | --- | --- |
 - **2026-10-31 C1 残留收口（括号内 AND 组，HEAD `159ad0c` 之上）**：`SmartFolderQuery.parse` 把「去掉括号后仍含顶层 `&&`/`||` 且未被扩展名 OR 组整体消费」的子句一律计为未识别；`stringValue` 改为锚定解析（引号字面量后只允许可选 `cd` 与空白，实测拒绝 `"工作" && ...`），`numberValue` 同样只接受完整比较（`dateValue` 当时仍依赖 `ISO8601DateFormatter` 的前缀解析，见紧随其后的日期锚定轮更正），不再把括号内剩余文本吞进名称/标签值。效果：`kMDItemUserTags == "工作" && (kMDItemFSName == "*报表*"cd && kMDItemFSName == "*账单*"cd)` 与 `(kMDItemFSName == "*报表*"cd && (kMDItemUserTags == "工作" && kMDItemUserTags == "账单"))` 均 `isLossless == false`、条件里没有垃圾值、改名前后字节一致。**行为说明**：外部 `.savedSearch` 若只有一个无法整体识别的组（仅非扩展名 OR 组，或仅括号内 AND 组），可识别条件为 0 → `parse` 返回 `nil` → 归入侧栏「无法读取」，不会退化成空条件或列出全量文件。
 - **测试（2026-10-31 C1 残留轮实测）**：`SmartFolderTests` **92 条 0 失败**（上一轮 90 + 新增 2 条），连同 `FFSidebarB2Tests` 10、`PaneStateDeleteFilterTests` 7 合计 **109 条 0 失败**（`TEST SUCCEEDED`）；全量未重跑，基线仍为 846/844（2 条既有失败）。xcodebuild 重写的 `Libraries/libflowfinder_core.{a,dylib}` 已还原到 HEAD 内容，不进入提交。
+|  |  |
+| --- | --- |
 - **2026-10-31 C1 残留收口（`$time.iso` 日期锚定，HEAD `ea2d27b` 之上；更正上一轮「`dateValue` 只接受完整比较」的表述）**：`ISO8601DateFormatter.date(from:)` 会解析前缀并忽略尾随垃圾，旧 `dateValue` 只检查前缀/后缀，把 `kMDItemUserTags == "工作" && kMDItemFSContentChangeDate >= $time.iso(2026-10-31T10:00:00Z && kMDItemFSName == "*报表*"cd)` 判为无损，重写时静默丢掉 `iso(...)` 内的名称条件。现 `canonicalDate(fromISO:)` 要求括号内整串与 formatter 规范输出逐字符一致（`iso(_:)` 形式与小数秒形式），任何尾随内容、内部 `&`/`|`/`)` 或前后空白都返回 nil。效果：上述嵌套查询 `isLossless == false`、`modifiedAfter == nil`、标签「工作」保留、改名走字节级 `moveItem`；规范日期查询仍无损且日期精确恢复。**测试**：`SmartFolderTests` **94 条 0 失败**（上一轮 92 + 新增 2：嵌套/尾随垃圾非无损 + 规范日期无损）。xcodebuild 重写的 `Libraries/libflowfinder_core.{a,dylib}` 已还原到 HEAD 内容，不进入提交。
+|  |  |  |
+| --- | --- | --- |
 - **计划勘误（2026-10-30 智能文件夹计划）**：Task 2 的 `init { reload() }` 会重入 `dispatch_once`（实际改为 init 只加载、`reload()` 广播）；`NSButton(image:)`/`representedObject` 不存在（改配置式按钮 + URL 子类）；Task 2 的「4 tests」已过时（实际 30→当前 87）；Task 4 的 `SmartFolderQueryController.entries(from:)` 仅测试用，生产走 `SmartFolderQueryItem`；RawQuery 扩展名必须括号 + `||`；Task 5 的 `make build` 本轮未执行（仅测试）。
 - **延后 minor（记录，未实现）**：M1 SMB 未索引卷检测（探针只看本地卷）；M3 应用内改名/删除已打开标签页的协调（标题/条件刷新）；M4 sidecar `name` 与文件名漂移（外部重命名后显示名）；M5 静默失败（删除/重命名错误仅日志/alert 覆盖不全）；M6 空态文案优先级（截断说明 vs 搜索/标签筛选）；M7 编辑器打磨（命中数单行截断、sheet 每次输入重设尺寸）；M8 分层/文件体积/dead `openInFinder`；M9 glob 特殊字符转义（`*?[]`）；M10/M11 筛选与 `allFiles` 边界（stale 路径、搜索重置）；M12 测试卫生（真实目录读取、全局通知观察）；M13 仪表盘漂移；M14 不可用页重试/索引状态缓存失效。
+
+## 1.52 2026-10-31 交接数据与设计仪表盘统一
+
+- **范围**：只改文档与仪表盘数据，不改 Swift/Rust 代码。统一当前版本为 **0.8.0-26103101**，分支 `feat/v0.9-overhaul`，HEAD `f87d244`，桌面副本 26103101，最新 Release 仍为 `v0.8.0-b2`（26102601）。
+- **全量复跑**：按既有 skip 列表执行 `xcodebuild test`，**863 执行 / 861 通过 / 2 条既有失败**（日志 `/tmp/ff-final-full-regression.log`，94.5s）；失败仍是详情栏两条自 `3665842` 起的既有项，非 B3 引入。`SmartFolderTests` 94/94。xcodebuild 重写的 `Libraries/libflowfinder_core.{a,dylib}` 已还原到 HEAD，不进入改动。
+- **台账/交接修正**：此前顶部曾把 B3 标签 Task 10 的 754/752 当成当前全量；智能文件夹收口后写 863/861 但未附全量日志。本轮补跑并统一为 **863/861**；846/844、763/761、754/752、663、542 等历史数字均标注当轮。
+- **仪表盘**：`data.js` 更新 meta（2026-10-31 / `f87d244` / 26103101）、标签管理页验收（863/861、26103101）、智能文件夹证据；`MODULE-INVENTORY.md` 标签管理页改为「已实现待验」；`project-data.js` 更新版本/待办/来源；`ledger-data.js` 与 `sync-data.js` 重新生成；`data.test.mjs` 期望同步并修掉一处把台账正文「待记录」误判为决策 chip 的脆弱断言。**验证：data tests 18/18、smoke ok。**
+- **README / CHANGELOG**：README 当前构建改为 26103101、质量基线与 B3 功能同步；CHANGELOG 新增「未发版（0.8.0 Beta 后续）」段记录 B3 标签、智能文件夹与本次文档同步。
+- **旧交接文档移除**：删除 `docs/交接文案-2026-10-22.md`、`docs/交接文案-2026-10-23.md`、`docs/archive/2026-10/交接文案-2026-10-20.md`、`docs/design/archive/handover-legacy.html`，并从仪表盘 archive/数据来源中移除「旧 handover HTML」引用；仓库外旧 `flowfinder-handover/` 站点移至 `_archive/2026-10-31/`；`docs/HANDOVER.md` 为唯一交接入口。
+- **未验**：B3 真机 UI/深色/AX 走查、SMB 未索引、TCC 可移除宗卷下的 `/Volumes` 逐文件事件、外部改名/删除刷新打开标签页；均按 §1.50/§1.51 保留。
+- **提交**：本轮未 commit / 未 push。
+
+---
+
+## 1.53 2026-10-31 技能快照与接手指引
+
+- **范围**：只更新 `resources/ai-tools/`，不改 Swift/Rust/测试/版本。
+- **快照**：新增 `resources/ai-tools/skills-2026-10-31/`，**27 个 Skill / 988 KB**，源自 `~/.qoder-cn/skills/`；每个目录与运行时 `diff -rq --exclude='.DS_Store'` 一致（**27/27 通过**）。
+- **收录**：FlowFinder 专属 5 个（docs-sync、sdd-build-isolation、ledger-claims-audit、handover-baseline-audit、live-ui-regression）；macOS/AppKit 验证与取证 7 个；设计/视觉/图标 4 个；交付/审计/流程 7 个；Skill 维护/会话取证 3 个；`superpowers` 1 个。逐项说明见 `resources/ai-tools/MCP-AND-SKILLS.md` §一·d。
+- **指引**：`MCP-AND-SKILLS.md` 新增 §六「按任务选 Skill」——收口、SDD、接手体检、台账对账、真机 UI、布局回归、崩溃取证、视觉确认、全产品重设计、图标迁移、构建发布、需求/设置审计、计划代码假设、Skill 维护与联网各给首选/配合；并列出最小必装集合、恢复命令与维护规则。
+- **历史**：旧 `skills/`（2026-10-22，15 个）与 `skills-2026-10-23/`（2026-10-23，19 个）保留为历史快照，不删除；日常接手优先恢复 `skills-2026-10-31/`。
+- **验证**：快照 27/27 `diff -rq` 通过；无代码/测试变更，XCTest 未重跑（基线仍 863/861）。
+- **提交**：未 commit / 未 push。
+
+---
 
 ## 2. 产品定位
 
@@ -1405,7 +1590,7 @@ SMB 真实连接（无服务器凭据）· 查重「实际执行删除 / 失败 
 | 平台 | **仅 macOS 桌面**，不做移动端、不做 Intel 通用包（当前 arm64-only） |
 | 不做什么 | 不做网盘、不做同步、不做插件系统、不做多标签页之外的窗口管理 |
 | 目标用户 | 需要双栏对照搬运文件的本地重度用户 |
-| 当前状态 | 0.8.0 Beta（0.8.0-26102601，Release v0.8.0-b2），预发布；正式版（1.0）未排期 |
+| 当前状态 | 0.8.0 Beta（0.8.0-26103101，最新 Release v0.8.0-b2 / 26102601），预发布；B3 已收口；正式版（1.0）未排期 |
 
 ---
 
@@ -1727,17 +1912,21 @@ git show <commit>:docs/MIGRATION_LOG.md > /tmp/x.md
 
 ## 11. 接手清单
 
+> 完整、可执行的交接流程见 **§0**；下面是精简清单，便于打印或逐项勾选。
+
 ```
-1. 读本文件 → PRODUCT.md → DESIGN-SPEC.md §1（两类基准）→ ACCEPTANCE.md 三条旅程
-   → **REQUIREMENTS-LEDGER.md（R-01..R-14 交互台账）→ SPEC-2026-10-20.md（§1.1–§1.14）
-   → SPEC-2026-10-20-DRAG-REDO.md（第七轮拖拽重做）**
-2. 验证构建：export DEVELOPER_DIR=... && make build && make demo
-3. 验证 Rust：make rust-test（应 200 passed）
+1. 读本文件 §0 → PRODUCT.md → DESIGN-SPEC.md §1（两类基准）→ ACCEPTANCE.md 三条旅程
+   → **REQUIREMENTS-LEDGER.md（R-01..R-14 交互台账 + §3 最新轮次）→ SPEC-2026-10-20.md（§1.1–§1.14）
+   → SPEC-2026-10-20-DRAG-REDO.md（第七轮拖拽重做）→ B3 规格 `docs/superpowers/specs/2026-10-30-b3-tags-design.md`
+   → B3 计划 `docs/superpowers/plans/2026-10-30-b3-tags.md` 与 `2026-10-30-b3-smart-folders.md`**
+2. 验证构建：先跑 `make version` 与桌面副本版本核对；不要为验证随手 `make build`
+   （会递增构建号并覆盖/重启桌面副本）；需要新包时按 §6.4，且 `make build` 后不要再跑 `make demo`
+3. 验证 Rust：make rust-test（最近记录 206 passed；本轮未重跑）
 4. 验证 Swift：**不要**跑 `make swift-test`——它开头是 `pkill -f "MacOS/FlowFinder"`，会连用户桌面上
    正在跑的实例一起杀掉（用户明令禁止）。改用隔离镜像 + 分批：`rsync` 源码到 `/tmp` 镜像并改独立
    Bundle ID，再按测试类分批 `xcodebuild test … -only-testing:FlowFinderTests/<类>`，
    每类核对 `Executed N tests` 不为 0（见 §7.1 假绿）。总数以本文件顶部「验证基线」为准
-   （2026-10-23 为 17 批 516 条 0 失败）。
+   （2026-10-31 全量 863 执行 / 861 通过 / 2 条既有失败，`/tmp/ff-final-full-regression.log`）。
    若报 test runner hung，先查 `DevToolsSecurity -status`，见 §6.3
 5. 跑一遍主旅程：双栏导航 / 跨栏复制 / 标签筛选 / 搜索 / Quick Look
    **+ 2026-10-20 新增交互旅程**：拖标签出窗成新窗 → 拖回操作区变双栏 /
@@ -1753,7 +1942,389 @@ git show <commit>:docs/MIGRATION_LOG.md > /tmp/x.md
 
 ---
 
-**交接完成。** 当前代码可构建、可运行、可出包；XCTest **430 条（分批 428 通过 + 2 条既有环境测试）**、应用内自检 **163 项**
-与布局压力 **20 轮**全绿（2026-10-22 实测）。0.8.0 Beta 顶栏与交互修复见 §1.9；后续 UI 重做 v2
-设计与 Phase 0–7 状态见 §1.10；第二轮整改见 §1.11；批次 1 设置接线见 §1.12；批次 2 功能回归测试见 §1.13；AX 行虚拟化见 §1.18；文件说明迁移见 §1.19；搜索范围见 §1.20。当前第一优先补的洞仍是 R-20 的真机走查（工具页 Tab 人工走查、红绿灯物理点击）、VoiceOver 人工走查与测试宿主环境两条阻塞。
+## 1.54 2026-11-01 真机走查（AX 已授权）+ 文档对账 + 27 份原稿逐稿对照
+
+> **本轮性质**：只读走查，**未改任何产品代码**。产出三份文档 + 一份对照报告。
+> 接手者请把本节当作「当前构建 26103101 唯一一次被人眼验证过」的记录。
+
+### 能力前提（与以往轮次不同）
+
+本轮 WorkBuddy 已获**辅助功能**授权，因此首次可以：
+
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| 屏幕截图 | ✅ | `screencapture -l<windowID>` / `-R<x,y,w,h>` |
+| AX 读树 + AXPress | ✅ | `AXIsProcessTrusted = true` |
+| CGEvent 键鼠 | ✅ | 含 ⌘ 修饰键（已用 ⌘A 全选 13 项验证） |
+| AppleScript / System Events | ❌ | 仍 `-10004`，与辅助功能是两项独立权限 |
+| 全量 XCTest 复跑 | ❌ | 沙箱内 `test runner hung before establishing connection`，355s / 0 用例 |
+
+工具留在 `/tmp/ff-audit-20261031/`：`axkit`（dump/find/press/click/rclick/key/type/menubar/activate/front）、
+`wins`、`setwin`、`clicker`、`compose`、`autocrop`、`contrast`、`trasher`。
+
+### 🔴 P0：打开零条件智能文件夹必定崩溃
+
+**现象**：侧栏点任意零条件智能文件夹 → 应用立即退出，无崩溃弹窗、无 `.ips`。
+
+```
+[2026-11-01 中午12:45:52] NSInvalidArgumentException
+Unknown kind of NSPredicate given to NSMetadataQuery (FALSEPREDICATE)
+```
+
+`crash.log` 共 3 次同一异常：2026-10-31 06:31、2026-11-01 12:45、12:46。**2/2 复现。**
+
+**根因**（`Model/SmartFolder.swift:135`）：
+
+```swift
+guard !parts.isEmpty else { return NSPredicate(value: false) }
+```
+
+`NSPredicate(value: false)` 是常量谓词，`NSMetadataQuery` 不接受这种 kind，赋值时抛异常。
+修法二选一：建 query 前短路成空结果页；或换成 Spotlight 能接受但永不匹配的谓词。
+
+**为什么 94 条 `SmartFolderTests` 没抓到**（`SmartFolderTests.swift:59`）：
+
+```swift
+XCTAssertEqual(predicate.predicateFormat, "FALSEPREDICATE")
+```
+
+测试**要求**谓词就是 `FALSEPREDICATE`，只验证「是合法 NSPredicate 且求值为 false」，
+从未验证「`NSMetadataQuery` 接受它」。**测试把 bug 锁死了——想修必须先改测试。**
+
+**触发面**：不止残留文件。任何导入的、Finder 侧的、历史遗留的零条件 `.savedSearch` 都会命中。
+应用自己的编辑器会拒绝保存空条件，所以自建路径安全，外部来源不安全。
+
+**本轮处置**：触发文件 `~/Library/Saved Searches/新建智能文件夹.savedSearch`
+（1280 B，2026-10-30 18:33，`RawQuery="false"`，scope 指向已不存在的 `/private/tmp/ff-b3t6/iso3`，
+sha256 `6318cd38…59c1`）经用户同意后**移入废纸篓**（`NSFileManager.trashItem`，非硬删）。
+核验：原路径已不存在 / 废纸篓内存在 / 哈希一致 / 复读 `cmp` 逐字节一致。
+清单在 `/tmp/ff-audit-20261031/trash-manifest.txt`。
+
+> 该文件本身也是一条纪律问题的证据：**B3 测试把产物写进了用户真实的 `~/Library/Saved Searches/`**，
+> 与项目自定的「不要读写用户真实 Saved Searches」相悖。后续测试请继续用隔离 HOME。
+
+### D1：详情栏吞行——真机坐实，不是「测试过时」
+
+选中 `测试2.png` 展开详情栏，实测只有 6 个信息块：种类 / 大小 / 分辨率 / 修改 / 标签 / 说明。
+`R-35` 要求 9 个字段（名称/种类/大小/**位置**/**创建日期**/修改日期/分辨率/标签/说明）全部可见。
+**「位置」和「创建日期」被吞，且无滚动条。**
+
+这与两条既有失败断言完全吻合（`FlowFinderTests.swift:746` 实际 6 行、`FFDetailsBarV2Tests.swift:114` 实际 5 行）。
+此前多轮把它定性为「自 `3665842` 起既有、非本轮引入」而跳过——**它是真实用户可见缺陷，不是测试债**。
+
+### 其他真机发现
+
+| 项 | 结论 |
+|---|---|
+| `F-11` 侧栏版本号 | **已不存在**（`SidebarView.swift` 零处非注释引用；AX 树无版本文本）。关于页仍正确显示 `版本 0.8.0-26103101 Beta` |
+| 删除键位 | `FileListView.swift:1072` `onDeleteKey` → `deleteSelected`，注释称「与 Finder 一致」。**Finder 是 ⌘⌫，⌫ 不删文件**。本轮按 ⌫ 想清搜索框，误触发 13 项删除确认（有二次确认拦住，文件完好） |
+| 工具圆钮对比度 | 图标区实测 **1.05:1**（最暗 L=0.949 / 最亮 L=0.969），WCAG 要求非文本 UI ≥3:1。白底上画接近白色的扳手 |
+| 列表「类型」列 | 显示设置里勾着但**不渲染**；手动取消再勾一次才出现（勾选态与实际状态不同步） |
+| 关于页排版 | **整块内容溢出容器右边界**：描述 / 构建时间 / 版权三行右端均被裁。描述完整串为「原生 macOS 文件管理器，双面板、标签、查重、按类型自动分类」（AX 宽 348pt，右端 x=1801；窗口右缘 1660） |
+| 查重窗口 | 长路径溢出窗口右边界无省略号；扫描后窗口宽度由 720 自变为 1323 |
+| 规则编辑器 | 字段齐全、警告文案正确、取消不留痕；底部约 100pt 空白，预览表格空态占位过大 |
+| 标签管理页 | **正常**：8 标签真实计数（工作 19 / 回归红 49 / 后台绿 19…）、Finder 7 色映射、xattr 路径均对 |
+| 任务中心 | 菜单项点击两次无可见窗口，**未验**，不下结论 |
+
+### 27 份原稿逐稿对照（`docs/design/compare-2026-11-01/`）
+
+27 份 `docs/design/mocks/ff-*.html` 逐份打开截图，与真机并排。四条贯穿性结论：
+
+1. **原稿是「独立卡片页 + 渐变底」，真机是「面板内标签页 + 白底」** —— 标签管理页、设置页最明显。
+   这是页面形态差异，不是细节偏差，最可能是「感觉完全不一致」的主因。
+2. **大标题缺总大小**：原稿 `桌面 13 项 · 36.6 MB` vs 真机 `Documents 13 项`。
+3. **真机多一条 26pt 工具栏行**（原稿工具入口在右上角一个「工具」字样）。
+4. **列数三方冲突**：原稿 3 列、真机 4 列、`V-01` 要求 4 列 —— **原稿与验收标准本身打架**。
+
+判定分布：DIFF 4 / PASS 1 / N/A 8 / 待目视 14。**「待目视」不是通过**，需逐张核对。
+真机只有 10 个状态截图，多份原稿复用同一张；原稿 1114×860 级 vs 真机 1400×900，**不能做像素级测量**。
+
+### 需求锚点纠正（重要）
+
+`REQUIREMENTS.md` / `ACCEPTANCE.md` 停在 2026-10-26，**其中多条已被后续轮次推翻**。
+拿它们当分母会得出错误结论。当前有效口径是 `REQUIREMENTS-LEDGER.md`。
+已被推翻的清单见 `docs/STATUS-2026-10-31.md` §4.1，例如：
+
+- `C-05` / `T-01` / ACCEPTANCE §1.2：工具栏「双行 72pt（冻结）✅」→ 实际 **26pt 单行**（`6e23d52`）
+- `D-03`：「两档高度」→ 实际三档 132/240/≤300（`FFDetailsLayout.swift:84-88`）
+- `F-11`：侧栏版本号已不存在
+
+### 本轮产出
+
+| 文件 | 内容 |
+|---|---|
+| `docs/STATUS-2026-10-31.md` | 全项目状态总账；§4.1 推翻清单、§6 D0 专节 |
+| `docs/UI-VERIFY-2026-11-01.md` | UI/UX × 台账逐项校验 28 项 + 视觉比对 |
+| `docs/design/compare-2026-11-01/index.html` | 27 份原稿 × 真机并排对照（+27 张 JPG） |
+
+### 环境状态（本轮全程核验）
+
+- 桌面副本已退出，无残留进程
+- 共享偏好 md5 `593aeccbffbf55df516b7210b06aacb4` **全程未变**
+- `~/Documents` 13 项完好，`~/.Trash` 无本轮新增（除用户批准的智能文件夹残留）
+
+### 已撤回的误判（防止后续重复）
+
+- ~~「⌘, 打不开设置」~~ → **实测有效**。初次判定因按键时应用未获焦，且把低分辨率菜单截图误读为无快捷键标注。
+  实际菜单显示 `设置... ⌘,`。
+- ~~「任务中心不存在」~~ → 存在（`TaskPanelWindowController.swift`）。误因 `grep "TaskCenter\|任务中心"`——
+  **本机 grep 不支持 `\|` 交替**，会静默返回 0 命中。一律用 `-E`。
+- ~~「详情栏预览图标空白」~~ → 正常。被预览的 `测试2.png` 本身就是白底图。
+
+---
+
+**交接完成。** 接手请从 §0 的完整交接指引开始。
+
+> **2026-11-01 更新（优先级已变）**：当前构建存在 **P0——打开零条件智能文件夹必崩**（§1.54）。
+> **在修掉它之前不要把这个构建交给外部使用者。** 修它需要同时改 `SmartFolderTests.swift:59`
+> 那条把 bug 锁死的断言。第二优先是 D1 详情栏吞行（真机已坐实，不是测试债）。
+> B3 未验项（深色/AX、SMB 未索引、TCC `/Volumes`）与 B4 都排在这两条之后。
+>
+> **⚠️ 本条已被 §1.55 更新**：D0 与 D1 的**代码都已改**，但**未跑全量、未真机复验**。
+> 现在的第一优先不是「修」，而是「验证 §1.55 的两条修复是否真的转绿」。见下一节。
+
+XCTest 全量 **863 条执行 / 861 通过 / 2 条既有失败**（2026-10-31，`/tmp/ff-final-full-regression.log`），
+应用内自检 **153 项 + 20 轮布局压力**（2026-10-24，未重跑）。
+B3 标签系统见 §1.50，智能文件夹见 §1.51（**其中「已完成」的结论已被 §1.54 的 P0 推翻**）；
+本轮仪表盘与交接数据统一见 §1.52。
 结构债务仍集中在 MainWindowController 的布局/拖拽/标签装配，大改请继续按 coordinator 接缝搬迁。
+
+---
+
+## 1.55 2026-11-01 D0 + D1 代码修复（**已验证：断言级 + 真机 + 全量 864/864**）
+
+> **2026-11-01 第六次增补（接手轮·收口）——全量全绿 + 清理完成**：
+>
+> **用户终端复跑（15:34，`/tmp/ff-1101-user-terminal-2.log`）：864 执行 / 0 失败，TEST SUCCEEDED**。D0/D1 完全收口：原 2 条既有失败全部转绿；新增回归测试 + 4 个偏好受控化测试修复全部生效。**全量基线更新为 864/864**（台账 §0 与第三十七轮已升级「已完成」）。
+>
+> **偏好垃圾清理（用户批准）**：`~/Library/Preferences/` 下 1755 个 `FlowFinderTests.test*.plist`（0.9 MB）+ 旧 bundle id 遗留 `FlowFinderNative.plist`（584B，内容核验为 FlowFinder 窗口分割记忆）→ 已整体移入废纸篓归档 `~/.Trash/FlowFinderTests-plist-cleanup-20261101-*/`（1756 项，可回滚），残留 0。
+> **已知再生机制（未修，属测试基建改进）**：`UserDefaults(suiteName:)` 的 persistent domain 在 `removePersistentDomain` 后 macOS 26 下 plist 仍可能残留——每轮全量会再生成数十个，可定期清理或后续轮次改造测试基建。
+> 预编译 Rust 库已两次 `git restore --source=HEAD` 还原；共享偏好 `com.flowfinder.native` 域测试期间被受控修复读写，净变化为 0（受控 defer 恢复生效）。
+
+> **2026-11-01 第五次增补（接手轮·全量首跑结果 + 4 条测试修复）**：
+>
+> **用户终端全量首跑（`/tmp/ff-1101-user-terminal.log`，15:19）：864 执行 / 858 通过 / 6 失败（4 个唯一测试）**。原 2 条既有失败中 `FFDetailsBarTypeRowsFlowTests.testTypeSpecificRowsSurviveRepeatedRearrange` **转绿**；`FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows` 仍红 + 3 条新红。**逐条根因（全部排除 D0/D1 修复回归）**：
+>
+> | 失败 | 根因 | 分类 |
+> |---|---|---|
+> | `FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows`（113 行） | 测试宿主与真机副本同 bundle id `com.flowfinder.native`、**共享偏好域**；真机走查把 `FFDetailsBarLastExpandedTier` 写成 **240** → `isExpanded=true` 展开到 .large → standardBody 不激活。10-31 基线跑在走查前所以绿 | 偏好污染 |
+> | `FFColumnAdaptivePolicyTests.testColumnMenuHasLockEntryAndTogglesPreference` | 同域 `list_columns_locked` 被走查的显示设置操作写成 true → 测试前提（初始 .off）反转 | 偏好污染 |
+> | `FFShellLayoutTests.testNewWindowCanPrepareFirstFrameBeforeShow`（461 行） | 同域 `sidebar_width`=**183.5**（走查拖侧栏）→ 首帧 1400−183.5=**1216.5** ≥ 1200。该测试只 restore 了 `sidebar_hidden` 漏了宽度 | 偏好污染 |
+> | `FFDockActionTests.testLargeCardKeepsFourCoreFields` | **断言过时**：D1 修法 3 把 240 档扩到 8 字段（R-35），旧断言仍是确认稿 A 的 5 字段——上轮漏改 | 需求变更未同步 |
+>
+> **已修复（4 个文件，TEST BUILD SUCCEEDED）**：① `FFDetailsBarV2Tests` 测试内固定 `lastExpandedTierKey=132` + defer 恢复（顺带补上真机没验成的 **132 档 8 格断言**）；② `FFColumnAdaptivePolicyTests` 重置 `isLocked=false` + defer 恢复；③ `FFShellLayoutTests` 补 `sidebar_width` 保存/移除/恢复；④ `FFDockActionTests`：`testLargeCardKeepsFourCoreFields` → `testLargeCardShowsAllFieldsForR35`（断言 8 字段）+ **类级 setUp/tearDown 固定 lastExpanded=240**（makeBar 系列全部依赖共享偏好当前值，属批量隐患）。
+>
+> **⚠️ 测试基建两个遗留（未动，待裁定）**：a) `~/Library/Preferences/` 有**数千个** `FlowFinderTests.test*.plist`（suiteName persistent domain 未清理，10-17 起积累）；b) `FlowFinderNative.plist`（旧 bundle id 遗留，584B）仍在。清理需用户确认。
+> **预期重跑全量：6 失败全清 → 864/864。** 日志 `/tmp/ff-1101-user-terminal.log`。
+
+> **2026-11-01 第四次增补（接手轮·真机复验，构建 26110101）**：
+>
+> **D0 真机复验通过（【实测】）**：`make build` 部署 `0.8.0-26110101`（旧包备份 `/tmp/ff-desktop-backup/FlowFinder-26103101.app`）。构造零条件 `.savedSearch`（`RawQuery="false"`，XML+FinderInfo，752 字节）→ 侧栏出现条目 → **点击打开：显示空结果页「没有匹配项——该智能文件夹当前没有匹配的文件」，应用未退出**。证据截图 `/tmp/ff-verify-1101/ff-d0-empty.png`（另有侧栏条目 `ff-restarted.png`）。原 P0 必崩路径（2/2 复现 + crash.log 3 次）关闭。临时测试文件已进废纸篓（路径/大小/sha256/时间：`~/Library/Saved Searches/FF-D0-VERIFY-TMP.savedSearch`，752B，`29e517c0…c0388`，15:17:15），`~/Library/Saved Searches/` 已复原。共享偏好 md5 全程 `13ded61c…` 未变。
+>
+> **D1 真机复验部分通过**：
+> - **240 档（largeBody）【实测】通过**：单选 `FlowFinder.app` 展开详情栏，三列六格**全部显示**——种类「文件夹」/大小「21.6…」/项目数「1 项」/修改「20…」/位置「/Users/waltxao/D…」/创建日期「2026 年 10 月 20…」+ 标签行（无标签 + 编辑标签）+ 说明框。截图 `/tmp/ff-verify-1101/ff-d1-card-2x.png`。「位置」「创建日期」恢复显示，第 2 层修复确认生效。
+> - **132 档（standardBody 2×4 八格）【未验】**：切档受阻——点底部 ⌄ 从 240 **直接收起**（与 `FFDetailsBarTierState.click()` 双态切换语义一致，设计如此），按住底边**拖动无法调整档位**（用户实测一次）。132 档的 8 格断言已写入 `FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows`（`standardBodyHasAllFieldsForTesting`），待全量可跑时覆盖。
+> - **新观察项（待查，非本轮引入）**：240 档详情栏按住底边向上拖动不停留于 132 档（拖动调档一次未成功；不排除操作位置偏差，需在可复现条件下再验）。`D-03` 声称 132/240/≤300 三档可拖。
+>
+> **全量 XCTest 仍未跑**（4 次尝试见第三次增补）——**2 条详情栏失败与 SmartFolderTests 95 条的「全绿」判定待用户终端执行 §0.5 后回填**。本节其余验证均为【实测】，构建号 26110101。
+
+> **2026-11-01 第三次增补（接手轮）——验证进展**：
+>
+> **D0 升级为「断言级实测已验证」**（仍非全量 XCTest 绿）：
+> 1. **单文件端到端验证**：把 `SmartFolder.swift` 谓词区间（11–560 行，字节级抽取，无改写）用 `swiftc` 编成独立可执行文件实测——修复谓词是 `NSComparisonPredicate`（非常量谓词）；**先设 `searchScopes` 再赋 `predicate`（与 `SmartFolderQueryController.start` 真实顺序一致）不抛异常**；`start()` 完整跑完 results=0；谓词恒不匹配且 `rawQuery=="false"`。产物 `/tmp/ff-d0-verify/`（`ff-d0-verify`、`ff-d0-v2`）。
+> 2. **对照组精确复现原 bug**：`NSPredicate(value: false)` 走同路径（设 scope → 赋值）在 `-[NSMetadataQuery setPredicate:]` 抛 `NSInvalidArgumentException — Unknown kind of NSPredicate given to NSMetadataQuery (FALSEPREDICATE)`，exit 134——与 crash.log 三次记录同文同点。**判据有效、原 bug 真实、修复有效，三者闭环。**
+> 3. **新增回归测试**（§1.55 验证要点 2 要求的那条）：`SmartFolderTests.testEmptyCriteriaPredicateIsAcceptedByNSMetadataQuery`——建 `NSMetadataQuery()`、先设 scope、赋空条件谓词，不抛即过；并断言谓词类名不含 `Constant`。**实测要点：必须先 scope 后 predicate**，否则 kind 检查不触发、赋值静默通过，测试会漏掉回归（与对照实验一致）。TEST BUILD SUCCEEDED。
+>
+> **全量 XCTest 仍跑不了——且根因结论要修正**：4 次尝试全部 `The test runner hung before establishing connection`、0 用例——沙箱内 2 次（354.8s / 6m21s）、**非沙箱 Bash 2 次（全量 5m58s @14:31；单条 `-only-testing` + `TEST_RUNNER_FF_SKIP_PERMISSION_GATE=1` 5m30s 超时）**。非沙箱 Bash 也失败 → §0.3/STATUS §7「需在非沙箱终端执行」的表述**不完整**：WorkBuddy 的非沙箱 Bash 仍无法建立测试会话（responsible process 为宿主 app，与用户交互式终端的 GUI/XPC 上下文不同）。**要复跑全量只有用户在自己的终端跑 §0.5。** 同机 10-31 基线日志（`/tmp/ff-final-full-regression.log`，48MB，863/861/2）证明机器本身可跑。
+> 本轮接手后日志：`/tmp/ff-1101-full-regression.log`（编译 13s 后卡会话建立 345s）。
+>
+> **D1（本条已由第四次增补更新）**：240 档真机已验通过、132 档真机未验（见上）；diff 与本节修法静态核对一致。
+> **预期当全量能跑时**：2 条既有详情栏失败转绿 + `SmartFolderTests` 全绿（95 条，含新增 1 条）。
+
+> **本轮性质**：只改 4 个文件（2 产品 + 2 测试），**编译通过，未跑全量测试，未真机复验**。
+> **证据等级**：全部为【静态】+【编译】。**没有一条【实测】或【断言】**——沙箱内 test runner 无法建立连接。
+> 接手者请把本节当作「改了什么、为什么这么改」，**不是**「已验证可用」。
+
+### 为什么这一轮没法验证
+
+| 尝试 | 结果 |
+|---|---|
+| `xcodebuild test`（沙箱内，第 1 次） | 354.8s，`The test runner hung before establishing connection`，**0 用例执行** |
+| `xcodebuild test`（沙箱内，第 2 次，绝对路径） | 6m21s，同样结果 |
+| `xcodebuild build`（沙箱内） | **BUILD SUCCEEDED** —— 编译链路正常，只有测试宿主挂起 |
+| 根因判定 | WorkBuddy 的 Bash 工具**本身在沙箱内**（`sandbox-exec` 被拒 + `.swiftpm/security` file-delete 被拦），与 `STATUS-2026-10-31.md` §7 记录同因 |
+
+**结论**：编译可信，测试不可信。**不要用「BUILD SUCCEEDED」推断功能正确。**
+
+### D0：智能文件夹零条件崩溃
+
+| 项 | 内容 |
+|---|---|
+| 缺陷 | 侧栏点任意零条件智能文件夹 → 应用立即退出，无弹窗无 `.ips`，只有 `crash.log` 一行 |
+| 异常 | `NSInvalidArgumentException — Unknown kind of NSPredicate given to NSMetadataQuery (FALSEPREDICATE)` |
+| 文件 | `FlowFinder/FlowFinder/Model/SmartFolder.swift`，`SmartFolderQuery.predicate(for:)` |
+| 根因 | `guard !parts.isEmpty else { return NSPredicate(value: false) }`——`NSPredicate(value:)` 产生**常量谓词**，`NSMetadataQuery` 只接受格式/复合谓词，赋值 `query.predicate = ...` 时抛异常 |
+| 崩溃点 | 同文件 `SmartFolderQueryController.start(criteria:searchScopes:handler:)` 的 `query.predicate = SmartFolderQuery.predicate(for: criteria)` |
+| 修法 | 换成 **Spotlight 可解析但永不匹配**的格式谓词：`NSPredicate(format: "kMDItemFSName CONTAINS %@", "\u{0}")`。文件名不可能含 NUL，故恒不匹配；语义与「空条件 = 不匹配任何文件」一致 |
+| 为何不选「建 query 前短路成空结果页」 | 那需要在 `SmartFolderQueryController.start` 里加分支并把空结果回调给 UI，牵涉调用方契约；改谓词是单点、且对所有调用方同时生效（含 `FFSmartFolderSheets` 的预览查询） |
+| 连带必改 | `FlowFinder/Tests/FlowFinderTests/SmartFolderTests.swift:59` 原来断言 `predicateFormat == "FALSEPREDICATE"`——**测试把 bug 锁死了**。改为：`XCTAssertNotEqual(..., "FALSEPREDICATE")` + `XCTAssertTrue(format.contains("kMDItemFSName"))` + 保留 `evaluate(with:) == false` 的语义断言 |
+
+**验证要点**（下一个人怎么确认修好了）：
+
+1. 单测：`SmartFolderTests.testEmptyCriteriaPredicateAndRawQueryMatchNothing` 应绿。
+2. **单测绿不等于修好**——原来那条也是绿的。真正的判据是：构造一个 `RawQuery = "false"` 的 `.savedSearch`，**让 `NSMetadataQuery` 真的拿到这个谓词**。
+   最小复现：在测试里建 `NSMetadataQuery()`，`query.predicate = SmartFolderQuery.predicate(for: SmartFolderCriteria())`，只要不抛异常即证明 kind 被接受。**这一条当前没有测试覆盖，建议补。**
+3. 真机：侧栏点零条件智能文件夹，应显示空结果页而不是退出。
+
+**残留触发面**：应用自建路径安全（编辑器拒绝保存空条件），但**任何外部/导入/历史遗留的零条件 `.savedSearch` 都会命中**。原触发文件已进废纸篓（§1.54）。
+
+### D1：详情栏展开态吞「位置」「创建日期」
+
+**根因有两层，只修一层不够**——这是本轮最重要的发现。
+
+| 层 | 位置 | 问题 |
+|---|---|---|
+| 第 1 层 | `UI/ExpandableDetailsBar.swift` `flowOrderedRows` | `.large`（240）tier 走特殊分支，**只返回 6 行**：`[typeRowView, sizeRowView] + appendedTypeInfoRows.prefix(1) + [modifiedRowView, tagsRowView, descRowView]`。跳过 `locationRowView` 和 `createdRowView` |
+| 第 2 层 | 同文件 `FFStandardDetailsBody` / `FFLargeDetailsBody` | 展开态**实际渲染的是 body 卡片，不是流动布局**（`updateExpandedBodyState` 里 `contentModules?.isHidden = usesBody`）。而 `FFStandardDetailsBody` 只有 **6 个 cell**（种类/大小/尺寸/修改/标签/位置），`FFLargeDetailsBody` 只有 **4 个**（种类/大小/信息/修改）+ 标签 + 说明 |
+
+**为什么只修第 1 层不够**：真机走查（§1.54）看到的 6 个字段，是 body 卡片画的，不是 `flowOrderedRows` 排的。改 `flowOrderedRows` 不会改变真机观感。
+
+**修法**：
+
+1. `flowOrderedRows` 删掉 `.large` 特殊分支，所有 tier 统一走 `Array(base[0..<6]) + appendedTypeInfoRows + Array(base[6..<base.count])`（8 行 + 类型专属行）。
+2. `FFStandardDetailsBody`：2×3 grid → **2×4 grid**，labels 补到 `["种类","大小","尺寸","修改","标签","位置","创建日期","说明"]`；`setMeta` 加 `created:` / `desc:` 参数；`setNarrow` 同时隐藏第 3、4 列。
+3. `FFLargeDetailsBody`：2 列 4 cell → **3 列 6 cell**，补 `location` / `created` 两组 caption+value；`setMeta` 加 `location:` / `created:` 参数。
+4. 两个 `sync*BodyContent` 传入新字段（`createdField` / `descriptionField` / `locationField`）。
+
+**测试改动**：`FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows` 原断言检查 `infoColumns` 有 8 行——但产品在 132 档根本不渲染 `infoColumns`。改为断言 `standardBody` 可见 + `standardBodyHasAllFieldsForTesting`（cell 数 == 8）。新增 accessor `standardBodyHasAllFieldsForTesting` / `cellCount`。
+
+**验证要点**：
+
+1. 单测：`FFDetailsBarV2Tests.testExpandedInfoScrollsInsteadOfHidingRows`、`FFDetailsBarTypeRowsFlowTests.testTypeSpecificRowsSurviveRepeatedRearrange` 应绿。
+2. **必须真机看**：选中一个文件 → 展开详情栏（132 档和 240 档各看一次），数一下字段。**预期 132 档 8 格、240 档 6 格 + 标签 + 说明。**
+3. 窄面板（<480pt）下 2×4 grid 会隐藏后两列——此时「创建日期」「说明」重新不可见。**这是已知取舍，不是回归**，但需确认它不会在正常窗口宽度下触发。
+
+### 本轮改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `FlowFinder/FlowFinder/Model/SmartFolder.swift` | `predicate(for:)` 空条件返回格式谓词；文档注释同步 |
+| `FlowFinder/FlowFinder/UI/ExpandableDetailsBar.swift` | `flowOrderedRows` 去 tier 分支；`FFStandardDetailsBody` 6→8 cell；`FFLargeDetailsBody` 4→6 cell；两个 `setMeta` 签名扩展；新增 `cellCount` / `standardBodyHasAllFieldsForTesting` |
+| `FlowFinder/Tests/FlowFinderTests/SmartFolderTests.swift` | 解除 `FALSEPREDICATE` 锁定 |
+| `FlowFinder/Tests/FlowFinderTests/FFDetailsBarV2Tests.swift` | 断言从 `infoColumns` 改到 `standardBody` |
+
+**未改动**：任何 Rust 代码、任何其他 UI、任何文档以外的产物。
+
+### 环境状态（本轮全程核验）
+
+- 桌面副本未启动，`pgrep FlowFinder` 无输出
+- 共享偏好 md5：本轮开始 `13ded61cf450edb980c9eaa49cd9d7dd`，结束时同值——**未变**
+  > ⚠️ 该值与历史基线 `593aeccbffbf55df516b7210b06aacb4` **不一致**。原因是 11-01 真机走查把用户偏好（侧栏宽度/密度/档位记忆）写回了 plist，属正常使用痕迹，不是污染。**后续轮次请以 `13ded61c...` 为新基线**，并在文档里同步改掉旧值。
+- `~/Documents` 未触碰；`~/.Trash` 本轮无新增
+- xcodebuild 重写过预编译 Rust 库，已 `git restore --source=HEAD` 还原（`git diff --stat` 仍显示 `.a`/`.dylib` 二进制差异，是工作区相对 HEAD 的历史差异，非本轮引入）
+
+### 本轮没做的事（明确记录，避免被误认为已完成）
+
+- 没跑全量 863 条 —— 沙箱阻塞
+- 没真机复验 D0/D1 —— 需要启动桌面副本 + 辅助功能授权
+- 没构建新版本号、没部署桌面副本（桌面副本仍是 `26103101`，**不含本轮修复**）
+- 没提交、没 push
+- 没更新 `REQUIREMENTS-LEDGER.md` 的状态到「已完成」——**按约定保持「进行中」，等全量验证转绿后再升级**
+- 没处理 D2/D3/D4（详情栏幽灵项、末项下移未置灰、字体令牌双源）
+
+---
+
+## 1.56 2026-11-01 全面审计（需求×代码×真机×仪表盘）+ 仪表盘口径修正
+
+> **本轮性质**：只读审计 + 仪表盘 `data.js` 更新（9 处）；**产品代码未改**。
+> **技能编排**：`flowfinder-handover-baseline-audit`（基线六组）→ `requirement-docs-code-audit`（ID 分母与漂移）→ `macos-app-ui-verification` + CGEvent 自主驱动（真机走查）→ `flowfinder-docs-sync`（仪表盘落盘）。
+
+### 基线体检（六组）
+
+| 组 | 结果 |
+|---|---|
+| 工作区 | PASS：`feat/v0.9-overhaul` / `f87d244` / 42 条未提交 / 0 stash |
+| 产物与实例 | PASS：桌面副本 `0.8.0-26110101`、codesign OK、PID 6530 存活 |
+| 工具链 | PASS：Xcode-beta / rustc 1.96.1 / 磁盘 37Gi |
+| 证据链 | PASS：`/tmp/ff-1101-user-terminal-2.log`（864/0）+ D0 验证程序 + 截图齐 |
+| 文档当前态 | PASS：台账/HANDOVER/仪表盘基线已统一 864/864 + 26110101 |
+| 隔离契约 | 已知 DIFF：`Info.plist` 硬编码 `com.flowfinder.native` → 桌面副本与测试宿主共享身份（全量偏好污染的根因，改造待裁定） |
+
+### ID 分母
+
+REQUIREMENTS 56（J1×7 J2×10 J3×11 J4×8 J5×5 C×8 N×7）+ ACCEPTANCE 74（A4 D8 F14 K5 L8 O8 S8 T8 V11）+ 仪表盘 16 模块（B0–B6 批次）。
+
+### 真机走查（CGEvent 合成点击自主驱动，全部【实机】）
+
+- **驱动链路打通**：`CGEvent post(.cghidEventTap)` 单击有效（无需新授权）；截屏复核闭环；`open -a` 激活后 `⌘,` 键盘事件生效。坐标换算注意：ViewImage 显示图缩放系数 1.2516（1119 显示 px = 1400 pt）。
+- **成立项**：26pt 单行工具栏；药丸双栏 180×44（目测）；行高 40/34（代码 `FFListDensity` 与仪表盘一致）；设置 7 分区（⌘, 标签页形态）；标签管理 8 标签 + 管理器/规则入口；四列渲染（UI-VERIFY #4 不复现）；详情栏 240 档六格；关于页版本 26110101；空态药丸「未选择文件」。
+- **新发现**：
+  - **A1（P1 视觉）**：底坞工具簇全部按钮（扳手圆 + 工具圆×3）白玻璃底 + 白图标，对比度极低肉眼难辨（`zoom-corner-2x.png`）。工具簇是查重/批量整理唯一入口 → 实际不可辨识。
+  - **A2（P1 待查）**：工具簇展开后点击首枚圆无可见响应（当前无选中；图标不可见无法区分是哪枚工具）。
+  - **A6（P2 复发）**：关于页描述尾部被裁（「按类型自动分」缺「类」），UI-VERIFY #21 未修。
+  - **A10（P2 交互）**：详情栏 240 档点 ⌄ 直接收起（`click()` 双态设计）、拖动调档一次未成功——D-03「三档可拖」待复验。
+- **未验**：工具簇三枚各自行为、任务中心窗口（UI-VERIFY #25 延续）、欢迎页重开、QuickLook、132 档真机八格、深色逐条、VoiceOver、N-01/03/04 性能项。
+- 偏好 md5 走查后 `20035975…`（操作正常痕迹）。
+
+### 仪表盘口径修正（`data.js` 9 处，语法 OK + `data.test.mjs` 0 失败）
+
+1. **口径混乱实锤**：6 模块 `implStatus=not_started`（settings/duplicate/tasks/welcome-preview/sheets/states）与 REQUIREMENTS ✅ 并存——仪表盘按「确认稿新设计」计数、REQUIREMENTS 按「功能存在」计数。已在各模块 `gaps` 首条注明「旧实现已存在（控制器名+历史真机证据）；not_started 指新设计未实施」。
+2. **main-window hero**：产品代码零引用（grep 实测）、真机无大标题区——`ff-hero-scroll` 确认稿未采纳，待裁定实施或废弃。
+3. **sidebar 几何**：代码标签行高 24pt（`SidebarView.swift:741/765`）vs 模块声明 30pt——以代码为准待定稿。
+4. **acceptance.tests** 全部更新为 864/864（2026-11-01 用户终端全量）；663 标注为历史值。
+5. icons 模块补 A1 对比度缺陷注记。
+
+### 「交给陌生人用一周」答案（本轮核心问题）
+
+**先修 A1（工具图标对比度）**——图标不可见使查重/批量整理/任务中心三个工具实际不可达，等同「宣称可用但用户到不了」；修复是一行 tint 级改动，收益最大。其次在 README/交接补工具入口指引作无代码补偿，并告知 ⌫ 键位与 Finder 不同（有确认弹窗但需知晓）。
+
+### 下一步路线
+
+1. **修复批次（建议下一轮）**：A1 图标 tint、A6 关于页溢出、A2 工具簇行为排查、A10 详情栏三档交互——均为小改动，一轮收口 + 全量回归（用户终端）。
+2. **仪表盘/文档口径延续**：evidence 截图补 26110101（涉公开仓库隐私需用户确认）、sidebar 几何定稿、hero 裁定。
+3. **B4 查重页 + 任务中心标签页**（已锁定设计）按确认稿实施，顺带整合工具入口（解 A2）。
+4. B5/B6 按仪表盘批次推进；性能项（N-01/03/04）在 B6。
+
+---
+
+## 1.57 2026-11-01 审计修复批次（A1 + A2 定性 + A6）
+
+> **修复**：①A1 图标对比度——`FFGlassCircleButton` tint 三处 `.secondaryLabelColor`→`.labelColor`（FFToolsBar.swift init/baseIcon/mouseExited），根因 secondaryLabel 在 macOS 26 `NSGlassEffectView(.regular)` 白玻璃 lum≈155（≈1.9:1）；新增 `iconTintColorForTesting` + `FFToolsBarV2Tests.testToolCircleIconTintMeetsContrast`。②A2 定性修正（非缺陷）：簇装配 4 枚全量 + gap 8→2→滚动自适应正常，真机三枚 = batch-rename/organize/task-center、首枚滚出左缘；「无响应」= batch-rename 需选中。③A6：关于页 descLabel 两行换行 + 宽度 ≤ 卡片-32（SettingsWindowController.swift）。
+> **验证**：TEST BUILD SUCCEEDED；`make build` 部署 **26110102**（备份 26110101）；全量回归（预期 866/866，新增 2 断言）**待用户终端**；真机终验被新实例应用内权限门阻塞（agent 不代点），用户目视两项：右下扳手图标变深、设置→关于描述两行。
+> **遗留**：A10（详情栏三档交互）与 UIUX 重做方向合并下一轮；用户裁定「整套 UIUX 重做（偏离初始需求）」——范围与基准待一次一问澄清（layered-product-redesign 流程）。
+
+---
+
+## 1.58 2026-11-01 R3 真机截图校验（agent 全自主）+ R3-1/R3-2 修复
+
+> **背景**：接手复审轮。先做基线体检（六组）+ 需求×代码×仪表盘三轴审计，随后用户指派「你来截图校验」R3 待验项，再裁定修复 R3 缺陷。全程 CGEvent/AX 自主驱动（`/tmp/ff-audit-20261031/` 工具链 + 新增 `/tmp/ff-r3-verify/ffdrag.swift` 拖拽工具）。
+
+### 截图校验结果（26110109，窗口 19381）
+
+**PASS 5 项**：①A1 图标对比度 **8.41:1**（最暗 L=0.255 / 背景 L=0.914，修复前 1.05:1；WCAG 3:1）；②A6 关于页描述完整一行无截断（「…按类型自动分类」结尾）；③R3 收起态药丸：文件名 `Users` + `--·文件夹` 显示（26110108 修复生效），宽度 = 容器−78、右缘=圆钮左缘−8；④R3 240 卡结构：全宽、预览 112、动作簇、标签行、说明框、文件名条 ⌄；⑤空态药丸/工具簇开关/⌄ 收起正常。证据 `/tmp/ff-r3-verify/`。
+
+**发现 4 项 → 修复/改判 4 项**：
+
+| # | 缺陷 | 根因 | 处置 |
+|---|---|---|---|
+| R3-1 (P1) | 240 卡字段值压扁 2–3px、位置/创建日期整行消失 | **两层**：①`FFLargeDetailsBody` init 里 `col3` 复用 location/created 四个 label 实例——NSView 只能有一个父视图，col3（隐藏）创建时把它们从 col1/col2 的 cell 里搬空；②`right.top=46` 为旧动作行预留，内容高 205 vs 可用 134，溢出 71pt 全部压缩在 value label 上 | 双修：删 col3、按定稿 C 重排（col1=种类/信息/位置，col2=大小/修改/创建日期）；topActs 改为钉在卡片右上（top+10/trailing−16）不占字段区垂直空间，`right.top` 46→14，并加 `right.trailing ≤ topActs.leading−16` 防长路径重叠 |
+| R3-2 (P2) | 动作钮两组并存（旧 dockActionRow 幽灵 3 枚 + 新 topActs 白圆 4 枚） | 旧「确认稿 A」动作行（带真实回调）在 large 档仍显示；R3 又加了卡内 topActs（无回调占位） | topActs 改 NSButton 并接既有 `dockOpenTapped/dockCopyTapped/dockMoveTapped/dockMoreTapped`（第三枚 label 下载→移动到另一栏，↓ 图标按确认稿保留）；旧动作行改为**仅多选展开态**显示（`large && !empty && !usesBody`），`setDockNarrow` 同步隐藏卡内簇第三枚 |
+| R3-3 | ~~收起态点药丸中/左部无响应~~ | **误判撤回**：首轮 grep 撞上「显示设置」的「标签」字样误读计数；复核确认药丸单击 = 切换展开/收起（右端/中部/缩略图均可） | 无需修复 |
+| R3-4 | ~~拖动调档失效~~ | **误判改判**：4 次拖拽都打在顶边/药丸上；真实把手是**底部文件名条**（`NSPanGestureRecognizer → largeHandlePanned → applyHeightDrag → finishHeightDrag snap`，代码链路完整） | 待解锁后用正确把手复验（240↔132 拖动 + 吸附） |
+
+**过程事故**：校验中途屏幕自动锁定（`frontmost=loginwindow`，锁屏截图确认）——按纪律立即停止 UI 自动化，不代解锁；由此出现的隐藏「设置」「欢迎使用」窗口未处置（不在屏上，不阻塞）。
+
+### 修复验证
+
+- **TEST BUILD SUCCEEDED**（`xcodebuild build -scheme FlowFinderTests`，agent 环境只能编译不能跑测试）
+- `make build` 部署 **26110110**（备份 26110109）
+- 测试同步：`FFDetailsDockRedesignTests` 新增 3 条（定稿 C 列序 / 值不压缩 / 单簇）；`FFDockActionTests` 4 条改为按新语义（单选隐藏旧行+簇回调+窄坞同步）；`FFLargeDockCardTests.testLargeCardUsesConfirmedChrome` inset 16→8（R3 三态宽度口径）
+- **全量回归待用户终端**（新增 3 条，预期 869/869）；**真机复验待解锁**：240 卡字段六格可读、单簇、点药丸收起、底条拖到 132
+- 未提交未 push
+
+> **2026-11-01 22:55 增补（解锁后复验 + narrow 修复）**：
+> ①用户反馈「UI 错乱严重、与仪表盘确认稿对不上」→ 截图复验定性：R3-1/R3-2 修复**真机生效**（240 卡两列六格可读、单动作簇）；左栏超时=锁定期间重启的权限门（重启后已自行恢复）；双份同名标签=重启状态恢复；「移动」钮缺失=**narrow 标志启动期卡死**（宿主宽 0 时 `setDockNarrow(true)` 后无 resize 事件不复位，旧版同样中招）。
+> ②**narrow 修复**：`applyDockNarrowMode` 宿主宽 ≤1 跳过置位（MainWindowController.swift:3665）；`make build` 部署 **26110201**；真机复验**四枚动作簇全就位**（打开/复制/移动到另一栏/更多）+ 收起药丸全宽自适应 ✓。
+> ③**基准裁定（用户）**：以锁定规格为准——仪表盘 dock mustMatch 已同步 R3 定稿（全宽三态），旧 340/568/552 标注历史；R1 hero 未开工是「与确认稿对不上」主因；R2 行高 30 vs 24 待裁定。已写入锁定规格计划文件。
+> ④R3-4 拖动调档：合成 CGEvent 拖拽结果不可靠（一次无效果、一次触发收起；snap 带宽 93/186 正确），**不能下结论，需真人拖底条验收**——不排除「把手随栏移动 → translation 复利」的真实回归。
+> ⑤仪表盘 `data.js` dock 模块更新后 `data.test.mjs` 0 失败。
