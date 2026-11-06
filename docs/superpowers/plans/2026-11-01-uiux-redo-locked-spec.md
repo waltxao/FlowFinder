@@ -186,4 +186,13 @@
 | 12 | `Tests/FlowFinderTests/FFBatch2IntegrationTests.swift:415–433`、`UI/DesignTokens.swift`、`UI/FFComponents.swift`、`UI/FFVisualTokens.swift` | 清理 2026-11-06 第二轮回归暴露的**棘轮漂移**：硬编码字体 130（预算 127）、颜色字面量 17（预算 9）。方向是**令牌化消去增量**，把计数压回预算内，不是把两个预算数字往上抬 | 按测试口径（`UI` 顶层 `.swift`）复算 fontCount ≤ 127 且 colorCount ≤ 9；从 §5 复跑命令中移除 `testHardcodedTokenBudget` 的跳过；全量 0 失败 |
 | 13 | `UI/ExpandableDetailsBar.swift`、`UI/FFLargeDetailsBody` 相关布局 | 清理 2026-11-07 归类更正后暴露的**约束冲突主债务**：第三轮 8995 条 runtimeWarnings 中 `NSStackView.Edge` 6304 / `ExpandableDetailsBar` 5700 / `FFLargeDetailsBody` 5491，抽样为 `NSImageView.width == 110` 与 `NSStackView.trailing <= leading - 16` 横向过约束。任务 8 废除 26pt 工具栏行只能消掉 `PaneToolbar` 的 833 条（9%），**不能替代本任务** | 全量后 runtimeWarnings 显著下降且无新增过约束；全量 0 失败；240 大卡两列六格真机不塌陷 |
 
+## R1-B 进度（2026-11-07）
+
+| 任务 | 状态 | 证据 |
+|---|---|---|
+| 6 | **已完成（纯组件，未接线）** | `UI/FFWindowChromeBar.swift` 新增；TDD RED→GREEN `PASS (36 assertions)`；`FFR1LayoutSpecTests.swift` +2 条 XCTest；pbxproj `FF620007/8` 4 处注册、`plutil -lint` OK；`build-for-testing` TEST BUILD SUCCEEDED，`FFWindowChromeBar.o` 落盘 |
+| 7–13 | 未开始 | 前置门禁已通过；任务 13 为本轮新增的详情栏约束债务 |
+
+**基线提醒**：任务 6 后代码已变（+1 组件 / +2 XCTest），11-07 06:58 的 **897/897/0 是接线前基线**，不能用来声称当前 HEAD 全绿。R1-B 每完成一个任务跑一次 `build`；任务 9 改完主窗口后必须用户真机目视 + 再跑一次全量（预期 ≥899 条）。
+
 **R1-B 硬约束**：`FFR1Metrics.swift` 是唯一尺寸真源，禁止在 `MainWindowController` 里再写 56/32/26/30 字面量；每完成一个任务跑一次 `xcodebuild build`，任一编译失败立即停手；改完任务 9 必须由用户目视确认后才算完成，不以编译通过代替真机验收。

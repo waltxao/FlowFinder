@@ -55,4 +55,31 @@ final class FFR1LayoutSpecTests: XCTestCase {
         XCTAssertTrue(hero.showsBreadcrumbForTesting)
         XCTAssertEqual(hero.actionItemCountForTesting, 3)
     }
+
+    // R1-B 任务 6：窗口级 chrome 条（纯组件，未接线到主窗口）。
+    func testWindowChromeBarSlotsFollowLockedOrder() {
+        let bar = FFWindowChromeBar(frame: NSRect(x: 0, y: 0, width: 900, height: 36))
+        XCTAssertEqual(bar.slotItemsForTesting, FFR1ChromeMetrics.orderedItems)
+        XCTAssertEqual(bar.slotItemsForTesting.count, 8)
+        XCTAssertEqual(bar.arrangedSlotCountForTesting, 8)
+        XCTAssertTrue(FFR1ChromeMetrics.orderedItems.allSatisfy { bar.view(for: $0) != nil })
+        XCTAssertFalse(bar.view(for: .leftTabGroup) === bar.view(for: .rightTabGroup))
+        XCTAssertTrue(bar.tabGroupsClipForTesting, "标签组横向截断")
+        XCTAssertTrue(bar.tabGroupsRelinquishWidthFirstForTesting, "窄窗优先让标签组让出宽度")
+    }
+
+    func testChromeSearchTogglesWithoutReorderingSlots() {
+        let bar = FFWindowChromeBar(frame: NSRect(x: 0, y: 0, width: 900, height: 36))
+        XCTAssertEqual(bar.searchButtonTitleForTesting, "搜索")
+        XCTAssertFalse(bar.isSearchExpanded)
+        XCTAssertTrue(bar.searchFieldIsHiddenForTesting)
+
+        bar.toggleSearch()
+        XCTAssertTrue(bar.isSearchExpanded)
+        XCTAssertFalse(bar.searchFieldIsHiddenForTesting)
+
+        bar.toggleSearch()
+        XCTAssertFalse(bar.isSearchExpanded)
+        XCTAssertEqual(bar.slotItemsForTesting, FFR1ChromeMetrics.orderedItems)
+    }
 }

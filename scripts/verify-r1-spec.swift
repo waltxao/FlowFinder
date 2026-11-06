@@ -6,6 +6,7 @@ import Foundation
 /// 用法（仓库根目录）：
 ///   swiftc -parse-as-library FlowFinder/FlowFinder/UI/FFR1Metrics.swift \
 ///          FlowFinder/FlowFinder/UI/FFHeroHeaderView.swift \
+///          FlowFinder/FlowFinder/UI/FFWindowChromeBar.swift \
 ///          scripts/verify-r1-spec.swift -o /tmp/ff-r1-verify && /tmp/ff-r1-verify
 ///
 /// 存在意义：xcodebuild 的 XCTest 会话在 agent 执行上下文必然 hung，
@@ -56,6 +57,30 @@ struct VerifyR1Spec {
         check(!hero.showsTitleForTesting, "collapsed hides title")
         check(hero.showsBreadcrumbForTesting, "collapsed shows breadcrumb")
         check(hero.actionItemCountForTesting == 3, "collapsed keeps 3 actions")
+
+        // R1-B 任务 6：窗口级 chrome 条（纯组件，未接线到主窗口）。
+        let chromeBar = FFWindowChromeBar(frame: NSRect(x: 0, y: 0, width: 900, height: 36))
+        check(chromeBar.slotItemsForTesting == FFR1ChromeMetrics.orderedItems,
+              "chrome bar slot order == orderedItems")
+        check(chromeBar.slotItemsForTesting.count == 8, "chrome bar has 8 slots")
+        check(chromeBar.arrangedSlotCountForTesting == 8, "all 8 slots are arranged")
+        check(FFR1ChromeMetrics.orderedItems.allSatisfy { chromeBar.view(for: $0) != nil },
+              "every slot has a host view")
+        check(chromeBar.view(for: .leftTabGroup) !== chromeBar.view(for: .rightTabGroup),
+              "left / right tab groups are distinct hosts")
+        check(chromeBar.tabGroupsClipForTesting, "tab groups clip overflow horizontally")
+        check(chromeBar.tabGroupsRelinquishWidthFirstForTesting, "tab groups yield width first")
+        check(chromeBar.searchButtonTitleForTesting == "搜索", "search is click-to-expand")
+        check(!chromeBar.isSearchExpanded, "search starts collapsed")
+        check(chromeBar.searchFieldIsHiddenForTesting, "search field starts hidden")
+
+        chromeBar.toggleSearch()
+        check(chromeBar.isSearchExpanded, "toggleSearch expands")
+        check(!chromeBar.searchFieldIsHiddenForTesting, "search field becomes visible")
+        chromeBar.toggleSearch()
+        check(!chromeBar.isSearchExpanded, "toggleSearch collapses again")
+        check(chromeBar.slotItemsForTesting == FFR1ChromeMetrics.orderedItems,
+              "slot order survives search toggle")
 
         if failures.isEmpty {
             print("FF_R1_SPEC_VERIFY: PASS (\(assertions) assertions)")

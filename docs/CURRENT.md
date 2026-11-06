@@ -102,7 +102,7 @@ cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
 | 批次 | 状态 | 证据 |
 |---|---|---|
 | R1-A 规格地基 | **已完成** | RED：`swiftc -parse-as-library` 报 `cannot find 'FFR1HeroMetrics' in scope`；GREEN：`FF_R1_SPEC_VERIFY: PASS (22 assertions)`；`xcodebuild build` 与 `build-for-testing` 均 SUCCEEDED；`plutil -lint` OK，6 个新 ID 注册齐全 |
-| R1-B 窗口接线 | **门禁已解除，任务 6 开工**（2026-11-07） | 前置全量 0 失败已满足（§5.4）；真机目视仍是任务 9 的完成判据。任务 6–12 见 `docs/superpowers/plans/2026-11-01-uiux-redo-locked-spec.md` |
+| R1-B 窗口接线 | **任务 6 已完成（纯组件，未接线）**；任务 7–13 未开始 | 前置全量 0 失败已满足（§5.4）。任务 6 新增 `FFWindowChromeBar.swift`：8 槽位严格按 `orderedItems`、左右标签组可横向截断且优先让宽、搜索点击展开；TDD RED `cannot find 'FFWindowChromeBar' in scope` → GREEN `PASS (36 assertions)`（22→36）；新增 2 条 XCTest、pbxproj 4 处注册 `FF620007/8`、`plutil -lint` OK；`build-for-testing` **TEST BUILD SUCCEEDED** 且 `FFWindowChromeBar.o` 落盘。**未接线**：`MainWindowController` / `PaneToolbar` / `PaneTabs` 一行未动，现有界面零变更。真机目视仍是任务 9 完成判据；**新增的 2 条 XCTest 尚未进全量回归**，11-07 的 897/897/0 属接线前基线 |
 
 R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHeroHeaderView.swift`（56/32 两态组件，**未接线**）、`FFR1LayoutSpecTests.swift`（5 条 XCTest，待你终端跑）、`scripts/verify-r1-spec.swift`（22 条独立断言，agent 上下文可跑）。
 **未碰** `MainWindowController` / `PaneToolbar` / `PaneTabs`，现有界面行为零变更。R1-B 禁止在主窗口里再写 56/32/26/30 字面量，一律读令牌层。

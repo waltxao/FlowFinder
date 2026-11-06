@@ -11,6 +11,7 @@
 		FF620002 /* FFR1Metrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620001 /* FFR1Metrics.swift */; };
 		FF620004 /* FFHeroHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620003 /* FFHeroHeaderView.swift */; };
 		FF620006 /* FFR1LayoutSpecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620005 /* FFR1LayoutSpecTests.swift */; };
+		FF620008 /* FFWindowChromeBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620007 /* FFWindowChromeBar.swift */; };
 		FFC000020000000000000002 /* FFPillButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC000010000000000000001; };
 		FFC100020000000000000002 /* FFPermissionGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC100010000000000000001; };
 		FFC200020000000000000002 /* FFPaneDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC200010000000000000001; };
@@ -238,6 +239,7 @@
 		FF620001 /* FFR1Metrics.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFR1Metrics.swift; sourceTree = "<group>"; };
 		FF620003 /* FFHeroHeaderView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFHeroHeaderView.swift; sourceTree = "<group>"; };
 		FF620005 /* FFR1LayoutSpecTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFR1LayoutSpecTests.swift; sourceTree = "<group>"; };
+		FF620007 /* FFWindowChromeBar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFWindowChromeBar.swift; sourceTree = "<group>"; };
 		FFC000010000000000000001 /* FFPillButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPillButton.swift; sourceTree = "<group>"; };
 		FFC100010000000000000001 /* FFPermissionGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPermissionGate.swift; sourceTree = "<group>"; };
 		FFC200010000000000000001 /* FFPaneDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneDrag.swift; sourceTree = "<group>"; };
@@ -594,6 +596,7 @@
 				FFC000010000000000000001 /* FFPillButton.swift */,
 				FF620001 /* FFR1Metrics.swift */,
 				FF620003 /* FFHeroHeaderView.swift */,
+				FF620007 /* FFWindowChromeBar.swift */,
 				FFC100010000000000000001 /* FFPermissionGate.swift */,
 				FFC200010000000000000001 /* FFPaneDrag.swift */,
 				FFD100010000000000000001 /* FFDropResolver.swift */,
@@ -1081,6 +1084,7 @@
 				FF6000010000000000000001 /* TagCountService.swift in Sources */,
 				FF620002 /* FFR1Metrics.swift in Sources */,
 				FF620004 /* FFHeroHeaderView.swift in Sources */,
+				FF620008 /* FFWindowChromeBar.swift in Sources */,
 				FF3000010000000000000001 /* FFComponents.swift in Sources */,
 				FF0000000000000000200067 /* SquircleView.swift in Sources */,
 				FF10002A000000000000002A /* ContentIndexBridge.swift in Sources */,
