@@ -41,6 +41,7 @@
 | 测试通道 | agent 执行上下文**无法跑 XCTest**（`test runner hung`）。已排除外置卷、bundle id、宿主启动三因素，根因收敛到 `xcodebuild` 测试会话 XPC 握手 → **必须由用户在自己终端跑** | 【断言】11-01 镜像攻坚三轮 |
 | 编译验证（本轮实跑） | `xcodebuild -scheme FlowFinderTests build` → **BUILD SUCCEEDED**（36s）；`build-for-testing` → **TEST BUILD SUCCEEDED**（10s），产物 `/tmp/ff-r1-derived/`；第二轮红灯修复后 `build-for-testing` 再跑仍 **TEST BUILD SUCCEEDED** | 【静态】2026-11-06，日志 `/tmp/ff-r1-build.log`、`/tmp/ff-r1-bft.log`、`/tmp/ff-r1-bft-r2.log` |
 | 工作区（当前） | 11-01～11-02 改动与 11-06 三轮修复均已本地提交（起点 `dd16b45`，逐笔用 `git log` 查）；**全部未 push**；工作区只剩 `?? goto-paste.png`（临时截图，有意排除） | 【静态】`git status --short` |
+| agent 侧 XCTest 再试（11-07） | **仍不通**：新 derivedData + `-only-testing` 定向 7 条，20s 即失败，`The test runner exited with code 0 before establishing connection`。较 11-01 的 340s hung 更快暴露，结论不变——**agent 执行上下文无法执行 XCTest，只能编译级取证** | 【实机】`/tmp/ff-r1-test-try.log` |
 | 手动 XCTest 会话 | **本轮判定不可行，不再攻坚**：`build-for-testing` 产物中缺 `libXCTestBundleInject.dylib`、无 `.xctestconfiguration`，直接启动宿主缺关键注入库。编译级证据不能冒充回归通过 | 【静态】2026-11-06 产物核查 |
 | 工作区体量 | 顶层 24 个目录并存；主项目 2.6G，另有 `SMBFileManager` 3.8G、`评估视频` 7.3G、两版 UI 重做 draft；全仓 **511 份 md** | 【静态】`du` / `find` |
 | 文档体量 | `HANDOVER.md` 253KB、`REQUIREMENTS-LEDGER.md` 178KB，另有 5 份 AUDIT、8 份 PLAN/SPEC、STATUS、UI-VERIFY | 【静态】`ls -la docs/` |
@@ -88,12 +89,11 @@ cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
   -project FlowFinder/FlowFinder.xcodeproj -scheme FlowFinderTests \
   -destination platform=macOS -derivedDataPath /tmp/flowfinder-xctest-derived \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
-  -skip-testing:FlowFinderTests/FFBatch2IntegrationTests/testHardcodedTokenBudget \
   -skip-testing:FlowFinderTests/FFChromeIconTests/testNavigationCallSitesUseResolver \
   -skip-testing:FlowFinderTests/FFBatchRenameTests/testBottomBarControlsArePainted
 ```
 
-**与 `STATUS-2026-10-31.md` §8 基线的唯一差异**：历史命令跳过整个 `FFBatch2IntegrationTests`（20 条用例）。11-06 第二轮无跳过实跑证明该类除 `testHardcodedTokenBudget` 外 19 条全绿，因此本门禁**只跳过那 1 条**，保留 19 条覆盖。`FFChromeIconTests/testNavigationCallSitesUseResolver` 第二轮同样通过，仍按历史基线保留跳过（该项依赖源码路径与图标解析环境，历史上有过波动）。跑完预期约 **897 条执行 / 0 失败**。
+**与 `STATUS-2026-10-31.md` §8 基线的差异**：历史命令跳过整个 `FFBatch2IntegrationTests`（20 条）。11-06 第二轮无跳过实跑证明该类除 `testHardcodedTokenBudget` 外 19 条全绿；11-07 已把棘轮字面量压回预算内（§5.5），因此**该类现在整类放行，一条都不跳**。`FFChromeIconTests/testNavigationCallSitesUseResolver` 仍按历史基线保留跳过（依赖源码路径与图标解析环境，历史上有过波动），`testBottomBarControlsArePainted` 是已定性的渲染环境项。相对 06:58 的 897 条：任务 6 新增 2 条 XCTest、任务 12 解除 1 条 skip → **预期 900 条 / 0 失败**。
 
 **P1（P0 完成即开，规格已锁，不再澄清）**：R1 实施。四轴定稿为 hero 56→32（列表滚动触发，0.2s；展开 21px 标题 + 10px 项数，收起换面包屑）、窗口级条顺序「红绿灯 → ‹› → 侧栏折叠 → 左标签组 → 右标签组 → 搜索(点击展开) → 日夜 → 单双」、废除 26pt 工具栏行、面板头右侧 ⊞☰ / 👁 / ⋯ 每栏独立常驻。令牌真源 `docs/design/dashboard/assets/demos/demo.css:44-46`。按 Superpowers 纪律：先写布局断言测试 → 实现 → 真机 + 全量 → 同步台账与交接。
 
@@ -102,7 +102,7 @@ cd /Volumes/Iris-Data/文件管理系统/flowfinder-native
 | 批次 | 状态 | 证据 |
 |---|---|---|
 | R1-A 规格地基 | **已完成** | RED：`swiftc -parse-as-library` 报 `cannot find 'FFR1HeroMetrics' in scope`；GREEN：`FF_R1_SPEC_VERIFY: PASS (22 assertions)`；`xcodebuild build` 与 `build-for-testing` 均 SUCCEEDED；`plutil -lint` OK，6 个新 ID 注册齐全 |
-| R1-B 窗口接线 | **任务 6 已完成（纯组件，未接线）**；任务 7–13 未开始 | 前置全量 0 失败已满足（§5.4）。任务 6 新增 `FFWindowChromeBar.swift`：8 槽位严格按 `orderedItems`、左右标签组可横向截断且优先让宽、搜索点击展开；TDD RED `cannot find 'FFWindowChromeBar' in scope` → GREEN `PASS (36 assertions)`（22→36）；新增 2 条 XCTest、pbxproj 4 处注册 `FF620007/8`、`plutil -lint` OK；`build-for-testing` **TEST BUILD SUCCEEDED** 且 `FFWindowChromeBar.o` 落盘。**未接线**：`MainWindowController` / `PaneToolbar` / `PaneTabs` 一行未动，现有界面零变更。真机目视仍是任务 9 完成判据；**新增的 2 条 XCTest 尚未进全量回归**，11-07 的 897/897/0 属接线前基线 |
+| R1-B 窗口接线 | **任务 6 / 11 / 12 已完成**；**任务 7–10、13 未开始（见 §5.5 前提修正）** | 前置全量 0 失败已满足（§5.4）。任务 6 新增 `FFWindowChromeBar.swift`：8 槽位严格按 `orderedItems`、左右标签组可横向截断且优先让宽、搜索点击展开；TDD RED `cannot find 'FFWindowChromeBar' in scope` → GREEN `PASS (36 assertions)`（22→36）；新增 2 条 XCTest、pbxproj 4 处注册 `FF620007/8`、`plutil -lint` OK；`build-for-testing` **TEST BUILD SUCCEEDED** 且 `FFWindowChromeBar.o` 落盘。**未接线**：`MainWindowController` / `PaneToolbar` / `PaneTabs` 一行未动，现有界面零变更。真机目视仍是任务 9 完成判据；**新增的 2 条 XCTest 尚未进全量回归**，11-07 的 897/897/0 属接线前基线 |
 
 R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHeroHeaderView.swift`（56/32 两态组件，**未接线**）、`FFR1LayoutSpecTests.swift`（5 条 XCTest，待你终端跑）、`scripts/verify-r1-spec.swift`（22 条独立断言，agent 上下文可跑）。
 **未碰** `MainWindowController` / `PaneToolbar` / `PaneTabs`，现有界面行为零变更。R1-B 禁止在主窗口里再写 56/32/26/30 字面量，一律读令牌层。
@@ -171,6 +171,27 @@ R1-A 新增 `FFR1Metrics.swift`（纯值令牌，唯一尺寸真源）、`FFHero
 | `GridView.trailing_containment` | 328 | 4% |
 
 单条消息可同时命中多个关键词，占比不求和。抽样原文是 `FFLargeDetailsBody` 内 `NSImageView.width == 110` 与 `NSStackView.trailing <= leading - 16` 的横向过约束。结论：前两轮「全是 PaneToolbar 按钮宽度冲突」是**错的**，R1-B 任务 8 废除 26pt 工具栏行只能消掉约 9%；主债务在详情栏大卡的图标 / 列宽约束，须单独排期。**此项不影响 0 失败结论**——runtimeWarnings 是布局警告，不是测试失败。
+
+## 5.5 2026-11-07 第二批：令牌化、口径清理与任务 7 前提修正
+
+**本批定位**：门禁通过后继续自主推进，但**只做能自己取证、不砸 897 基线**的改动。窗口结构接线（任务 7–10）留到本批代码在用户终端跑出 0 失败之后，理由见下。
+
+| 项 | 改动 | 验证 |
+|---|---|---|
+| 任务 12 棘轮令牌化 | `FFDesign` 新增 `Color.srgb(...)` / `Font.system(...)` 两个唯一构造入口；`DesignTokens.swift`(4+10)、`FFComponents.swift`(5)、`FFVisualTokens.swift`(8) 的字面量全部改为工厂调用，**数值一字未改** | 按 `testHardcodedTokenBudget` 口径复算：字体 **121 / 127**、颜色 **1 / 9**，双 PASS；`build-for-testing` TEST BUILD SUCCEEDED |
+| skip 解除 | §5 命令移除 `testHardcodedTokenBudget`，`FFBatch2IntegrationTests` 整类放行 | 复跑预期 900 条 / 0 失败；若该测试仍红，把这条 skip 加回即可隔离 |
+| 任务 11 口径清理 | `FFDockLayoutPolicy` 新增 `preferredWidthR3(containerWidth:isExpanded:)` 作为 R3 三态唯一真源；`FFToolsBar.updateDockBarWidth()` 改调它，`dockBarWidthProvider` 从 `guard let provider` 降级为明确的**存在性开关**；`MainWindowController:1511` 不再计算 B2 旧几何 340/568/552 | 宽度结果不变；`FFDockLayoutPolicyTests` / `FFToolsBarV2Tests` 依赖的 `preferredWidth(isSinglePane:tier:)` 保留（属 B2 布局模型，不是死代码） |
+| R1 规格独立断言 | `FF_R1_SPEC_VERIFY: PASS (36 assertions)` 复跑 | 【断言】 |
+
+### 任务 7 的规格前提与代码现状不符（重要）
+
+计划原文写「把 `PaneTabStripView` 从每栏独立标签条移到 chrome 行的左/右标签组」。**只读核实结论：标签条自 2026-10-21 C2 起就已是窗口级顶栏**——`PaneTabs.swift:766` 的 `FFGlobalTopBar` 强持有 `leftTabStrip` / `rightTabStrip`（`:772-773`、`:793-794`），`MainWindowController.swift:920-943` 从 `topBar` 取值配置，`mainContainer.addSubview(topBar)`；`:962` 用 `FFTopBarMetrics.height = 36` 定高，标签组 frame 由 `FFGlobalTopBar.layout()` 手算。「每栏独立标签条」与「标签数 ≤ 1 整条隐藏」都是历史逻辑，后者只剩 `MainWindowController+Tabs.swift:29-31` 的注释，`:36` 已改为常显。
+
+**任务 7 重新定义**：不是「上提」，而是把 `FFGlobalTopBar` 的 frame 手算布局迁进 `FFWindowChromeBar` 的 8 槽位体系，并补齐红绿灯 / ‹› / 搜索三个新槽位。
+
+**为什么本批不动它**：只读盘点显示，直接替换 + 废除 26pt 工具栏行会打红约 **75–85 条断言 / ~20 个测试方法**，集中在 `FFShellLayoutTests`（顶栏 6 个方法约 25 条 + 工具栏 8 个方法约 30 条）、`FFToolbarPreferencesTests`、`FFAccessibilityTests`、`FFTitleHeaderTests`、`FFBatch2IntegrationTests`、`FFDragGeometryCacheTests`；另有 `MainWindowController+Tabs.swift:1136-1213` 的 `FF_SELFTEST` 几何自检。agent 侧 XCTest 会话本日复测仍不通，**改完主窗口却拿不到任何回归证据等于盲改**，故按 Superpowers「证据优于声称」分批。
+
+**下一批做法（不再另行确认范围）**：本批代码在用户终端跑出 0 失败 → 按锁定规格做任务 7/8/9 接线 → 每任务 `build` → 用户终端再跑一次全量 → 依 xcresult 逐条把「按旧结构写的断言」改写为新规格断言 → 任务 9 改完由用户真机目视。
 
 ## 6. 冻结清单（P0 之前一律不动）
 

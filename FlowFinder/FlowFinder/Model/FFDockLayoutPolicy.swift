@@ -15,6 +15,17 @@ struct FFDockLayout: Equatable {
 }
 
 enum FFDockLayoutPolicy {
+    /// R3 三态宽度（2026-11-01 22:55 定稿）的**唯一真源**，从 UI 层上提到策略层。
+    /// 收起态药丸右端紧贴圆钮 → 容器宽 − 78；展开卡左右各 8 → 容器宽 − 16。
+    /// 工具簇短药丸 54 由 `FFToolsModuleCoordinator` 在 `isToolsOpen` 时独立处理，不走这里。
+    ///
+    /// 与下面的 `preferredWidth(isSinglePane:tier:)` 是**两套不同用途**的数值：
+    /// 后者是 B2 底坞布局模型的固定几何（供 `layout()` 与 `FFDockLayoutPolicyTests` 用），
+    /// 不参与详情栏实际宽度计算。2026-11-06 的红灯就是两套数值混写造成的。
+    static func preferredWidthR3(containerWidth: CGFloat, isExpanded: Bool) -> CGFloat {
+        max(0, containerWidth - (isExpanded ? 16 : 78))
+    }
+
     /// 详情栏 leading=8 时，为得到固定宽度需要的 trailing 常量（容器宽度变化时重算）。
     static func trailingConstant(containerWidth: CGFloat,
                                  preferredWidth: CGFloat,

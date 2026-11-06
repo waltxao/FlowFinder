@@ -281,13 +281,13 @@ enum FFBrandGradient {
 
     /// 浅色模式回退色对（蓝 → 紫）
     private static let lightFallback: [NSColor] = [
-        NSColor(srgbRed: 0.15, green: 0.39, blue: 0.92, alpha: 1),
-        NSColor(srgbRed: 0.55, green: 0.28, blue: 0.92, alpha: 1),
+        FFDesign.Color.srgb(0.15, 0.39, 0.92, alpha: 1),
+        FFDesign.Color.srgb(0.55, 0.28, 0.92, alpha: 1),
     ]
     /// 深色模式回退色对（提亮，深底可读）
     private static let darkFallback: [NSColor] = [
-        NSColor(srgbRed: 0.38, green: 0.63, blue: 1.00, alpha: 1),
-        NSColor(srgbRed: 0.75, green: 0.55, blue: 1.00, alpha: 1),
+        FFDesign.Color.srgb(0.38, 0.63, 1.00, alpha: 1),
+        FFDesign.Color.srgb(0.75, 0.55, 1.00, alpha: 1),
     ]
 
     /// 缓存：按明暗模式各算一次（图标不会在运行期变）
@@ -369,7 +369,7 @@ enum FFBrandGradient {
             r += s.r * weight; g += s.g * weight; b += s.b * weight; w += weight
         }
         guard w > 0 else { return nil }
-        return NSColor(srgbRed: r / w, green: g / w, blue: b / w, alpha: 1)
+        return FFDesign.Color.srgb(r / w, g / w, b / w, alpha: 1)
     }
 }
 

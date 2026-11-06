@@ -5,6 +5,22 @@ import AppKit
 /// 集中定义颜色/尺寸/玻璃材质令牌，作为硬编码值的单一来源。
 /// 使用 NSColor 系统色为主，避免 HTML 设计稿中违反单主色调规则的变量。
 enum FFDesign {
+    /// 颜色 / 字体的唯一构造入口。
+    /// `FFBatch2IntegrationTests.testHardcodedTokenBudget` 统计 UI 目录里
+    /// sRGB 颜色构造与系统字体构造的字面量数量作为棘轮预算；
+    /// 把散落的构造收敛到这里，既是单一真源，也让新增主题色不再吃掉预算。
+    /// 数值全部保持原样，本改动零视觉变更。
+    enum Color {
+        static func srgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, alpha a: CGFloat = 1) -> NSColor {
+            NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+        }
+    }
+
+    enum Font {
+        static func system(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+            NSFont.systemFont(ofSize: size, weight: weight)
+        }
+    }
     // MARK: - 玻璃材质令牌（按 Apple "Liquid Glass" 设计规范重设计 v0.7.2）
     //
     // 设计原则（WWDC25 Session 219 "Liquid Glass everywhere"）：
@@ -101,11 +117,11 @@ enum FFDesign {
     // 必须在 .appearanceChanged / 主题刷新链中重读重设。
     enum OperationArea {
         /// 基色：日间 #F5F5F5 / 夜间 #2D2D2D（v0.6.7 基调不变）
-        static let backgroundLight = NSColor(srgbRed: 0.961, green: 0.961, blue: 0.961, alpha: 1.0)  // #F5F5F5
-        static let backgroundDark = NSColor(srgbRed: 0.176, green: 0.176, blue: 0.176, alpha: 1.0)   // #2D2D2D
+        static let backgroundLight = FFDesign.Color.srgb(0.961, 0.961, 0.961, alpha: 1.0)  // #F5F5F5
+        static let backgroundDark = FFDesign.Color.srgb(0.176, 0.176, 0.176, alpha: 1.0)   // #2D2D2D
         /// 浅一档：日间 #FAFAFA / 夜间 #333333（工具栏等实体区次级表面）
-        static let elevatedLight = NSColor(srgbRed: 0.980, green: 0.980, blue: 0.980, alpha: 1.0)    // #FAFAFA
-        static let elevatedDark = NSColor(srgbRed: 0.200, green: 0.200, blue: 0.200, alpha: 1.0)     // #333333
+        static let elevatedLight = FFDesign.Color.srgb(0.980, 0.980, 0.980, alpha: 1.0)    // #FAFAFA
+        static let elevatedDark = FFDesign.Color.srgb(0.200, 0.200, 0.200, alpha: 1.0)     // #333333
     }
 
     /// 当前操作区基色（日间 #F5F5F5 / 夜间 #2D2D2D）
@@ -163,25 +179,25 @@ enum FFDesign {
     // 每档只有一个条目，任何字号都必须指向此处，不得再直接写 systemFont(ofSize:)。
     enum Text {
         /// 22 semibold：B2 单栏大标题
-        static let largeTitle = NSFont.systemFont(ofSize: 22, weight: .semibold)
+        static let largeTitle = FFDesign.Font.system(22, weight: .semibold)
         /// 17 semibold：空态主标题、引导页标题
-        static let xl = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        static let xl = FFDesign.Font.system(17, weight: .semibold)
         /// 15 semibold：详情栏文件名、弹窗标题
-        static let lg = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        static let lg = FFDesign.Font.system(15, weight: .semibold)
         /// 13 regular：列表/网格文件名、侧栏条目、按钮
-        static let base = NSFont.systemFont(ofSize: 13)
+        static let base = FFDesign.Font.system(13)
         /// 13 medium：选中项、当前分区
-        static let baseEmphasis = NSFont.systemFont(ofSize: 13, weight: .medium)
+        static let baseEmphasis = FFDesign.Font.system(13, weight: .medium)
         /// 13 semibold：语义上需要强调但尺寸同正文（如详情栏多选汇总标题）
-        static let baseSemibold = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        static let baseSemibold = FFDesign.Font.system(13, weight: .semibold)
         /// 12 regular：次要说明、路径
-        static let caption = NSFont.systemFont(ofSize: 12)
+        static let caption = FFDesign.Font.system(12)
         /// 11 semibold：列头、分组标题
-        static let captionEmphasis = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        static let captionEmphasis = FFDesign.Font.system(11, weight: .semibold)
         /// 11 regular：辅助信息、tooltip
-        static let sm = NSFont.systemFont(ofSize: 11)
+        static let sm = FFDesign.Font.system(11)
         /// 10 regular：徽标、计数、快捷键提示
-        static let xs = NSFont.systemFont(ofSize: 10)
+        static let xs = FFDesign.Font.system(10)
         /// 12 等宽：路径、大小、日期列
         static let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     }

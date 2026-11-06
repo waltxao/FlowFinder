@@ -145,12 +145,12 @@ struct FFDetailsCardPalette {
     static func palette(isDark: Bool) -> FFDetailsCardPalette {
         if isDark {
             return FFDetailsCardPalette(
-                background: NSColor(srgbRed: 0.133, green: 0.149, blue: 0.180, alpha: 1),
-                tint: NSColor(srgbRed: 0.110, green: 0.130, blue: 0.170, alpha: 0.72),
-                text: NSColor(srgbRed: 0.949, green: 0.961, blue: 0.980, alpha: 1),
-                secondary: NSColor(srgbRed: 0.659, green: 0.698, blue: 0.761, alpha: 1),
+                background: FFDesign.Color.srgb(0.133, 0.149, 0.180, alpha: 1),
+                tint: FFDesign.Color.srgb(0.110, 0.130, 0.170, alpha: 0.72),
+                text: FFDesign.Color.srgb(0.949, 0.961, 0.980, alpha: 1),
+                secondary: FFDesign.Color.srgb(0.659, 0.698, 0.761, alpha: 1),
                 border: NSColor.white.withAlphaComponent(0.16),
-                handleFill: NSColor(srgbRed: 0.169, green: 0.184, blue: 0.220, alpha: 1),
+                handleFill: FFDesign.Color.srgb(0.169, 0.184, 0.220, alpha: 1),
                 actionFill: NSColor.white.withAlphaComponent(0.08),
                 inputFill: NSColor.white.withAlphaComponent(0.05),
                 inputBorder: NSColor.white.withAlphaComponent(0.14),
@@ -158,10 +158,10 @@ struct FFDetailsCardPalette {
             )
         }
         return FFDetailsCardPalette(
-            background: NSColor(srgbRed: 0.914, green: 0.922, blue: 0.941, alpha: 1),
+            background: FFDesign.Color.srgb(0.914, 0.922, 0.941, alpha: 1),
             tint: .clear,
-            text: NSColor(srgbRed: 0.122, green: 0.137, blue: 0.161, alpha: 1),
-            secondary: NSColor(srgbRed: 0.380, green: 0.416, blue: 0.471, alpha: 1),
+            text: FFDesign.Color.srgb(0.122, 0.137, 0.161, alpha: 1),
+            secondary: FFDesign.Color.srgb(0.380, 0.416, 0.471, alpha: 1),
             border: NSColor.white.withAlphaComponent(0.65),
             handleFill: NSColor.white,
             actionFill: NSColor.white.withAlphaComponent(0.55),

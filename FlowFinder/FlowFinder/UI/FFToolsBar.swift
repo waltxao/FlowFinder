@@ -847,7 +847,10 @@ final class FFToolsModuleCoordinator {
     /// 按注入的固定宽度更新 trailing 常量：leading=8，宽度 = 容器宽 - 8 - |trailing|。
     func updateDockBarWidth() {
         guard !isToolsOpen else { return }
-        guard let provider = dockBarWidthProvider else {
+        // 2026-11-07 口径漂移清理：provider 在这里只是「是否启用 R3 三态」的存在性开关，
+        // 它返回的 B2 固定几何（340/568/552）**不参与**实际宽度计算，过去被读进
+        // `guard let provider` 却从不使用，容易被误当成真源。改用明确的布尔判断。
+        guard dockBarWidthProvider != nil else {
             // 旧行为：无宽度提供方时展开铺满、收起让出工具钮。
             detailsBarTrailingConstraint.constant = detailsBar.isExpanded ? -8 : -70
             container.layoutSubtreeIfNeeded()
@@ -858,12 +861,9 @@ final class FFToolsModuleCoordinator {
         // R3 三态宽度（2026-11-01 确认稿）：
         // 收起态药丸右端紧贴圆钮——宽 = 容器宽 − 78，trailing 推导 = 70；
         // 展开态卡片占满全宽（圆钮被挤出）——宽 = 容器宽 − 16（左右各 8），trailing 推导 = 8。
-        let preferred: CGFloat
-        if detailsBar.isExpanded {
-            preferred = containerWidth - 16
-        } else {
-            preferred = containerWidth - 78
-        }
+        let preferred = FFDockLayoutPolicy.preferredWidthR3(
+            containerWidth: containerWidth,
+            isExpanded: detailsBar.isExpanded)
         detailsBarTrailingConstraint.constant = FFDockLayoutPolicy.trailingConstant(
             containerWidth: containerWidth,
             preferredWidth: preferred)

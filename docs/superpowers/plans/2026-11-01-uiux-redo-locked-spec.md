@@ -191,7 +191,18 @@
 | 任务 | 状态 | 证据 |
 |---|---|---|
 | 6 | **已完成（纯组件，未接线）** | `UI/FFWindowChromeBar.swift` 新增；TDD RED→GREEN `PASS (36 assertions)`；`FFR1LayoutSpecTests.swift` +2 条 XCTest；pbxproj `FF620007/8` 4 处注册、`plutil -lint` OK；`build-for-testing` TEST BUILD SUCCEEDED，`FFWindowChromeBar.o` 落盘 |
-| 7–13 | 未开始 | 前置门禁已通过；任务 13 为本轮新增的详情栏约束债务 |
+| 11 / 12 | **已完成（2026-11-07 第二批）** | 11 = R3 宽度真源上提 `FFDockLayoutPolicy`、provider 降级为开关；12 = 颜色/字体字面量收敛到 `FFDesign.Color/Font` 工厂，复算 121/127 与 1/9 双 PASS，`testHardcodedTokenBudget` 的 skip 已解除 |
+| 7–10、13 | 未开始 | **任务 7 前提已修正，见下节**；前置 = 本批代码在用户终端跑出 0 失败 |
+
+### 任务 7 前提修正（2026-11-07 只读核实）
+
+计划原写「把 `PaneTabStripView` 从每栏独立标签条移到 chrome 行左/右标签组」。**核实结果：标签条自 2026-10-21 C2 起已是窗口级顶栏**——`PaneTabs.swift:766` 的 `FFGlobalTopBar` 强持有 `leftTabStrip/rightTabStrip`（`:772-773`、`:793-794`），`MainWindowController.swift:920-943` 配置并 `addSubview(topBar)`，`:962` 用 `FFTopBarMetrics.height = 36` 定高，标签组 frame 由 `FFGlobalTopBar.layout()` 手算。「每栏独立标签条」与「标签数 ≤ 1 整条隐藏」均为历史逻辑（后者只剩 `MainWindowController+Tabs.swift:29-31` 注释，`:36` 已改常显）。
+
+**任务 7 重新定义**：把 `FFGlobalTopBar` 的 frame 手算布局迁进 `FFWindowChromeBar` 的 8 槽位体系，并补齐红绿灯 / ‹› / 搜索三个新槽位；不是「上提」。
+
+**风险**：直接替换 + 废除 26pt 行会打红约 75–85 条断言 / ~20 个测试方法（`FFShellLayoutTests` 顶栏 6 方法 + 工具栏 8 方法、`FFToolbarPreferencesTests`、`FFAccessibilityTests`、`FFTitleHeaderTests`、`FFBatch2IntegrationTests`、`FFDragGeometryCacheTests`），另有 `MainWindowController+Tabs.swift:1136-1213` 的 `FF_SELFTEST` 几何自检。agent 侧 XCTest 会话 11-07 复测仍不通（20s，`test runner exited before establishing connection`），改完主窗口拿不到回归证据等于盲改。
+
+**处置**：本批先做可自证的清理（任务 11/12），待用户终端在本批代码上跑出 0 失败后再做 7/8/9；每任务 `build`，全量后依 xcresult 逐条改写旧结构断言，任务 9 改完由用户真机目视。范围不再另行确认。
 
 **基线提醒**：任务 6 后代码已变（+1 组件 / +2 XCTest），11-07 06:58 的 **897/897/0 是接线前基线**，不能用来声称当前 HEAD 全绿。R1-B 每完成一个任务跑一次 `build`；任务 9 改完主窗口后必须用户真机目视 + 再跑一次全量（预期 ≥899 条）。
 

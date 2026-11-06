@@ -1508,10 +1508,11 @@ public class MainWindowController: NSWindowController {
             side: side,
             contextProvider: { [weak self] in self?.toolContext(for: side) }
         )
-        toolsModule.dockBarWidthProvider = { [weak self] tier in
-            guard let self else { return FFMainWindowMetrics.Dock.singlePillWidth }
-            return FFDockLayoutPolicy.preferredWidth(isSinglePane: self.isSinglePaneMode, tier: tier)
-        }
+        // 2026-11-07 口径漂移清理：这个闭包只是「启用 R3 三态宽度」的存在性开关，
+        // 返回值被 FFToolsBar.updateDockBarWidth() 有意忽略（真源已上提到
+        // FFDockLayoutPolicy.preferredWidthR3(containerWidth:isExpanded:)）。
+        // 这里不再计算 B2 固定几何 340/568/552，避免代码里并存两套宽度口径。
+        toolsModule.dockBarWidthProvider = { _ in 0 }
         toolsModule.install()
         toolsModule.updateDockBarWidth()
 
