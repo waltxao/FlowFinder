@@ -152,3 +152,34 @@
 - dock 模块 mustMatch 已同步为 R3 定稿（全宽三态），旧 demo 固定几何（340/568/552）标注为历史。
 - R2 行高（确认稿 30 vs 代码 24）仍待用户一次一问裁定。
 - 复审真机校验：R3-1/R3-2 已修（26110110），narrow 标志启动卡死已修；左栏超时=权限门待用户处置；R1 未开工是「与确认稿对不上」的主因。
+
+---
+
+# R1 实施计划（2026-11-06 拆分，Superpowers writing-plans）
+
+> **裁定**：R1 四轴已于 2026-11-01 18:00 全部锁定，**不再澄清规格**。拆成两批：R1-A 只交付可独立验证的地基（不接线、零行为变更），R1-B 才改现有窗口结构。
+> **前置门禁**：R1-B 开工前必须在用户终端跑一次全量 XCTest（命令见 `docs/CURRENT.md` §5）并取得 0 失败；真机走查由用户目视确认。理由：agent 执行上下文的 XCTest 会话必然 hung，改主窗口却拿不到回归证据等于盲改。
+
+## R1-A · 规格地基（2026-11-06 已完成）
+
+| 任务 | 文件路径 | 要做的 | 验证 |
+|---|---|---|---|
+| 1 | `FlowFinder/Tests/FlowFinderTests/FFR1LayoutSpecTests.swift` | 写 5 条布局断言：hero 56/32/0.2s/21px/10px/14、chrome 8 项顺序、面板头 3 项常驻、组件两态 | RED：`swiftc -parse-as-library scripts/verify-r1-spec.swift` 报 `cannot find 'FFR1HeroMetrics' in scope` |
+| 2 | `scripts/verify-r1-spec.swift` | 独立断言脚本（22 条，不依赖 XCTest / xcodebuild），带 `@main` 与 `-parse-as-library` | 同上 |
+| 3 | `FlowFinder/FlowFinder/UI/FFR1Metrics.swift` | 纯值层：`FFR1HeroMetrics` / `FFR1ChromeItem` + `FFR1ChromeMetrics` / `FFR1PaneHeaderItem` + `FFR1PaneHeaderMetrics`，全部 Double、不 import AppKit | GREEN：`swiftc -parse-as-library <两个 UI 文件> scripts/verify-r1-spec.swift -o /tmp/ff-r1-verify && /tmp/ff-r1-verify` → `PASS (22 assertions)` |
+| 4 | `FlowFinder/FlowFinder/UI/FFHeroHeaderView.swift` | hero 组件：两态显隐、3 枚动作簇常驻、测试探针；**不接线**、不设字体（唯一字体令牌仍是 `FFDesign.Text`） | 同上，组件两态 8 条断言在 22 条内 |
+| 5 | `FlowFinder/FlowFinder.xcodeproj/project.pbxproj` | 3 个新文件各注册四处（`FF620001`–`FF620006`，注册前已 grep 确认空闲） | `plutil -lint` OK；fileRef ID 各 3 次、buildFile ID 各 2 次；`git diff --numstat` 为 `12 0` |
+
+**R1-A 边界**：不碰 `MainWindowController.swift`、`PaneToolbar.swift`、`PaneTabs.swift`，因此当前界面行为完全不变；新代码只在测试目标与独立脚本中执行。
+
+## R1-B · 窗口接线（待前置门禁通过后才动）
+
+| 任务 | 文件路径 | 要做的 | 验证 |
+|---|---|---|---|
+| 6 | `FlowFinder/FlowFinder/UI/FFWindowChromeBar.swift`（新） | 按 `FFR1ChromeMetrics.orderedItems` 建 8 个槽位；搜索为「点击展开」按钮，左右标签组为可横向截断的容器 | 新增断言：槽位顺序与 `orderedItems` 逐项相等；`xcodebuild build` SUCCEEDED |
+| 7 | `FlowFinder/FlowFinder/UI/MainWindowController.swift` `setupUI()`（813 行起） | 把 `PaneTabStripView`（`PaneTabs.swift:483`）从每栏独立标签条移到 chrome 行的左/右标签组；移除原每栏一条的约束 | 真机：双栏各 2 标签时两组都在同一 chrome 行；单标签时不高亮整条 |
+| 8 | `FlowFinder/FlowFinder/UI/PaneToolbar.swift:32`、`FFVisualTokens.swift:110` | 废除 26pt 工具栏行；搜索/排序/分组迁到 chrome 搜索展开与面板头 `overflowMenu`，视图切换/显示设置迁到 `FFR1PaneHeaderItem` 对应按钮 | 断言：旧 `toolbarHeight` 不再被布局引用；真机：原工具栏行消失且各功能仍可达 |
+| 9 | `FlowFinder/FlowFinder/UI/MainWindowController.swift` | 两栏各挂一个 `FFHeroHeaderView`，列表滚动触发 `setCollapsed(_:animated:)`；`NSAnimationContext` duration = `FFR1HeroMetrics.transitionDuration`；字体统一走 `FFDesign.Text` | 真机：下滚 56→32 换面包屑、回顶还原；0.2s 过渡；右侧 3 枚动作两态都在 |
+| 10 | `docs/CURRENT.md`、`docs/REQUIREMENTS-LEDGER.md`、`docs/HANDOVER.md` | R1 状态从「已锁规格未开工」改为「部分完成 / 已完成」，附证据等级与真机截图路径 | `git diff -- docs/` 覆盖本轮全部改动；全量 XCTest 0 失败 |
+
+**R1-B 硬约束**：`FFR1Metrics.swift` 是唯一尺寸真源，禁止在 `MainWindowController` 里再写 56/32/26/30 字面量；每完成一个任务跑一次 `xcodebuild build`，任一编译失败立即停手；改完任务 9 必须由用户目视确认后才算完成，不以编译通过代替真机验收。
