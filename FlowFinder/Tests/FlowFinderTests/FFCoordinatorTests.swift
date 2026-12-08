@@ -9,9 +9,9 @@ final class FFCoordinatorTests: XCTestCase {
         for controller in AppCoordinator.shared.registeredWindows {
             AppCoordinator.shared.unregister(controller)
         }
-        FFSettingsToolPage.shared.detach()
+        FFSettingsPaneHost.shared.detach()
         FFDuplicateScanToolPage.shared.detach()
-        FFTaskCenterToolPage.shared.detach()
+        FFTaskCenterPaneHost.shared.detach()
         FFPreviewToolPage.shared.detach()
         FFWelcomeToolPage.shared.detach()
     }
@@ -20,9 +20,9 @@ final class FFCoordinatorTests: XCTestCase {
         for controller in AppCoordinator.shared.registeredWindows {
             AppCoordinator.shared.unregister(controller)
         }
-        FFSettingsToolPage.shared.detach()
+        FFSettingsPaneHost.shared.detach()
         FFDuplicateScanToolPage.shared.detach()
-        FFTaskCenterToolPage.shared.detach()
+        FFTaskCenterPaneHost.shared.detach()
         FFPreviewToolPage.shared.detach()
         FFWelcomeToolPage.shared.detach()
         super.tearDown()

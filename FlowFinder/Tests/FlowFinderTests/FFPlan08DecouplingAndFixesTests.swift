@@ -657,21 +657,24 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
     // MARK: - B20 · 卡片总览搜索
 
     /// B20：总览搜索框必须真的过滤磁贴（旧实现只把 control 加进视图树，打字毫无反应）。
+    ///
+    /// Plan 10A · T6：旧 AppKit 总览（`FFCardOverviewOverlayView`）已物理删除，
+    /// 过滤语义迁移到 `FFCardOverviewSwiftUIView.filteredTiles(_:query:)` —— **断言逐字保留**，
+    /// 只是不再需要实例化一个 NSView 才能验证「打字真的会过滤」。
     @MainActor
     func testOverviewSearchFiltersTiles() {
-        let overlay = FFCardOverviewOverlayView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
-        overlay.update(tiles: [
-            FFCardOverviewOverlayView.Tile(id: UUID(), title: "Alpha", subtitle: "/tmp/alpha"),
-            FFCardOverviewOverlayView.Tile(id: UUID(), title: "Beta", subtitle: "/tmp/beta"),
-        ])
-        XCTAssertEqual(overlay.tileCount, 2)
+        let tiles = [
+            FFCardOverviewSwiftUIView.Tile(id: UUID(), title: "Alpha", subtitle: "/tmp/alpha"),
+            FFCardOverviewSwiftUIView.Tile(id: UUID(), title: "Beta", subtitle: "/tmp/beta"),
+        ]
+        XCTAssertEqual(FFCardOverviewSwiftUIView.filteredTiles(tiles, query: "").count, 2)
 
-        overlay.setSearchTextForTesting("bet")
-        XCTAssertEqual(overlay.tileCount, 1, "搜索必须实时过滤磁贴")
-        overlay.setSearchTextForTesting("ALPHA")
-        XCTAssertEqual(overlay.tileCount, 1, "过滤必须大小写不敏感")
-        overlay.setSearchTextForTesting("")
-        XCTAssertEqual(overlay.tileCount, 2, "清空必须还原全部")
+        XCTAssertEqual(FFCardOverviewSwiftUIView.filteredTiles(tiles, query: "bet").count, 1,
+                       "搜索必须实时过滤磁贴")
+        XCTAssertEqual(FFCardOverviewSwiftUIView.filteredTiles(tiles, query: "ALPHA").count, 1,
+                       "过滤必须大小写不敏感")
+        XCTAssertEqual(FFCardOverviewSwiftUIView.filteredTiles(tiles, query: "").count, 2,
+                       "清空必须还原全部")
     }
 
     // MARK: - Q01 · 内建 QA 巡检入口

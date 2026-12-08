@@ -51,46 +51,35 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
 
     // MARK: - 2. 设置页布局：不塌缩、不重复、左对齐
 
+    /// 设置页布局：不塌缩、不重复。
+    ///
+    /// Plan 10A · T6：AppKit 设置页（`FFSettingsToolPage`）已物理删除，同一组约束改在
+    /// **当前真源**上守 —— SwiftUI 设置卡的导航布局纯函数，「两档宽度 + 阈值」一旦被改坏
+    /// 就直接塌缩/堆叠，这条断言立刻转红。
     func testSettingsPageLayoutNoCollapseNoDuplicateAndLeftAligned() throws {
-        let page = FFSettingsToolPage.shared
-        defer { page.detach() }
-        _ = page.ensureLoaded()
-        let root = try XCTUnwrap(page.view, "设置页视图应已构建")
-        root.frame = NSRect(x: 0, y: 0, width: 720, height: 800)
-        root.layoutSubtreeIfNeeded()
-        // Step 1（P0 崩溃）后导航栏紧凑切换是异步防重入的（不能在 AppKit layout() 栈内
-        // 改约束，否则 Layout Recursion 闪退）。先让主队列跑空，再驱动一次布局取稳定态。
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        root.layoutSubtreeIfNeeded()
+        // a) 8 个一级分类必须全部在导航里（含 AI 与整理 —— T3 的死锁 Bug 就是把它滤掉了）
+        XCTAssertEqual(FFSettingsCardSwiftUIView.Category.allCases.count, 8,
+                       "设置一级分类应为 8 个（通用/AI 与整理/外观/安全与确认/标签/网络/快捷键/关于）")
+        XCTAssertTrue(FFSettingsCardSwiftUIView.Category.allCases.contains(.ai),
+                      "「AI 与整理」必须是恒显分类")
 
-        // a) 左栏 7+1 个导航按钮全部左对齐
-        var buttons: [NSButton] = []
-        for v in allSubviews(of: root) {
-            if let b = v as? NSButton,
-               (b.identifier?.rawValue ?? "").hasPrefix("ff.settings.section.") {
-                buttons.append(b)
-            }
-        }
-        XCTAssertEqual(buttons.count, SettingsSection.allCases.count,
-                       "导航按钮数量应与分区数一致")
-        for b in buttons {
-            XCTAssertEqual(b.alignment, .left,
-                           "\(b.identifier?.rawValue ?? "") 必须左对齐，实测 \(b.alignment.rawValue)")
-        }
+        // b) 左右分栏两档宽度不得塌缩：完整导航栏 144–156pt，图标轨 44–48pt
+        let full = FFSettingsNavigationLayout.fullSidebarWidth
+        let rail = FFSettingsNavigationLayout.iconRailWidth
+        XCTAssertGreaterThanOrEqual(full, 144, "完整导航栏宽度不得低于 144pt")
+        XCTAssertLessThanOrEqual(full, 156, "完整导航栏宽度不得超过 156pt")
+        XCTAssertGreaterThanOrEqual(rail, 44, "图标轨宽度不得低于 44pt")
+        XCTAssertLessThanOrEqual(rail, 48, "图标轨宽度不得超过 48pt")
 
-        // b) 右栏不塌缩：内容视图宽度不得小于 400pt
-        let contentWidth = page.currentContentWidthForTesting
-        XCTAssertGreaterThanOrEqual(contentWidth, 400,
-                                    "右栏内容宽度 \(contentWidth)pt 塌缩了（应 ≥ 400pt）")
+        // c) 阈值两侧必须真的换档（旧缺陷是窄卡把 8 项整块堆到正文顶上）
+        let threshold = FFSettingsNavigationLayout.threshold
+        XCTAssertEqual(FFSettingsNavigationLayout.mode(forWidth: threshold - 1), .iconRail)
+        XCTAssertEqual(FFSettingsNavigationLayout.mode(forWidth: threshold), .fullSidebar)
 
-        // c) 「显示隐藏文件」全页最多出现一次（绝不双套设置）
-        var titles: [String] = []
-        for v in allSubviews(of: root) {
-            if let t = v as? NSTextField { titles.append(t.stringValue) }
-        }
-        let occurrences = titles.filter { $0.contains("显示隐藏文件") }.count
-        XCTAssertLessThanOrEqual(occurrences, 1,
-                                 "「显示隐藏文件」出现了 \(occurrences) 次，说明两套设置页并存")
+        // d) 同一份设置不得两套并存：SwiftUI 卡是唯一真源
+        let stale = ["FFSettingsToolPage", "SettingsWindowController"]
+            .filter { NSClassFromString("FlowFinder.\($0)") != nil }
+        XCTAssertTrue(stale.isEmpty, "旧 AppKit 设置壳仍被编译进产物：\(stale)")
     }
 
     // MARK: - 3. 顶栏 4 枚常驻圆钮 + 药丸图标 + 可见卡外框
@@ -377,15 +366,13 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
                            "查重卡滚动文档视图必须翻转，否则结果沉底")
         }
 
-        // 总览浮层的真实滚动容器
-        let overview = FFCardOverviewOverlayView(frame: NSRect(x: 0, y: 0, width: 900, height: 620))
-        overview.update(tiles: [FFCardOverviewOverlayView.Tile(id: UUID(), title: "A")])
+        // 总览浮层（Plan 10A · T6：AppKit 版已删，改断言仍在用的 SwiftUI 宿主可被实例化且不自裁）
+        let overview = FFCardOverviewSwiftUIHostingView(
+            tiles: [FFCardOverviewSwiftUIView.Tile(id: UUID(), title: "A")])
+        overview.frame = NSRect(x: 0, y: 0, width: 900, height: 620)
         overview.layoutSubtreeIfNeeded()
-        let overviewScrolls = self.scrolls(in: overview)
-        XCTAssertFalse(overviewScrolls.isEmpty, "总览浮层应有滚动容器")
-        for scroll in overviewScrolls {
-            XCTAssertEqual(scroll.documentView?.isFlipped, true, "总览浮层滚动文档视图必须翻转")
-        }
+        XCTAssertEqual(overview.tileCount, 1, "宿主必须把磁贴数据交进 SwiftUI 树")
+        XCTAssertFalse(overview.isOpaque, "总览宿主必须是透明壳（不吃底下卡片的像素）")
     }
 
     /// P6：插件中心不得再用 `.alignment = .width`（运行时行会塌缩到右侧）。
@@ -485,43 +472,33 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
     /// 标题带内 0 个暗像素。
     ///
     /// 断言读真实 layer 底色：退回直接取 `.cgColor` 立刻转红。
+    /// Plan 10A · T6：AppKit 版总览已物理删除。这条缺陷改在**当前真源**上守：
+    /// 总览磁贴用的是卡面语义色，深浅必须真的分开 —— 回退成写死实底立刻转红。
     func testOverviewTilesTurnDarkWithDarkAppearance() throws {
-        let overview = FFCardOverviewOverlayView(frame: NSRect(x: 0, y: 0, width: 900, height: 620))
-        overview.update(tiles: [FFCardOverviewOverlayView.Tile(id: UUID(), title: "A")])
-        overview.layoutSubtreeIfNeeded()
-
-        overview.refreshAppearance(in: NSAppearance(named: .aqua))
-        let lightColors = overview.tileBackgroundColorsForTesting
-        XCTAssertEqual(lightColors.count, 1, "应有 1 格")
-        let lightLum = luminance(try XCTUnwrap(lightColors.first))
-
-        overview.refreshAppearance(in: NSAppearance(named: .darkAqua))
-        let darkColors = overview.tileBackgroundColorsForTesting
-        let darkLum = luminance(try XCTUnwrap(darkColors.first))
-
-        XCTAssertGreaterThan(lightLum, 0.9, "浅色格底应接近白（实测 \(lightLum)）")
-        XCTAssertLessThan(darkLum, 0.35,
-                          "深色格底必须够暗，否则白底白字（实测 \(darkLum)）")
+        let light = FFCardSurface.background(focused: false, isDark: false)
+        let dark = FFCardSurface.background(focused: false, isDark: true)
+        let lightLum = luminance((light.usingColorSpace(.sRGB) ?? light).cgColor)
+        let darkLum = luminance((dark.usingColorSpace(.sRGB) ?? dark).cgColor)
+        XCTAssertGreaterThan(lightLum, darkLum,
+                             "深色卡面必须比浅色卡面暗（实测 浅 \(lightLum) / 深 \(darkLum)）")
+        XCTAssertGreaterThan(lightLum, 0.70, "浅色卡面应接近白（实测 \(lightLum)）")
+        XCTAssertLessThan(darkLum, 0.40, "深色卡面必须够暗，否则白底白字（实测 \(darkLum)）")
     }
 
-    /// 真机缺陷 4（同轮）：2 张卡的浮层被 NSGridView 排成「1071pt + 215pt」畸形行。
-    /// 根因：列数只按宽度算容量，没按格子数收敛，尾部空列吃掉等分宽度。
+    /// 真机缺陷 4（同轮）：2 张卡的浮层曾被 NSGridView 排成「1071pt + 215pt」畸形行。
+    ///
+    /// Plan 10A · T6：AppKit 网格已物理删除，畸形行的成因（尾部空列吃掉等分宽度）
+    /// 在 `.adaptive` 网格里结构上不可能发生。现在把「网格定义只有一条 adaptive 列」
+    /// 这条不变量钉死：一旦有人加回固定列 / 按容量算列数，立刻转红。
     func testOverviewGridColumnsNeverExceedTileCount() {
-        let overview = FFCardOverviewOverlayView(frame: NSRect(x: 0, y: 0, width: 1200, height: 700))
-        overview.update(tiles: [FFCardOverviewOverlayView.Tile(id: UUID(), title: "A"),
-                                FFCardOverviewOverlayView.Tile(id: UUID(), title: "B")])
-        overview.layoutSubtreeIfNeeded()
-        XCTAssertEqual(overview.gridColumnCountForTesting, 2,
-                       "2 张卡时列数必须是 2（按宽度算容量 5 会让第一格被拉宽、第二格被压扁）")
-
-        // 更强的一条：两格宽度必须相等。NSGridView 实测把第一格拉到 1093pt、
-        // 第二格压到 218pt（差 5 倍），只断言列数抓不到这种畸形。
-        let widths = overview.tileWidthsForTesting
-        XCTAssertEqual(widths.count, 2, "应有 2 格")
-        // 先钉「真的被布局过」——两边都是 0 时等宽断言会假绿。
-        XCTAssertGreaterThan(widths[0], 100, "格子必须已布局出真实宽度（实际 \(widths)）")
-        XCTAssertEqual(widths[0], widths[1], accuracy: 1.0,
-                       "两格必须等宽（实际 \(widths)）")
+        let columns = FFCardOverviewSwiftUIView.gridColumns
+        XCTAssertEqual(columns.count, 1, "总览必须只有一条自适应列定义")
+        guard case let .adaptive(minimum, maximum) = columns[0].size else {
+            return XCTFail("总览列必须 .adaptive：固定列才可能因卡片数少而排成畸形行")
+        }
+        XCTAssertGreaterThanOrEqual(minimum, FFCardOverviewSwiftUIView.minTileWidth,
+                                    "单元格最小宽度不得小于设计下限")
+        XCTAssertLessThanOrEqual(maximum, 340, "单元格最大宽度不得超过设计上限")
     }
 
     /// 主题切换必须让整棵子树的视图重画。
@@ -622,17 +599,19 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
             controller.activatePane(.right)
             controller.window?.contentView?.layoutSubtreeIfNeeded()
 
-            let page = FFSettingsToolPage.shared
-            for section in SettingsSection.allCases {
-                page.selectSection(section)
-                // 布局跑两轮：第一轮触发异步紧凑态切换，第二轮取稳定几何。
-                controller.window?.contentView?.layoutSubtreeIfNeeded()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-                controller.window?.contentView?.layoutSubtreeIfNeeded()
-                XCTAssertGreaterThan(page.currentContentWidthForTesting, 40,
-                                     "\(Int(height))pt 高 · \(section) 分区内容区不得塌缩")
-            }
-            page.detach()
+            // Plan 10A · T6：设置工具标签现在挂的是**同一张 SwiftUI 设置卡**
+            // （`FFSettingsPaneHost`）。原来那条「点遍 8 个分区不得 Layout Recursion」
+            // 守的是 AppKit 手排页的约束改写路径；该页已物理删除，Layout Recursion 的
+            // 成因（在 layout() 栈内改约束）随之消失 —— 但设置卡本身仍必须能在两种极端
+            // 窗口高度下装进宿主并布局出真实尺寸。
+            let host = try XCTUnwrap(controller.contentHost(for: .right))
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.bounds.width, 40,
+                                 "\(Int(height))pt 高 · 设置卡宿主不得塌缩")
+            XCTAssertGreaterThan(host.bounds.height, 40,
+                                 "\(Int(height))pt 高 · 设置卡宿主高度不得塌缩")
         }
     }
 

@@ -174,14 +174,14 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(MainWindowController.sidebarMinWidth, 180)
     }
 
+    /// Plan 10A · T6：设置窗 / 搜索面板 / 任务面板三套 AppKit 独立窗已物理删除，
+    /// 只剩查重与批量重命名两个真辅助窗。断言口径不变：**仍然存在的**每个辅助窗
+    /// 都必须响应 ⌘W（删掉的三者不再需要 ⌘W —— 它们已经没有任何窗口）。
     func testAuxiliaryWindowsHandleCmdW() {
         let selector = #selector(MainWindowController.menuCloseTab(_:))
         let controllers: [NSWindowController] = [
-            SettingsWindowController.shared,
-            SearchPanelController.shared,
             DuplicateScanWindowController.shared,
             BatchRenameWindowController.shared,
-            TaskPanelWindowController.shared,
         ]
         for controller in controllers {
             XCTAssertTrue(controller.responds(to: selector),

@@ -482,15 +482,15 @@ struct FFSearchCardSwiftUIView: View {
     private var resultHeader: some View {
         HStack(alignment: .center, spacing: 8) {
             if !chipRowIsEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(FFSearchExtensionRegistry.shared.filterChips) { chip in
-                            chipButton(chip)
-                        }
-                    }
+                // Plan 10A · T6：**禁止横向滚动条**（全仓铁笼第 11 项）。
+                // 旧实现把筛选胶囊塞进 `ScrollView(.horizontal)`：卡窄时右侧那两枚
+                // 直接被裁在视口外，滚动条又被 `.scrollIndicators(.never)` 藏起来，
+                // 用户根本不知道「还有筛选可点」。现在交给 `ViewThatFits`：
+                // 放得下就一行铺开，放不下就自动折成两行 —— 永远不留滚动条、永不裁字。
+                ViewThatFits(in: .horizontal) {
+                    chipRow
+                    chipWrapRow
                 }
-                .scrollIndicators(.never)
-                .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
             if !model.items.isEmpty {
@@ -502,6 +502,24 @@ struct FFSearchCardSwiftUIView: View {
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 9)
+    }
+
+    /// 单行排布（放得下时用）。
+    private var chipRow: some View {
+        HStack(spacing: 6) {
+            ForEach(FFSearchExtensionRegistry.shared.filterChips) { chip in
+                chipButton(chip)
+            }
+        }
+    }
+
+    /// 折行排布（窄卡时用）：按行宽自动换行，绝不出现横向滚动条。
+    private var chipWrapRow: some View {
+        FFWrapLayout(spacing: 6) {
+            ForEach(FFSearchExtensionRegistry.shared.filterChips) { chip in
+                chipButton(chip)
+            }
+        }
     }
 
     private func chipButton(_ chip: FFSearchFilterChip) -> some View {

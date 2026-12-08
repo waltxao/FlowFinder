@@ -103,4 +103,51 @@ enum FFShortcutSettings {
         }
         return result
     }
+
+    // MARK: - Plan 10A · T6：快捷键目录真源（从已退役的 AppKit 设置窗迁出）
+
+    /// 设置页「快捷键」分区实际渲染的存储键（顺序即界面顺序）。
+    ///
+    /// 旧实现在 `SettingsWindowController.shortcutCatalog` 里内联了 22 条三元组，
+    /// 而 SwiftUI 设置卡又自己 `ForEach(FFUserDefaultsKeys.allShortcutKeys)` 另排一遍 ——
+    /// 两套列表只靠一条测试勉强对齐。现在目录收口到这里：`allShortcutKeys` 是**能改的键**，
+    /// 本目录是**页面上列出来的键**，两者的差集由 `FFPlan10AFoundationTests` 钉死为空。
+    static let catalogStorageKeys: [String] = [
+        FFUserDefaultsKeys.shortcutNewFolder,
+        FFUserDefaultsKeys.shortcutOpenFile,
+        FFUserDefaultsKeys.shortcutCloseWindow,
+        FFUserDefaultsKeys.shortcutCopy,
+        FFUserDefaultsKeys.shortcutCut,
+        FFUserDefaultsKeys.shortcutPaste,
+        FFUserDefaultsKeys.shortcutSelectAll,
+        FFUserDefaultsKeys.shortcutTrash,
+        FFUserDefaultsKeys.shortcutUndo,
+        FFUserDefaultsKeys.shortcutRedo,
+        FFUserDefaultsKeys.shortcutListView,
+        FFUserDefaultsKeys.shortcutGridView,
+        FFUserDefaultsKeys.shortcutRefresh,
+        FFUserDefaultsKeys.shortcutSearch,
+        FFUserDefaultsKeys.shortcutDuplicateScan,
+        FFUserDefaultsKeys.shortcutTaskPanel,
+        FFUserDefaultsKeys.shortcutQuicklook,
+        FFUserDefaultsKeys.shortcutDuplicate,
+        FFUserDefaultsKeys.shortcutConnectServer,
+        FFUserDefaultsKeys.shortcutPreferences,
+        // v0.8.1 Task 2.3 / 4.3：这两条早已在 FFUserDefaultsKeys 与 FFShortcutSettings 注册，
+        // 但设置页的列表没收录 —— 用户在界面上既看不到、也改不了，只能靠 defaults write。
+        FFUserDefaultsKeys.shortcutAICommand,
+        FFUserDefaultsKeys.shortcutTerminalDrawer,
+        // Plan 10A：迁移时发现旧 AppKit 目录（22 条）比「可改键位」表少了这三条 ——
+        // 也就是说重命名 / 删除 / 上一层在旧设置页里同样看不见、改不了。
+        // 补齐后本目录与 `FFUserDefaultsKeys.allShortcutKeys` 逐条对齐（顺序也一致），
+        // 由 `FFPlan10AFoundationTests` 钉死「两侧集合相等」。
+        FFUserDefaultsKeys.shortcutRename,
+        FFUserDefaultsKeys.shortcutDelete,
+        FFUserDefaultsKeys.shortcutGoUp,
+    ]
+
+    /// 供测试断言：目录每一行的展示串（必须与键位默认值一致）。
+    static var catalogDisplayTexts: [String] {
+        catalogStorageKeys.compactMap { effectiveDisplay(for: $0, stored: storedShortcuts()) }
+    }
 }

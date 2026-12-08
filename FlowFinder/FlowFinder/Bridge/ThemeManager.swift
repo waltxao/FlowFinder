@@ -217,24 +217,36 @@ public final class ThemeManager: ObservableObject {
         return contentView is NSGlassEffectView
     }
 
-    /// 查找窗口中的 mainContainer（兼容新旧两种玻璃架构）
+    /// 查找窗口中的 mainContainer。
+    ///
+    /// Plan 10A · T2 之后窗口底是三兄弟：`containerView → [NSVisualEffectView(.sidebar),
+    /// FFWindowCanvasGradientView, FFOpaqueContainerView(mainContainer)]`。旧实现靠
+    /// 「contentView 里有没有 NSGlassEffectView」分档，玻璃层撤掉后两条分支都不命中，
+    /// 直接返回 nil —— 于是 `applyMode` 再也不重钉 mainContainer 的外观，
+    /// 真机表现为「窗口跟着切深色、卡片正文不动」。
+    ///
+    /// 现在改成按**类型**直接找，不依赖窗口底用的是什么材质：这在三种架构
+    ///（玻璃 / 磨砂 / 旧版 contentView 即宿主）下都成立，也能扛住以后再换底层。
     private func findMainContainer(in window: NSWindow) -> NSView? {
         guard let contentView = hostContentView(of: window) else { return nil }
-        if #available(macOS 26.0, *) {
-            // 新架构：containerView → [glassView, canvas, mainContainer]
-            // 不能只看「第一个不是玻璃的」，中间还夹着一层画布渐变视图。
-            if contentView.subviews.contains(where: { $0 is NSGlassEffectView }) {
-                return contentView.subviews.first(where: { $0 is FFOpaqueContainerView })
-                    ?? contentView.subviews.first(where: { !($0 is NSGlassEffectView) })
-            }
-            // 旧架构：glassView 是 contentView，mainContainer 是其子视图
-            if contentView is NSGlassEffectView {
-                return contentView.subviews.first
-            }
+        if let direct = contentView.subviews.first(where: { $0 is FFOpaqueContainerView }) {
+            return direct
         }
-        // NSVisualEffectView 回退
-        if contentView is NSVisualEffectView {
-            return contentView.subviews.first
+        if let nested = firstDescendant(of: contentView, where: { $0 is FFOpaqueContainerView }) {
+            return nested
+        }
+        // 极旧架构：contentView 本身就是玻璃/磨砂宿主，mainContainer 是它的首个子视图。
+        if contentView is NSGlassEffectView || contentView is NSVisualEffectView {
+            return contentView.subviews.first { !($0 is FFWindowCanvasGradientView) }
+        }
+        return nil
+    }
+
+    /// 深度优先找第一个满足条件的后代（不含 view 自身）。
+    private func firstDescendant(of view: NSView, where predicate: (NSView) -> Bool) -> NSView? {
+        for sub in view.subviews {
+            if predicate(sub) { return sub }
+            if let hit = firstDescendant(of: sub, where: predicate) { return hit }
         }
         return nil
     }

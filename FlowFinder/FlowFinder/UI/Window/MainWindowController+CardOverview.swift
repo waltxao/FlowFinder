@@ -122,14 +122,18 @@ extension MainWindowController {
     }
 
     /// 总览格子数据：左右两侧标签集合 = 当前全部卡片。
-    func cardOverviewTiles() -> [FFCardOverviewOverlayView.Tile] {
-        var tiles: [FFCardOverviewOverlayView.Tile] = []
+    ///
+    /// Plan 10A · T6：数据源统一到 SwiftUI 总览的 `Tile`（AppKit 版
+    /// `FFCardOverviewOverlayView` 已物理删除）。迁移的只是**类型归属**，
+    /// 字段语义与返回内容一字未改。
+    func cardOverviewTiles() -> [FFCardOverviewSwiftUIView.Tile] {
+        var tiles: [FFCardOverviewSwiftUIView.Tile] = []
         // N03：总览覆盖全部参与渲染的槽位（第三栏有标签时也要出磁贴）。
         for slot in activeSlots {
             guard let store = tabsStore(slot: slot) else { continue }
             for (index, tab) in store.tabs.enumerated() {
                 let focused = slot == activePaneSlot && index == store.activeIndex
-                tiles.append(FFCardOverviewOverlayView.Tile(id: tab.id,
+                tiles.append(FFCardOverviewSwiftUIView.Tile(id: tab.id,
                                                             title: tab.title,
                                                             subtitle: tab.state.path,
                                                             isFocused: focused,

@@ -887,25 +887,17 @@ class SidebarView: NSView, FFRegionAware {
     /// 总量压成整数（`245 GB` / `1 TB`），整句 20 个字符以内，10pt 下不再缩字。
     static func capacityText(for dev: DeviceItem) -> String {
         guard dev.totalSize > 0 else { return "" }
-        let free = compactByteText(Int64(dev.freeSize), precise: true)
-        let total = compactByteText(Int64(dev.totalSize), precise: false)
+        // Plan 10A · T4：格式化也必须同源 —— 侧栏 / 底坞 / 新建卡三处若各算一遍
+        // 「GB 与 TB 的进位」，同一块盘仍会出现「1.00 TB」与「1000 GB」两种写法。
+        let free = FFDiskSpaceProvider.text(Int64(dev.freeSize), precise: true)
+        let total = FFDiskSpaceProvider.text(Int64(dev.totalSize), precise: false)
         return "可用 \(free) / \(total)"
     }
 
-    /// 精简字节文本：`precise` 时保留一位小数（`24.3 GB`），否则取整（`245 GB` / `1 TB`）。
-    /// 小于 1 GB 仍给 MB，避免出现「可用 0 GB」。
+    /// 精简字节文本（薄委托）：唯一实现已收口到 `FFDiskSpaceProvider.text(_:precise:)`，
+    /// 这里保留旧名是因为同文件内多处历史调用点仍读它。三处 UI 口径因此逐字一致。
     static func compactByteText(_ bytes: Int64, precise: Bool) -> String {
-        guard bytes > 0 else { return "0 GB" }
-        let gb = Double(bytes) / 1_000_000_000.0
-        if gb >= 1000 {
-            let tb = gb / 1000.0
-            return precise ? String(format: "%.1f TB", tb) : String(format: "%.0f TB", tb)
-        }
-        if gb >= 1 {
-            return precise ? String(format: "%.1f GB", gb) : String(format: "%.0f GB", gb)
-        }
-        let mb = Double(bytes) / 1_000_000.0
-        return String(format: "%.0f MB", mb)
+        FFDiskSpaceProvider.text(bytes, precise: precise)
     }
 
     /// SwiftUI 行的右键菜单：复用旧实现的动作，只换触发源。
@@ -2474,17 +2466,21 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
         // refreshDevicePanel() → loadDevices(completion:) 触发首次加载。
     }
 
-    // MARK: - B11: 真实磁盘容量读取（statfs 系统调用）
+    // MARK: - B11: 真实磁盘容量读取（Plan 10A · T4 起统一走 FFDiskSpaceProvider）
 
-    /// B11: 使用 statfs 读取真实磁盘容量
-    /// - Parameter path: 挂载点路径
-    /// - Returns: (可用空间, 总容量) 元组，失败返回 nil
+    /// 读取卷容量（Plan 10A · T4）。
+    ///
+    /// 旧实现走 `statfs` 的 `f_bavail * f_bsize`：实测同一块 Iris-Data 上报 570.2 GB，
+    /// 而 Finder / 底坞报 573.1 GB —— 差的就是 APFS 可清除空间。现在三处同源：
+    /// `FFDiskSpaceProvider`（`volumeAvailableCapacityForImportantUsage`）。
+    ///
+    /// 这里用**同步 read** 而不是缓存的非阻塞 `snapshot(forPath:)`：本方法的唯一调用方
+    /// `loadDevices(completion:)` 已经把整段采集放在 `DispatchQueue.global(qos: .userInitiated)`
+    /// 里跑（Wave1 P0-3 的结论），因此同步 IO 不会碰主线程；而缓存版首帧返回 nil，
+    /// 侧栏就会回落到 Rust 端 `statfs` 的旧值 —— 正是本轮要消灭的那个分叉。
     private func getDiskSpace(at path: String) -> (free: UInt64, total: UInt64)? {
-        var stat = statfs()
-        guard statfs(path, &stat) == 0 else { return nil }
-        let free = UInt64(stat.f_bavail) * UInt64(stat.f_bsize)
-        let total = UInt64(stat.f_blocks) * UInt64(stat.f_bsize)
-        return (free, total)
+        guard let snapshot = FFDiskSpaceProvider.current(forPath: path) else { return nil }
+        return (UInt64(max(0, snapshot.available)), UInt64(max(0, snapshot.total)))
     }
 
     /// B11: 获取文件系统类型（如 apfs、hfs、smbfs 等）

@@ -216,14 +216,14 @@ extension MainWindowController {
         return nil
     }
 
+    /// 卷可用空间文案（Plan 10A · T4）。
+    ///
+    /// 旧实现读 `FileAttributeKey.systemFreeSize`（严格空闲），侧栏读 `statfs.f_bavail`，
+    /// 新建卡读 `volumeAvailableCapacityForImportantUsage` —— 同一块盘三个数。
+    /// 现在三处共用 `FFDiskSpaceProvider`，且格式化也走它的唯一出口。
     private static func readDiskFreeSpace(_ path: String) -> String? {
-        do {
-            let attrs = try FileManager.default.attributesOfFileSystem(forPath: path)
-            if let freeSize = attrs[.systemFreeSize] as? UInt64 {
-                return ByteCountFormatter.string(fromByteCount: Int64(freeSize), countStyle: .file) + " 可用"
-            }
-        } catch {}
-        return nil
+        guard let snapshot = FFDiskSpaceProvider.current(forPath: path) else { return nil }
+        return snapshot.availableSuffixText
     }
 
     /// N06（2026-12-02）：底坞「移动到」的全部目标 —— 卡池里除自己以外每一张可写目录卡。

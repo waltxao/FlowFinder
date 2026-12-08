@@ -127,6 +127,6 @@ final class FFDockVisibilityTests: XCTestCase {
 
         XCTAssertTrue(controller.leftDetailsBarForTesting?.isHidden ?? false)
         XCTAssertTrue(controller.leftToolsHost.isHidden)
-        FFSettingsToolPage.shared.detach()
+        FFSettingsPaneHost.shared.detach()
     }
 }

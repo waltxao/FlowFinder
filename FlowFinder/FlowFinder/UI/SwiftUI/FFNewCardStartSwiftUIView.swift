@@ -73,6 +73,10 @@ struct FFNewCardStartSwiftUIView: View {
 
     @State private var directInput: String = ""
     @State private var recents: [String] = FFRecentFolders.liveEntries()
+    /// Plan 10A · T4：卷可用空间的**缓存快照**。
+    /// `FFDiskSpaceProvider` 命中缓存时同步给值、未命中时后台回填并回调；
+    /// 这里存一份触发重绘，保证「首帧显示外置卷 → 一帧后变成 300.4 GB 可用」。
+    @State private var diskSnapshots: [String: FFDiskSpaceProvider.Snapshot] = [:]
 
     /// 正文最大宽：再宽就散，再窄三列磁贴会挤成两行。
     static let contentWidth: CGFloat = 620
@@ -101,7 +105,10 @@ struct FFNewCardStartSwiftUIView: View {
         }
         .scrollIndicators(.never)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear { recents = FFRecentFolders.liveEntries() }
+        .onAppear {
+            recents = FFRecentFolders.liveEntries()
+            prefetchVolumeDiskSpace()
+        }
     }
 
     // MARK: 直达栏
@@ -260,7 +267,8 @@ struct FFNewCardStartSwiftUIView: View {
         append("下载", "arrow.down.circle", home.appendingPathComponent("Downloads"), detail: "用户目录")
         append("文稿", "doc.text", home.appendingPathComponent("Documents"), detail: "用户目录")
         append("应用程序", "square.grid.2x2", URL(fileURLWithPath: "/Applications"), detail: "本机应用")
-        let keys: [URLResourceKey] = [.volumeNameKey, .volumeAvailableCapacityForImportantUsageKey]
+        // 只取卷名：容量已统一由 `FFDiskSpaceProvider` 提供（同一块盘不再两套读数）。
+        let keys: [URLResourceKey] = [.volumeNameKey]
         let volumes = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys,
                                            options: [.skipHiddenVolumes]) ?? []
         for url in volumes {
@@ -268,14 +276,39 @@ struct FFNewCardStartSwiftUIView: View {
             let name = values?.volumeName ?? url.lastPathComponent
             guard !name.isEmpty else { continue }
             // R03：外置卷副信息＝可用容量（用户真正关心的「能不能放」），不是路径。
-            let free = values?.volumeAvailableCapacityForImportantUsage ?? 0
-            let detail = free > 0
-                ? ByteCountFormatter.string(fromByteCount: free, countStyle: .file) + " 可用"
-                : "外置卷"
+            // Plan 10A · T4：不再就地读 resourceValues —— 这里原本是第三套读数，
+            // 与侧栏/底坞不是同一个数，也不是同一种格式化。改走统一 Provider 的缓存快照，
+            // 命中不到时先显示「外置卷」，后台读到值后由卷列表下一次刷新补上。
+            // 只读 @State 快照（由 `prefetchVolumeDiskSpace()` 在后台读齐）。
+            // 不在 body 里发请求：body 每帧都会重算，发起后台刷新等于每帧都排队。
+            let detail = diskSnapshots[url.path]?.availableSuffixText ?? "外置卷"
             items.append(FFNewCardPlace(id: url.path, name: name, symbol: "externaldrive",
                                         url: url, detail: detail))
         }
         return items
+    }
+
+    /// Plan 10A · T4：首帧就把各卷的可用空间读齐（后台读，主线程只收结果）。
+    ///
+    /// 为什么不在 body 里同步读：`commonPlaces` 每次重算都会跑，同步 IO 落在主线程上；
+    /// 失联 SMB 卷的 `resourceValues` 会阻塞数秒（M00 已记录过同类冻结）。
+    /// 这里一次性把挂载卷的读数在后台拿全，状态更新后卡片自然重绘，
+    /// 于是「外置卷」这句话不会停在屏幕上，也不会与侧栏/底坞不一致。
+    private func prefetchVolumeDiskSpace() {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.volumeNameKey]
+        let volumes = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys,
+                                           options: [.skipHiddenVolumes]) ?? []
+        let paths = volumes.map(\.path)
+        guard !paths.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            var result: [String: FFDiskSpaceProvider.Snapshot] = [:]
+            for path in paths {
+                if let snapshot = FFDiskSpaceProvider.current(forPath: path) { result[path] = snapshot }
+            }
+            guard !result.isEmpty else { return }
+            DispatchQueue.main.async { diskSnapshots = result }
+        }
     }
 
     // MARK: 最近访问

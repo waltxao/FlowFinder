@@ -58,26 +58,25 @@ final class FFSettingsPolishTests: XCTestCase {
         XCTAssertLessThan(dark, 0.5, "深色外观下未选中卡片必须跟着变深，实测 \(dark)")
     }
 
-    /// 侧栏 7 个分区同样看不出当前在哪一页（R4-04 实测：选中行的玻璃描边
-    /// 叠在侧栏底色上完全不可见）。行视图必须自己画出可分辨、可回退的选中态。
+    /// 侧栏分区此前看不出当前在哪一页（R4-04 实测：选中态描边叠在侧栏底色上完全不可见）。
+    ///
+    /// Plan 10A · T6：AppKit 的 `FFSettingsSidebarRow` 随旧设置窗一起物理删除；
+    /// 现在导航项是 SwiftUI 自绘（强调色柔底 + 图标同色），选中态由 `FFSettingsNavigationState`
+    /// 记账。这里改为守「选中态真的可回退」这条语义不变量（那才是旧缺陷本身）。
+    @MainActor
     func testSettingsSidebarRowShowsSelection() {
-        let row = FFSettingsSidebarRow(title: "通用", icon: .settings)
-        let idleBorder = row.layer?.borderWidth ?? 0
-        let idleBackground = row.layer?.backgroundColor
-        let idleText = row.textField?.textColor
-        let idleTint = row.imageView?.contentTintColor
+        let state = FFSettingsNavigationState.shared
+        state.resetHistoryForTesting(to: .general)
+        XCTAssertEqual(state.selection, .general)
+        XCTAssertFalse(state.canGoBack, "刚重置时不应有后退历史")
 
-        row.isSelectedRow = true
-        XCTAssertGreaterThan(row.layer?.borderWidth ?? 0, idleBorder, "选中行描边必须更重")
-        XCTAssertNotEqual(row.layer?.backgroundColor, idleBackground, "选中行必须有底色")
-        XCTAssertNotEqual(row.textField?.textColor, idleText, "选中行文字要换成强调色")
-        XCTAssertNotEqual(row.imageView?.contentTintColor, idleTint, "选中行图标要换成强调色")
+        state.select(.about)
+        XCTAssertEqual(state.selection, .about, "切分类必须落位")
+        XCTAssertTrue(state.canGoBack, "切过分类必须能后退（选中态可回退）")
 
-        row.isSelectedRow = false
-        XCTAssertEqual(row.layer?.borderWidth, idleBorder, "取消选中后描边必须收回")
-        XCTAssertEqual(row.layer?.backgroundColor, idleBackground, "取消选中后底色必须还原")
-        XCTAssertEqual(row.textField?.textColor, idleText, "取消选中后文字必须还原")
-        XCTAssertEqual(row.imageView?.contentTintColor, idleTint, "取消选中后图标必须还原")
+        state.select(.general)
+        XCTAssertEqual(state.selection, .general, "必须能切回原分类")
+        state.resetHistoryForTesting(to: .general)
     }
 
     /// 「主题」分区图标与「深色」选项图标都是月亮，同一屏出现两次同形异义。
@@ -190,14 +189,14 @@ final class FFSettingsPolishTests: XCTestCase {
     /// 「当前目录 / 全局搜索」段控件已经决定了搜索位置，
     /// 「全部范围 / 当前位置 / 指定位置」popup 在本地模式下与它完全同义。
     func testScopePopupOnlyAppliesToGlobalSearch() {
-        XCTAssertFalse(SearchPanelController.showsScopePopup(for: .local))
-        XCTAssertTrue(SearchPanelController.showsScopePopup(for: .global))
+        XCTAssertFalse(FFSearchPanelFormat.showsScopePopup(for: .local))
+        XCTAssertTrue(FFSearchPanelFormat.showsScopePopup(for: .global))
     }
 
     /// 类型筛选同时存在于工具栏 popup 与左侧「文件类型」复选框组，两处取交集，
     /// 用户看不出它们的关系。工具栏只保留时间一档，类型交给侧栏。
     func testToolbarFilterPopupsExcludeType() {
-        XCTAssertEqual(SearchPanelController.toolbarFilterKinds, [.time])
+        XCTAssertEqual(FFSearchPanelFormat.toolbarFilterKinds, [.time])
     }
 
     // MARK: - G04 强调色：7 色预设 + 系统原生取色

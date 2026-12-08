@@ -1165,8 +1165,8 @@ extension MainWindowController: PaneTabStripDelegate {
                 FFTagManagerToolPage.shared.attach(to: ownedHost)
             case .taskCenter:
                 // R08d（2026-12-03，Plan 05）· 方案 10A：任务中心换成 SwiftUI 液态玻璃任务流。
-                // 老 `FFTaskCenterToolPage` / `TaskPanelWindowController` 一律保留（⌘0 独立窗
-                // 仍走它，有既有单测），这里只把**卡片内**的渲染换掉。
+                // Plan 10A · T6：旧的 `FFTaskCenterToolPage` / `TaskPanelWindowController`
+                // 已物理删除（⌘0 与卡片流现在都经 `FFTaskCenterPaneHost` 用同一张 SwiftUI 卡）。
                 var taskView = FFTaskCenterCardSwiftUIView()
                 taskView.onReveal = { [weak self] path in
                     self?.revealTaskLocation(path: path)
@@ -1542,13 +1542,13 @@ extension MainWindowController: PaneTabStripDelegate {
                 return
             }
             if store.active.toolID == .settings {
-                FFSettingsToolPage.shared.attach(to: host)
+                FFSettingsPaneHost.shared.attach(to: host)
             } else if store.active.toolID == .tagManager {
                 FFTagManagerToolPage.shared.attach(to: host)
             } else if store.active.toolID == .duplicateScan {
                 FFDuplicateScanToolPage.shared.attach(to: host)
             } else if store.active.toolID == .taskCenter {
-                FFTaskCenterToolPage.shared.attach(to: host)
+                FFTaskCenterPaneHost.shared.attach(to: host)
             } else if store.active.toolID == .preview {
                 FFPreviewToolPage.shared.attach(to: host)
             } else if store.active.toolID == .welcome {

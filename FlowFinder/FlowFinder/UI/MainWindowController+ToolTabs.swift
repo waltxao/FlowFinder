@@ -68,7 +68,7 @@ extension MainWindowController {
                 return false
             }
             let alreadyActive = store.activeIndex == index
-            FFSettingsToolPage.shared.attach(to: host)
+            FFSettingsPaneHost.shared.attach(to: host)
             activatePane(side)
             if alreadyActive {
                 applyActiveTabContent(side: side)
@@ -92,7 +92,7 @@ extension MainWindowController {
         var session = PaneTabSession(state: toolTabState(for: side))
         session.content = .tool(.settings)
         store.add(session)
-        FFSettingsToolPage.shared.attach(to: host)
+        FFSettingsPaneHost.shared.attach(to: host)
         // M01A（2026-12-02）：必须先切 activePane 再 loadActiveTab。
         // loadActiveTab 内部要跑 syncDeckCards → configure(focusedSlot:)，而 syncDeckCards 的
         // focused 是「activePane 那一侧的活动标签」。旧顺序（load 在前、activate 在后）会让
@@ -399,7 +399,7 @@ extension MainWindowController {
                 return false
             }
             let alreadyActive = store.activeIndex == index
-            FFTaskCenterToolPage.shared.attach(to: host)
+            FFTaskCenterPaneHost.shared.attach(to: host)
             activatePane(side)
             if alreadyActive {
                 applyActiveTabContent(side: side)
@@ -422,7 +422,7 @@ extension MainWindowController {
         var session = PaneTabSession(state: toolTabState(for: side))
         session.content = .tool(.taskCenter)
         store.add(session)
-        FFTaskCenterToolPage.shared.attach(to: host)
+        FFTaskCenterPaneHost.shared.attach(to: host)
         // P0-6（2026-12-03）：与 addSettingsTab 同构 —— 必须先切 activePane 再 loadActiveTab。
         // loadActiveTab 内部的 syncDeckCards 用「activePane 那一侧的活动标签」算焦点，
         // 顺序写反会让刚开的工具卡落在视口外、顶栏药丸仍指着上一张卡（实测：正文是插件中心，
@@ -435,7 +435,7 @@ extension MainWindowController {
 
     func syncTaskCenterPageAttachment() {
         let has = hasToolTab(.taskCenter)
-        if !has { FFTaskCenterToolPage.shared.detach() }
+        if !has { FFTaskCenterPaneHost.shared.detach() }
     }
 
     // MARK: - 文件预览（L1 第三轴）
@@ -660,7 +660,7 @@ extension MainWindowController {
             store?.tabs.contains { $0.toolID == .settings } ?? false
         }
         if !hasSettings {
-            FFSettingsToolPage.shared.detach()
+            FFSettingsPaneHost.shared.detach()
         }
     }
 

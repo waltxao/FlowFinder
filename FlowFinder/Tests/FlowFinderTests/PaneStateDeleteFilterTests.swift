@@ -161,7 +161,7 @@ final class PaneStateDeleteFilterTests: XCTestCase {
 // 1. PaneState → 呈现描述（loading/empty/error/operation/content 全变体，纯函数）
 // 2. loadDirectory 真流：loading→ready、空目录、error→retry 恢复（依赖 dylib）
 // 3. DeleteConfirmDialog 统一入口：确认决策纯函数 + "不再询问"跳过 + 无窗口回退
-// 4. SearchPanelController.detailsText：无选中占位 / 选中结果详情（纯函数）
+// 4. FFSearchPanelFormat.detailsText：无选中占位 / 选中结果详情（纯函数）
 // 5. 内容索引状态映射：unavailable/empty/ready/indexing/error/cancelled（纯函数）
 //
 // 说明：因 pbxproj 冻结（T11 已完成 target 接入），本任务测试扩展在本文件
@@ -621,13 +621,13 @@ final class DuplicateScanBrowseRegressionTests: XCTestCase {
 final class SearchPanelDetailsTests: XCTestCase {
 
     func testDetailsTextNoSelection() {
-        XCTAssertEqual(SearchPanelController.detailsText(for: nil), "选择一个结果以查看详情")
+        XCTAssertEqual(FFSearchPanelFormat.detailsText(for: nil), "选择一个结果以查看详情")
     }
 
     func testDetailsTextWithResult() {
         let result = FFSearchResult(path: "/Users/test/报告.pdf", name: "报告.pdf",
                                     size: 2048, modified: 1_700_000_000, isDir: false)
-        let text = SearchPanelController.detailsText(for: result)
+        let text = FFSearchPanelFormat.detailsText(for: result)
         XCTAssertFalse(text.contains("选择一个结果"), "选中后不应保留静态占位文案")
         XCTAssertTrue(text.contains("报告.pdf"))
         XCTAssertTrue(text.contains("/Users/test/报告.pdf"))
@@ -635,37 +635,37 @@ final class SearchPanelDetailsTests: XCTestCase {
     }
 
     func testContentIndexStatusUnavailable() {
-        let d = SearchPanelController.contentIndexStatusDescriptor(status: .unavailable, stats: nil)
+        let d = FFSearchPanelFormat.contentIndexStatusDescriptor(status: .unavailable, stats: nil)
         XCTAssertEqual(d.label, "内容搜索不可用")
         XCTAssertFalse(d.showsProgress)
         XCTAssertFalse(d.showsActionButton)
     }
 
     func testContentIndexStatusMapping() {
-        let empty = SearchPanelController.contentIndexStatusDescriptor(status: .empty, stats: nil)
+        let empty = FFSearchPanelFormat.contentIndexStatusDescriptor(status: .empty, stats: nil)
         XCTAssertEqual(empty.label, "内容索引尚未构建")
         XCTAssertEqual(empty.actionTitle, "构建索引")
 
         let readyStats = ContentIndexStats(json: #"{"status":2,"paused":false,"document_count":42}"#)
-        let ready = SearchPanelController.contentIndexStatusDescriptor(status: .ready, stats: readyStats)
+        let ready = FFSearchPanelFormat.contentIndexStatusDescriptor(status: .ready, stats: readyStats)
         XCTAssertTrue(ready.label.contains("42"))
         XCTAssertEqual(ready.actionTitle, "重建")
         XCTAssertFalse(ready.showsProgress)
 
-        let indexing = SearchPanelController.contentIndexStatusDescriptor(status: .indexing, stats: nil)
+        let indexing = FFSearchPanelFormat.contentIndexStatusDescriptor(status: .indexing, stats: nil)
         XCTAssertTrue(indexing.showsProgress)
         XCTAssertEqual(indexing.actionTitle, "取消")
 
         let pausedStats = ContentIndexStats(json: #"{"status":1,"paused":true,"document_count":0}"#)
-        let indexingPaused = SearchPanelController.contentIndexStatusDescriptor(status: .indexing, stats: pausedStats)
+        let indexingPaused = FFSearchPanelFormat.contentIndexStatusDescriptor(status: .indexing, stats: pausedStats)
         XCTAssertEqual(indexingPaused.actionTitle, "继续")
 
         let errorStats = ContentIndexStats(json: #"{"status":3,"error":"数据库损坏"}"#)
-        let error = SearchPanelController.contentIndexStatusDescriptor(status: .error, stats: errorStats)
+        let error = FFSearchPanelFormat.contentIndexStatusDescriptor(status: .error, stats: errorStats)
         XCTAssertTrue(error.label.contains("数据库损坏"))
         XCTAssertEqual(error.actionTitle, "重试")
 
-        let cancelled = SearchPanelController.contentIndexStatusDescriptor(status: .cancelled, stats: nil)
+        let cancelled = FFSearchPanelFormat.contentIndexStatusDescriptor(status: .cancelled, stats: nil)
         XCTAssertEqual(cancelled.label, "内容索引构建已取消")
         XCTAssertEqual(cancelled.actionTitle, "继续构建")
     }

@@ -31,7 +31,7 @@ struct FFCardOverviewSwiftUIView: View {
         }
     }
 
-    /// 一格的数据（与 AppKit 版 `FFCardOverviewOverlayView.Tile` 同构，字段向后兼容）。
+    /// 一格的数据。Plan 10A · T6 起这是总览磁贴的**唯一**定义（AppKit 版已物理删除）。
     struct Tile: Identifiable {
         let id: UUID
         let title: String
@@ -122,13 +122,24 @@ struct FFCardOverviewSwiftUIView: View {
     /// 浮层上完全隐身（用户看不出这里能打字）。这里用显式聚焦状态 + 可见输入框外壳。
     @FocusState private var namingFieldFocused: Bool
 
-    private var filtered: [Tile] {
+    /// 过滤语义的唯一实现（Plan 10A · T6：AppKit 总览退役后，搜索过滤必须仍可被断言）。
+    /// 标题命中或副标题命中即保留；大小写不敏感。
+    static func filteredTiles(_ tiles: [Tile], query: String) -> [Tile] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return tiles }
         return tiles.filter {
             $0.title.localizedCaseInsensitiveContains(q) || $0.subtitle.localizedCaseInsensitiveContains(q)
         }
     }
+
+    /// 网格列定义（唯一真源）：`.adaptive` 意味着**任何**卡片数都自动等分，
+    /// 不可能再出现旧 AppKit 版 `NSGridView` 那种「1071pt + 215pt」畸形行 ——
+    /// 因为它按可用宽度算列数，尾部空列会吃掉等分宽度。
+    static let gridColumns: [GridItem] = [
+        GridItem(.adaptive(minimum: minTileWidth, maximum: 340), spacing: gridGap)
+    ]
+
+    private var filtered: [Tile] { Self.filteredTiles(tiles, query: query) }
 
     /// 等比缩略卡高度：由宽高比与当前网格可用宽度反推，保证「像一张真卡」而不是一条横幅。
     private var tileHeight: CGFloat {
@@ -142,10 +153,7 @@ struct FFCardOverviewSwiftUIView: View {
             if !savedSets.isEmpty { savedSetBar }
             if isPickingSet || renamingSetID != nil { namingBar }
             ScrollView {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: Self.minTileWidth, maximum: 340), spacing: Self.gridGap)],
-                    spacing: Self.gridGap
-                ) {
+                LazyVGrid(columns: Self.gridColumns, spacing: Self.gridGap) {
                     ForEach(filtered) { tile in
                         tileView(tile)
                     }
@@ -213,13 +221,18 @@ struct FFCardOverviewSwiftUIView: View {
     }
 
     /// N05：常驻「常用卡组」胶囊条 —— 点一下就把整组卡片恢复出来。
+    ///
+    /// Plan 10A · T6：**不横向滚**（全仓铁笼第 11 项）。旧实现用
+    /// `ScrollView(.horizontal)` 铺一排胶囊，卡组一多右侧就被裁、滚动条又被藏起来，
+    /// 用户看不到第 4 组之后的任何卡组。现在按可用宽度自动折行：全都在场、都在可点范围内。
     private var savedSetBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        FFWrapLayout(spacing: 6) {
             HStack(spacing: 6) {
                 Text("常用卡组")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
-                ForEach(savedSets) { set in
+            }
+            ForEach(savedSets) { set in
                     Button {
                         onApplySet?(set.id)
                     } label: {
@@ -253,10 +266,9 @@ struct FFCardOverviewSwiftUIView: View {
                         Divider()
                         Button("删除") { onDeleteSet?(set.id) }
                     }
-                }
             }
-            .padding(.bottom, 8)
         }
+        .padding(.bottom, 8)
     }
 
     /// N05：收藏勾选 + 命名条（进入勾选模式或正在重命名时展开）。

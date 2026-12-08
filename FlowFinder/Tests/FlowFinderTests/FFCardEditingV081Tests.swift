@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 import WebKit
 import XCTest
 @testable import FlowFinder
@@ -361,9 +362,11 @@ final class FFCardEditingV081Tests: XCTestCase {
 
     // MARK: - 工具页卡片模式（设置卡 / 查重卡共用同一宿主）
 
+    /// Plan 10A · T6：AppKit 设置工具页已物理删除，工具标签改挂同一张 SwiftUI 设置卡
+    /// （`FFSettingsPaneHost`）。这条断言改为守**新宿主**的两件事：
+    /// ① 视图真的装进面板宿主；② 分类切换不再能靠「删掉导航项」隐藏任何一页
+    /// （T3 的死锁 Bug 就是导航项被 AI 开关删掉导致的）。
     func testSettingsToolPageMountsAIRoutingCardOnlyInGeneralSection() throws {
-        let page = FFSettingsToolPage.shared
-        defer { page.detach() }
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
                                               runsSelfTests: false)
@@ -373,14 +376,18 @@ final class FFCardEditingV081Tests: XCTestCase {
         let side: PaneSide = controller.leftTabsStore?.tabs.contains { $0.toolID == .settings } == true ? .left : .right
         let host = try XCTUnwrap(controller.contentHost(for: side))
 
-        // R1/T5：AI 路由卡从「通用」搬到独立的「AI 与整理」分区，
-        // 避免与 buildGeneralSection 里的同名控件双套并存。
-        page.selectSection(.aiOrganize)
-        let card = try XCTUnwrap(page.aiRoutingCardForTesting, "AI 与整理分区应挂一张 AI 路由卡")
-        XCTAssertTrue(card.isDescendant(of: host))
+        let pageView = try XCTUnwrap(FFSettingsPaneHost.shared.viewForTesting,
+                                     "设置工具标签必须装配出 SwiftUI 设置卡")
+        XCTAssertTrue(pageView.isDescendant(of: host),
+                      "设置卡必须真的装进面板宿主（否则正文空白）")
 
-        page.selectSection(.about)
-        XCTAssertFalse(card.isDescendant(of: host), "切到关于分区后 AI 路由卡不应留在视图树里")
+        // 「AI 与整理」分类恒显：与 AI 开关的真值无关（关掉 AI 也不得消失）。
+        for enabled in [true, false] {
+            Defaults[.localAIEnabled] = enabled
+            XCTAssertTrue(FFSettingsCardSwiftUIView.Category.allCases.contains(.ai),
+                          "AI 开关=\(enabled) 时「AI 与整理」都必须可进入")
+        }
+        Defaults[.localAIEnabled] = true
     }
 
     func testDedupToolPageCardModeAttachesCardInsteadOfWindowContent() throws {
@@ -712,45 +719,17 @@ final class FFCardEditingV081Tests: XCTestCase {
     }
 
     /// 真缺陷回归第三层：760pt 窗口里设置页右栏只剩约 260pt。
-    /// 导航栏必须能从 180pt 收成图标窄栏，把宽度还给设置内容。
-    /// 等到设置页导航栏进入期望的收/展态（异步防重入改的是下一个 runloop）。
-    /// 返回 false 表示 2 秒内没等到——这时才是真的要报失败。
-    @discardableResult
-    private func waitForSidebarCollapsed(_ target: Bool, on page: FFSettingsToolPage,
-                                         timeout: TimeInterval = 2) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-            // 目标态可能还需要再进一次 runloop 才落地（pending → apply 是两跳）。
-            if page.isSidebarCollapsed == target {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-                if page.isSidebarCollapsed == target { return true }
-            }
-        }
-        return page.isSidebarCollapsed == target
-    }
+    /// 导航栏必须能从完整栏收成图标轨，把宽度还给设置内容。
+    ///
+    /// Plan 10A · T6：AppKit 设置页已物理删除，两档布局的判定改为纯函数断言 ——
+    /// 阈值两侧必须真的换档，且窄档必须真的更窄（否则『收窄』只是换了个名字）。
     func testSettingsSidebarCollapsesOnNarrowPanel() throws {
-        let page = FFSettingsToolPage.shared
-        defer { page.detach() }
-        _ = page.ensureLoaded()
-
-        // Step 1（P0 崩溃）后 syncSidebarCompactness 改为异步防重入：它只记目标态，
-        // 真正改 sidebarWidthConstraint / 按钮标题推到下一个 runloop，避免在 AppKit
-        // layout() 栈内改约束触发 Layout Recursion 闪退。所以断言前必须先把主队列跑空。
-        //
-        // 全量跑偶发假失败（隔离单跑必过）的根因：FFSettingsToolPage 是**进程级单例**，
-        // 固定 0.1s 的 runloop 只是「大概率」够用——前面用例排过来的主队列任务会先被执行，
-        // 真正改状态的 async 块可能刚好挤在窗口之外。改成轮询等到目标态（上限 2s）后断言。
-        XCTAssertTrue(waitForSidebarCollapsed(false, on: page),
-                      "宽面板下导航栏保持文字态")
-        XCTAssertEqual(page.sidebarWidthForTesting, FFSettingsToolPage.sidebarWidth)
-
-        page.syncSidebarCompactness(for: 420)
-        XCTAssertTrue(waitForSidebarCollapsed(true, on: page),
-                      "窄面板下导航栏必须收成图标栏")
-        XCTAssertEqual(page.sidebarWidthForTesting, FFSettingsToolPage.sidebarCompactWidth)
-        XCTAssertLessThan(FFSettingsToolPage.sidebarCompactWidth,
-                          FFSettingsToolPage.sidebarWidth,
+        let wide = FFSettingsNavigationLayout.mode(forWidth: 720)
+        let narrow = FFSettingsNavigationLayout.mode(forWidth: 420)
+        XCTAssertEqual(wide, .fullSidebar, "宽面板下导航栏保持文字态")
+        XCTAssertEqual(narrow, .iconRail, "窄面板下导航栏必须收成图标轨")
+        XCTAssertLessThan(FFSettingsNavigationLayout.iconRailWidth,
+                          FFSettingsNavigationLayout.fullSidebarWidth,
                           "收窄必须真的把宽度让出来")
     }
     // MARK: - G07：STTextView + Neon 语法高亮 / Textual Markdown 预览

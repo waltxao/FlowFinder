@@ -231,15 +231,18 @@ struct FFSettingsCardSwiftUIView: View {
         // P02-2：玻璃档位状态已随开关一起移除。
     }
 
-    /// L03（Plan 09 · M2）：插件关闭时**整段隐藏**「AI 与整理」。
+    /// Plan 10A · T3：「AI 与整理」一级分类**恒显**（死锁 Bug 根治）。
     ///
-    /// 旧实现无论 AI 开关如何都列出这一页 —— 用户关掉 AI 后点进去只能看到一排
-    /// 灰掉的说明，等于把「已停用」当成一个功能入口摆在导航里。现在按真实开关过滤：
-    /// 关闭即不出现（也不占用窄卡那一段纵向列表）。
+    /// L03（Plan 09 · M2）曾按 `Defaults[.localAIEnabled]` 过滤掉这一页，理由写得像合理：
+    /// 「关掉 AI 后点进去只能看到一排灰掉的说明」。真机走查发现它是个死锁：
+    /// 用户在「AI 与整理」里把引擎选成「仅本地规则」→ 该开关落盘为 false →
+    /// 整页从导航里消失（包括用户当时正看着的那一页），而重新打开 AI 的唯一入口
+    /// 又在那一页里 —— 用户被永久锁在「仅本地规则」，只能靠删偏好自救。
+    ///
+    /// 现在「仅本地规则」只关闭 AI 引擎与底坞 AI 光效，不是「隐藏设置」的同义词：
+    /// 分类恒在，用户随时能切回「本地离线 AI」或「第三方 API」。
     private var visibleCategories: [Category] {
-        Category.allCases.filter { category in
-            category != .ai || Defaults[.localAIEnabled]
-        }
+        Category.allCases
     }
 
     var body: some View {

@@ -190,8 +190,15 @@ final class FFWindowInteractionSmokeTests: XCTestCase {
                                         userInfo: ["section": "about"])
         controller.window?.contentView?.layoutSubtreeIfNeeded()
 
-        XCTAssertNotEqual(SettingsWindowController.shared.window?.isVisible, true,
-                          "旧设置窗口不得再被弹出（P02-3 收口为单套 SwiftUI 设置卡）")
+        // Plan 10A · T6：旧 AppKit 设置窗已物理删除 —— 「不得再被弹出」这条断言
+        // 从「运行时不应出现」升级为「编译期不可能出现」。这里改守真正的用户可见结果：
+        // 设置必须落在卡片流里的一张卡上（而不是任何独立窗口）。
+        let settingsCards = [controller.leftTabsStore, controller.rightTabsStore,
+                             controller.thirdTabsStore]
+            .compactMap { $0 }
+            .filter { store in store.tabs.contains { $0.toolID == .settings } }
+        XCTAssertFalse(settingsCards.isEmpty,
+                       "设置请求必须落成窗口内的一张设置卡（旧独立设置窗已在 10A 删除）")
 
         let routedToCard = [controller.leftTabsStore, controller.rightTabsStore, controller.thirdTabsStore]
             .compactMap { $0 }

@@ -68,8 +68,8 @@ final class FFMenuContractTests: XCTestCase {
     func testToolWindowTitlesMatchTheirEntryNames() throws {
         XCTAssertEqual(DuplicateScanWindowController.shared.window?.title,
                        FFNaming.duplicateScanBase, "窗口标题与侧栏/菜单不一致")
-        XCTAssertEqual(TaskPanelWindowController.shared.window?.title,
-                       FFNaming.taskCenterBase, "窗口标题与侧栏/菜单不一致")
+        // Plan 10A · T6：任务面板独立窗已物理删除（⌘0 现在开同一张 SwiftUI 任务卡），
+        // 它的标题一致性由菜单项 + 卡片头两处保证，不再有窗口可断言。
         XCTAssertEqual(ConnectServerDialog { _ in }.title,
                        FFNaming.connectServerBase, "对话框标题写「连接到服务器」，菜单写「连接服务器…」")
     }

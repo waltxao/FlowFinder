@@ -301,19 +301,19 @@ final class FFHybridSearchV081Tests: XCTestCase {
         XCTAssertTrue(SearchMode.semantic.requiresContentIndex);
         XCTAssertFalse(SearchMode.local.requiresContentIndex);
         XCTAssertFalse(SearchMode.global.requiresContentIndex);
-        XCTAssertTrue(SearchPanelController.showsScopePopup(for: .semantic), "语义检索要能限定范围");
-        XCTAssertFalse(SearchPanelController.showsScopePopup(for: .local));
+        XCTAssertTrue(FFSearchPanelFormat.showsScopePopup(for: .semantic), "语义检索要能限定范围");
+        XCTAssertFalse(FFSearchPanelFormat.showsScopePopup(for: .local));
     }
 
     func testSemanticDetailsTextAppendsSnippet() {
         let result = FFSearchResult(path: "/tmp/a.md", name: "a.md", size: 10, modified: 1_700_000_000, isDir: false)
-        let plain = SearchPanelController.semanticDetailsText(for: result, snippet: nil)
+        let plain = FFSearchPanelFormat.semanticDetailsText(for: result, snippet: nil)
         XCTAssertFalse(plain.contains("命中片段"), "没有片段时不得凭空造一行");
-        let withSnippet = SearchPanelController.semanticDetailsText(for: result, snippet: "年度发票 报销")
+        let withSnippet = FFSearchPanelFormat.semanticDetailsText(for: result, snippet: "年度发票 报销")
         XCTAssertTrue(withSnippet.contains("命中片段：年度发票 报销"));
         XCTAssertTrue(withSnippet.hasPrefix(plain), "片段是附加，不替换原标题行");
-        XCTAssertEqual(SearchPanelController.semanticDetailsText(for: nil, snippet: "x"),
-                       SearchPanelController.detailsText(for: nil));
+        XCTAssertEqual(FFSearchPanelFormat.semanticDetailsText(for: nil, snippet: "x"),
+                       FFSearchPanelFormat.detailsText(for: nil));
     }
 
     // MARK: - 混合检索端到端（真索引，需要 Rust 侧可用）

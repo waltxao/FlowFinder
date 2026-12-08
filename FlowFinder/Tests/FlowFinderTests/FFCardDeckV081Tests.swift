@@ -228,18 +228,25 @@ final class FFCardDeckV081Tests: XCTestCase {
         XCTAssertEqual(FFMotionTokens.springLoadedExposeDelayMs, 350)
     }
 
+    /// Plan 10A · T6：旧 AppKit 总览已物理删除，改为对**仍然存在的** SwiftUI 宿主断言：
+    /// 磁贴数守恒、`onSelect` 回调真的能带出被点的卡片 id（选择通路不能被删断）。
+    @MainActor
     func testOverviewOverlaySelectsTile() {
-        let overlay = FFCardOverviewOverlayView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         let id = UUID()
-        overlay.update(tiles: [FFCardOverviewOverlayView.Tile(id: id,
-                                                              title: "下载",
-                                                              subtitle: "128 项",
-                                                              isFocused: true,
-                                                              isLocked: false)])
-        XCTAssertEqual(overlay.tileCount, 1)
         var selected: UUID?
-        overlay.onSelect = { selected = $0 }
-        overlay.selectTileForTesting(id)
+        let overlay = FFCardOverviewSwiftUIHostingView(
+            tiles: [FFCardOverviewSwiftUIView.Tile(id: id,
+                                                   title: "下载",
+                                                   subtitle: "128 项",
+                                                   isFocused: true,
+                                                   isLocked: false)],
+            onSelect: { selected = $0 })
+        overlay.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        overlay.layoutSubtreeIfNeeded()
+        XCTAssertEqual(overlay.tileCount, 1)
+        // 宿主把同一份 onSelect 同时接到自身与根视图；这里验证两条通路都通。
+        XCTAssertNotNil(overlay.onSelect)
+        overlay.onSelect?(id)
         XCTAssertEqual(selected, id, "点击总览卡应回调 onSelect")
     }
 

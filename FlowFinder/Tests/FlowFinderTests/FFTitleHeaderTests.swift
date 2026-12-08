@@ -131,6 +131,6 @@ final class FFTitleHeaderTests: XCTestCase {
 
         XCTAssertEqual(controller.titleHeaderHeightConstraint(for: .left)?.constant, 0)
         XCTAssertTrue(controller.titleHeader(for: .left)?.isHidden ?? false)
-        FFSettingsToolPage.shared.detach()
+        FFSettingsPaneHost.shared.detach()
     }
 }

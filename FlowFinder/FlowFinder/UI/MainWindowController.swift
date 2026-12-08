@@ -300,17 +300,43 @@ final class FFSidebarRevealHost: NSView {
 
 // MARK: - MainWindowController
 
-/// 窗口级渐变画布（确认稿 ff-glass-scope）：侧栏/顶栏透明叠在其上，
-/// 列表卡片保持不透明白底；深色模式使用对应深色渐变。
+/// 窗口舞台色罩（Plan 10A · T2）：铺在 `.behindWindow` 磨砂之上、
+/// 卡片之下的一层**半透明**画布色。
+///
+/// 为什么是色罩而不是实底：窗口底层的 `NSVisualEffectView(.sidebar)` 已经把桌面壁纸
+/// 揉成柔和的 behind-window 磨砂（Gemini macOS 侧栏那层质感），但卡片之间的空隙若仍是
+/// 100% 不透明底色，磨砂就永远透不出来 —— 用户看到的照旧是一块死板的白/黑画布。
+/// 这里让画布只保留 **0.42（浅）/ 0.52（深）** 的遮盖力：桌面色彩能透上来形成氛围，
+/// 同时与前景卡片（纸面 alpha 0.86–0.96）仍拉开足够的明度差，悬浮感不丢。
+///
+/// 无障碍回退：系统「降低透明度」开启时磨砂本身会被系统压成实底，色罩若还是半透明，
+/// 壁纸会直接从色罩里透出来（对比度失控）。此时回退 `alpha = 1.0` 实底，
+/// 并监听 `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` 即时重绘。
 final class FFWindowCanvasGradientView: NSView {
+    /// 浅色遮盖力。
+    static let lightAlpha: CGFloat = 0.42
+    /// 深色遮盖力。
+    static let darkAlpha: CGFloat = 0.52
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
+        noteTokens.append(ffObserveSelector(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                            selector: #selector(handleAccessibilityDisplayOptionsChanged)))
         updateColors()
     }
 
     required init?(coder: NSCoder) { fatalError("FFWindowCanvasGradientView 不支持 IB 初始化") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    private var noteTokens: [FFNoteSelectorToken] = []
+
+    /// 测试钩子：当前色罩的实际遮盖力（1.0 = 实底回退）。
+    private(set) var canvasAlphaForTesting: CGFloat = 1.0
+    /// 测试钩子：当前是否处于「降低透明度」实底回退分支。
+    private(set) var isSolidFallbackForTesting = false
 
     override func makeBackingLayer() -> CALayer {
         let gradient = CAGradientLayer()
@@ -325,23 +351,37 @@ final class FFWindowCanvasGradientView: NSView {
         updateColors()
     }
 
+    @objc private func handleAccessibilityDisplayOptionsChanged() {
+        updateColors()
+    }
+
+    /// Plan 10A · T2：按当前外观与「降低透明度」系统开关解析遮盖力。
+    static func resolvedAlpha(isDark: Bool,
+                              reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) -> CGFloat {
+        guard !reduceTransparency else { return 1.0 }
+        return isDark ? darkAlpha : lightAlpha
+    }
+
     private func updateColors() {
         guard let gradient = layer as? CAGradientLayer else { return }
         var colors: [CGColor] = []
+        var alpha: CGFloat = 1.0
+        var solid = false
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            // P0：画布收敛为单一中性底色（深 #0C1119 / 浅 #E7ECF4），不再用蓝紫渐变。
-            // 卡片要「浮」在画布上，前提是画布与卡片有明确明度差；
-            // 旧的四色渐变既抢眼又让卡片边缘失去参照，悬浮感全无。
-            let base = FFCardSurface.canvasColor(isDark: isDark)
-            let palette: [NSColor] = [
-                base,
-                base.blended(withFraction: 0.04, of: isDark ? .white : .black) ?? base,
-                base
-            ]
+            solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            alpha = Self.resolvedAlpha(isDark: isDark, reduceTransparency: solid)
+            // P0：画布收敛为单一中性底色（深 #0C1119 / 浅 #DFE5EE），不用蓝紫渐变。
+            // 卡片要「浮」在画布上，前提是画布与卡片有明确明度差。
+            let base = FFCardSurface.canvasColor(isDark: isDark).withAlphaComponent(alpha)
+            let blendFraction: CGFloat = isDark ? 0.04 : 0.03
+            let mid = base.blended(withFraction: blendFraction, of: isDark ? .white : .black) ?? base
+            let palette: [NSColor] = [base, mid, base]
             gradient.locations = [0, 0.5, 1]
             colors = palette.map(\.cgColor)
         }
+        canvasAlphaForTesting = alpha
+        isSolidFallbackForTesting = solid
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.colors = colors
@@ -603,7 +643,7 @@ public class MainWindowController: NSWindowController {
     ///
     /// M8（2026-11-26）：渲染层换成 `FFCardOverviewSwiftUIHostingView`（内部 `LazyVGrid`）。
     /// AppKit 版 `NSGridView` 在 2 张卡时把网格排成 1093pt + 218pt，且要手写死值重刷外观；
-    /// SwiftUI 的 `.adaptive` 网格天然等宽、深浅色自适应。旧的 `FFCardOverviewOverlayView`
+    /// SwiftUI 的 `.adaptive` 网格天然等宽、深浅色自适应。旧的 AppKit 总览视图
     /// 保留不删（单测仍直接构造它做几何回归）。
     var cardOverview: FFCardOverviewSwiftUIHostingView?
 
@@ -798,6 +838,9 @@ public class MainWindowController: NSWindowController {
     internal var paneSplitView: FFSplitView!
     /// 主内容容器引用（ThemeManager 需设置 appearance 以确保选中高亮可见）
      var mainContainerView: NSView!
+    /// Plan 10A · T2：全窗 .behindWindow 磨砂背板（material = .sidebar）。
+    /// 它是窗口里唯一一层「吃壁纸」的材质；上方所有卡片/胶囊/圆钮只管自己那层玻璃。
+    var windowBackdropView: NSVisualEffectView!
     /// 拖动分栏时显示的宽度浮标（挂在 mainContainer，不能放进 NSSplitView）
      var dividerWidthBadge: FFDividerBadgeLabel!
     /// 诊断：鼠标事件监听器（必须强引用，否则会被立即释放）
@@ -1402,40 +1445,36 @@ public class MainWindowController: NSWindowController {
             taskProgressBarHeightConstraint,
         ])
 
-        // 窗口级液态玻璃背景：macOS 26+ 使用原生 NSGlassEffectView，旧版回退 NSVisualEffectView
-        // 修复 Bug 1：玻璃视图不直接作为 contentView（会拦截鼠标事件），
-        // 改用普通容器 NSView 包裹玻璃背景 + mainContainer 作为并列子视图
+        // 窗口级磨砂背景（Plan 10A · T2）：全窗统一 `NSVisualEffectView`。
+        //
+        // 为什么把 macOS 26 的 `NSGlassEffectView` 从这一层撤掉：窗口底铺一整张玻璃，
+        // 等于把「玻璃」变成墙纸 —— 上面每一张卡片、每一个胶囊、每一枚圆钮再挂玻璃时，
+        // 玻璃叠玻璃，Apple HIG 明令禁止（层与层之间失去明度差，真机读作一片糊）。
+        // 全窗底层本来就该是**磨砂背板**，玻璃只留给真正「浮起来」的控件。
+        //
+        // 参数取 `.sidebar` + `.behindWindow` + `.active`：这正是 Finder / Gemini 侧栏
+        // 那层质感 —— 桌面壁纸被揉成柔和色块而不是被镜像，前景卡片才有得可浮。
+        // 外观不锁死（`appearance` 跟随 `NSApp.appearance`，`.system` 时为 nil 自动跟系统）。
+        //
+        // 修复 Bug 1：磨砂视图不直接作为 contentView（会拦截鼠标事件），
+        // 改用普通容器 NSView 包裹磨砂背景 + mainContainer 作为并列子视图。
         let containerView = NSView()
         containerView.translatesAutoresizingMaskIntoConstraints = false
 
-        if #available(macOS 26.0, *) {
-            let glassView = NSGlassEffectView()
-            glassView.style = .regular
-            glassView.cornerRadius = 0  // 窗口级无圆角，由 FFWindowShape 管理窗口形状
-            glassView.appearance = NSApp.appearance
-            glassView.translatesAutoresizingMaskIntoConstraints = false
-            containerView.addSubview(glassView)
-            NSLayoutConstraint.activate([
-                glassView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-                glassView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-                glassView.topAnchor.constraint(equalTo: containerView.topAnchor),
-                glassView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
-            ])
-        } else {
-            let visualEffectView = NSVisualEffectView()
-            visualEffectView.material = .underWindowBackground
-            visualEffectView.blendingMode = .behindWindow
-            visualEffectView.state = .active
-            visualEffectView.appearance = NSApp.appearance
-            visualEffectView.translatesAutoresizingMaskIntoConstraints = false
-            containerView.addSubview(visualEffectView)
-            NSLayoutConstraint.activate([
-                visualEffectView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-                visualEffectView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-                visualEffectView.topAnchor.constraint(equalTo: containerView.topAnchor),
-                visualEffectView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
-            ])
-        }
+        let windowBackdrop = NSVisualEffectView()
+        windowBackdrop.material = .sidebar
+        windowBackdrop.blendingMode = .behindWindow
+        windowBackdrop.state = .active
+        windowBackdrop.appearance = NSApp.appearance
+        windowBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        containerView.addSubview(windowBackdrop)
+        NSLayoutConstraint.activate([
+            windowBackdrop.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            windowBackdrop.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            windowBackdrop.topAnchor.constraint(equalTo: containerView.topAnchor),
+            windowBackdrop.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+        ])
+        windowBackdropView = windowBackdrop
 
         // 确认稿 ff-glass-scope：侧栏/顶栏透明，需要一层带色渐变作玻璃底；
         // 列表卡片仍为不透明白底。
@@ -1555,6 +1594,11 @@ public class MainWindowController: NSWindowController {
             // 正常应为 0.95）。外观必须在**收到通知的此刻**快照下来，再带进 async。
             let targetAppearance = NSApp.appearance
             DispatchQueue.main.async {
+                // Plan 10A · T2：窗口磨砂背板的外观必须跟着主题走。
+                // 背板建窗时快照的是那一刻的 `NSApp.appearance`；不在这里点名重设，
+                // `.system` ↔ 显式深/浅切换后它会把旧外观的磨砂色一直留在窗口底，
+                // 于是画布色罩（已按新外观重算）与背板（旧外观）叠出一层脏色。
+                self?.windowBackdropView?.appearance = targetAppearance
                 // P9：卡片栈不保证收到 viewDidChangeEffectiveAppearance（真机实测 0 回调），
                 // 主题切换必须点名刷新，否则卡头停在浅色白带、下面列表却是深色。
                 self?.cardDeck.refreshAppearance(in: targetAppearance)

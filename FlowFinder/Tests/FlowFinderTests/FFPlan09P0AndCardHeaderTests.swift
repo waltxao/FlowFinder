@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import Defaults
 @testable import FlowFinder
 
 /// Plan 09 · M6：4 项 P0 根治 + 全局留白契约 + 目录卡头三档折叠 + 底坞细节的定向单测。
@@ -327,12 +328,31 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
     }
 
     /// AI 关闭时「AI 与整理」分区必须整体隐藏（不是灰掉）。
+    /// Plan 10A · T3 推翻了这条旧口径：按 AI 开关隐藏「AI 与整理」是个**死锁** ——
+    /// 用户在该页选「仅本地规则」→ 开关落盘 false → 整页（连同唯一的开关入口）消失，
+    /// 只能删偏好自救。现在分类恒显，这条断言改为守新的契约（并保留原意的一半：
+    /// 关闭 AI 后**引擎与底坞光效**要关，但页面必须在）。
+    @MainActor
     func testSettingsHidesAICategoryWhenDisabled() throws {
-        let source = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__FFSettingsCardSwiftUIView.swift"))
-        XCTAssertTrue(source.contains("private var visibleCategories"),
-                      "分区列表必须按真实开关过滤")
-        XCTAssertTrue(source.contains("category != .ai || Defaults[.localAIEnabled]"),
-                      "AI 关闭时该分区不得出现")
+        let state = FFSettingsNavigationState.shared
+        state.resetHistoryForTesting(to: .general)
+        defer {
+            Defaults[.localAIEnabled] = true
+            FFLocalAIKillSwitch.shared.apply(enabled: true)
+            state.resetHistoryForTesting(to: .general)
+        }
+
+        // 关掉 AI（等价于在「AI 与整理」里选「仅本地规则」）
+        FFLocalAIKillSwitch.shared.apply(enabled: false)
+        XCTAssertFalse(Defaults[.localAIEnabled], "关闭后持久层必须真的写 false")
+
+        // 分类恒显，且能切进去、也能切回来（死锁 Bug 的判别点）。
+        XCTAssertTrue(FFSettingsCardSwiftUIView.Category.allCases.contains(.ai),
+                      "AI 关闭时「AI 与整理」仍必须在导航里（否则用户被永久锁死）")
+        state.select(.ai)
+        XCTAssertEqual(state.selection, .ai, "必须能进入「AI 与整理」")
+        state.select(.general)
+        XCTAssertEqual(state.selection, .general, "必须能从「AI 与整理」切回")
     }
 
 

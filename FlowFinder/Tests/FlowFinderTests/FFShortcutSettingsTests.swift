@@ -50,7 +50,7 @@ final class FFShortcutSettingsTests: XCTestCase {
     /// 只能靠 `defaults write`。这条测试把「目录里出现的键位必须是合法可定制键」与
     /// 「AI / 终端两条必须在目录里」一起钉死。
     func testShortcutCatalogCoversAIAndTerminalAndHasNoUnknownKey() {
-        let catalog = SettingsWindowController.shortcutStorageKeysForTesting
+        let catalog = FFShortcutSettings.catalogStorageKeys
         XCTAssertEqual(Set(catalog).count, catalog.count, "快捷键目录不得出现重复键位")
 
         let customizable = Set(FFUserDefaultsKeys.allShortcutKeys)
