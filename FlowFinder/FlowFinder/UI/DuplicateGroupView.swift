@@ -69,6 +69,13 @@ class DuplicateGroupView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Step 4（P0 动态色清零）：组头底色是 CALayer 死值，切主题必须重解析。
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        headerView.layer?.backgroundColor = ffLayerColor(
+            NSColor.controlBackgroundColor.withAlphaComponent(0.4), in: effectiveAppearance)
+    }
+
     // MARK: - UI Setup
 
     private func setupUI() {
@@ -81,14 +88,16 @@ class DuplicateGroupView: NSView {
         headerView.action = #selector(toggleExpand)
         headerView.translatesAutoresizingMaskIntoConstraints = false
         headerView.wantsLayer = true
-        headerView.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.4).cgColor
-        headerView.applySquircleCornerRadius(6)
+        // P7：动态色按当前外观解析（深色下 controlBackgroundColor 是深灰，浅色是白）。
+        headerView.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor.withAlphaComponent(0.4),
+                                                          in: effectiveAppearance)
+        headerView.applyContinuousCorner(6)
         headerView.title = ""
         addSubview(headerView)
 
         // 组头内容：展开箭头 + 图标 + 组名 + 计数药丸 + 可释放空间
         let chevron = NSTextField(labelWithString: "▼")
-        chevron.font = NSFont.systemFont(ofSize: 10)
+        chevron.font = FFDesign.Text.xs
         chevron.textColor = NSColor.secondaryLabelColor
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.identifier = NSUserInterfaceItemIdentifier("chevron")
@@ -105,13 +114,13 @@ class DuplicateGroupView: NSView {
         )
         let groupName = NSTextField(labelWithString: titleText)
         headerView.setAccessibilityLabel(titleText)
-        groupName.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        groupName.font = FFDesign.Font.system(12, weight: .medium)
         groupName.textColor = NSColor.labelColor
         groupName.translatesAutoresizingMaskIntoConstraints = false
 
         let countPill = makePill(text: "\(group.files.count)", bgColor: .systemBlue)
         let spaceLabel = NSTextField(labelWithString: "可释放 \(FFByteText.format(Int64(group.size * UInt64(max(0, group.files.count - 1)))))")
-        spaceLabel.font = NSFont.systemFont(ofSize: 11)
+        spaceLabel.font = FFDesign.Text.sm
         spaceLabel.textColor = NSColor.systemGreen
         spaceLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -169,12 +178,12 @@ class DuplicateGroupView: NSView {
     /// 创建计数药丸
     private func makePill(text: String, bgColor: NSColor) -> NSTextField {
         let pill = NSTextField(labelWithString: text)
-        pill.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+        pill.font = FFDesign.Font.system(10, weight: .medium)
         pill.textColor = NSColor.white
         pill.alignment = .center
         pill.wantsLayer = true
         pill.layer?.backgroundColor = bgColor.cgColor
-        pill.applySquircleCornerRadius(7)
+        pill.applyContinuousCorner(7)
         pill.translatesAutoresizingMaskIntoConstraints = false
         pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 18).isActive = true
         pill.heightAnchor.constraint(equalToConstant: 14).isActive = true
@@ -311,15 +320,21 @@ private class DuplicateFileRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Step 4（P0 动态色清零）：radio 圈描边是 CALayer 死值，切主题必须重解析。
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateKeepState(isKeep: isKeep)
+    }
+
     private func setupUI() {
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
 
         // radio 圈（14x14 自绘）
         radioView.wantsLayer = true
-        radioView.layer?.cornerRadius = 7
+        radioView.layer?.ff_applyContinuousCorner(7)
         radioView.layer?.borderWidth = 1.5
-        radioView.layer?.borderColor = NSColor.secondaryLabelColor.cgColor
+        radioView.layer?.borderColor = ffLayerColor(NSColor.secondaryLabelColor, in: effectiveAppearance)
         radioView.translatesAutoresizingMaskIntoConstraints = false
         // 点击手势
         let radioClick = NSClickGestureRecognizer(target: self, action: #selector(radioClicked))
@@ -333,7 +348,7 @@ private class DuplicateFileRow: NSView {
 
         // 路径标签
         pathLabel.stringValue = file.path
-        pathLabel.font = NSFont.systemFont(ofSize: 11)
+        pathLabel.font = FFDesign.Text.sm
         pathLabel.textColor = NSColor.labelColor
         pathLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.cell?.truncatesLastVisibleLine = true
@@ -341,16 +356,19 @@ private class DuplicateFileRow: NSView {
 
         // 大小标签
         sizeLabel.stringValue = FFByteText.format(Int64(file.size))
-        sizeLabel.font = NSFont.systemFont(ofSize: 11)
+        sizeLabel.font = FFDesign.Text.sm
         sizeLabel.textColor = NSColor.secondaryLabelColor
         sizeLabel.translatesAutoresizingMaskIntoConstraints = false
 
         // 状态标签（保留/删除）
-        statusLabel.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+        statusLabel.font = FFDesign.Font.system(10, weight: .medium)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
         // 删除切换按钮（X 图标）
         deleteToggleButton.image = FFIcon.template(.circleX, size: 15)
+        // N06 步骤 5：纯图标钮必须带原生悬停提示（文案随保留/删除状态刷新，见 applyState）。
+        deleteToggleButton.toolTip = "标记为删除（清理时移入废纸篓）"
+        deleteToggleButton.setAccessibilityLabel("标记为删除")
         deleteToggleButton.contentTintColor = NSColor.secondaryLabelColor
         deleteToggleButton.isBordered = false
         deleteToggleButton.target = self
@@ -399,7 +417,7 @@ private class DuplicateFileRow: NSView {
             statusLabel.textColor = NSColor.systemGreen
         } else {
             radioView.layer?.backgroundColor = NSColor.clear.cgColor
-            radioView.layer?.borderColor = NSColor.secondaryLabelColor.cgColor
+            radioView.layer?.borderColor = ffLayerColor(NSColor.secondaryLabelColor, in: effectiveAppearance)
         }
     }
 

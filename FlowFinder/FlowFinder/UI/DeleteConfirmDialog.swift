@@ -1,4 +1,5 @@
 import Cocoa
+import Defaults
 
 // MARK: - DeleteConfirmDialog
 
@@ -38,7 +39,7 @@ class DeleteConfirmDialog: FFModalSheet {
                    secondaryButton: "取消",
                    primaryAction: {
                        if !isPermanent, checkbox.state == .on {
-                           UserDefaults.standard.set(true, forKey: FFUserDefaultsKeys.deleteConfirmDisabled)
+                           Defaults[.deleteConfirmDisabled] = true
                        }
                        capturedDeleteAction()
                    })
@@ -142,13 +143,39 @@ extension DeleteConfirmDialog {
     ///   - message: 主消息覆盖（重复扫描永久删除等业务差异）
     ///   - confirmButtonTitle: 确认按钮标题覆盖
     ///   - action: 确认后执行的实际删除动作
+    /// T07（Plan 07）· 永久删除的强制二次确认（`.critical`，**永不**读「不再询问」开关）。
+    ///
+    /// 与 `confirmDelete` 的两处关键差别：
+    /// 1. 没有 `confirmDisabled` 分支 —— 永久删除每次都要问；
+    /// 2. 无窗口时**不执行**（`confirmDelete` 在无窗口时直接执行 action，那对永久删除是灾难）。
+    ///    宁可什么都不做并 beep，也不能在没有任何确认的情况下删数据。
+    static func confirmImmediateDelete(fileCount: Int,
+                                      sampleName: String?,
+                                      window: NSWindow?,
+                                      onConfirm: @escaping () -> Void) {
+        guard fileCount > 0 else { return }
+        guard let window else {
+            NSSound.beep()
+            return
+        }
+        let message = fileCount == 1
+            ? "确定要立即删除「\(sampleName ?? "该项目")」吗？"
+            : "确定要立即删除这 \(fileCount) 个项目吗？"
+        let dialog = DeleteConfirmDialog(fileCount: fileCount,
+                                         message: message,
+                                         confirmButtonTitle: "立即删除",
+                                         isPermanent: true,
+                                         deleteAction: onConfirm)
+        dialog.beginSheetModal(for: window)
+    }
+
     static func confirmDelete(fileCount: Int,
                               window: NSWindow?,
                               message: String? = nil,
                               confirmButtonTitle: String = FFNaming.moveToTrashBase,
                               isPermanent: Bool = false,
                               action: @escaping () -> Void) {
-        let disabled = UserDefaults.standard.bool(forKey: FFUserDefaultsKeys.deleteConfirmDisabled)
+        let disabled = Defaults[.deleteConfirmDisabled]
         guard shouldConfirm(fileCount: fileCount,
                             confirmDisabled: disabled,
                             windowAvailable: window != nil,

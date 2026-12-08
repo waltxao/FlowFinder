@@ -13,7 +13,16 @@ final class AppCoordinator {
     private var windows: [WeakWindow] = []
 
     private init() {
-        FeatureCoordinatorRegistry.shared.register(SettingsFeatureCoordinator())
+        let registry = FeatureCoordinatorRegistry.shared
+        registry.register(SettingsFeatureCoordinator())
+        registry.register(ToolRoutingFeatureCoordinator(toolID: .tagManager))
+        registry.register(ToolRoutingFeatureCoordinator(toolID: .duplicateScan))
+        registry.register(ToolRoutingFeatureCoordinator(toolID: .taskCenter))
+        registry.register(ToolRoutingFeatureCoordinator(toolID: .preview))
+        registry.register(ToolRoutingFeatureCoordinator(toolID: .welcome))
+        registry.register(ToolRoutingFeatureCoordinator(toolID: .folderSync))
+        // v0.8.1 Task 6.1：插件中心也走工具标签路由。
+        registry.register(ToolRoutingFeatureCoordinator(toolID: .pluginCenter))
     }
 
     func register(_ controller: MainWindowController) {
@@ -40,10 +49,17 @@ final class AppCoordinator {
         return registeredWindows.last
     }
 
-    /// 三层路由：App → Feature（有实现时）→ Window。
+    /// 三层路由：App → Feature（有实现时）→ Window；默认取活动窗口。
     @discardableResult
     func openTool(_ tool: FFToolTabID) -> Bool {
         guard let controller = activeWindow else { return false }
+        return openTool(tool, in: controller)
+    }
+
+    /// 窗口显式传参重载（§5.21 口径 w1）：入口自己决定目标窗口，
+    /// 保留跨窗口遍历与来源窗口守卫语义，不让 activeWindow 猜测。
+    @discardableResult
+    func openTool(_ tool: FFToolTabID, in controller: MainWindowController) -> Bool {
         let window = WindowCoordinator(controller: controller)
         if let feature = FeatureCoordinatorRegistry.shared.feature(for: tool) {
             return feature.open(in: window)

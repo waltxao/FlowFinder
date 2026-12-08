@@ -11,9 +11,11 @@
 
 enum FFR1HeroMetrics {
     /// 展开态：21px semibold 目录名 + 10px 项数统计。
-    static let expandedHeight: Double = 56
+    /// R1/T4：与 FFMainWindowMetrics.titleHeroHeight 同源（46pt），不再各写 56。
+    static var expandedHeight: Double { Double(FFMainWindowMetrics.titleHeroHeight) }
     /// 收起态：大标题与项数隐藏，换成面包屑。
-    static let collapsedHeight: Double = 32
+    /// R1/T4：与 FFMainWindowMetrics.titleCompactHeight 同源（34pt）。
+    static var collapsedHeight: Double { Double(FFMainWindowMetrics.titleCompactHeight) }
     /// 列表滚动触发，下滚收起 / 回顶展开。
     static let transitionDuration: Double = 0.2
     static let titleFontSize: Double = 21
@@ -59,6 +61,24 @@ enum FFR1PaneHeaderItem: String, CaseIterable, Equatable {
         case .viewToggle: return "视图"
         case .displaySettings: return "显示设置"
         case .overflowMenu: return "更多"
+        }
+    }
+
+    /// R1/T4：无边框纯图标按钮的语义图标（走 FFIcon 单一真源，禁止裸 systemSymbolName）。
+    var icon: FFIconName {
+        switch self {
+        case .viewToggle: return .viewGrid
+        case .displaySettings: return .displaySettings
+        case .overflowMenu: return .overflowDots
+        }
+    }
+
+    /// 悬停提示（无障碍标签同源）。
+    var tooltip: String {
+        switch self {
+        case .viewToggle: return "切换列表 / 网格视图"
+        case .displaySettings: return "显示与排序选项"
+        case .overflowMenu: return "更多操作"
         }
     }
 }

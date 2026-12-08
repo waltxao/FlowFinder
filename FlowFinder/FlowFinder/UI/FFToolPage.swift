@@ -167,16 +167,14 @@ final class FFToolRowView: NSView {
         if hovered, availability.isAvailable {
             let rect = bounds.insetBy(dx: 4, dy: 1)
             FFAccent.current.withAlphaComponent(0.14).setFill()
-            NSBezierPath(roundedRect: rect,
-                         xRadius: FFVisualTokens.Radius.control,
-                         yRadius: FFVisualTokens.Radius.control).fill()
+            FFContinuousCornerPath.bezierPath(in: rect,
+                                             cornerRadius: FFVisualTokens.Radius.control).fill()
         }
 
         if window?.firstResponder === self {
             NSColor.keyboardFocusIndicatorColor.setStroke()
-            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2),
-                                    xRadius: FFVisualTokens.Radius.control,
-                                    yRadius: FFVisualTokens.Radius.control)
+            let ring = FFContinuousCornerPath.bezierPath(in: bounds.insetBy(dx: 2, dy: 2),
+                                                        cornerRadius: FFVisualTokens.Radius.control)
             ring.lineWidth = 2
             ring.stroke()
         }
@@ -223,7 +221,7 @@ final class SidebarToolPageView: NSView {
 
     private func buildUI() {
         let titleLabel = NSTextField(labelWithString: Self.title)
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = FFDesign.Text.baseSemibold
         titleLabel.textColor = .labelColor
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 

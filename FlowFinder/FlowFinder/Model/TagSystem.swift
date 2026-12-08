@@ -159,7 +159,7 @@ final class TagLibraryStore {
     private let lock = NSRecursiveLock()
     private let fileURL: URL
 
-    init(fileURL: URL = TagLibraryStore.defaultURL()) {
+    init(fileURL: URL = TagLibraryStore.defaultURLForCurrentProcess()) {
         self.fileURL = fileURL
         reload()
     }
@@ -171,6 +171,32 @@ final class TagLibraryStore {
         let dir = support.appendingPathComponent("FlowFinder/Tags", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("TagLibrary.json")
+    }
+
+    /// G03A（2026-11-29 真机缺陷）：测试宿主**不得**落到真实用户标签库。
+    ///
+    /// 真机现场：侧栏标签区里躺着 6 个「回归红 / 后台绿 / 会话A / 原生B / 只读标签 / 读回绿」，
+    /// 全部是 XCTest 用例给临时文件打标签时，经 fileTagsDidChange → TagsSidebarDataSource
+    /// 「发现库外标签就补进 TagCatalog」这条**生产路径**写进真实 TagLibrary.json 的。
+    /// 用户看到的是一列莫名其妙的测试垃圾，且删掉后下次跑测试又长回来。
+    ///
+    /// 判据与 MainWindowController.isRunningTests 同源（同一套环境变量），
+    /// 命中时把共享库改签到系统临时目录 —— 测试仍能完整跑通，只是不再碰用户数据。
+    static func defaultURLForCurrentProcess() -> URL {
+        if isRunningTests {
+            let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("FlowFinder-TestTags", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent("TagLibrary.json")
+        }
+        return defaultURL()
+    }
+
+    /// 是否运行在 XCTest（或 FF_TESTING 自检）进程里。
+    static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["FF_TESTING"] == "1"
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
     }
 
     /// 安全快照：拿到的是当前状态，后续写入不会影响它。
@@ -332,9 +358,18 @@ final class TagLibraryStore {
 
     /// 新版写入带 `version` 信封；旧版裸数组仍可读（见 reload）。
     private func saveLocked() {
-        guard let data = try? JSONEncoder().encode(Envelope(version: Self.schemaVersion,
-                                                            tags: storage)) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(Envelope(version: Self.schemaVersion, tags: storage))
+        } catch {
+            FFLog.error("TagStore 编码失败: \(error)", log: FFLog.bridge)
+            return
+        }
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            FFLog.error("TagStore 写盘失败 \(fileURL.path): \(error)", log: FFLog.bridge)
+        }
     }
 
     private func reload() {
@@ -357,7 +392,7 @@ final class TagLibraryStore {
     private func postChange() {
         // UI 观察者（侧栏/管理页）必须在主线程收到；后台测试/迁移写库时不能
         // 在写线程同步回调 AppKit，否则观察者里的 main.sync 会把写线程卡死。
-        let post = { NotificationCenter.default.post(name: .sidebarTagsDidRefresh, object: nil) }
+        let post = { ffNotify(name: .sidebarTagsDidRefresh, object: nil) }
         if Thread.isMainThread {
             post()
         } else {
@@ -730,7 +765,7 @@ final class TagService {
     private static func postTagsDidChangeNotification(path: String, tags: [Tag]) {
         let userInfo: [AnyHashable: Any]? = path.isEmpty ? nil : ["path": path, "tags": tags]
         let post = {
-            NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
+            ffNotify(name: .fileTagsDidChange, object: nil,
                                             userInfo: userInfo)
         }
         if Thread.isMainThread {
@@ -852,13 +887,13 @@ final class TagService {
                     let remaining = self.holderPaths(candidate.oldName)
                         .subtracting(batchPaths)
                     guard remaining.isEmpty else { continue }
-                    NotificationCenter.default.post(name: .tagRenameCandidateDetected, object: nil,
+                    ffNotify(name: .tagRenameCandidateDetected, object: nil,
                                                     userInfo: ["candidate": candidate,
                                                                "folder": folder])
                 }
                 // sync 重读了标签：用既有刷新通道让文件视图重绘标签点，
                 // 避免本批次 flush 的刷新早于 sync 读取而显示旧值/空值。
-                NotificationCenter.default.post(name: .refreshFileTags, object: nil)
+                ffNotify(name: .refreshFileTags, object: nil)
             }
         }
     }
@@ -867,7 +902,7 @@ final class TagService {
     private static func postSessionOnlyDetected(path: String, volumeRoot: String,
                                                 reason: TagSessionReason) {
         let post = {
-            NotificationCenter.default.post(name: .tagSessionOnlyDetected, object: nil,
+            ffNotify(name: .tagSessionOnlyDetected, object: nil,
                                             userInfo: ["path": path,
                                                        "volume": volumeRoot,
                                                        "reason": reason.rawValue])
@@ -971,9 +1006,3 @@ extension TagSyncPromptText {
     }
 }
 
-extension Notification.Name {
-    /// 外部改名候选（userInfo: candidate + folder），由窗口层弹「改名为/合并到/忽略」。
-    static let tagRenameCandidateDetected = Notification.Name("TagRenameCandidateDetected")
-    /// 卷写入降级为会话覆盖层（userInfo: path + volume + reason），每卷每会话提示一次。
-    static let tagSessionOnlyDetected = Notification.Name("TagSessionOnlyDetected")
-}

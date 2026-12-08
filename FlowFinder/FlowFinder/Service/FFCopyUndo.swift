@@ -144,3 +144,112 @@ enum FFCopyUndoPolicy {
         return true
     }
 }
+
+// MARK: - v0.8.1 Task 4.1 · 全链原子撤销
+
+/// 可回滚的废纸篓：`trash` 返回文件在废纸篓中的落点，`restore` 按原路径搬回。
+///
+/// 与 `FFMovingToTrash` 分开是刻意的：单条撤销只需要「删掉」这个能力，
+/// 而批量原子撤销在中途失败时要把已删的搬回来，多一个 `restore` 才能做到全有或全无。
+protocol FFTrashRestoring {
+    /// 移入废纸篓并返回落点 URL（用于回滚）。
+    func trashReturningLocation(_ url: URL) throws -> URL
+    /// 把废纸篓里的某项搬回原路径。
+    func restore(from trashURL: URL, to original: URL) throws
+}
+
+struct FFTrashRestoreMover: FFTrashRestoring {
+    func trashReturningLocation(_ url: URL) throws -> URL {
+        var resulting: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &resulting)
+        guard let resultingURL = resulting as URL? else {
+            // `trashItem` 理论上总会回填落点；拿不到就无法回滚，按失败处理。
+            throw NSError(domain: "FlowFinder.FFCopyUndo", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "移入废纸篓后拿不到落点，无法保证可回滚：\(url.path)"
+            ])
+        }
+        return resultingURL
+    }
+
+    func restore(from trashURL: URL, to original: URL) throws {
+        // 目标位置可能已被占用：交给 FileManager 报错，调用方据此把整体判为失败。
+        try FileManager.default.moveItem(at: trashURL, to: original)
+    }
+}
+
+/// 批量原子撤销的结果。
+struct FFCopyUndoBatchResult: Equatable {
+    /// 真正移入废纸篓（= 撤销成功）的目标。
+    var trashed: [String] = []
+    /// 已被改动 / 缺失因而跳过（不删）。
+    var skipped: [String] = []
+    /// 因中途失败而被回滚回原位的目标。
+    var rolledBack: [String] = []
+    /// 失败原因（nil = 全链成功）。
+    var failure: String?
+
+    /// 全有或全无：要么全撤销，要么什么都没变。
+    var isAtomicSuccess: Bool { failure == nil && skipped.isEmpty }
+}
+
+/// 全链原子撤销（架构 §3.3「原子撤销日志」在复制链路上的落地）。
+///
+/// 与逐条 `FFCopyUndoPolicy.undo` 的差别：
+/// 1. **先全量校验再动手**——任一条目标已被改动就不动它（跳过），绝不「删一半发现不对」；
+/// 2. **中途失败即回滚**——第 N 条 trash 抛错时，把已经删掉的 1…N-1 条从废纸篓搬回原位；
+/// 3. 结果把三类分开报：trashed / skipped / rolledBack，调用方能如实提示用户。
+enum FFCopyUndoBatch {
+    @discardableResult
+    static func undo(pairs: [(src: String, dst: String)],
+                     receipts: [String: FFCopyReceipt],
+                     remover: FFTrashRestoring) -> FFCopyUndoBatchResult {
+        var result = FFCopyUndoBatchResult()
+
+        // ① 预检：没有凭证（复制失败）或目标已被改动的一律跳过，绝不盲删。
+        var eligible: [(path: String, receipt: FFCopyReceipt)] = []
+        for pair in pairs {
+            guard let receipt = receipts[pair.dst] else {
+                result.skipped.append(pair.dst)
+                continue
+            }
+            if receipt.matchesCurrentFile() {
+                eligible.append((pair.dst, receipt))
+            } else {
+                result.skipped.append(pair.dst)
+            }
+        }
+        guard !eligible.isEmpty else { return result }
+
+        // ② 逐条移入废纸篓，记下落点以便回滚。
+        var done: [(original: String, trashURL: URL)] = []
+        for item in eligible {
+            do {
+                let trashURL = try remover.trashReturningLocation(
+                    URL(fileURLWithPath: item.receipt.destination.path))
+                done.append((item.path, trashURL))
+            } catch {
+                result.failure = error.localizedDescription
+                break
+            }
+        }
+
+        guard result.failure == nil else {
+            // ③ 回滚：把已经删掉的按逆序搬回去（后删的先回，减少路径冲突）。
+            for entry in done.reversed() {
+                do {
+                    try remover.restore(from: entry.trashURL,
+                                        to: URL(fileURLWithPath: entry.original))
+                    result.rolledBack.append(entry.original)
+                } catch {
+                    // 回滚失败要留下痕迹：该条既不在 trashed 也不在 rolledBack 里，
+                    // 调用方据此知道「这条现在在废纸篓里、得人工捞」。
+                    FFDebug.log("[UNDO] 回滚失败: \(entry.original) \(error)")
+                }
+            }
+            return result
+        }
+
+        result.trashed = done.map { $0.original }
+        return result
+    }
+}

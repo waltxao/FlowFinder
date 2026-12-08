@@ -2,14 +2,21 @@ import Cocoa
 
 /// 搜索模式
 public enum SearchMode: Int, CaseIterable {
-    case local = 0   // Rust 本地搜索（当前目录）
-    case global = 1  // Spotlight 全局搜索
+    case local = 0     // Rust 文件名搜索（当前目录）
+    case global = 1    // Spotlight 全局搜索
+    case semantic = 2  // v0.8.1 Task 5.1：本地内容索引混合检索（词法 + 向量 RRF）
 
     public var title: String {
         switch self {
         case .local: return "当前目录"
         case .global: return "全局搜索"
+        case .semantic: return "内容语义"
         }
+    }
+
+    /// 语义检索依赖内容索引：索引未就绪时该档位不可用（不回退到读盘）。
+    public var requiresContentIndex: Bool {
+        self == .semantic
     }
 }
 
@@ -37,13 +44,13 @@ private class FFSearchNameCell: NSTableCellView {
     }
 
     private func setupUI() {
-        nameLabel.font = NSFont.systemFont(ofSize: 12)
+        nameLabel.font = FFDesign.Text.caption
         nameLabel.textColor = NSColor.labelColor
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.cell?.truncatesLastVisibleLine = true
 
-        pathLabel.font = NSFont.systemFont(ofSize: 10)
+        pathLabel.font = FFDesign.Text.xs
         pathLabel.textColor = FFVisualTokens.hint
         pathLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -121,6 +128,9 @@ public class SearchPanelController: NSWindowController {
     private var contentIndexPollTimer: Timer?
     /// 当前查询的匹配路径集合（nil = 未查询 / 索引未就绪 / 内容筛选关闭）
     private var contentMatches: Set<String>?
+
+    /// 语义检索命中片段：path → 分块开头文本，用于结果详情与 tooltip。
+    private var hybridSnippets: [String: String] = [:]
     /// 内容查询是否在途（避免重复发起）
     private var contentQueryInFlight: Bool = false
 
@@ -137,7 +147,7 @@ public class SearchPanelController: NSWindowController {
     /// 「当前目录 / 全局搜索」段控件已经决定搜索位置，范围 popup 在全局模式下
     /// 才是在细化位置，在本地模式下与段控件同义——因此本地模式隐藏它。
     static func showsScopePopup(for mode: SearchMode) -> Bool {
-        mode == .global
+        mode == .global || mode == .semantic
     }
 
     // MARK: - 数据
@@ -164,6 +174,9 @@ public class SearchPanelController: NSWindowController {
 
     /// 结果详情标签（任务 T12：选中结果后动态更新，替代静态占位文案）
     private var detailsLabel: NSTextField!
+
+    /// 详情条高度约束：普通结果 36pt（两行），语义命中 52pt（三行含「命中片段」）。
+    private var detailsBarHeightConstraint: NSLayoutConstraint!
     /// 空查询时的居中空态
     private var emptyStateView: NSView!
     private var emptyStatePrimaryButton: NSButton!
@@ -237,7 +250,7 @@ public class SearchPanelController: NSWindowController {
         resultsHeaderContainer = makeSolidContainer()
         resultsHeaderContainer.translatesAutoresizingMaskIntoConstraints = false
         resultsHeader = NSTextField(labelWithString: "就绪")
-        resultsHeader.font = NSFont.systemFont(ofSize: 11)
+        resultsHeader.font = FFDesign.Text.sm
         resultsHeader.textColor = NSColor.secondaryLabelColor
         resultsHeader.translatesAutoresizingMaskIntoConstraints = false
         resultsHeaderContainer.addSubview(resultsHeader)
@@ -254,7 +267,7 @@ public class SearchPanelController: NSWindowController {
                                            action: #selector(saveAsSmartFolderTapped))
         saveAsSmartFolderButton.bezelStyle = .inline
         saveAsSmartFolderButton.isBordered = false
-        saveAsSmartFolderButton.font = NSFont.systemFont(ofSize: 11)
+        saveAsSmartFolderButton.font = FFDesign.Text.sm
         saveAsSmartFolderButton.contentTintColor = NSColor.secondaryLabelColor
         saveAsSmartFolderButton.setAccessibilityLabel("保存为智能文件夹")
         saveAsSmartFolderButton.translatesAutoresizingMaskIntoConstraints = false
@@ -265,7 +278,7 @@ public class SearchPanelController: NSWindowController {
         contentIndexStatusBar.translatesAutoresizingMaskIntoConstraints = false
 
         contentIndexStatusLabel = NSTextField(labelWithString: "内容索引：")
-        contentIndexStatusLabel.font = NSFont.systemFont(ofSize: 11)
+        contentIndexStatusLabel.font = FFDesign.Text.sm
         contentIndexStatusLabel.textColor = NSColor.secondaryLabelColor
         contentIndexStatusLabel.lineBreakMode = .byTruncatingTail
         contentIndexStatusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -280,7 +293,7 @@ public class SearchPanelController: NSWindowController {
         contentIndexActionButton = NSButton(title: "构建索引", target: self, action: #selector(contentIndexActionClicked))
         contentIndexActionButton.bezelStyle = .rounded
         contentIndexActionButton.controlSize = .small
-        contentIndexActionButton.font = NSFont.systemFont(ofSize: 11)
+        contentIndexActionButton.font = FFDesign.Text.sm
         contentIndexActionButton.translatesAutoresizingMaskIntoConstraints = false
 
         contentIndexStatusBar.addSubview(contentIndexStatusLabel)
@@ -342,9 +355,10 @@ public class SearchPanelController: NSWindowController {
         let detailsBar = makeSolidContainer(cornerRadius: 8)
         detailsBar.translatesAutoresizingMaskIntoConstraints = false
         detailsLabel = NSTextField(wrappingLabelWithString: "选择一个结果以查看详情")
-        detailsLabel.font = NSFont.systemFont(ofSize: 11)
+        detailsLabel.font = FFDesign.Text.sm
         detailsLabel.textColor = FFVisualTokens.hint
-        detailsLabel.maximumNumberOfLines = 2
+        // 语义档的详情多一行「命中片段」，所以上限给到 3 行；条高随之在选中回调里切换。
+        detailsLabel.maximumNumberOfLines = 3
         detailsLabel.translatesAutoresizingMaskIntoConstraints = false
         detailsBar.addSubview(detailsLabel)
 
@@ -439,6 +453,13 @@ public class SearchPanelController: NSWindowController {
             filterSidebar.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor, constant: -8),
         ])
 
+        // 详情条高度要能被选中回调改写（语义命中多一行片段），单独持有引用。
+        if let heightConstraint = detailsBar.constraints.first(where: {
+            $0.firstAttribute == .height && $0.firstItem as? NSView === detailsBar
+        }) {
+            detailsBarHeightConstraint = heightConstraint
+        }
+
         splitView.setPosition(180, ofDividerAt: 0)
         splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
 
@@ -464,7 +485,7 @@ public class SearchPanelController: NSWindowController {
     /// - Returns: isOpaque=true 的 NSView，背景色为系统动态 controlBackgroundColor。
     private func makeSolidContainer(cornerRadius: CGFloat = 0) -> NSView {
         let view = FFSolidSurfaceView(color: .controlBackgroundColor)
-        view.layer?.cornerRadius = cornerRadius
+        view.layer?.ff_applyContinuousCorner(cornerRadius)
         view.layer?.cornerCurve = .continuous
         // 不设置 masksToBounds：避免裁剪容器内内容
         return view
@@ -489,7 +510,7 @@ public class SearchPanelController: NSWindowController {
         title.alignment = .center
 
         let subtitle = NSTextField(wrappingLabelWithString: "按文件名查找文件；构建内容索引后，还能搜索文件正文。")
-        subtitle.font = NSFont.systemFont(ofSize: 12)
+        subtitle.font = FFDesign.Text.caption
         subtitle.textColor = .secondaryLabelColor
         subtitle.alignment = .center
         subtitle.maximumNumberOfLines = 2
@@ -749,6 +770,8 @@ public class SearchPanelController: NSWindowController {
             performLocalSearch(generation: generation)
         case .global:
             performGlobalSearch(generation: generation)
+        case .semantic:
+            performSemanticSearch(generation: generation)
         }
     }
 
@@ -788,6 +811,59 @@ public class SearchPanelController: NSWindowController {
                 }
             }
         )
+    }
+
+    /// v0.8.1 Task 5.1：本地混合检索（FTS5 词法 + 本地向量，RRF 融合）。
+    /// 索引未就绪时把状态写进结果头，绝不在主线程读文件兜底。
+    private func performSemanticSearch(generation: Int) {
+        let status = ContentIndexBridge.shared.status()
+        guard status == .ready else {
+            isSearching = false
+            progressIndicator.stopAnimation(nil)
+            results = []
+            filteredResults = []
+            hybridSnippets = [:]
+            resultsTableView.reloadData()
+            let descriptor = Self.contentIndexStatusDescriptor(
+                status: status,
+                stats: ContentIndexBridge.shared.stats()
+            )
+            resultsHeader.stringValue = "内容语义搜索需要先建立索引：\(descriptor.label)"
+            updateEmptyState()
+            return
+        }
+
+        ContentIndexBridge.shared.hybridQuery(currentQuery, maxResults: 200) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.searchGeneration == generation else { return }
+                self.isSearching = false
+                self.progressIndicator.stopAnimation(nil)
+                switch result {
+                case .success(let hits):
+                    self.hybridSnippets = Dictionary(
+                        hits.map { ($0.path, $0.snippet) },
+                        uniquingKeysWith: { first, _ in first }
+                    )
+                    self.results = hits.map { hit in
+                        FFSearchResult(
+                            path: hit.path,
+                            name: hit.name,
+                            size: hit.size,
+                            modified: hit.modified,
+                            isDir: false
+                        )
+                    }
+                    self.applyFiltersAndReload()
+                    self.updateResultsHeader(error: nil)
+                case .failure(let error):
+                    self.hybridSnippets = [:]
+                    self.results = []
+                    self.filteredResults = []
+                    self.resultsTableView.reloadData()
+                    self.updateResultsHeader(error: error)
+                }
+            }
+        }
     }
 
     private func performGlobalSearch(generation: Int) {
@@ -915,10 +991,28 @@ public class SearchPanelController: NSWindowController {
 
         let query = currentQuery
 
+        // N01：标签筛选此前只在「另存为智能文件夹」里被读，结果列表本身完全忽略它，
+        // 用户勾了标签却看到不相关的行。这里把选中标签反查成本地索引的路径并集
+        // （TagIndexStore 是内存字典 + queue.sync，零磁盘 I/O，可以放在过滤闭包前）。
+        // 只查本地索引不跑 mdfind：搜索面板每次按键都重算，起子进程不可接受。
+        let tagFilterPaths: Set<String>? = {
+            let tags = config.enabledTags
+            guard !tags.isEmpty else { return nil }
+            var union = Set<String>()
+            for tag in tags {
+                union.formUnion(TagIndexStore.shared.paths(forTagNamed: tag))
+            }
+            return union
+        }()
+
         filteredResults = results.filter { result in
             // 范围筛选：只保留路径以指定前缀开头的结果
             if let prefix = scopePrefixPath {
                 if !isPath(result.path, under: prefix) { return false }
+            }
+            // 标签筛选（侧边栏「标签」分区）：选中标签之间是「或」，与其它条件是与
+            if let tagPaths = tagFilterPaths {
+                if !tagPaths.contains(normalizePath(result.path)) { return false }
             }
             // 文件类型筛选（侧边栏）
             if !config.enabledTypes.isEmpty {
@@ -938,9 +1032,10 @@ public class SearchPanelController: NSWindowController {
                 }
                 if let cutoff = cutoff, modDate < cutoff { return false }
             }
-            // 文件名包含：默认开启；关闭时不再要求文件名匹配（但 Rust 端已按文件名返回结果，
-            // 关闭此开关时保留所有返回项，不额外排除）
-            if config.matchFileName && !query.isEmpty {
+            // 内容语义档的结果来自索引召回：文件名里根本没有关键词是常态，
+            // 再要求「文件名包含」会把向量臂的命中全数丢掉（真机上表现为永远 0 结果）。
+            // 所以语义档跳过这条过滤，过滤权交给下面的内容匹配与类型/时间筛选。
+            if config.matchFileName && !query.isEmpty && !currentMode.requiresContentIndex {
                 if config.caseSensitive {
                     if !result.name.contains(query) { return false }
                 } else {
@@ -1020,6 +1115,14 @@ public class SearchPanelController: NSWindowController {
         let sizeText = formatter.string(fromByteCount: Int64(result.size))
         let dateText = result.modified > 0 ? FFFormat.date(Date(timeIntervalSince1970: TimeInterval(result.modified))) : "未知时间"
         return "\(result.name) · \(sizeText) · 修改于 \(dateText)\n\(result.path)"
+    }
+
+    /// v0.8.1 Task 5.1：语义检索的结果详情。
+    /// 多出一行命中片段——用户判断「为什么这条被召回」全靠它。
+    static func semanticDetailsText(for result: FFSearchResult?, snippet: String?) -> String {
+        let base = detailsText(for: result)
+        guard result != nil, let snippet = snippet, !snippet.isEmpty else { return base }
+        return base + "\n命中片段：\(snippet)"
     }
 
     private func startContentIndexPolling() {
@@ -1147,7 +1250,17 @@ extension SearchPanelController: NSTableViewDelegate {
             detailsLabel?.stringValue = Self.detailsText(for: nil)
             return
         }
-        detailsLabel?.stringValue = Self.detailsText(for: filteredResults[row])
+        let selected = filteredResults[row]
+        let snippet = currentMode.requiresContentIndex ? hybridSnippets[selected.path] : nil
+        detailsLabel?.stringValue = currentMode.requiresContentIndex
+            ? Self.semanticDetailsText(for: selected, snippet: snippet)
+            : Self.detailsText(for: selected)
+        // 有命中片段才需要第三行，条高跟着切换；否则保持 36pt 不白占位。
+        let needsExtraLine = !(snippet ?? "").isEmpty
+        if let constraint = detailsBarHeightConstraint,
+           constraint.constant != (needsExtraLine ? 52 : 36) {
+            constraint.constant = needsExtraLine ? 52 : 36
+        }
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -1175,7 +1288,7 @@ extension SearchPanelController: NSTableViewDelegate {
 
         if cellView.textField == nil {
             let tf = NSTextField(labelWithString: "")
-            tf.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            tf.font = FFDesign.Text.base
             tf.lineBreakMode = .byTruncatingTail
             cellView.addSubview(tf)
             cellView.textField = tf

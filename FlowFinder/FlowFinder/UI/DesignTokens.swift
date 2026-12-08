@@ -14,6 +14,10 @@ enum FFDesign {
         static func srgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, alpha a: CGFloat = 1) -> NSColor {
             NSColor(srgbRed: r, green: g, blue: b, alpha: a)
         }
+
+        /// v0.8.1 Task 2.3：AI 强调紫 #BF5AF2（设计系统 --purple），仅用于 AI 圆钮与 AI 输入条。
+        /// 191/255 = 0.749、90/255 = 0.353、242/255 = 0.949。
+        static let aiAccent = srgb(0.749, 0.353, 0.949)
     }
 
     enum Font {
@@ -115,23 +119,123 @@ enum FFDesign {
     // 替代此前「实体底上叠玻璃」的材质冲突（审计 §1.1）。
     // 双值纪律：与 Glass 令牌一致——读取时按 isDark 即时解析；缓存 cgColor 的调用方
     // 必须在 .appearanceChanged / 主题刷新链中重读重设。
+    //
+    // 2026-11-26（1126 计划 T01）：深色文件卡被烧成 #F5F5F5 的根因就在这一段——
+    // 两个入口此前是 **static var + isDark 即时求值**，而 isDark 读的是
+    // ThemeManager.resolvedIsDark（应用级偏好），不是图层所在视图的 effectiveAppearance。
+    // 冷启动浅色 → 写进 CALayer 的 cgColor 是 #F5F5F5 死值；随后切深色时
+    // resolvedIsDark 变成 true，但已经写进 layer 的 CGColor 不会自己变，
+    // AppKit 对窗口主容器子树也不保证派发 viewDidChangeEffectiveAppearance，
+    // 于是卡片正文停在 L≈0.96 的白色上（真机实测 rgb(245,245,245)）。
+    //
+    // 修法：改成 AppKit **动态 NSColor(name: nil) provider**——颜色按**使用它的那个
+    // 外观**（NSAppearance.currentDrawing() / performAsCurrentDrawingAppearance 指定的外观）
+    // 解析，不再依赖全局偏好；任何按外观解析的调用方（ffLayerColor、setFill、CGColor）
+    // 都自动拿到与所在视图一致的深浅值。
+    //
+    // 取值对齐设计系统 --card-focus-bg：日间近白（#FBFCFE 96%）/ 夜间深蓝灰（#1C212C 94%），
+    // 深色相对亮度 L≈0.015，与 SwiftUI 工具卡同基调；浅色 L≈0.96 仍接近白。
     enum OperationArea {
-        /// 基色：日间 #F5F5F5 / 夜间 #2D2D2D（v0.6.7 基调不变）
-        static let backgroundLight = FFDesign.Color.srgb(0.961, 0.961, 0.961, alpha: 1.0)  // #F5F5F5
-        static let backgroundDark = FFDesign.Color.srgb(0.176, 0.176, 0.176, alpha: 1.0)   // #2D2D2D
-        /// 浅一档：日间 #FAFAFA / 夜间 #333333（工具栏等实体区次级表面）
-        static let elevatedLight = FFDesign.Color.srgb(0.980, 0.980, 0.980, alpha: 1.0)    // #FAFAFA
-        static let elevatedDark = FFDesign.Color.srgb(0.200, 0.200, 0.200, alpha: 1.0)     // #333333
+        /// 基色：日间 #FBFCFE(α0.96) / 夜间 #1C212C(α0.94)
+        static let backgroundLight = FFDesign.Color.srgb(0.985, 0.988, 0.995, alpha: 0.96)
+        static let backgroundDark  = FFDesign.Color.srgb(0.110, 0.129, 0.173, alpha: 0.94)
+        /// 浅一档：日间 #F6F8FB(α0.96) / 夜间 #252A37(α0.94)（工具栏等实体区次级表面）
+        static let elevatedLight = FFDesign.Color.srgb(0.965, 0.972, 0.985, alpha: 0.96)
+        static let elevatedDark  = FFDesign.Color.srgb(0.145, 0.165, 0.215, alpha: 0.94)
     }
 
-    /// 当前操作区基色（日间 #F5F5F5 / 夜间 #2D2D2D）
-    static var operationAreaBackground: NSColor {
-        isDark ? OperationArea.backgroundDark : OperationArea.backgroundLight
+    /// 操作区基色（动态提供器：按**当前绘制外观**解析，日间近白 / 夜间深蓝灰）
+    static let operationAreaBackground: NSColor = NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+        return match == .darkAqua ? OperationArea.backgroundDark : OperationArea.backgroundLight
     }
 
-    /// 当前操作区浅一档灰度（日间 #FAFAFA / 夜间 #333333）
-    static var operationAreaElevated: NSColor {
-        isDark ? OperationArea.elevatedDark : OperationArea.elevatedLight
+
+    /// H06：设置卡的不透明表面。
+    ///
+    /// 设置卡原来铺 `.clear`，落进窗口玻璃后表单分组底与分隔线全被壁纸透出来，
+    /// 视觉上像一层没铺平的塑料膜。这里给与目录卡同一档表面：
+    /// 浅色纯白（#FFFFFF）/ 深色 #1C212C（与 `FFCardSurface` 焦点深底同值），
+    /// 但**不带 alpha** —— 工具卡不需要半透明，实心底才不会透出下层内容。
+    static let settingsSurface: NSColor = NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+        return match == .darkAqua
+            ? FFDesign.Color.srgb(0.110, 0.129, 0.173)
+            : FFDesign.Color.srgb(1.0, 1.0, 1.0)
+    }
+
+    /// 操作区浅一档灰度（动态提供器，语义同上）
+    static let operationAreaElevated: NSColor = NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+        return match == .darkAqua ? OperationArea.elevatedDark : OperationArea.elevatedLight
+    }
+
+    // MARK: - 内置终端配色（G06/G12：SwiftTerm 抽屉）
+    //
+    // 终端面板固定深底浅字：这是终端语义色（不是主题色），浅色主题下也保持深底，
+    // 与 macOS Terminal / iTerm 的默认外观一致；只提供一套，切换深浅主题不需要重解析。
+    // 之前用 `.clear` 背景 + `.labelColor` 前景时，终端层底色落在 SwiftTerm 的
+    // 默认黑上，而前景在浅色主题解析成近黑 —— 结果整块黑底黑字，命令输出肉眼不可见
+    // （2026-11-30 真机实测）。
+    enum Terminal {
+        /// 终端底色 #16191F
+        static let background = FFDesign.Color.srgb(0.086, 0.098, 0.125)
+        /// 终端前景 #E8EDF5
+        static let foreground = FFDesign.Color.srgb(0.910, 0.929, 0.961)
+        /// H04：一体化顶栏底色 #1F2530 —— 比终端底板亮一档，既能与文件列表分出层级，
+        /// 又与终端主体同色系（不是另一块「浅色条」压在深色终端上）。
+        static let headerBackground = FFDesign.Color.srgb(0.121, 0.145, 0.188)
+        /// H04：顶栏与终端主体之间的 0.5pt 分割线 #2A3240。
+        static let separator = FFDesign.Color.srgb(0.165, 0.196, 0.251)
+        /// H04：顶栏路径文字 #C9D3E4（在 #1F2530 上对比度 ≈ 8.4:1）。
+        static let headerLabel = FFDesign.Color.srgb(0.788, 0.827, 0.894)
+    }
+
+    // MARK: - 源码语法高亮色板（G07/G12：STTextView + Neon）
+    //
+    // 2026-11-30 真机 SIGABRT 的实证根因（探针 7 组配置 × 3–5 次复跑）：
+    // Neon 的 `STTextViewSystemInterface.applyStyle(to:)` 把 token 颜色当 **rendering
+    // attribute** 喂给 `NSTextLayoutManager.addRenderingAttribute`；`_NSTextAttributeStorage`
+    // 合并相邻 run 时，若两个**相邻 token 的颜色值不相同**会取到 nil，塞进
+    // `+[NSArray arrayWithObjects:count:]` → `attempt to insert nil object from objects[0]`
+    // → NSInvalidArgumentException → abort。
+    // 崩溃与字体 / 语言 / 编辑器可见性 / 布局先后全部无关（这四项都翻转过，签名不变），
+    // 只与「相邻 token 取色是否同值」有关：全色板同色存活；`plain` 与
+    // `operator` / `punctuation.special` 取值不同必崩（`#`、`**`、代码围栏正落在这些
+    // token 上，与 plain 区段相邻）。
+    // 故：手写 sRGB 常量（不用 asset catalog、不用动态系统色），并在
+    // `FFTextEditorCardView.makeHighlightTheme(isDark:)` 里让 `operator` 与
+    // `punctuation.special` 直接复用 `plain`，保证相邻段同值可安全合并。
+    enum Code {
+        /// 浅色（日间）语法高亮色板
+        enum Light {
+            static let plain = Color.srgb(0.153, 0.176, 0.216)
+            static let keyword = Color.srgb(0.608, 0.137, 0.576)
+            static let string = Color.srgb(0.769, 0.102, 0.086)
+            static let number = Color.srgb(0.110, 0.0, 0.812)
+            static let comment = Color.srgb(0.431, 0.463, 0.510)
+            static let type = Color.srgb(0.043, 0.412, 0.431)
+            static let function = Color.srgb(0.196, 0.314, 0.627)
+            static let title = Color.srgb(0.588, 0.235, 0.039)
+            static let literal = Color.srgb(0.588, 0.235, 0.039)
+            static let variable = Color.srgb(0.153, 0.176, 0.216)
+            static let punctuation = Color.srgb(0.361, 0.392, 0.435)
+        }
+
+        /// 深色（夜间）语法高亮色板
+        enum Dark {
+            static let plain = Color.srgb(0.922, 0.933, 0.961)
+            static let keyword = Color.srgb(1.0, 0.478, 0.769)
+            static let string = Color.srgb(1.0, 0.541, 0.502)
+            static let number = Color.srgb(0.549, 0.745, 1.0)
+            static let comment = Color.srgb(0.549, 0.580, 0.627)
+            static let type = Color.srgb(0.471, 0.863, 0.824)
+            static let function = Color.srgb(0.627, 0.745, 1.0)
+            static let title = Color.srgb(1.0, 0.667, 0.471)
+            static let literal = Color.srgb(1.0, 0.667, 0.471)
+            static let variable = Color.srgb(0.922, 0.933, 0.961)
+            static let punctuation = Color.srgb(0.647, 0.678, 0.722)
+        }
     }
 
     // MARK: - 主题相关便捷访问

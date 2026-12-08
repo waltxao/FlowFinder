@@ -14,8 +14,20 @@ RUST_DIR="$PROJECT_ROOT/rust-core"
 OUTPUT_DIR="$PROJECT_ROOT/FlowFinder/FlowFinder/Libraries"
 
 # macOS deployment target — unified minimum supported macOS version.
-# Overrides are allowed via the environment; defaults to 11.0 (Big Sur).
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+# 2026-12-02 M05 实测矩阵（rustc 1.96.1 Homebrew + Xcode 27 / ld-27034）：
+#   DT=unset / 11.0 → cargo build --release 通过（thin / fat LTO 都能过）
+#   DT=12.0 / 13.0 / 14.0 → 失败：
+#     error: .../release/deps/libserde_derive-*.dylib: dlopen(...): (mis-aligned
+#            LINKEDIT string pool, fileOffset=0x0024189C)
+#     error: could not compile `serde` (lib)
+# 即 proc-macro dylib 在 min-version >= 12.0 时会被当前 toolchain 产出坏 LINKEDIT，
+# 与 target 目录所在卷、LTO 开关、opt-level 均无关（内置盘同样复现）。
+# 因此这里必须停在 11.0：dylib 的 min-version 低于宿主 App 的 26.0 完全兼容。
+#
+# 注意：不能写成 `${MACOSX_DEPLOYMENT_TARGET:-11.0}` —— Xcode 构建阶段会把工程的
+# MACOSX_DEPLOYMENT_TARGET=26.0 注入环境，`:- ` 就永远拿到 26.0 并让 release 必炸。
+# 这里改为无条件钉死；确需覆盖时用专用变量 FF_RUST_DEPLOYMENT_TARGET。
+export MACOSX_DEPLOYMENT_TARGET="${FF_RUST_DEPLOYMENT_TARGET:-11.0}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -149,6 +161,10 @@ else
     BUILD_TARGET_DIR="target/$BUILD_PROFILE"
 fi
 
+# M00（2026-12-02）：cargo 产物目录可外置（Makefile 导出 CARGO_TARGET_DIR）。
+# 外置后 target/ 不再落在仓库里（原 2.8 GB 吃内置盘/仓库卷），只留 dylib 副本。
+CARGO_TARGET_ROOT="${CARGO_TARGET_DIR:-$RUST_DIR/target}"
+
 log_success "Rust build completed successfully"
 
 # ---------------------------------------------------------------------------
@@ -158,8 +174,10 @@ log_success "Rust build completed successfully"
 DYLIB_NAME="libflowfinder_core.dylib"
 STATICLIB_NAME="libflowfinder_core.a"
 
-DYLIB_PATH="$RUST_DIR/$BUILD_TARGET_DIR/$DYLIB_NAME"
-STATICLIB_PATH="$RUST_DIR/$BUILD_TARGET_DIR/$STATICLIB_NAME"
+# BUILD_TARGET_DIR 形如 target/<triple>/<profile>，去掉前缀 target/ 后挂到 CARGO_TARGET_ROOT
+CARGO_REL_DIR="${BUILD_TARGET_DIR#target/}"
+DYLIB_PATH="$CARGO_TARGET_ROOT/$CARGO_REL_DIR/$DYLIB_NAME"
+STATICLIB_PATH="$CARGO_TARGET_ROOT/$CARGO_REL_DIR/$STATICLIB_NAME"
 
 if [[ ! -f "$DYLIB_PATH" ]]; then
     die "Built library not found: $DYLIB_PATH"
@@ -204,7 +222,16 @@ fi
 # （独立集成测试却通过）；换回 cargo 原始 dylib 立即恢复。判定为 relink 引入的
 # 运行时问题（-force_load 把全部 object 打进去，怀疑重复初始化）。
 # 需要验证 LINKEDIT 对齐时用 FF_RELINK=1 显式开启。
-if [[ "${FF_RELINK:-0}" != "1" ]]; then
+# 2026-12-02 M05 实测：Release 必须重链。rust-lld 产出的 release dylib 会被 Xcode 27 的
+# ld 拒绝（`ld: mis-aligned LINKEDIT string pool, fileOffset=0x0034E90C in
+# libflowfinder_core.dylib`），Debug 不受影响。故 Release 默认 FF_RELINK=1，
+# Debug 仍默认 0（重链在 Debug 下曾引入 10s 超时的运行时问题，见上）。
+DEFAULT_RELINK=0
+if [[ "$BUILD_MODE" == "Release" || "$BUILD_MODE" == "release" ]]; then
+    DEFAULT_RELINK=1
+fi
+
+if [[ "${FF_RELINK:-$DEFAULT_RELINK}" != "1" ]]; then
     cp "$DYLIB_PATH" "$OUTPUT_DIR/"
     log_success "Copied cargo-built dylib (relink disabled; set FF_RELINK=1 to relink)"
 else

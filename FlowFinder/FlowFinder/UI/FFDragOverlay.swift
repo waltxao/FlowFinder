@@ -44,7 +44,7 @@ final class FFDragOverlay {
             view = NSView()
             view.wantsLayer = true
             view.layer?.borderWidth = 1
-            view.layer?.cornerRadius = 8
+            view.layer?.ff_applyContinuousCorner(8)
             view.translatesAutoresizingMaskIntoConstraints = true
             outlineView = view
         }

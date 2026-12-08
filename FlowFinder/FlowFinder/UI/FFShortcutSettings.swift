@@ -15,6 +15,10 @@ enum FFShortcutSettings {
         FFUserDefaultsKeys.shortcutDuplicateScan: .duplicateScan,
         FFUserDefaultsKeys.shortcutPreferences: .settings,
         FFUserDefaultsKeys.shortcutGoUp: .up,
+        // v0.8.1 Task 2.3：⌘K → AI 输入条（底坞 ✦ 圆钮同入口）。
+        FFUserDefaultsKeys.shortcutAICommand: .aiCommand,
+        // v0.8.1 Task 4.3：⌘' → 内置终端抽屉。
+        FFUserDefaultsKeys.shortcutTerminalDrawer: .terminalDrawer,
     ]
 
     /// 契约之外的默认展示（与 MainMenu 的默认键位一致）。
@@ -30,7 +34,8 @@ enum FFShortcutSettings {
         FFUserDefaultsKeys.shortcutGridView: "⌥⌘2",
         FFUserDefaultsKeys.shortcutRefresh: "⌘R",
         FFUserDefaultsKeys.shortcutTaskPanel: "⌘0",
-        FFUserDefaultsKeys.shortcutConnectServer: "⌘K",
+        // v0.8.1 Task 2.3：⌘K 归 AI 输入条（FFKeyboardContract.aiCommand），连接服务器让位到 ⌘⇧K。
+        FFUserDefaultsKeys.shortcutConnectServer: "⌘⇧K",
         FFUserDefaultsKeys.shortcutDelete: "⌘⌫",
     ]
 
@@ -52,12 +57,14 @@ enum FFShortcutSettings {
         FFUserDefaultsKeys.shortcutDuplicateScan: "重复文件扫描",
         FFUserDefaultsKeys.shortcutTaskPanel: "任务中心",
         FFUserDefaultsKeys.shortcutQuicklook: "Quick Look 预览",
-        FFUserDefaultsKeys.shortcutDuplicate: "复制选中项",
+        FFUserDefaultsKeys.shortcutDuplicate: FFNaming.makeDuplicateTitle,
         FFUserDefaultsKeys.shortcutConnectServer: "连接服务器",
+        FFUserDefaultsKeys.shortcutTerminalDrawer: "内置终端",
         FFUserDefaultsKeys.shortcutPreferences: "设置",
         FFUserDefaultsKeys.shortcutRename: "重命名",
         FFUserDefaultsKeys.shortcutDelete: "删除",
         FFUserDefaultsKeys.shortcutGoUp: "上一级",
+        FFUserDefaultsKeys.shortcutAICommand: "AI 输入条",
     ]
 
     static func defaultDisplay(for storageKey: String) -> String? {

@@ -70,11 +70,11 @@ enum FFListColumn: String, CaseIterable {
     /// 名称是唯一必选列
     var isRequired: Bool { self == .name }
 
-    /// B2 默认三列：名称、大小、修改日期（类型列默认隐藏，可由用户解锁后勾选）
+    /// L0 第二轴冻结（§5.9）：默认四列 名称 / 类型 / 大小 / 修改日期。
     var defaultVisible: Bool {
         switch self {
-        case .name, .size, .modified: return true
-        case .kind, .created, .tags, .comment: return false
+        case .name, .kind, .size, .modified: return true
+        case .created, .tags, .comment: return false
         }
     }
 

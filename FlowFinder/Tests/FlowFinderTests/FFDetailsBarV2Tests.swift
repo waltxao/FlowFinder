@@ -2,40 +2,40 @@ import AppKit
 import XCTest
 @testable import FlowFinder
 
-/// 详情栏重做（2026-10-23）策略与行为回归。
-/// 覆盖：三档吸附 / 点击回上次档 / 图标边长三角夹紧 / 滚动列数 / 全部行可达 / 换行。
+/// 详情栏策略与行为回归（v0.8.1 Task 2.1 两档版）。
+/// 覆盖：两档吸附 / 点击往返 / 图标边长三角夹紧 / 滚动列数 / 全部行可达 / 换行。
 final class FFDetailsBarV2Tests: XCTestCase {
 
-    // MARK: - 三档与吸附
+    // MARK: - 两档与吸附
 
-    func testTierSnappingUsesMidpoints() {
-        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 92, paneHeight: 900), .collapsed)
-        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 93, paneHeight: 900), .standard)
-        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 185, paneHeight: 900), .standard)
-        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 186, paneHeight: 900), .large)
+    func testTierSnappingUsesMidpoint144Point5() {
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 105, paneHeight: 900), .collapsed)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 144.5, paneHeight: 900), .expanded)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 144, paneHeight: 900), .collapsed)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 167, paneHeight: 900), .expanded)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 245, paneHeight: 900), .expanded)
     }
 
-    func testLargeTierClampedByPaneHeight() {
-        XCTAssertEqual(FFDetailsLayoutPolicy.largeTierHeight(forPaneHeight: 400), 180)
-        XCTAssertEqual(FFDetailsLayoutPolicy.largeTierHeight(forPaneHeight: 900), 240)
+    func testExpandedHeightStaysFixed245() {
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 900), 245)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 400), 245)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 190), 158)
     }
 
-    func testClickReturnsToLastExpandedTier() {
-        var state = FFDetailsBarTierState(tier: .collapsed, lastExpanded: .standard)
-        XCTAssertEqual(state.click(), .standard)
+    func testClickTogglesBetweenTwoTiers() {
+        var state = FFDetailsBarTierState(tier: .collapsed)
+        XCTAssertEqual(state.click(), .expanded)
         XCTAssertEqual(state.click(), .collapsed)
 
-        state = FFDetailsBarTierState(tier: .large, lastExpanded: .large)
+        state = FFDetailsBarTierState(tier: .expanded)
         XCTAssertEqual(state.click(), .collapsed)
-        XCTAssertEqual(state.click(), .large, "从大档收起后，再点应回到大档")
+        XCTAssertEqual(state.click(), .expanded, "收起后再点应回到展开档")
     }
 
-    func testSnapStateRemembersLargeTier() {
-        var state = FFDetailsBarTierState(tier: .collapsed, lastExpanded: .standard)
-        XCTAssertEqual(state.snap(to: 200, paneHeight: 900), .large)
-        XCTAssertEqual(state.lastExpanded, .large)
-        XCTAssertEqual(state.click(), .collapsed)
-        XCTAssertEqual(state.click(), .large)
+    func testSnapStateFollowsThreshold() {
+        var state = FFDetailsBarTierState(tier: .collapsed)
+        XCTAssertEqual(state.snap(to: 200, paneHeight: 900), .expanded)
+        XCTAssertEqual(state.snap(to: 60, paneHeight: 900), .collapsed)
     }
 
     // MARK: - 图标尺寸
@@ -87,50 +87,26 @@ final class FFDetailsBarV2Tests: XCTestCase {
         XCTAssertGreaterThan(wide.count, 1)
     }
 
-    func testStoredLastExpandedTierDefaultsToStandard() {
-        let name = "FFDetailsBarV2Tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        XCTAssertEqual(FFDetailsLayoutPolicy.storedLastExpandedTier(defaults: defaults), .standard)
-        defaults.set(240.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        XCTAssertEqual(FFDetailsLayoutPolicy.storedLastExpandedTier(defaults: defaults), .large)
-    }
-
     // MARK: - 视图行为
 
     @MainActor
-    func testExpandedInfoScrollsInsteadOfHidingRows() {
-        // 前提受控：ExpandableDetailsBar 的展开档位来自共享偏好域（com.flowfinder.native，
-        // 与真机副本同 bundle id）。真机使用会把 FFDetailsBarLastExpandedTier 写成 240，
-        // 使本测试的 isExpanded 展开到 .large 而 standardBody 不激活（2026-11-01 全量 6 失败根因之一）。
-        // 本测试验证 132（standard）档：先固定偏好，结束后恢复。
-        let defaults = UserDefaults.standard
-        let oldTier = defaults.object(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        defaults.set(132.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        defer {
-            if let oldTier {
-                defaults.set(oldTier, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-            } else {
-                defaults.removeObject(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-            }
-        }
-
+    func testExpandedInfoShowsSingleDetailCard() {
+        // v0.8.1 Task 2.1：展开只有 245pt 单一详情卡，不再读档位偏好。
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 400))
         let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 420, height: 132))
         container.addSubview(bar)
         bar.update(with: FileEntry(path: "/tmp/ff-scroll-demo.pdf", name: "demo.pdf", isDirectory: false))
         bar.isExpanded = true
-        bar.layoutSubtreeIfNeeded()
+        container.layoutSubtreeIfNeeded()
         bar.rearrangeFlow()
 
-        // D1 修复：展开态使用 body 卡片（standardBody），不再用流动布局的 infoColumns。
-        // 验证 standardBody 可见且包含全部 8 个字段（含「位置」「创建日期」）。
-        XCTAssertEqual(bar.currentTier, .standard,
-                       "固定 lastExpanded=132 后，展开应停在 standard 档")
-        XCTAssertFalse(bar.standardBodyHiddenForTesting,
-                      "132 展开态应显示 standardBody")
-        XCTAssertTrue(bar.standardBodyHasAllFieldsForTesting,
-                      "standardBody 应包含全部 8 个字段（含位置和创建日期）")
+        XCTAssertEqual(bar.currentTier, .expanded, "展开态只有 expanded 一档")
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 1,
+                       "展开卡固定 245pt")
+        // E06 第二段（2026-11-28）：详情卡改由 SwiftUI 绘制，AppKit 侧守「245pt 卡片形态」：
+        // 卡片态不显示项数状态行，且左右各 8pt 内缩（与收起态药丸互斥）。
+        XCTAssertTrue(bar.statusLabelHiddenForTesting, "卡片态不显示项数状态行")
+        XCTAssertEqual(bar.expandedSideInsetForTesting, 8, accuracy: 0.5, "卡片左右各 8pt")
     }
 
     @MainActor
@@ -164,13 +140,14 @@ final class FFDetailsBarV2Tests: XCTestCase {
     func testScrollerAndContentInsetsFollowBarHeight() {
         let list = FileListView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
         list.setBottomOverlayInset(132)
-        XCTAssertEqual(list.bottomOverlayInsetForTesting, 140, accuracy: 0.5,
-                       "内容底部应让开栏高 + 8pt 浮层边距")
-        XCTAssertEqual(list.scrollerBottomInsetForTesting, 140, accuracy: 0.5,
+        // H03（2026-12-01）：浮空量 8 → 12，132 + 12 = 144。
+        XCTAssertEqual(list.bottomOverlayInsetForTesting, 144, accuracy: 0.5,
+                       "内容底部应让开栏高 + 12pt 浮层边距")
+        XCTAssertEqual(list.scrollerBottomInsetForTesting, 144, accuracy: 0.5,
                        "滚动条轨道也应止于栏顶（D-01 C）")
 
         let grid = FileGridView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
         grid.setBottomOverlayInset(240)
-        XCTAssertEqual(grid.scrollerBottomInsetForTesting, 248, accuracy: 0.5)
+        XCTAssertEqual(grid.scrollerBottomInsetForTesting, 252, accuracy: 0.5)
     }
 }

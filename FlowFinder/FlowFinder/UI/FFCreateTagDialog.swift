@@ -26,35 +26,45 @@ enum FFCreateTagDialog {
     ///   - window: 宿主窗口
     ///   - completion: 创建成功后回调（参数为已保存的新标签）。取消不回调。
     static func showCreateTagDialog(on window: NSWindow, completion: @escaping (Tag) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = "新建标签"
-        alert.informativeText = "输入标签名称并选择颜色："
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "创建")
-        alert.addButton(withTitle: "取消")
-
+        // N07（2026-12-02）：从 NSAlert 换成自绘 FFChoiceSheet。
+        // 原来这里是全应用唯一还在用系统灰底的输入型弹窗，与设置卡、冲突框的
+        // 连续曲率圆角外观割裂；换掉后三处入口（右键 / 设置页 / 侧栏）外观一致。
         let containerWidth: CGFloat = 300
         let container = NSView(frame: NSRect(x: 0, y: 0, width: containerWidth, height: 132))
 
         // 名称输入框（顶部）
         let nameField = NSTextField(frame: NSRect(x: 0, y: 100, width: containerWidth, height: 24))
         nameField.placeholderString = "标签名称"
+        nameField.setAccessibilityLabel("标签名称")
         container.addSubview(nameField)
 
         // 颜色选择器视图（Finder 7 色 + 无色，单行）
         let colorPicker = FFTagColorPickerView(frame: NSRect(x: 0, y: 0, width: containerWidth, height: 94))
         container.addSubview(colorPicker)
 
-        alert.accessoryView = container
-        alert.window.initialFirstResponder = nameField
-
-        alert.beginSheetModal(for: window) { response in
+        let sheet = FFChoiceSheet(
+            title: "新建标签",
+            message: "输入标签名称并选择颜色：",
+            accessoryView: container,
+            actions: [
+                FFChoiceSheetAction(title: "创建",
+                                    style: .default,
+                                    response: .alertFirstButtonReturn,
+                                    isDefault: true),
+                FFChoiceSheetAction(title: "取消",
+                                    style: .plain,
+                                    response: .alertSecondButtonReturn,
+                                    isCancel: true),
+            ]
+        )
+        sheet.onResponse = { response in
             guard response == .alertFirstButtonReturn else { return }
             let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return }
             let tag = Tag(name: name, color: colorPicker.selectedHex)
             completion(tag)
         }
+        sheet.beginSheetModal(for: window, initialFirstResponder: nameField)
     }
 
     /// 弹出新建标签弹窗，并将新标签保存到 SidebarTags（公共存储）。
@@ -130,7 +140,7 @@ final class FFTagColorPickerView: NSView {
     private func makeDot(_ color: TagColor) -> NSView {
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.cornerRadius = dotSize / 2
+        dot.layer?.ff_applyContinuousCorner(dotSize / 2)
         dot.toolTip = color.displayName
         dot.setAccessibilityElement(true)
         dot.setAccessibilityLabel(color.displayName)
@@ -146,11 +156,12 @@ final class FFTagColorPickerView: NSView {
         if color == .none {
             layer.backgroundColor = NSColor.clear.cgColor
             layer.borderWidth = selected ? 2 : 1
-            layer.borderColor = (selected ? NSColor.labelColor : NSColor.tertiaryLabelColor).cgColor
+            layer.borderColor = ffLayerColor(selected ? NSColor.labelColor : NSColor.tertiaryLabelColor,
+                                             in: effectiveAppearance)
         } else {
             layer.backgroundColor = FFTagColorPalette.nsColor(for: color)?.cgColor
             layer.borderWidth = selected ? 2 : 0
-            layer.borderColor = NSColor.labelColor.cgColor
+            layer.borderColor = ffLayerColor(NSColor.labelColor, in: effectiveAppearance)
         }
     }
 

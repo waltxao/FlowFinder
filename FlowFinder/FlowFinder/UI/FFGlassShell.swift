@@ -50,7 +50,13 @@ private final class FFGlassShellContainerView: NSGlassEffectContainerView {
 }
 
 /// 详情栏宿主：容器合成会盖住复杂内容，详情栏放到容器之上的穿透层。
-final class FFDockDetailsHostView: NSView {
+///
+/// H07（2026-12-01）：它同时是「卡片底部羽化层」的锚点 —— 羽化层必须插在它**下面**。
+/// 旧实现把羽化层挂在卡片 `clipContainer` 顶层，结果 64pt 实色渐变把整条底坞
+/// （态 1 小药丸 / 态 3 主药丸）刷成了卡片底色，真机上底坞「完全消失」。
+final class FFDockDetailsHostView: NSView, FFBottomFadeAnchorProviding {
+    var bottomFadeAnchorView: NSView? { self }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit

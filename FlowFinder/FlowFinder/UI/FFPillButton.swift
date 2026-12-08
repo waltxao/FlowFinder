@@ -8,10 +8,16 @@ import Cocoa
 /// 图标与文字会贴到胶囊边上；这层只有一条标签和一个图标，自绘更可控。
 final class FFPillButton: NSView, FFRegionAware {
 
+    /// F01：窗口非 key / 刚关完弹窗后，第一下点击必须直接生效，不再要求连点两下。
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     /// 自绘按钮属于面板区：按压反馈不消费事件，`mouseUp` 仍会到达本视图。
     var ffRegion: FFRegion { .panel }
 
     var onClick: (() -> Void)?
+
+    /// 供测试：药丸当前显示的标题文字（快速整理规则条据此断言顺序与文案）。
+    var titleForTesting: String { label.stringValue }
 
     /// 选中态（如工具页打开时的「工具」胶囊）：强调色底 + 强调色字/图标。
     var isSelected = false {
@@ -47,6 +53,11 @@ final class FFPillButton: NSView, FFRegionAware {
         label.font = FFDesign.Text.sm
         label.textColor = .secondaryLabelColor
         label.translatesAutoresizingMaskIntoConstraints = false
+        // 药丸宽度由内容决定（本视图没有固有尺寸）。真机 2026-11-22：AI 条里
+        // 输入框 placeholder 的固有宽度更大，求解器把标签压成 0 宽 → 药丸只剩 10pt，
+        // 文字溢出压在 ✕ 上。药丸标签一律不许压缩，由同行其它控件去收缩。
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         addSubview(label)
 
         NSLayoutConstraint.activate([
@@ -66,6 +77,9 @@ final class FFPillButton: NSView, FFRegionAware {
         setAccessibilityLabel(title)
         setAccessibilityHelp("\(title)（空格或回车）")
         setAccessibilityValue("已关闭")
+        // N06 步骤 5：自绘药丸不是 NSButton，系统不会自动给气泡；显式补原生 toolTip，
+        // 让鼠标用户也能看到「这枚胶囊是干什么的」。
+        toolTip = title
 
         // macOS 26+：液态玻璃背景替代自绘胶囊底色
         if #available(macOS 26.0, *) {
@@ -83,11 +97,15 @@ final class FFPillButton: NSView, FFRegionAware {
         glassView.layer?.masksToBounds = true
         glassView.translatesAutoresizingMaskIntoConstraints = false
         glassView.appearance = NSApp.appearance
-        addSubview(glassView)
-        // 置于最底层：icon/label 保持在上方
-        let others = subviews.filter { $0 !== glassView }
-        for v in others { v.removeFromSuperview() }
-        for v in others { addSubview(v) }
+        // 置于最底层：用 positioned:.below 而不是「先移除再加回」。
+        //
+        // 真机取证（2026-11-25，AI 输入条的「快捷整理」药丸）：removeFromSuperview()
+        // 会把 iconView / label 与药丸之间的 6 条布局约束一并撤掉（约束归药丸所有，
+        // 子视图一离开就失效），重新 addSubview 不会把它们加回来 —— 图标与文字双双
+        // 停在 {0,0}，⚡ 直接压在「快」字上。lldb 实测：药丸 {{439,9},{77,22}}、
+        // 图标 {{0,-3.5},{12.5,19.5}}（应为 x=8）、标签 {{0,0},{48,14}}（应为 x=24）。
+        // positioned:.below 只调整层序，不动视图层级与约束。
+        addSubview(glassView, positioned: .below, relativeTo: nil)
         NSLayoutConstraint.activate([
             glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
             glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -96,6 +114,25 @@ final class FFPillButton: NSView, FFRegionAware {
         ])
         glassBackgroundView = glassView
     }
+
+    /// 药丸宽度由「图标 + 间距 + 文字 + 内边距」决定。
+    ///
+    /// 真机 2026-11-22：本视图原先没有固有尺寸，宽度只由内部约束链推出来；
+    /// 在 AI 输入条里与 placeholder 固有宽度更长的 NSTextField 竞争时，
+    /// 求解器直接把药丸压到 10pt、文字溢出压在 ✕ 上。给出固有宽度后，
+    /// 谁该收缩由优先级决定，药丸不再被压扁。
+    override var intrinsicContentSize: NSSize {
+        let textWidth = ceil(label.intrinsicContentSize.width)
+        return NSSize(width: 8 + 12 + 4 + textWidth + 9, height: NSView.noIntrinsicMetric)
+    }
+
+    /// 测试钩子：图标 / 标签在药丸内的实际帧。
+    /// 真机 2026-11-25 缺陷——玻璃底板「先移除再加回」把两者的约束一起删了，
+    /// 帧双双停在 {0,0}，⚡ 压在「快」字上；只有量帧才能守住。
+    var iconFrameForTesting: NSRect { iconView.frame }
+    var labelFrameForTesting: NSRect { label.frame }
+    var iconLeadingForTesting: CGFloat { iconView.frame.minX }
+    var labelLeadingForTesting: CGFloat { label.frame.minX }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -133,7 +170,7 @@ final class FFPillButton: NSView, FFRegionAware {
             if isSelected {
                 let tint = CALayer()
                 tint.backgroundColor = FFAccent.current.withAlphaComponent(0.15).cgColor
-                tint.cornerRadius = bounds.height / 2
+                tint.ff_applyContinuousCorner(bounds.height / 2)
                 tint.frame = glassView.bounds
                 glassView.layer?.addSublayer(tint)
                 glassTintLayer = tint
@@ -178,7 +215,7 @@ final class FFPillButton: NSView, FFRegionAware {
 
         if glassBackgroundView == nil {
             // macOS < 26：自绘胶囊底色
-            let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+            let path = FFContinuousCornerPath.bezierPath(in: bounds, cornerRadius: bounds.height / 2)
             if isSelected {
                 FFAccent.current.withAlphaComponent(isPressed ? 0.30 : (isHovered ? 0.24 : 0.18)).setFill()
             } else {
@@ -192,9 +229,8 @@ final class FFPillButton: NSView, FFRegionAware {
         // 焦点环始终绘制（macOS 26+ 玻璃上仍需要键盘焦点指示）
         if window?.firstResponder === self {
             NSColor.keyboardFocusIndicatorColor.withAlphaComponent(0.9).setStroke()
-            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: -2, dy: -2),
-                                    xRadius: bounds.height / 2 + 2,
-                                    yRadius: bounds.height / 2 + 2)
+            let ring = FFContinuousCornerPath.bezierPath(in: bounds.insetBy(dx: -2, dy: -2),
+                                                        cornerRadius: bounds.height / 2 + 2)
             ring.lineWidth = 2
             ring.stroke()
         }
@@ -205,7 +241,7 @@ final class FFPillButton: NSView, FFRegionAware {
         // macOS 26+：同步玻璃背景圆角与 tint 层（bounds 变化时）
         if #available(macOS 26.0, *), let glassView = glassBackgroundView as? NSGlassEffectView {
             glassView.cornerRadius = bounds.height / 2
-            glassTintLayer?.cornerRadius = bounds.height / 2
+            glassTintLayer?.ff_applyContinuousCorner(bounds.height / 2)
             glassTintLayer?.frame = glassView.bounds
         }
     }

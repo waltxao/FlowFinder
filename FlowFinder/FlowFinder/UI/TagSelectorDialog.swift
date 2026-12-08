@@ -288,10 +288,11 @@ class TagSelectorDialog: FFModalSheet {
 
     /// 已选药丸：圆点 + 名 + X 移除按钮
     private func makeSelectedPill(tag: Tag) -> NSView {
-        let pill = SquircleMaskedView()
+        let pill = FFContinuousCornerView()
         pill.wantsLayer = true
-        pill.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.7).cgColor
-        pill.squircleRadius = 11
+        pill.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor.withAlphaComponent(0.7),
+                                                   in: effectiveAppearance)
+        pill.continuousCornerRadius = 11
         pill.translatesAutoresizingMaskIntoConstraints = false
 
         // 空 hex = 无色（B3 Task 4）：不画色点；有彩色统一用解析后的 Finder 色。
@@ -300,7 +301,7 @@ class TagSelectorDialog: FFModalSheet {
         dot.wantsLayer = true
         dot.isHidden = dotColor == nil
         dot.layer?.backgroundColor = dotColor?.cgColor
-        dot.layer?.cornerRadius = 4
+        dot.layer?.ff_applyContinuousCorner(4)
         dot.translatesAutoresizingMaskIntoConstraints = false
 
         let label = NSTextField(labelWithString: tag.name)
@@ -350,11 +351,13 @@ class TagSelectorDialog: FFModalSheet {
         pill.wantsLayer = true
         // 描边 + 标签色浅淡染色（R4-31）：
         // 此前只有近透明的 controlBackgroundColor 底色，推荐项读起来像图例而不是可点选项。
-        pill.layer?.backgroundColor = (isColorless ? NSColor.quaternaryLabelColor : base)
-            .withAlphaComponent(isColorless ? 0.12 : 0.10).cgColor
+        pill.layer?.backgroundColor = ffLayerColor(
+            (isColorless ? NSColor.quaternaryLabelColor : base)
+                .withAlphaComponent(isColorless ? 0.12 : 0.10),
+            in: effectiveAppearance)
         pill.layer?.borderWidth = 1
         pill.layer?.borderColor = base.withAlphaComponent(isColorless ? 0.35 : 0.55).cgColor
-        pill.applySquircleCornerRadius(11)
+        pill.applyContinuousCorner(11)
         pill.isBordered = false
         pill.font = .systemFont(ofSize: 11)
         pill.title = "  \(isColorless ? "○" : "•") \(tag.name)"
@@ -370,7 +373,7 @@ class TagSelectorDialog: FFModalSheet {
         attrString.addAttribute(.foregroundColor, value: isColorless ? NSColor.secondaryLabelColor : base,
                                 range: NSRange(location: 0, length: 1))
         attrString.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 1, length: attrString.length - 1))
-        attrString.addAttribute(.font, value: NSFont.systemFont(ofSize: 11), range: NSRange(location: 0, length: attrString.length))
+        attrString.addAttribute(.font, value: FFDesign.Text.sm, range: NSRange(location: 0, length: attrString.length))
         pill.attributedTitle = attrString
         return pill
     }

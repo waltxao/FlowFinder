@@ -87,6 +87,30 @@ enum FFWindowChrome {
     static func hitsStandardButton(window: NSWindow, point: NSPoint) -> Bool {
         contains(point: point, in: standardButtonFrames(in: window))
     }
+
+    /// N02（2026-12-02）：窗口四条边的系统缩放死区宽度。
+    ///
+    /// 舞台与主容器都声明成 window 区域后，贴着窗边按下去也会被决策表判成
+    /// 拖窗口；于是系统那圈缩放热区被我们自己吃掉，窗口铺满屏幕时用户就
+    /// 再也拉不动边了。这 6pt 必须原样交还 AppKit。
+    static let resizeEdgeInset: CGFloat = 6
+
+    /// 指针是否落在窗口四边的缩放死区内（窗口坐标系）。
+    /// 纯几何、不依赖真实 NSWindow —— 单测可以直接传一个矩形。
+    static func isNearResizeEdge(point: NSPoint, in bounds: NSRect,
+                                 inset: CGFloat = resizeEdgeInset) -> Bool {
+        guard bounds.width > inset * 2, bounds.height > inset * 2 else { return true }
+        if point.x - bounds.minX <= inset { return true }
+        if bounds.maxX - point.x <= inset { return true }
+        if point.y - bounds.minY <= inset { return true }
+        if bounds.maxY - point.y <= inset { return true }
+        return false
+    }
+
+    static func isNearResizeEdge(window: NSWindow, point: NSPoint,
+                                 inset: CGFloat = resizeEdgeInset) -> Bool {
+        isNearResizeEdge(point: point, in: NSRect(origin: .zero, size: window.frame.size), inset: inset)
+    }
 }
 
 /// 面板拖拽的工具方法
@@ -113,8 +137,8 @@ enum FFPaneDrag {
         let result = NSImage(size: size)
         result.lockFocus()
         if let background {
-            let path = NSBezierPath(roundedRect: NSRect(origin: .zero, size: size),
-                                    xRadius: 8, yRadius: 8)
+            let path = FFContinuousCornerPath.bezierPath(in: NSRect(origin: .zero, size: size),
+                                                        cornerRadius: 8)
             background.setFill()
             path.fill()
         }
@@ -391,6 +415,14 @@ final class FFPaneDragController {
 
         case .dragWindow:
             guard let window = event.window else { return event }
+            // N02（2026-12-02）：窗缘 6pt 死区。
+            // 舞台与主容器都声明成 .window 区域后，贴着窗口四条边按下去也会被判成
+            // 「拖窗口」——真机上就再也拖不到系统的那 6pt 缩放热区了（窗口一旦
+            // 铺满屏幕或贴到屏角，缩放功能等于消失）。这里把窗缘 6pt 原样交还系统。
+            if FFWindowChrome.isNearResizeEdge(window: window, point: point) {
+                FFDebug.log("[WINDOWCHROME] 窗缘 6pt 死区放行 point=\(point)")
+                return event
+            }
             if useNativeWindowDrag {
                 mode = .none
                 // 系统接管整个拖动循环（含 mouseUp/窗口移动合并）。

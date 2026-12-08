@@ -108,7 +108,12 @@ private struct TaskCenterTool: FFTool {
     }
 
     func run(in context: FFToolContext) {
-        TaskPanelWindowController.shared.showWindow()
+        // L1 第三轴批 2：工具面板入口同样改接 Coordinator（窗口显式传参）。
+        if let window = context.window {
+            _ = AppCoordinator.shared.openTool(.taskCenter, in: window)
+        } else {
+            _ = AppCoordinator.shared.openTool(.taskCenter)
+        }
     }
 }
 

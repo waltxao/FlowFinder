@@ -80,21 +80,26 @@ final class FFWaterFillIconView: NSView {
     }
 }
 
-// MARK: - 54pt 玻璃圆钮基类
+// MARK: - 40pt 玻璃圆钮基类
 
-/// 底栏统一的 54pt 液态玻璃圆钮：与折叠态详情药丸同高。
+/// 底栏统一的 40pt 液态玻璃圆钮（v0.8.1 §7.5：与 40pt 折叠态药丸同高）。
 /// 玻璃表面只负责材质；圆钮彼此独立，不共享药丸形容器。
 class FFGlassCircleButton: NSView {
 
-    static let diameter: CGFloat = 54
+    static let diameter: CGFloat = 40
     static let radius: CGFloat = diameter / 2
 
     var onClick: (() -> Void)?
 
     let iconView = NSImageView()
     private let waterIcon = FFWaterFillIconView(icon: .listChecks, size: 22)
-    private let normalLabel: String
-    private let normalHelp: String?
+    /// v0.8.1 Task 2.3：AI 圆钮要在 ✦ / ⌕ 与两套文案之间切换，标签不再是常量。
+    private var normalLabel: String
+    private var normalHelp: String?
+    /// 图标点尺寸（init 时定死，换图标沿用同尺寸，避免重建约束）。
+    private let glyphSize: CGFloat
+    /// 右键回调（AI 圆钮的物理 Kill Switch，架构文档 §4.1）。
+    var onRightClick: (() -> Void)?
     private(set) var isTaskMode = false
     private(set) var isPressed = false
     private let hoverOverlay = NSView()
@@ -110,10 +115,11 @@ class FFGlassCircleButton: NSView {
     init(icon: FFIconName, iconSize: CGFloat, label: String, help: String? = nil) {
         normalLabel = label
         normalHelp = help
+        glyphSize = iconSize
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = Self.radius
+        layer?.ff_applyContinuousCorner(Self.radius)
         layer?.cornerCurve = .continuous
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowOpacity = 0.16
@@ -124,7 +130,7 @@ class FFGlassCircleButton: NSView {
 
         hoverOverlay.translatesAutoresizingMaskIntoConstraints = false
         hoverOverlay.wantsLayer = true
-        hoverOverlay.layer?.cornerRadius = Self.radius
+        hoverOverlay.layer?.ff_applyContinuousCorner(Self.radius)
         hoverOverlay.layer?.cornerCurve = .continuous
         hoverOverlay.layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(hoverOverlay)
@@ -165,11 +171,31 @@ class FFGlassCircleButton: NSView {
 
     required init?(coder: NSCoder) { fatalError("FFGlassCircleButton 不支持 IB 初始化") }
 
+    /// v0.8.1 Task 2.3：切换图标（AI 圆钮 ✦ ↔ ⌕）。沿用 init 时定的图标点尺寸。
+    func setIcon(_ icon: FFIconName) {
+        iconView.image = FFIcon.image(icon, size: glyphSize, color: .labelColor, style: .line)
+    }
+
+    /// v0.8.1 Task 2.3：带色图标（AI 开态走 AI 紫，关态回落 labelColor）。
+    func setIcon(_ icon: FFIconName, tint: NSColor) {
+        iconView.image = FFIcon.image(icon, size: glyphSize, color: tint, style: .line)
+    }
+
+    /// v0.8.1 Task 2.3：切换文案与帮助（随 AI 开/关两态）。任务态不改，由 showTaskProgress 收口。
+    func setContent(label: String, help: String?) {
+        normalLabel = label
+        normalHelp = help
+        guard !isTaskMode else { return }
+        setAccessibilityLabel(label)
+        setAccessibilityHelp(help ?? "")
+        toolTip = help
+    }
+
     private func installGlass() {
         let host = NSView()
         host.translatesAutoresizingMaskIntoConstraints = false
         host.wantsLayer = true
-        host.layer?.cornerRadius = Self.radius
+        host.layer?.ff_applyContinuousCorner(Self.radius)
         host.layer?.cornerCurve = .continuous
         host.layer?.masksToBounds = true
         addSubview(host)
@@ -201,10 +227,11 @@ class FFGlassCircleButton: NSView {
         let border = NSView()
         border.translatesAutoresizingMaskIntoConstraints = false
         border.wantsLayer = true
-        border.layer?.cornerRadius = Self.radius
+        border.layer?.ff_applyContinuousCorner(Self.radius)
         border.layer?.cornerCurve = .continuous
         border.layer?.borderWidth = 0.5
-        border.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.65).cgColor
+        border.layer?.borderColor = ffLayerColor(NSColor.separatorColor.withAlphaComponent(0.65),
+                                                 in: effectiveAppearance)
         addSubview(border)
         NSLayoutConstraint.activate([
             border.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -278,10 +305,20 @@ class FFGlassCircleButton: NSView {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             incoming.animator().alphaValue = 1
             outgoing.animator().alphaValue = 0
-        } completionHandler: {
-            outgoing.isHidden = true
-            outgoing.alphaValue = 1
+        } completionHandler: { [weak self] in
+            self?.settleCrossfade()
         }
+        FFMotion.settle(after: 0.20) { [weak self] in self?.settleCrossfade() }
+    }
+
+    /// 图标交叉淡入的收口（幂等）：锁屏 / 离屏时动画回调不触发，靠 FFMotion.settle 兜底。
+    private func settleCrossfade() {
+        let target = isTaskMode ? waterIcon : iconView
+        let other = isTaskMode ? iconView : waterIcon
+        other.isHidden = true
+        other.alphaValue = 1
+        target.isHidden = false
+        target.alphaValue = 1
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -317,6 +354,16 @@ class FFGlassCircleButton: NSView {
             isPressed = false
             animatePressUp()
         }
+    }
+
+    /// 右键：AI 圆钮的物理 Kill Switch（架构文档 §4.1「右键点击底坞 AI 圆钮」）。
+    /// 未设置回调时回退默认菜单行为。
+    override func rightMouseDown(with event: NSEvent) {
+        guard let onRightClick else {
+            super.rightMouseDown(with: event)
+            return
+        }
+        onRightClick()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -359,15 +406,28 @@ class FFGlassCircleButton: NSView {
 
 // MARK: - 工具入口 / 关闭
 
-/// 默认态右端 54pt 扳手圆钮：与折叠详情药丸同高。
+/// 默认态右端 40pt AI 圆钮：与折叠详情药丸同高（v0.8.1 唯一右侧圆钮）。
+/// v0.8.1 Task 2.3：默认 ✦（AI 输入条入口，⌘K）；Kill Switch 关闭后退回 ⌕（仅本地规则）。
+/// 右键 = Kill Switch 开关（架构文档 §4.1）。
 final class FFRoundToolButton: FFGlassCircleButton {
     init() {
-        super.init(icon: .wrench, iconSize: 22, label: "工具", help: "打开底栏工具")
+        super.init(icon: .sparkles, iconSize: 22, label: "AI 输入", help: "打开 AI 输入条 (⌘K)")
     }
     required init?(coder: NSCoder) { fatalError("FFRoundToolButton 不支持 IB 初始化") }
+
+    /// Kill Switch 双态：开 = ✦（AI 紫）+ AI 文案；关 = ⌕（次级灰）+ 本地搜索文案。
+    func setAIMode(enabled: Bool) {
+        if enabled {
+            setIcon(.sparkles, tint: FFDesign.Color.aiAccent)
+            setContent(label: "AI 输入", help: "打开 AI 输入条 (⌘K)")
+        } else {
+            setIcon(.search, tint: .secondaryLabelColor)
+            setContent(label: "本地搜索", help: "AI 已关闭（仅本地规则）")
+        }
+    }
 }
 
-/// 工具态右端 54pt × 关闭钮；× 是唯一手动关闭入口。
+/// 工具态右端 40pt × 关闭钮；× 是唯一手动关闭入口。
 final class FFCloseToolButton: FFGlassCircleButton {
     init() {
         super.init(icon: .x, iconSize: 20, label: "关闭工具", help: "返回详情栏")
@@ -375,7 +435,7 @@ final class FFCloseToolButton: FFGlassCircleButton {
     required init?(coder: NSCoder) { fatalError("FFCloseToolButton 不支持 IB 初始化") }
 }
 
-/// 单个工具圆钮：独立 54pt 玻璃圆，不带文字。
+/// 单个工具圆钮：独立 40pt 玻璃圆，不带文字。
 final class FFToolCircleButton: FFGlassCircleButton {
     let entry: FFToolPageCatalog.Entry
     var toolIDForTesting: String { entry.tool.id }
@@ -401,7 +461,7 @@ final class FFDetailsCircleView: NSView {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = FFGlassCircleButton.radius
+        layer?.ff_applyContinuousCorner(FFGlassCircleButton.radius)
         layer?.cornerCurve = .continuous
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowOpacity = 0.16
@@ -430,7 +490,7 @@ final class FFDetailsCircleView: NSView {
         let host = NSView()
         host.translatesAutoresizingMaskIntoConstraints = false
         host.wantsLayer = true
-        host.layer?.cornerRadius = FFGlassCircleButton.radius
+        host.layer?.ff_applyContinuousCorner(FFGlassCircleButton.radius)
         host.layer?.cornerCurve = .continuous
         host.layer?.masksToBounds = true
         addSubview(host)
@@ -466,7 +526,7 @@ final class FFDetailsCircleView: NSView {
 
 // MARK: - 工具簇（独立圆钮，无药丸容器）
 
-/// N 个独立 54pt 工具圆：右对齐紧贴关闭钮；宽度不足时先压缩间隙 8→2，再横向滚动。
+/// N 个独立 40pt 工具圆：右对齐紧贴关闭钮；宽度不足时先压缩间隙 8→2，再横向滚动。
 final class FFToolsClusterView: NSView {
 
     static let gap: CGFloat = 8
@@ -696,9 +756,9 @@ private final class FFToolsClusterDocumentView: NSView {
 
 // MARK: - 协调器
 
-/// 默认态：54pt 药丸详情栏 + 54pt 工具圆钮（同高）。
+/// 默认态：40pt 药丸详情栏 + 40pt 工具圆钮（同高，右侧唯一圆钮）。
 /// 展开态：工具圆钮隐藏，详情栏成为铺满宽度的胶囊。
-/// 工具态：详情栏缩成左侧 54pt 图标圆，工具按钮变 ×，N 个独立 54pt 工具圆紧贴 ×。
+/// 工具态：详情栏缩成左侧 40pt 图标圆，工具按钮变 ×，N 个独立 40pt 工具圆紧贴 ×。
 /// 执行工具后自动回到默认态；关闭只认 ×；上下文变化只刷新圆钮。
 final class FFToolsModuleCoordinator {
 
@@ -708,6 +768,10 @@ final class FFToolsModuleCoordinator {
     private let contextProvider: () -> FFToolContext?
     /// B2：固定底坞宽度（单栏 340/568/552，双栏 180/402/402），由控制器按档位注入。
     var dockBarWidthProvider: ((FFDetailsTier) -> CGFloat)?
+    /// v0.8.1 Task 2.3：AI 圆钮左键 → 打开/关闭 AI 输入条（⌘K 同入口）。
+    var onAICommandRequested: (() -> Void)?
+    /// v0.8.1 Task 2.3：AI 圆钮右键 → Kill Switch 开关（架构文档 §4.1）。
+    var onKillSwitchRequested: (() -> Void)?
     private let taskSummaryProvider: () -> FFTaskSummary
 
     let button = FFRoundToolButton()
@@ -718,7 +782,14 @@ final class FFToolsModuleCoordinator {
     private(set) var isToolsOpen = false
     private var detailsBarTrailingConstraint: NSLayoutConstraint!
     private var detailsBarWidthConstraint: NSLayoutConstraint!
+    /// v0.8.1 Task 2.2：底坞距底偏移（终端抽屉关闭 8 / 打开 144）。
+    /// 四枚圆钮与详情栏必须整体上移，否则抽屉会盖住它们。
+    private var dockBottomConstraints: [NSLayoutConstraint] = []
+    private(set) var dockBottomOffset: CGFloat = FFDockLayoutContract.outerInset
     private var morphGeneration = 0
+    /// 开合形变时长（秒）。收口兜底按它 + 余量排程，改时长只改这一处。
+    private static let morphOpenDuration: TimeInterval = 0.34
+    private static let morphCloseDuration: TimeInterval = 0.26
     private var lastRefreshSignature: String?
     private var currentTaskSummary: FFTaskSummary
     private var taskCancellables = Set<AnyCancellable>()
@@ -729,6 +800,17 @@ final class FFToolsModuleCoordinator {
     var clusterForTesting: FFToolsClusterView { cluster }
     var detailsCircleForTesting: FFDetailsCircleView { detailsCircle }
     var detailsBarTrailingConstraintForTesting: NSLayoutConstraint { detailsBarTrailingConstraint }
+
+    /// v0.8.1 Task 2.2：底坞距底偏移（终端抽屉开关时整组圆钮跟着上移）。
+    func setDockBottomOffset(_ offset: CGFloat) {
+        guard abs(dockBottomOffset - offset) > 0.01 else { return }
+        dockBottomOffset = offset
+        for c in dockBottomConstraints { c.constant = -offset }
+        container.superview?.needsLayout = true
+        container.needsLayout = true
+    }
+
+    var dockBottomOffsetForTesting: CGFloat { dockBottomOffset }
 
     init(container: NSView,
          detailsBar: ExpandableDetailsBar,
@@ -743,6 +825,13 @@ final class FFToolsModuleCoordinator {
         self.currentTaskSummary = taskSummaryProvider()
     }
 
+    /// G02（2026-11-29）：统一底坞接管后，外挂 40pt ✦ 圆钮永久退场。
+    ///
+    /// 为什么必须隐藏而不是留着：统一底坞把 ✦ 放进自己的槽位序列（K >= 2 恒定最右），
+    /// 外挂圆钮继续画就会在 28pt 非焦点小药丸上下各戳出 6pt，并且 44pt 态会和
+    /// SwiftUI 主药丸抢同一段右边缘 —— 这是 26112902 真机最刺眼的两处。
+    /// 工具簇、关闭钮、详情圆不受影响（它们仍由本协调器管理）。
+    static let unifiedDockOwnsAIOrb = true
     func install() {
         cluster.translatesAutoresizingMaskIntoConstraints = false
         detailsCircle.translatesAutoresizingMaskIntoConstraints = false
@@ -750,45 +839,54 @@ final class FFToolsModuleCoordinator {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         container.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self,
-                                               selector: #selector(containerFrameDidChange(_:)),
-                                               name: NSView.frameDidChangeNotification,
-                                               object: container)
+                                               selector: #selector(containerFrameDidChange(_:)),                                               name: NSView.frameDidChangeNotification,                                               object: container)
 
         container.addSubview(cluster)
         container.addSubview(detailsCircle)
         container.addSubview(button)
         container.addSubview(closeButton)
 
-        // 详情栏默认让出 8 + 54 + 8；展开时由 onExpansionChanged 放宽到 -8。
+        // G02（2026-11-29）：统一底坞接管后，右侧不再让位给外挂圆钮 —— ✦ 圆钮已进底坞自己的
+        // 槽位序列（K >= 2 恒定最右），因此详情栏直接铺到右侧 8pt。
         detailsBarTrailingConstraint = detailsBar.trailingAnchor.constraint(
-            equalTo: container.trailingAnchor, constant: -70)
-        // 工具簇开合时临时用宽度约束把详情栏缩成 54pt 圆；平时由 trailing 决定宽度。
-        detailsBarWidthConstraint = detailsBar.widthAnchor.constraint(equalToConstant: 54)
+            equalTo: container.trailingAnchor, constant: -FFDockLayoutContract.outerInset)
+        // 工具簇开合时临时用宽度约束把详情栏缩成 40pt 圆；平时由 trailing 决定宽度。
+        detailsBarWidthConstraint = detailsBar.widthAnchor.constraint(equalToConstant: FFGlassCircleButton.diameter)
         detailsBarWidthConstraint.isActive = false
 
         NSLayoutConstraint.activate([
             detailsBarTrailingConstraint,
 
             button.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            button.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+            // 2026-11-27 底坞 44pt：40pt AI 圆钮必须与胶囊正中对齐（底边对齐会差 2pt）。
+            // 圆钮由此跟随详情栏中线，终端抽屉上移时自动跟着走，不再单独改底边常量。
+            button.centerYAnchor.constraint(equalTo: detailsBar.centerYAnchor),
 
             closeButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            closeButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
 
             detailsCircle.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            detailsCircle.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
 
             cluster.leadingAnchor.constraint(equalTo: detailsCircle.trailingAnchor, constant: 8),
             cluster.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
-            cluster.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
             cluster.heightAnchor.constraint(equalToConstant: FFGlassCircleButton.diameter),
         ])
+
+        // v0.8.1 Task 2.2：底边约束统一收集，终端抽屉开合时整组改常量。
+        dockBottomConstraints = [
+            closeButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -dockBottomOffset),
+            detailsCircle.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -dockBottomOffset),
+            cluster.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -dockBottomOffset),
+        ]
+        NSLayoutConstraint.activate(dockBottomConstraints)
 
         detailsCircle.isHidden = true
         cluster.isHidden = true
         closeButton.isHidden = true
 
-        button.onClick = { [weak self] in self?.openTools() }
+        // v0.8.1 Task 2.3：圆钮主职责从「打开工具簇」改为「打开 AI 输入条」，
+        // 右键挂 Kill Switch。工具簇改由「工具 ▸ 底栏工具…」菜单驱动（openTools 仍公有）。
+        button.onClick = { [weak self] in self?.onAICommandRequested?() }
+        button.onRightClick = { [weak self] in self?.onKillSwitchRequested?() }
         closeButton.onClick = { [weak self] in self?.closeTools() }
         cluster.onRun = { [weak self] entry in self?.run(entry) }
         detailsBar.onExpansionChanged = { [weak self] expanded in
@@ -809,6 +907,20 @@ final class FFToolsModuleCoordinator {
             .store(in: &taskCancellables)
 
         updateDockBarWidth()
+    }
+
+    /// G02：统一底坞接管 ✦ 圆钮后，外挂圆钮永久隐藏（详见 `unifiedDockOwnsAIOrb` 的说明）。
+    /// 工具簇仍可用：`openTools()` 由菜单驱动，`button` 只是不再上屏。
+    private var legacyOrbForceHidden = true
+
+    /// 由 `ExpandableDetailsBar.onLegacyToolOrbShouldHide` 调用（当前恒隐藏，留出口便于回退）。
+    func setLegacyOrbHidden(_ hidden: Bool) {
+        legacyOrbForceHidden = hidden
+        if hidden { button.isHidden = true }
+    }
+    /// v0.8.1 Task 2.3：Kill Switch 状态同步到圆钮（✦ / ⌕ 双态）。
+    func setLocalAIEnabled(_ enabled: Bool) {
+        button.setAIMode(enabled: enabled)
     }
 
     /// 任务记录/进度变化：切换任务钮与注水；工具簇打开时刷新圆钮但不关闭。
@@ -833,7 +945,7 @@ final class FFToolsModuleCoordinator {
 
     /// 展开/收起：展开时隐藏工具按钮并让胶囊铺到右侧 8pt；收起时恢复 54pt 圆钮。
     func detailsBarExpansionDidChange(_ expanded: Bool) {
-        button.isHidden = expanded
+        button.isHidden = expanded || legacyOrbForceHidden
         updateDockBarWidth()
         // 展开回调可能先于档位状态落定，下一拍按最终 isExpanded 再算一次固定宽度。
         DispatchQueue.main.async { [weak self] in
@@ -847,23 +959,30 @@ final class FFToolsModuleCoordinator {
     /// 按注入的固定宽度更新 trailing 常量：leading=8，宽度 = 容器宽 - 8 - |trailing|。
     func updateDockBarWidth() {
         guard !isToolsOpen else { return }
+        // Step 4：AI 输入条占用整条底坞时，右侧 40pt ✦ 圆钮必须让位——
+        // 否则输入框右沿被圆钮顶住，条尾出现一块没有内容的空档（真机可见）。
+        let aiBarOpen = detailsBar.isAICommandBarVisible
+        if !detailsBar.isExpanded {
+            button.isHidden = aiBarOpen || legacyOrbForceHidden
+        }
         // 2026-11-07 口径漂移清理：provider 在这里只是「是否启用 R3 三态」的存在性开关，
         // 它返回的 B2 固定几何（340/568/552）**不参与**实际宽度计算，过去被读进
         // `guard let provider` 却从不使用，容易被误当成真源。改用明确的布尔判断。
         guard dockBarWidthProvider != nil else {
             // 旧行为：无宽度提供方时展开铺满、收起让出工具钮。
-            detailsBarTrailingConstraint.constant = detailsBar.isExpanded ? -8 : -70
+            detailsBarTrailingConstraint.constant = (detailsBar.isExpanded || aiBarOpen) ? -8 : -48
             container.layoutSubtreeIfNeeded()
             return
         }
         let containerWidth = container.bounds.width
         guard containerWidth > 0 else { return }
-        // R3 三态宽度（2026-11-01 确认稿）：
-        // 收起态药丸右端紧贴圆钮——宽 = 容器宽 − 78，trailing 推导 = 70；
+        // v0.8.1 底坞宽度（FFDockLayoutContract 唯一真源）：
+        // 收起态药丸右端紧贴 40pt 圆钮——宽 = 容器宽 − 56（8 + 40 + 8），下限 160pt；
         // 展开态卡片占满全宽（圆钮被挤出）——宽 = 容器宽 − 16（左右各 8），trailing 推导 = 8。
+        // Step 4：AI 条与展开卡一样铺满全宽（圆钮已隐藏）。
         let preferred = FFDockLayoutPolicy.preferredWidthR3(
             containerWidth: containerWidth,
-            isExpanded: detailsBar.isExpanded)
+            isExpanded: detailsBar.isExpanded || aiBarOpen)
         detailsBarTrailingConstraint.constant = FFDockLayoutPolicy.trailingConstant(
             containerWidth: containerWidth,
             preferredWidth: preferred)
@@ -888,8 +1007,11 @@ final class FFToolsModuleCoordinator {
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    /// 收起态宽度（G02）：铺满整栏左右各 8，不再为外挂 40pt 圆钮让位。
+    /// 供 `openTools()` 的形变起点使用；正常布局走 `updateDockBarWidth()`。
     private var collapsedBarWidth: CGFloat {
-        max(FFGlassCircleButton.diameter, container.bounds.width - 78)
+        FFDockLayoutContract.preferredWidthR3(containerWidth: container.bounds.width,
+                                              isExpanded: false)
     }
 
     func openTools() {
@@ -917,7 +1039,7 @@ final class FFToolsModuleCoordinator {
         button.isHidden = false
 
         guard canAnimateMorph else {
-            detailsBarWidthConstraint.constant = 54
+            detailsBarWidthConstraint.constant = FFGlassCircleButton.diameter
             container.layoutSubtreeIfNeeded()
             detailsBar.isHidden = true
             detailsBar.prepareForMorphIn()
@@ -937,9 +1059,9 @@ final class FFToolsModuleCoordinator {
         container.layoutSubtreeIfNeeded()
         cluster.animateEntrance()
 
-        detailsBarWidthConstraint.constant = 54
+        detailsBarWidthConstraint.constant = FFGlassCircleButton.diameter
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.34
+            ctx.duration = Self.morphOpenDuration
             ctx.allowsImplicitAnimation = true
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.18, 0.36, 1.0)
             button.animator().alphaValue = 0
@@ -947,14 +1069,26 @@ final class FFToolsModuleCoordinator {
             detailsCircle.animator().alphaValue = 1
             container.window?.layoutIfNeeded()
         } completionHandler: { [weak self] in
-            guard let self, self.morphGeneration == generation, self.isToolsOpen else { return }
-            self.detailsBar.isHidden = true
-            self.detailsBarWidthConstraint.constant = 54
-            self.button.isHidden = true
-            self.button.alphaValue = 1
-            self.closeButton.alphaValue = 1
-            self.detailsCircle.alphaValue = 1
+            self?.finishOpening(generation: generation)
         }
+        scheduleMorphFallback(generation: generation, after: Self.morphOpenDuration) { coordinator in
+            coordinator.finishOpening(generation: generation)
+        }
+    }
+
+    /// 打开形变的收口（幂等）：详情栏交给左侧圆，宽度约束继续接管。
+    ///
+    /// K02：不能只挂在 NSAnimationContext 的 completionHandler 上。锁屏 / 窗口离屏 /
+    /// 系统暂停 CoreAnimation 时该回调永远不触发（锁屏态实测 1.2s 仍为 false），
+    /// 界面就会永久停在「详情栏可见 + 圆钮半透明」的半形变态。
+    private func finishOpening(generation: Int) {
+        guard morphGeneration == generation, isToolsOpen else { return }
+        detailsBar.isHidden = true
+        detailsBarWidthConstraint.constant = FFGlassCircleButton.diameter
+        button.isHidden = true
+        button.alphaValue = 1
+        closeButton.alphaValue = 1
+        detailsCircle.alphaValue = 1
     }
 
     /// 回到默认态（执行工具 / 点 ×）。
@@ -969,7 +1103,7 @@ final class FFToolsModuleCoordinator {
         detailsBar.prepareForMorphOut()
         detailsBarTrailingConstraint.isActive = false
         detailsBarWidthConstraint.isActive = true
-        detailsBarWidthConstraint.constant = 54
+        detailsBarWidthConstraint.constant = FFGlassCircleButton.diameter
 
         closeButton.isHidden = false
         detailsCircle.isHidden = false
@@ -989,7 +1123,7 @@ final class FFToolsModuleCoordinator {
         cluster.animateExit()
         detailsBarWidthConstraint.constant = collapsedBarWidth
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.26
+            ctx.duration = Self.morphCloseDuration
             ctx.allowsImplicitAnimation = true
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.18, 0.36, 1.0)
             button.animator().alphaValue = 1
@@ -997,12 +1131,32 @@ final class FFToolsModuleCoordinator {
             detailsCircle.animator().alphaValue = 0
             container.window?.layoutIfNeeded()
         } completionHandler: { [weak self] in
-            guard let self, self.morphGeneration == generation, !self.isToolsOpen else { return }
-            self.detailsBarWidthConstraint.isActive = false
-            self.detailsBarTrailingConstraint.isActive = true
-            self.updateDockBarWidth()
-            self.container.layoutSubtreeIfNeeded()
-            self.finishClosing(restoreContentAnimated: true)
+            self?.finishClosingMorph(generation: generation)
+        }
+        scheduleMorphFallback(generation: generation, after: Self.morphCloseDuration) { coordinator in
+            coordinator.finishClosingMorph(generation: generation)
+        }
+    }
+
+    /// 关闭形变的收口（幂等）：恢复 trailing 约束并把内容交还详情栏。
+    /// 与 finishOpening(generation:) 同理，必须有不依赖动画回调的兜底路径。
+    private func finishClosingMorph(generation: Int) {
+        guard morphGeneration == generation, !isToolsOpen else { return }
+        detailsBarWidthConstraint.isActive = false
+        detailsBarTrailingConstraint.isActive = true
+        updateDockBarWidth()
+        container.layoutSubtreeIfNeeded()
+        finishClosing(restoreContentAnimated: true)
+    }
+
+    /// 形变收口的安全网：动画时长 + 一点余量后，若这一代形变仍未收口就补一次。
+    /// 两个收口方法都按 morphGeneration 与开合态做幂等守卫，重复触发无副作用。
+    private func scheduleMorphFallback(generation: Int,
+                                       after duration: TimeInterval,
+                                       settle: @escaping (FFToolsModuleCoordinator) -> Void) {
+        FFMotion.settle(after: duration) { [weak self] in
+            guard let self, self.morphGeneration == generation else { return }
+            settle(self)
         }
     }
 
@@ -1016,7 +1170,7 @@ final class FFToolsModuleCoordinator {
         detailsBarWidthConstraint.isActive = false
         detailsBarTrailingConstraint.isActive = true
         updateDockBarWidth()
-        button.isHidden = detailsBar.isExpanded
+        button.isHidden = detailsBar.isExpanded || legacyOrbForceHidden
         button.alphaValue = 1
         closeButton.isHidden = true
         detailsCircle.isHidden = true

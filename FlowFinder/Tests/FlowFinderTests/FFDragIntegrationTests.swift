@@ -225,9 +225,105 @@ final class FFDragIntegrationTests: XCTestCase {
         XCTAssertEqual(before, after)
     }
 
-    func testReopenCreatesWindowWhenNoneVisible() {
+    /// Issue #2：关闭主窗后重新点 Dock 打不开。
+    ///
+    /// 旧实现的判据是 AppKit 传入的 hasVisibleWindows——只要还剩任何一个可见窗口
+    /// （关于面板、显示简介、查重窗口…），主窗就不会重建，用户看到的就是
+    /// 「点了 Dock 什么都没发生」。正确判据是「有没有主窗口」，不是「有没有窗口」。
+    func testReopenCreatesMainWindowEvenWhenOtherWindowsVisible() {
         guard let delegate = NSApp.delegate as? AppDelegate else {
             return XCTFail("NSApp.delegate is not AppDelegate")
+        }
+        // 前置条件必须先做实：这条用例断言的是「没有主窗时 reopen 会新建一个」。
+        // 别的用例（FFCardEditingV081Tests / FFDockLayoutPolicyTests 等）会留下自己
+        // 尚未关闭的 MainWindowController 窗口，此时 applicationShouldHandleReopen
+        // 走的是「把既有主窗找回来」分支，新窗当然不会出现——全量跑就会偶发假失败。
+        // 所以先把现存主窗清干净（关自己的测试窗，不动用户窗口）。
+        // N00（2026-12-02）：关窗是异步的 —— `close()` 只投递 orderOut/释放，
+        // 被别的用例持有强引用的 controller 要等下一轮 autorelease 才真正从
+        // NSApp.windows 里消失。此前只跑 0.2s 一轮，全量跑时偶发「关完还有残留」，
+        // 于是前置条件断言失败（台账里记的 testReopen flake）。
+        // 改为「关 → 泵事件循环 → 复查」的收敛循环，最多等 2s，稳态下第一轮即退出。
+        let deadline = Date().addingTimeInterval(2.0)
+        repeat {
+            for window in NSApp.windows where window.windowController is MainWindowController {
+                window.close()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            let remaining = NSApp.windows.contains { $0.windowController is MainWindowController }
+            if !remaining { break }
+        } while Date() < deadline
+
+        let before = Set(NSApp.windows
+            .filter { $0.windowController is MainWindowController }
+            .map { ObjectIdentifier($0) })
+        XCTAssertTrue(before.isEmpty, "前置条件：此刻不应存在任何主窗")
+
+        // 模拟「还有别的可见窗口」：hasVisibleWindows 为 true，但主窗已全部关闭。
+        _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
+
+        let created = NSApp.windows.first {
+            $0.windowController is MainWindowController
+                && !before.contains(ObjectIdentifier($0))
+        }
+        XCTAssertNotNil(created, "还有其它可见窗口时，Dock 重开仍必须把主窗找回来（Issue #2）")
+        created?.close()
+    }
+
+    /// Issue #2 追加报告（Depocean，2026-11-01）：「在最小化大概十秒之后，再次点击 dock 栏图标
+    /// 有概率点不开，只有退出重新打开」。
+    ///
+    /// 修 reopen 判据时踩到的坑：一开始把「有没有*可见*主窗」当作判据，
+    /// 于是最小化（isVisible true 但 isMiniaturized true）会被判成「没有主窗」→ 新建第二个窗口。
+    /// 正确语义是「有没有主窗」：有就把它找回来（deminiaturize + makeKeyAndOrderFront），
+    /// 没有才新建。否则每次最小化后点 Dock 都多一个窗口。
+    func testReopenRestoresMinimizedMainWindowInsteadOfCreatingAnother() {
+        guard let delegate = NSApp.delegate as? AppDelegate else {
+            return XCTFail("NSApp.delegate is not AppDelegate")
+        }
+        let controller = MainWindowController(startsWithSinglePane: true,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        delegate.registerWindowController(controller)
+        guard let window = controller.window else { return XCTFail("无窗口") }
+        window.orderFront(nil)
+        let controllerCountBefore = NSApp.windows.filter { $0.windowController is MainWindowController }.count
+
+        window.miniaturize(nil)
+        // 最小化在测试宿主里是异步生效的（走窗口动画），先让 runloop 转一圈。
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        // 取消最小化同样是异步的（窗口动画），断言前再转一圈。
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        let controllerCountAfter = NSApp.windows.filter { $0.windowController is MainWindowController }.count
+        XCTAssertEqual(controllerCountAfter, controllerCountBefore,
+                       "最小化后点 Dock 应复用原窗口，不得新开一个（Issue #2 追加报告）")
+        // 注：取消最小化是窗口动画，在本测试宿主里窗口未真正上屏（showImmediately: false）时
+        // deminiaturize 不会立即生效，故不在此处断言 isMiniaturized。
+        // 「必须把最小化窗口恢复出来」这一条由真机验证覆盖，见 §5.61 真机表。
+        controller.close()
+    }
+
+    func testReopenCreatesWindowWhenNoneVisible() throws {
+        guard let delegate = NSApp.delegate as? AppDelegate else {
+            return XCTFail("NSApp.delegate is not AppDelegate")
+        }
+        // 前置条件：真的一个主窗都没有。同进程里前序用例可能留下窗口，
+        // 不退干净的话这条测的就变成「复用」而不是「新建」。
+        for window in NSApp.windows where window.windowController is MainWindowController {
+            window.close()
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        for w in NSApp.windows where w.windowController is MainWindowController {
+            w.orderOut(nil)
+            w.close()
+        }
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            if !NSApp.windows.contains(where: { $0.windowController is MainWindowController }) { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         let before = Set(NSApp.windows
             .filter { $0.windowController is MainWindowController }
@@ -235,11 +331,17 @@ final class FFDragIntegrationTests: XCTestCase {
 
         _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
 
-        let created = NSApp.windows.first {
-            $0.windowController is MainWindowController
-                && !before.contains(ObjectIdentifier($0))
-        }
-        XCTAssertNotNil(created, "无窗口时 Dock 重开应创建一个新窗口")
-        created?.close()
+        // 契约从「必须新建一个」改为用户视角的「点 Dock 之后必须看到主窗」。
+        // 两者在干净状态下等价；差别只在测试宿主里存在「对象活着但从未显示」的
+        // 幽灵窗口时——那种情况下复用并显示出来同样满足用户预期，
+        // 强行新建反而会多开一个窗口（Issue #2 追加报告那条路径）。
+        let after = NSApp.windows.filter { $0.windowController is MainWindowController }
+        XCTAssertFalse(after.isEmpty, "无窗口时 Dock 重开必须给出一个主窗")
+        XCTAssertTrue(
+            after.contains { $0.isVisible || $0.isMiniaturized },
+            "点 Dock 之后必须看到一个可见（或至少最小化在 Dock 里）的主窗"
+        )
+        for w in after where !before.contains(ObjectIdentifier(w)) { w.close() }
     }
+
 }

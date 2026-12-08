@@ -1,5 +1,7 @@
 import Cocoa
 import Combine
+import Defaults
+import SwiftUI
 import QuickLook
 import Quartz
 
@@ -8,7 +10,7 @@ import Quartz
 /// 2026-10-20 #8：分隔发光条与 hover 高亮**全部移除**，把手改到「面板卡片的边缘」，
 /// 用户直接拖卡片外沿调宽，不必瞄准缝隙正中那条看不见的线。
 /// 拖动调宽时跟随鼠标的宽度浮标；只显示，不参与命中。
-private final class FFDividerBadgeLabel: NSTextField {
+ final class FFDividerBadgeLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -95,17 +97,30 @@ class FFSplitView: NSSplitView {
         return handleHit(atX: local.x, y: local.y)
     }
 
+    /// F01：光标栈归属标记 —— 只有本 split **自己推入过** handleCursor，
+    /// 离开把手时才允许恢复箭头。旧实现无条件 arrow.set()，
+    /// 鼠标划过分隔带就会把别处（圆钮 pointingHand / 拖拽 crosshair）推入的光标擦掉。
+    private var isShowingHandleCursor = false
+
+    /// 仅在「是自己推入的」前提下恢复箭头，杜绝跨视图抢光标。
+    private func restoreArrowIfOwned() {
+        guard isShowingHandleCursor else { return }
+        isShowingHandleCursor = false
+        NSCursor.arrow.set()
+    }
+
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         guard visibleSubviewCount >= 2 else {
-            NSCursor.arrow.set()
+            restoreArrowIfOwned()
             return
         }
         let loc = convert(event.locationInWindow, from: nil)
         if handleHit(atX: loc.x, y: loc.y) {
             handleCursor.set()
+            isShowingHandleCursor = true
         } else if !isDragging {
-            NSCursor.arrow.set()
+            restoreArrowIfOwned()
         }
     }
 
@@ -148,6 +163,7 @@ class FFSplitView: NSSplitView {
         grabOffset = currentDividerX - point.x
         _ = applyDividerPosition(mouseX: point.x + grabOffset, mouseY: point.y)
         handleCursor.set()
+        isShowingHandleCursor = true
     }
 
     /// 拖拽全程 1:1 跟随鼠标 X（绝对模型 + 起始偏移，无起点记账）
@@ -170,8 +186,11 @@ class FFSplitView: NSSplitView {
             super.mouseUp(with: event)
         }
         let loc = convert(event.locationInWindow, from: nil)
-        if !handleHit(atX: loc.x, y: loc.y) {
-            NSCursor.arrow.set()
+        if handleHit(atX: loc.x, y: loc.y) {
+            // 松手仍在把手上：光标本就该是 resize，标记归属。
+            isShowingHandleCursor = true
+        } else {
+            restoreArrowIfOwned()
         }
     }
 
@@ -311,12 +330,16 @@ final class FFWindowCanvasGradientView: NSView {
         var colors: [CGColor] = []
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let palette: [NSColor] = isDark
-                ? [NSColor(hex: "#1a1a2e") ?? .black, NSColor(hex: "#16213e") ?? .black,
-                   NSColor(hex: "#0f3460") ?? .black, NSColor(hex: "#1a1a3e") ?? .black]
-                : [NSColor(hex: "#e9f1ff") ?? .white, NSColor(hex: "#f3ecff") ?? .white,
-                   NSColor(hex: "#e9fbf4") ?? .white]
-            if isDark { gradient.locations = [0, 0.4, 0.7, 1] } else { gradient.locations = [0, 0.42, 1] }
+            // P0：画布收敛为单一中性底色（深 #0C1119 / 浅 #E7ECF4），不再用蓝紫渐变。
+            // 卡片要「浮」在画布上，前提是画布与卡片有明确明度差；
+            // 旧的四色渐变既抢眼又让卡片边缘失去参照，悬浮感全无。
+            let base = FFCardSurface.canvasColor(isDark: isDark)
+            let palette: [NSColor] = [
+                base,
+                base.blended(withFraction: 0.04, of: isDark ? .white : .black) ?? base,
+                base
+            ]
+            gradient.locations = [0, 0.5, 1]
             colors = palette.map(\.cgColor)
         }
         CATransaction.begin()
@@ -335,35 +358,35 @@ public class MainWindowController: NSWindowController {
 
     // MARK: - Properties
 
-    /// 侧栏默认宽度（DESIGN-SPEC B-01）。访达侧栏约 210–220pt，取 220。
-    static let sidebarDefaultWidth: CGFloat = 220
+    /// 侧栏默认宽度（v0.8.1 Task 3.1：220 → 192；拖拽区间仍是 180–280）。
+    static let sidebarDefaultWidth: CGFloat = 192
     /// 侧栏可拖最小宽度
     static let sidebarMinWidth: CGFloat = 180
     /// 侧栏可拖最大宽度
     static let sidebarMaxWidth: CGFloat = 280
     /// 只有拖侧栏缝才写侧栏宽度（窗口缩放/单双切换不写）。
-    fileprivate func saveSidebarWidthOnly() {
+    func saveSidebarWidthOnly() {
         guard !isAdjustingPaneMode, let sidebar = mainSplitView?.arrangedSubviews.first else { return }
         let width = sidebar.frame.width
         guard width >= MainWindowController.sidebarMinWidth,
               width <= MainWindowController.sidebarMaxWidth else { return }
         sidebarWidthPreference = width
-        UserDefaults.standard.set(Double(width), forKey: MainWindowController.sidebarWidthKey)
+        Defaults[.sidebarWidth] = Double(width)
     }
 
     /// 只有拖双面板中缝/双击才写面板宽度与比例。
-    fileprivate func savePaneWidthAndRatio() {
+    func savePaneWidthAndRatio() {
         guard !isAdjustingPaneMode,
               let split = paneSplitView,
               split.arrangedSubviews.count == 2,
               split.bounds.width > 1 else { return }
         let leftWidth = split.arrangedSubviews[0].frame.width
         guard leftWidth >= FFPaneWidthMath.effectiveMin(total: split.bounds.width) - 1 else { return }
-        UserDefaults.standard.set(Double(leftWidth), forKey: MainWindowController.paneLeftWidthKey)
+        Defaults[.paneLeftWidth] = Double(leftWidth)
         paneWidthRatio = min(max(leftWidth / split.bounds.width, 0.01), 0.99)
     }
 
-    private func updatePaneWidthRatioFromSplit() {
+     func updatePaneWidthRatioFromSplit() {
         guard let split = paneSplitView,
               split.arrangedSubviews.count == 2,
               split.bounds.width > 1 else { return }
@@ -371,7 +394,7 @@ public class MainWindowController: NSWindowController {
     }
 
     /// 窗口尺寸变化后：先把侧栏钉回偏好宽度，再让两栏按比例伸缩。
-    private func enforceWindowResizeLayout() {
+     func enforceWindowResizeLayout() {
         guard !isAdjustingPaneMode, !isAnimatingPaneMode,
               let window, let main = mainSplitView else { return }
         if isSidebarVisible, let preferred = sidebarWidthPreference, !main.isDragging {
@@ -408,20 +431,20 @@ public class MainWindowController: NSWindowController {
     /// 2026-10-18 #3：单/双窗口模式记忆键
     static let singlePaneModeKey = "single_pane_mode"
     /// 2026-10-19 #10：侧栏隐藏状态记忆键
-    private static let sidebarHiddenKey = "sidebar_hidden"
+     static let sidebarHiddenKey = "sidebar_hidden"
 
     /// 2026-10-19 #10：侧栏隐藏动画时长（DESIGN-SPEC：0.18s 滑出）
-    private static let sidebarAnimationDuration: TimeInterval = 0.18
+     static let sidebarAnimationDuration: TimeInterval = 0.18
 
     /// 读取上次拖拽记忆的侧栏宽度，落在 [min, max] 内才采用
     /// 恢复左操作面板宽度（双面板中缝位置）；0 表示没有记忆
     static func restoredPaneLeftWidth() -> CGFloat {
-        let saved = UserDefaults.standard.double(forKey: paneLeftWidthKey)
+        let saved = CGFloat(Defaults[.paneLeftWidth])
         return saved > 0 ? saved : 0
     }
 
     static func restoredSidebarWidth() -> CGFloat {
-        let saved = UserDefaults.standard.double(forKey: sidebarWidthKey)
+        let saved = Defaults[.sidebarWidth]
         guard saved >= Double(sidebarMinWidth), saved <= Double(sidebarMaxWidth) else {
             return sidebarDefaultWidth
         }
@@ -437,6 +460,8 @@ public class MainWindowController: NSWindowController {
     lazy var sidebarCoordinator = SidebarCoordinator()
     lazy var toolCoordinator = ToolCoordinator()
     lazy var taskCoordinator = TaskCoordinator()
+    /// §5.17 数据流第二批：selector 式通知观察 token（deinit 自动清理）
+    var noteTokens: [FFNoteSelectorToken] = []
     lazy var shellCoordinator = WindowShellCoordinator(window: window,
                                                       panes: paneCoordinator,
                                                       sidebar: sidebarCoordinator,
@@ -460,19 +485,35 @@ public class MainWindowController: NSWindowController {
         set { focus.activate(newValue) }
     }
     /// 防抖: 选中变更工作项，用于取消上一次未完成的 UI 更新，防止快速点击时窗口跳动
-    private var selectionChangeWorkItem: DispatchWorkItem?
-    private var cancellables = Set<AnyCancellable>()
-    /// 上一次真正刷新过列表的状态；选中变化不再触发整表 reload。
-    private var lastRenderedState: [PaneSide: PaneState] = [:]
-    /// 已应用的视图模式；同一模式不再 reload / 重建 key loop。
-    private var lastAppliedViewMode: [PaneSide: ViewMode] = [:]
+    var selectionChangeWorkItem: DispatchWorkItem?
+    var cancellables = Set<AnyCancellable>()
+    /// W01 兼容层：上一次真正刷新过列表的状态（只读派生，写请走 `renderedStatesBySlot`）。
+    var lastRenderedState: [PaneSide: PaneState] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            renderedStatesBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { renderedStatesBySlot[side == .left ? 0 : 1] = value } }
+    }
+    /// W01 兼容层：已应用的视图模式（只读派生，写请走 `appliedViewModesBySlot`）。
+    var lastAppliedViewMode: [PaneSide: ViewMode] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            appliedViewModesBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { appliedViewModesBySlot[side == .left ? 0 : 1] = value } }
+    }
     /// 磁盘可用空间缓存与在途请求（避免每次状态发射都同步 statfs）。
-    private var diskFreeCache: [String: String] = [:]
-    private var diskFreePending: Set<String> = []
+    var diskFreeCache: [String: String] = [:]
+    var diskFreePending: Set<String> = []
 
     /// 全局撤销/重做栈（per-window）。通过覆盖 undoManager 计算属性让响应链使用它，
     /// Edit 菜单的 undo:/redo: 通过响应链自动路由到此 UndoManager。
     let ffUndoManager = UndoManager()
+
+    /// Plan 09.2 / 09.3（2026-12-07）· 顶栏左簇最近一次描述符的签名快照。
+    ///
+    /// 为什么要缓存：`updatePaneUI(slot:)` 被每一次 `$state` 发射调用（选中 / 排序 /
+    /// 加载中都会发），而 `FFGlobalTopBar.setContextDescriptor` 每次都要重建两棵
+    /// SwiftUI 玻璃簇（`hosting.rootView = …` + `needsLayout`）。签名没变还重建，
+    /// 等于每敲一次方向键就抖一帧。这里只在真的变化（或显式 force）时才下发。
+    var lastTopBarContextSignature: String?
 
     /// 覆盖 NSResponder 的 undoManager，让响应链返回自定义的 UndoManager。
     override public var undoManager: UndoManager? {
@@ -481,7 +522,7 @@ public class MainWindowController: NSWindowController {
 
     var sidebarView: SidebarView { sidebarCoordinator.view }
     internal var leftPaneContainer: NSView!
-    private var rightPaneContainer: NSView!
+    var rightPaneContainer: NSView!
     /// #3：分栏两端的卡片包装视图（单窗模式靠 isHidden 收起一侧）
     var leftPaneWrapper: NSView!
     var rightPaneWrapper: NSView!
@@ -491,35 +532,61 @@ public class MainWindowController: NSWindowController {
     var leftGlassShell: FFGlassShell?
     var rightGlassShell: FFGlassShell?
     var leftToolsHost: NSView!
+    /// v0.8.1 Task 4.3：内嵌终端抽屉（左右各一只，共享同一份开合状态）。
+    var leftTerminalDrawer: FFTerminalDrawerView!
+    var rightTerminalDrawer: FFTerminalDrawerView!
     var rightToolsHost: NSView!
     var leftTitleHeader: FFPaneTitleHeaderView!
     var rightTitleHeader: FFPaneTitleHeaderView!
     var leftTitleHeaderHeight: NSLayoutConstraint!
     var rightTitleHeaderHeight: NSLayoutConstraint!
-    var titleScrollOffsets: [PaneSide: CGFloat] = [:]
+    /// W01 兼容层：标题区滚动偏移（只读派生，写请走 `titleScrollOffsetsBySlot`）。
+    var titleScrollOffsets: [PaneSide: CGFloat] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            titleScrollOffsetsBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { titleScrollOffsetsBySlot[side == .left ? 0 : 1] = value } }
+    }
+    /// W01 兼容层：卡头状态机（只读派生，写请走 `cardHeaderScrollStatesBySlot`）。
+    var cardHeaderScrollStates: [PaneSide: FFCardHeaderScrollState] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            cardHeaderScrollStatesBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { cardHeaderScrollStatesBySlot[side == .left ? 0 : 1] = value } }
+    }
+    /// W01 兼容层：卡头状态机当前认领的卡（只读派生，写请走 `cardHeaderStateOwnersBySlot`）。
+    var cardHeaderStateOwners: [PaneSide: UUID] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            cardHeaderStateOwnersBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { cardHeaderStateOwnersBySlot[side == .left ? 0 : 1] = value } }
+    }
+    /// W01 兼容层：卡头上一次判态时的目录路径（只读派生，写请走 `cardHeaderStatePathsBySlot`）。
+    var cardHeaderStatePaths: [PaneSide: String] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            cardHeaderStatePathsBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { cardHeaderStatePathsBySlot[side == .left ? 0 : 1] = value } }
+    }
     /// #3：当前是否单窗口模式（持久化到 single_pane_mode）
     var isSinglePaneMode = false
     /// 批次 1 B1-07：SMB 断线/重连的底部提示
-    private var smbStatusToast: NSView?
-    private var smbStatusLabel: NSTextField?
-    private var smbStatusHideWork: DispatchWorkItem?
+    var smbStatusToast: NSView?
+    var smbStatusLabel: NSTextField?
+    var smbStatusHideWork: DispatchWorkItem?
     /// B3 Task 8：规则运行提示（已按规则更新 N 项 · 撤销），6 秒自动消失。
-    private var tagRuleToast: FFTagRuleToast?
-    private var tagRuleToastRunID: UUID?
-    private var tagRuleToastHideWork: DispatchWorkItem?
+    var tagRuleToast: FFTagRuleToast?
+    var tagRuleToastRunID: UUID?
+    var tagRuleToastHideWork: DispatchWorkItem?
     /// B3 Task 9：超限提示在可撤销 toast 显示期间排队，避免顶掉撤销入口。
-    private var skipNoticeGate = TagRuleSkipNoticeGate()
-    private var pendingSkipToastSide: PaneSide?
+    var skipNoticeGate = TagRuleSkipNoticeGate()
+    var pendingSkipToastSide: PaneSide?
     /// B3 Task 9：外部改名提示（单飞行）与 SMB/只读卷每卷每会话一次提示。
-    private let tagSyncPrompt = TagSyncPromptController()
-    private var sessionPromptGate = TagSessionPromptGate()
+    let tagSyncPrompt = TagSyncPromptController()
+    var sessionPromptGate = TagSessionPromptGate()
     /// 有 sheet 占用窗口时排队的 SMB/只读卷提示：等 sheet 结束再弹。
     /// 排队期间不消耗 gate，避免退化成会被顶掉的 5s 状态后本会话再不提示。
-    private var pendingSessionPrompts: [(volume: String, reason: TagSessionReason)] = []
+    var pendingSessionPrompts: [(volume: String, reason: TagSessionReason)] = []
     /// SF-3：sheet 会话期间由发起窗口持有编辑器；`onDismiss` 后释放（恰好一次）。
-    private var activeSmartFolderEditor: FFSmartFolderEditorSheetController?
+    var activeSmartFolderEditor: FFSmartFolderEditorSheetController?
     /// 标签写入后合并刷新文件视图（外部改名/批量规则会连续广播）。
-    private var fileTagsReloadWork: DispatchWorkItem?
+    var fileTagsReloadWork: DispatchWorkItem?
     /// #7：每个操作区顶部标签条与标签集合
     var leftTabStrip: PaneTabStripView?
     var rightTabStrip: PaneTabStripView?
@@ -527,67 +594,223 @@ public class MainWindowController: NSWindowController {
     var rightTabsStore: PaneTabsStore?
     /// 2026-10-21 C2：窗口级全局顶栏（工具/侧栏/标签组/主题/单双栏）
     internal var globalTopBar: FFGlobalTopBar!
-    /// 标签条展开高度（DESIGN-SPEC T-10）
-    /// 2026-10-20 #1：标签条提到窗口顶部那一行，与红绿灯同高 28pt
-    /// 标签条高度 = 标题带高度（2026-10-20 #4：28 → 36，让标签上方留 8pt 间隙）
-    static let tabStripHeight: CGFloat = FFInteractionPolicy.titleBandHeight
+    /// v0.8.1 Task 1.2：无限卡片流舞台（平面阴影分层堆叠）。
+    /// 默认隐藏：卡片内容接管在 Task 1.3 / Phase 2 逐步完成，先保证既有面板零回归。
+    let cardDeck = FFCardDeckStageController()
+    /// B03（Plan 08 · M4）：侧栏右沿的独立调宽把手（见安装处注释）。
+    private(set) var sidebarResizeHandle: FFSidebarResizeHandle?
+    /// 总览浮层（右上角 ⊞ / ⌘⇧E）。
+    ///
+    /// M8（2026-11-26）：渲染层换成 `FFCardOverviewSwiftUIHostingView`（内部 `LazyVGrid`）。
+    /// AppKit 版 `NSGridView` 在 2 张卡时把网格排成 1093pt + 218pt，且要手写死值重刷外观；
+    /// SwiftUI 的 `.adaptive` 网格天然等宽、深浅色自适应。旧的 `FFCardOverviewOverlayView`
+    /// 保留不删（单测仍直接构造它做几何回归）。
+    var cardOverview: FFCardOverviewSwiftUIHostingView?
+
+    // MARK: - Q03 顶栏原地搜索
+
+    /// 顶栏搜索下拉的模型（两组结果：已打开卡片 + 全盘快速匹配）。
+    let topBarSearchModel = FFTopBarSearchDropdownModel()
+    /// 下拉所在的非激活浮层：挂在窗口外，不抢顶栏输入框的焦点。
+    var topBarSearchPanel: NSPanel?
+    /// B11（Plan 08 · M4）：顶栏搜索「点外部收起」的本地事件监听令牌。
+    /// 展开时装、收起时拆 —— 不能常驻，否则每个窗口都长期吞一份鼠标事件。
+    var topBarSearchOutsideMonitor: Any?
+    var topBarSearchHosting: NSHostingView<FFTopBarSearchDropdownSwiftUIView>?
+    /// 全盘检索防抖（0.25s），连打时只跑最后一次。
+    var topBarSearchDebounce: DispatchWorkItem?
+    /// P0-4（Plan 09 · M1）：下拉内容的**真实高度**（SwiftUI onGeometryChange 异步回传）。
+    /// 旧实现同步读 fittingSize 赌首帧，结果恒为极小值 → 面板停在 120pt 裁切。
+    /// 这里只存 SwiftUI 报回的数，布局不再自己猜；0 表示尚未回传。
+    var topBarSearchContentHeight: CGFloat = 0
+    /// P0-4：下拉要挂的**搜索胶囊**矩形（展开态由顶栏簇回传，屏幕坐标）。
+    /// 取不到时退回整簇矩形，保证任何时刻都有落点。
+    var topBarSearchCapsuleRect: NSRect?
+    /// P0-4：实际用于定位的锚点 —— 优先胶囊，其次整簇。
+    var topBarSearchDroppingAnchorRect: NSRect? {
+        topBarSearchCapsuleRect ?? globalTopBar.topBarSearchAnchorRect
+    }
+    /// P0-4 测试钩子：下拉面板是否已创建 / 其内容高度。
+    var topBarSearchPanelForTesting: NSPanel? { topBarSearchPanel }
+    var topBarSearchContentHeightForTesting: CGFloat { topBarSearchContentHeight }
+    /// T04 测试钩子：总览磁贴的条目来源可注入（生产恒为 nil，走真实 viewModel）。
+    ///
+    /// 需要它是因为无头 XCTest 里 `leftFileListView.viewModel` 从未挂上（窗口未上屏、
+    /// 目录未加载），不注入就只能测到空态，测不到「真条目被带出来」这条关键行为。
+    var overviewEntriesProviderForTesting: ((PaneSide) -> [FileEntry])?
+
+    var deckOrderOverride: [UUID] = []
+    /// D04：本窗口是否由「卡片拖出 / 拆窗入口」派生出来的单栏窗。
+    /// 只有它会主动探测「是否被拖进别的窗口的吸附命中区」并请求并入。
+    var isDetachedWindow = false
+    /// D04：拖回并入的吸附边框（懒建，纯装饰，hitTest 恒 nil）。
+    var redockAffordance: FFRedockAffordanceView?
+    /// D04：拖动停稳后延迟提交并入（窗口拖动没有可靠的松手回调，用去抖代理）。
+    var redockCommitWork: DispatchWorkItem?
+    /// v0.8.1 卡片流接管：左右操作区容器在「舞台卡片内容区 / 原包裹视图」之间搬移的记账。
+    var leftDeckHandoff = FFDeckContentHandoff()
+    var rightDeckHandoff = FFDeckContentHandoff()
+    /// M01A（2026-12-02 轨道逻辑治本第三步）：每个物理容器当前绑定的**标签 ID**。
+    /// 旧实现把容器死绑到「该侧活动标签」，同侧两张文件卡同时进视口时第二张永远空壳。
+    /// 现在容器按「可见槽位里的第 1 / 第 2 张文件卡」动态复用，这里记录当前绑的是谁，
+    /// 换绑前把旧面板会话（滚动位置 / 选中项）写回它自己的 PaneTabSession，避免串台。
+    /// W01 兼容层：容器当前绑定的标签 ID（只读派生，写请走 `boundTabIDsBySlot`）。
+    var slotBoundTabID: [PaneSide: UUID] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            boundTabIDsBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { boundTabIDsBySlot[side == .left ? 0 : 1] = value } }
+    }
+
+    // MARK: - N03（2026-12-02）三栏容器池：第三槽（槽位 2）
+    //
+    // 第三栏在窗口初始化时就把整套容器/视图建好（不进 paneSplitView），
+    // 只有卡片流接管且舞台放得下 3 张卡时才被 handOffPaneContainers 复用。
+    // PaneSide 不加第三值：第三槽的工具栏/面包屑按 .right 语义走，
+    // 委托靠 slotIndex(for:) 按实例反查，见 MainWindowController+PaneSlots.swift。
+    let thirdPaneViewModel = PaneViewModel()
+    var thirdPaneContainer: NSView!
+    var thirdPaneWrapper: NSView!
+    var thirdContentHost: FFPaneContentHostView!
+    var thirdGlassShell: FFGlassShell?
+    var thirdToolsHost: NSView!
+    var thirdTerminalDrawer: FFTerminalDrawerView!
+    var thirdTitleHeader: FFPaneTitleHeaderView!
+    var thirdTitleHeaderHeight: NSLayoutConstraint!
+    var thirdPaneToolbar: PaneToolbar!
+    var thirdBreadcrumbBar: BreadcrumbBar!
+    var thirdFileListView: FileListView!
+    var thirdFileGridView: FileGridView!
+    var thirdDetailsBar: ExpandableDetailsBar!
+    var thirdDetailsBarBottomConstraint: NSLayoutConstraint!
+    var thirdToolsModule: FFToolsModuleCoordinator?
+    var thirdTabsStore: PaneTabsStore?
+    var thirdDeckHandoff = FFDeckContentHandoff()
+    /// 活动面板是否落在第三槽。与 `activePane` 互斥，读写统一走 `activePaneSlot`。
+    var thirdPaneActive = false
+
+    // MARK: - W01（Plan 08 · M3）三槽位状态统一：[Int: X] 为唯一真源
+    //
+    // 旧实现是「6 组 [PaneSide: X] 字典 + 6 个 third* 影子属性」双轨记账：
+    // 槽位 0/1 写字典、槽位 2 写影子变量，每处读写都要 `slot == 2 ? third : dict[side]`。
+    // 双轨的代价不是多几行，而是**语义错位** —— 只要有一个分支写错边，第三槽的状态
+    // 就静默变成「读到上一张卡的旧值」，而这正是 B01「卡头按钮操作错卡」的温床。
+    // 现在统一成 9 组 [Int: X]，槽位键就是物理容器编号，读写同一条路径、没有分支。
+    //
+    // `[PaneSide: X]` 旧属性保留为**只读兼容层**（既有测试仍按 .left/.right 读），
+    // 值一律经统一访问器从新字典派生，不另存一份，杜绝再次双轨。
+    var renderedStatesBySlot: [Int: PaneState] = [:]
+    var appliedViewModesBySlot: [Int: ViewMode] = [:]
+    var tagCountSignaturesBySlot: [Int: String] = [:]
+    var titleScrollOffsetsBySlot: [Int: CGFloat] = [:]
+    var boundTabIDsBySlot: [Int: UUID] = [:]
+    var terminalOpenBySlot: [Int: Bool] = [:]
+    /// 卡头双态状态机与它的认领卡 / 认领目录（三槽同构，不再有 side 版）。
+    var cardHeaderScrollStatesBySlot: [Int: FFCardHeaderScrollState] = [:]
+    var cardHeaderStateOwnersBySlot: [Int: UUID] = [:]
+    var cardHeaderStatePathsBySlot: [Int: String] = [:]
+    /// 上一次应用接管时的结论（真机与测试都靠它判断「现在舞台是不是在管」）。
+    var deckTakeoverApplied = false
+    /// P9：卡片栈重排 / 接管的双重重入闸（防 refreshTabStrip ↔ relayoutCardDeck 无限递归）。
+    var isRelayoutingDeck = false
+    var isApplyingDeckTakeover = false
+    /// P0：舞台左沿的两条互斥约束（侧栏可见 → 跟侧栏右沿 +10；侧栏折叠 → 距容器 +12）。
+    var deckLeadingToSidebar: NSLayoutConstraint?
+    var deckLeadingToContainer: NSLayoutConstraint?
+    /// 顶栏高度两个真源：FFInteractionPolicy.titleBandHeight（标签布局）/ FFTopBarMetrics.height（顶栏约束）。
     /// #5：进入单窗口模式前的窗口宽度，切回双窗口时还原
-    private var widthBeforeSinglePane: CGFloat?
+     var widthBeforeSinglePane: CGFloat?
     /// #5：上次真正应用的模式（nil = 还没完成过一次「带缩放」的切换）。
     /// 用它区分「双→单」的首次切换与「单窗内切活动面板」，避免反复缩放窗口。
-    private var appliedSinglePaneMode: Bool?
+     var appliedSinglePaneMode: Bool?
     /// 切模式导致的程序化窗口/分隔线变更期间为 true：此时不写 `sidebar_width`
-    private var isAdjustingPaneMode = false
+     var isAdjustingPaneMode = false
     /// 双面板左栏占比（窗口缩放时按此比例伸缩）
     private var paneWidthRatio: CGFloat = 0.5
     private var isApplyingProportionalPanes = false
     /// 侧栏目标宽度；窗口缩放时按此值钉住，而不是取可能被挤压后的 frame
-    private var sidebarWidthPreference: CGFloat?
+     var sidebarWidthPreference: CGFloat?
 
     /// 单双面板切换动画进行中（窗口宽度改走 animator）
-    private var isAnimatingPaneMode = false
+     var isAnimatingPaneMode = false
     /// 2026-10-19 #10：侧栏是否可见（隐藏后窗口左上角留一个开关按钮）
     internal var isSidebarVisible = true
     /// 主分栏左侧最小宽度覆盖值：侧栏收起 / 动画期间为 0（默认取 sidebarMinWidth）
-    private var sidebarMinWidthOverride: CGFloat?
+     var sidebarMinWidthOverride: CGFloat?
     /// 隐藏前记住的侧栏宽度（分隔线归零后 frame 宽度就取不到了）
-    private var savedSidebarWidthWhileHidden: CGFloat?
+     var savedSidebarWidthWhileHidden: CGFloat?
+    /// v0.8.1 Task 3.1：窄窗（< 680pt）自动折叠侧栏的当前状态。
+    /// 只在「跨过阈值」那一次改动，用户手动显隐仍然优先。
+     var hasAppliedSidebarAutoCollapse = false
+    /// 自动折叠前的侧栏宽度，回到宽窗时按它恢复。
+     var sidebarWidthBeforeAutoCollapse: CGFloat?
     /// 侧栏显隐动画定时器（按 0.18s 插值 divider 位置）
-    private var sidebarAnimationTimer: Timer?
+     var sidebarAnimationTimer: Timer?
     /// 侧栏隐藏后左上角的「显示侧栏」开关
-    private var sidebarRevealHost: FFSidebarRevealHost?
+     var sidebarRevealHost: FFSidebarRevealHost?
     /// 1.2 活动面板描边（替代原 2pt 色条——色条被工具栏盖住，从未可见）
     internal var leftActiveBorder: FFActivePaneBorderView!
-    private var rightActiveBorder: FFActivePaneBorderView!
-    private var leftDetailsBar: ExpandableDetailsBar!
+    var rightActiveBorder: FFActivePaneBorderView!
+    /// J03：预览工具标签由 placement policy 放在「非活动栏」，所以「有预览标签的那一栏」
+    /// 并不等于「源文件列表所在的那一栏」。反向同步必须回到发起预览的那一栏，
+    /// 否则胶片条换图会把选中写到空目录的另一栏上，源列表纹丝不动。
+    var previewSourceSide: PaneSide?
+    /// J03③ 反向同步的可达性锚点：发起预览时源面板里可预览文件的完整快照。
+    /// 接管期左右容器按可见槽位换绑，viewModel(for: previewSourceSide) 可能已被
+    /// restoreSession 换成另一张卡的会话（files 为空或整个换掉），此时 selectByPath
+    /// 只在该 VM 的 state.files 里找会静默 return —— 实测表现为「点胶片条换了图，
+    /// 源列表选中纹丝不动」。这份快照在发起预览那一刻固定，不受后续换绑影响，
+    /// 是反向同步唯一稳定的定位依据。
+    var previewPlaylist: [FileEntry] = []
+    var leftDetailsBar: ExpandableDetailsBar!
     var leftDetailsBarForTesting: ExpandableDetailsBar? { leftDetailsBar }
     var rightDetailsBarForTesting: ExpandableDetailsBar? { rightDetailsBar }
-    private var rightDetailsBar: ExpandableDetailsBar!
+    var rightDetailsBar: ExpandableDetailsBar!
+    /// v0.8.1 Task 2.2：底坞距底约束（终端抽屉关闭 −8 / 打开 −144）。
+    var leftDetailsBarBottomConstraint: NSLayoutConstraint!
+    var rightDetailsBarBottomConstraint: NSLayoutConstraint!
+    /// v0.8.1 Task 2.2：终端抽屉开合状态。真实抽屉是 Phase 4 Task 4.3，
+    /// 本轮先把这条维度接到避让公式与底坞位移上（184 / 312 两档由此可达）。
+    /// H04：终端开合是面板级状态 —— 左右各一份，只抬所属侧底坞。
+    // W01（Plan 08 · M3）单源铁律：终端开合只有 `terminalOpenBySlot` 一份记账。
+    // 旧实现另存 leftTerminalOpen / rightTerminalOpen 两个布尔，槽位版入口
+    // （setTerminalDrawerOpen(_:forSlot:)）只写字典、side 版入口只写布尔，
+    // 两条写路径互不可见 —— 展开详情卡时 onHeightChanged 按槽位读字典读到 false，
+    // 抽屉已经打开却算成 257pt 避让（正确 393pt）。现在布尔退化为字典的派生视图。
+    private(set) var leftTerminalOpen: Bool {
+        get { terminalOpenBySlot[0] ?? false }
+        set { terminalOpenBySlot[0] = newValue }
+    }
+    private(set) var rightTerminalOpen: Bool {
+        get { terminalOpenBySlot[1] ?? false }
+        set { terminalOpenBySlot[1] = newValue }
+    }
+    /// 任一侧开着即为真（菜单打勾 / 兼容旧断言的窗口级提问）。
+    var isDockTerminalOpen: Bool { leftTerminalOpen || rightTerminalOpen }
     /// 2026-10-24 工具模块：详情栏右侧圆钮 + 工具栏 + 详情圆
-    private var leftToolsModule: FFToolsModuleCoordinator?
-    private var rightToolsModule: FFToolsModuleCoordinator?
+    var leftToolsModule: FFToolsModuleCoordinator?
+    var rightToolsModule: FFToolsModuleCoordinator?
     var leftToolsModuleForTesting: FFToolsModuleCoordinator? { leftToolsModule }
     var rightToolsModuleForTesting: FFToolsModuleCoordinator? { rightToolsModule }
     var taskProgressBar: TaskProgressBar!
     /// 任务 F11-9：底部进度栏高度约束（0=收起 / 28=展开，复制/移动/粘贴时动态切换）
     var taskProgressBarHeightConstraint: NSLayoutConstraint!
-    private var mainSplitView: FFSplitView!
+    var mainSplitView: FFSplitView!
     internal var paneSplitView: FFSplitView!
     /// 主内容容器引用（ThemeManager 需设置 appearance 以确保选中高亮可见）
-    private var mainContainerView: NSView!
+     var mainContainerView: NSView!
     /// 拖动分栏时显示的宽度浮标（挂在 mainContainer，不能放进 NSSplitView）
-    private var dividerWidthBadge: FFDividerBadgeLabel!
+     var dividerWidthBadge: FFDividerBadgeLabel!
     /// 诊断：鼠标事件监听器（必须强引用，否则会被立即释放）
-    private var mouseEventMonitor: Any?
+     var mouseEventMonitor: Any?
     /// 全局键盘拦截（空格/Enter/Del 统一处理，见 setup 中注释）
-    private var keyEventMonitor: Any?
+     var keyEventMonitor: Any?
 
     // Wave2：以下面板控件引用改为 internal——MainWindowController+MenuActions 跨文件扩展
     // 需要（menuSearch 聚焦工具栏、menuRename 调用面板 actionsController 等）
     var leftPaneToolbar: PaneToolbar!
     var rightPaneToolbar: PaneToolbar!
-    private var leftBreadcrumbBar: BreadcrumbBar!
-    private var rightBreadcrumbBar: BreadcrumbBar!
+     var leftBreadcrumbBar: BreadcrumbBar!
+     var rightBreadcrumbBar: BreadcrumbBar!
     var leftFileListView: FileListView!
     var rightFileListView: FileListView!
     var leftFileGridView: FileGridView!
@@ -604,6 +827,108 @@ public class MainWindowController: NSWindowController {
 
     func detailsBar(for side: PaneSide) -> ExpandableDetailsBar? {
         side == .left ? leftDetailsBar : rightDetailsBar
+    }
+
+    // MARK: - v0.8.1 Task 4.3 · 内置终端抽屉
+
+    /// 任意一侧开着终端即为真（菜单打勾、Esc 判定这类「窗口级提问」用它）。
+    var isTerminalDrawerOpen: Bool { isDockTerminalOpen }
+
+
+    /// H04：终端开合是**面板级**状态，不是窗口级。
+    ///
+    /// 旧实现只有一份 `isDockTerminalOpen`，`setDockTerminalOpen` 无条件对两侧都抬底坞、
+    /// 加 136pt 避让 —— 右栏开终端，左栏底坞也被顶到距底 148pt 悬空，而左侧根本没有抽屉。
+    /// 现在每侧各记一份，`applyDockTerminalLayout` 只按各自状态落位。
+    func isTerminalOpen(_ side: PaneSide) -> Bool {
+        side == .left ? leftTerminalOpen : rightTerminalOpen
+    }
+
+    /// 打开 / 收起**活动面板**的终端抽屉（`⌘'` 与菜单共用；Esc 只从抽屉里退）。
+    func setTerminalDrawerOpen(_ open: Bool, animated: Bool = true) {
+        setTerminalDrawerOpen(open, for: activePane, animated: animated)
+    }
+
+    /// 打开 / 收起**指定面板**的终端抽屉（卡头 `>_` 圆钮、⌘'、菜单三入口共用）。
+    ///
+    /// 打开时把该侧底坞抬到 148pt 并给该侧列表加 136pt 避让（由 `setTerminalOpen` 做），
+    /// 同时把该侧目录同步给 shell——用户看到的就是自己正在浏览的目录。
+    func setTerminalDrawerOpen(_ open: Bool, for side: PaneSide, animated: Bool = true) {
+        guard open != isTerminalOpen(side) else { return }
+        let drawer = side == .left ? leftTerminalDrawer : rightTerminalDrawer
+        if open {
+            let model = viewModel(for: side)
+            let directory = SmartFolderActionPolicy.directoryPath(
+                model.currentPath, isSmartFolder: model.isSmartFolder) ?? model.currentPath
+            drawer?.open(at: directory)
+            setTerminalOpen(true, for: side, animated: animated)
+        } else {
+            drawer?.close()
+            setTerminalOpen(false, for: side, animated: animated)
+            if let target = side == .left
+                ? leftFileListView?.keyFocusTarget
+                : rightFileListView?.keyFocusTarget {
+                window?.makeFirstResponder(target)
+            }
+        }
+    }
+
+    /// 切目录时同步给**所属侧**已打开的抽屉（未打开则只更显示路径，不启 shell）。
+    /// 旧实现无条件写给左右两只抽屉，左栏在浏览 A、右栏在浏览 B 时右栏 shell 会被左栏带走。
+    func syncTerminalDirectory(_ path: String, for side: PaneSide) {
+        let model = viewModel(for: side)
+        let resolved = SmartFolderActionPolicy.directoryPath(
+            path, isSmartFolder: model.isSmartFolder) ?? path
+        let drawer = side == .left ? leftTerminalDrawer : rightTerminalDrawer
+        drawer?.syncDirectory(resolved)
+    }
+
+    /// 窗口级兼容入口：一次性开/关**两侧**（老测试与「两侧同开」场景仍走它）。
+    func setDockTerminalOpen(_ open: Bool, animated: Bool = false) {
+        guard open != isDockTerminalOpen else { return }
+        leftTerminalOpen = open
+        rightTerminalOpen = open
+        applyDockTerminalLayout(animated: animated)
+    }
+
+    /// H04 新增：只切换**单侧**终端，另一侧底坞原地不动。
+    func setTerminalOpen(_ open: Bool, for side: PaneSide, animated: Bool = false) {
+        guard open != isTerminalOpen(side) else { return }
+        if side == .left { leftTerminalOpen = open } else { rightTerminalOpen = open }
+        applyDockTerminalLayout(animated: animated)
+    }
+
+    /// 按两侧各自的状态重算底坞位移与列表避让（唯一落位出口）。
+    private func applyDockTerminalLayout(animated: Bool) {
+        var offsets: [PaneSide: CGFloat] = [:]
+        for side in PaneSide.allCases {
+            let open = isTerminalOpen(side)
+            let offset = FFDockLayoutContract.dockBottomOffset(terminalOpen: open)
+            offsets[side] = offset
+            let barHeight = detailsBar(for: side)?.currentHeight ?? FFDockLayoutContract.collapsedHeight
+            let list = side == .left ? leftFileListView : rightFileListView
+            let grid = side == .left ? leftFileGridView : rightFileGridView
+            list?.applyDockBottomAvoidance(barHeight: barHeight, terminalOpen: open)
+            grid?.applyDockBottomAvoidance(barHeight: barHeight, terminalOpen: open)
+            let module = side == .left ? leftToolsModule : rightToolsModule
+            module?.setDockBottomOffset(offset)
+        }
+        let apply = {
+            self.leftDetailsBarBottomConstraint?.constant = -(offsets[.left] ?? 0)
+            self.rightDetailsBarBottomConstraint?.constant = -(offsets[.right] ?? 0)
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = FFMotionTokens.dockHeightMorphDuration
+                ctx.allowsImplicitAnimation = true
+                apply()
+            }
+        } else {
+            apply()
+        }
+        // 卡头 `>_` 钮的激活态跟着走（只刷指示，不重排舞台）。
+        cardDeck.refreshTerminalIndicators()
     }
 
     enum ClipboardOperation {
@@ -631,9 +956,10 @@ public class MainWindowController: NSWindowController {
         window.title = "FlowFinder"
         // #7：改用应用内标签条，关闭系统窗口标签，避免两套标签并存
         window.tabbingMode = .disallowed
-        // 最小尺寸 1060×700：侧栏最小 180 + 两个操作区各 400 + 留白/分隔线，
-        // 合计约 1012，1060 仍有可用余量。面板最小宽不再与窗口最小宽冲突。
-        window.minSize = NSSize(width: 1060, height: 700)
+        // 最小尺寸 540×420：v0.8.1 架构文档红线 1 强制下限（MIN_WIN_W=540）。
+        // 单卡最小宽 300pt 由 FFDeckLayoutMath 保证；侧栏在 <680pt 时自动折叠，
+        // 分栏最小宽由 FFPaneWidthMath.effectiveMin 随总宽软降，不再与窗口下限冲突。
+        window.minSize = NSSize(width: FFDeckLayoutMath.minWindowWidth, height: 420)
         window.center()
         // 注意：不要在这里 makeKeyAndOrderFront！
         // 必须先完成 setupUI（设置 isOpaque=false, backgroundColor=.clear, 液态玻璃背景），
@@ -650,10 +976,11 @@ public class MainWindowController: NSWindowController {
 
         setupUI()
         bindDetailsBarsToSelection()
+        bindPreviewFilmstripSelection()
 
         // #3：恢复单/双窗口模式（须在 setupUI 创建完两栏包装视图之后）
         isSinglePaneMode = startsWithSinglePane
-            ?? UserDefaults.standard.bool(forKey: Self.singlePaneModeKey)
+            ?? Defaults[.singlePaneMode]
         applyPaneMode()
         // 显示前完成侧栏/分栏初始定位，避免首帧 50/50 闪一下。
         applyInitialSplitPositions()
@@ -673,10 +1000,20 @@ public class MainWindowController: NSWindowController {
             self?.window?.contentView?.layoutSubtreeIfNeeded()
             self?.updateTabStripFrames()
             self?.alignTrafficLightsToTopBar()
+            // v0.8.1 卡片流接管：冷启动不走 handleWindowLayout，必须在这里主动排一次，
+            // 否则「开关已开」的用户重启后看到的还是老分栏。
+            self?.relayoutCardDeck()
             // 批次 1 B1-03：选择「上次打开的位置」时恢复最后的活动面板
-            if UserDefaults.standard.integer(forKey: FFUserDefaultsKeys.startupLocation) == FFStartupPath.Choice.lastLocation.rawValue,
+            // H07 回归修复（2026-12-01）：测试宿主不得恢复用户上次的活动面板。
+            // XCTest 里 CFFIXED_USER_HOME 并不能隔离掉 com.flowfinder.native 偏好域，
+            // 本块在 init 之后由 runloop 泵出，会把测试刚设好的 activatePane(.left)
+            // 改回用户真机的 last_active_pane（实测 raw=right），导致
+            // handleQuickLook 读 activePaneViewModel 得到 0 条选中（J03 空格预览 4 条红）。
+            // 与 loadInitialDirectories 的 isRunningTests 闸保持同一口径。
+            if !MainWindowController.isRunningTests,
+               Defaults[.startupLocation] == FFStartupPath.Choice.lastLocation.rawValue,
                let restored = FFStartupPath.activePane(
-                   from: UserDefaults.standard.string(forKey: FFStartupPath.lastActivePaneKey),
+                   from: Defaults[.lastActivePane],
                    singlePane: self?.isSinglePaneMode ?? true) {
                 self?.activatePane(restored)
             }
@@ -735,79 +1072,6 @@ public class MainWindowController: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // MARK: - NSWindowDelegate (窗口状态跟踪)
-
-    /// 窗口成为 key window（可接收键盘+鼠标事件）时触发。
-    /// 修复验证：此前日志显示 isKey=false，导致鼠标事件无法到达。
-    public func windowDidBecomeKey(_ notification: Notification) {
-        FFDebug.log("windowDidBecomeKey: window is now key window")
-        // AppKit 可能在激活时重排标题栏按钮；下一拍再对齐一次。
-        DispatchQueue.main.async { [weak self] in
-            self?.alignTrafficLightsToTopBar()
-        }
-    }
-
-    /// 返回自定义 UndoManager，确保 Edit 菜单的 撤销/重做 使用 ffUndoManager。
-    public func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
-        ffUndoManager
-    }
-
-    public func windowDidResignKey(_ notification: Notification) {
-        FFDebug.log("windowDidResignKey: window lost key status")
-    }
-
-    public func windowDidBecomeMain(_ notification: Notification) {
-        FFDebug.log("windowDidBecomeMain: window is now main window")
-    }
-
-    public func windowDidResignMain(_ notification: Notification) {
-        FFDebug.log("windowDidResignMain: window lost main status")
-    }
-
-    /// Wave2 P0-4（多窗口）：窗口关闭时通知 AppDelegate 移除强引用（仅新窗口在 extras 数组，
-    /// 首窗口不在数组内移除为空操作），避免已关闭窗口的控制器残留
-    public func windowWillClose(_ notification: Notification) {
-        // 批次 1 B1-03：完整浏览会话——记录最后关闭窗口的活动面板
-        if !MainWindowController.isRunningTests {
-            UserDefaults.standard.set(activePane == .right ? "right" : "left",
-                                      forKey: FFStartupPath.lastActivePaneKey)
-        }
-        // review I2：窗口关闭后不可见，停止仍在运行的智能文件夹 Spotlight 查询。
-        leftPaneViewModel.suspendSmartFolderQuery()
-        rightPaneViewModel.suspendSmartFolderQuery()
-        (NSApp.delegate as? AppDelegate)?.unregisterWindowController(self)
-        sidebarAnimationTimer?.invalidate()
-        sidebarAnimationTimer = nil
-    }
-
-    // MARK: B6 #3 全屏进出（侧栏宽度固定 + 顶部重排 + 退出恢复宽度）
-
-    /// 进入全屏：侧栏宽度由 holdingPriority 锁定（260 > 240），增量全进操作区；
-    /// 顶部三图标与名称区的对齐在 SidebarView.layout() 里按红绿灯反算，随重排自动生效。
-    public func windowDidEnterFullScreen(_ notification: Notification) {
-        guard sidebarView != nil else { return }
-        sidebarView.needsLayout = true
-        sidebarView.layoutSubtreeIfNeeded()
-        updateGlobalTopBarLayout()
-    }
-
-    /// 退出全屏：窗口回到原 frame。保险起见把侧栏位置钉回记忆宽度，
-    /// 防止某些系统版本 divider 漂移把侧栏带歪；动画期间不写 sidebar_width。
-    /// 侧栏处于隐藏态时不动作（divider 应保持 0）。
-    public func windowDidExitFullScreen(_ notification: Notification) {
-        guard let split = mainSplitView, sidebarView != nil else { return }
-        if isSidebarVisible {
-            let remembered = max(MainWindowController.sidebarMinWidth,
-                                 MainWindowController.restoredSidebarWidth())
-            isAdjustingPaneMode = true
-            split.setPosition(remembered, ofDividerAt: 0)
-            isAdjustingPaneMode = false
-        }
-        sidebarView.needsLayout = true
-        sidebarView.layoutSubtreeIfNeeded()
-        updateGlobalTopBarLayout()
-    }
-
     // MARK: - UI Setup
 
     private func setupUI() {
@@ -848,8 +1112,13 @@ public class MainWindowController: NSWindowController {
         }
 
         // 左面板（工具栏 + 文件列表 + DetailsBar）—— 任务 R4: 操作区背景色
-        leftPaneContainer = createPaneContainer(side: .left)
-        rightPaneContainer = createPaneContainer(side: .right)
+        // 槽位号必须显式传：保存引用的 switch 按 slotIndex 落点，默认 0 会让右栏覆盖左栏引用。
+        leftPaneContainer = createPaneContainer(side: .left, slotIndex: 0)
+        rightPaneContainer = createPaneContainer(side: .right, slotIndex: 1)
+        // N03（2026-12-02）：第三槽容器。窗口初始化就建好（PaneStore / 标签库需要连续记账），
+        // 但不进 paneSplitView —— 只有卡片流接管且舞台放得下 3 张卡时，
+        // handOffPaneContainers 才把它搬进第 3 个可见槽位的卡片内容区。
+        thirdPaneContainer = createPaneContainer(side: .right, slotIndex: 2)
 
         // Pane Split View（左右操作区）— 任务 R5: 使用 FFSplitView 实现 divider 悬停高亮
         paneSplitView = FFSplitView()
@@ -917,6 +1186,18 @@ public class MainWindowController: NSWindowController {
         mainContainer.layer?.backgroundColor = NSColor.clear.cgColor
         mainContainer.addSubview(mainSplitView)
 
+        // N03（2026-12-02）：第三槽的包裹视图。它只是容器的「家」——
+        // 卡片流接管期容器会被 handOffPaneContainers 搬进第 3 个可见卡的内容区，
+        // 未接管时整组保持隐藏。这里用 frame 布局（零尺寸、不设 translatesAutoresizing…=false），
+        // 避免凭空多出一条 Auto Layout 链去影响既有分栏几何。
+        thirdPaneWrapper = makeCardWrapper(for: thirdPaneContainer, side: .right, slotIndex: 2)
+        // 改回 autoresizing：这层不进任何 Auto Layout 容器，交给 frame 即可，
+        // 否则会凭空多出一条「零尺寸但有约束」的歧义布局链。
+        thirdPaneWrapper.translatesAutoresizingMaskIntoConstraints = true
+        thirdPaneWrapper.frame = .zero
+        thirdPaneWrapper.isHidden = true
+        mainContainer.addSubview(thirdPaneWrapper)
+
         // 2026-10-21 C2：窗口级全局顶栏。标签组是顶栏的子视图，
         // 按左右面板的实际位置手动对齐（见 updateTabStripFrames）。
         let topBar = FFGlobalTopBar()
@@ -940,11 +1221,158 @@ public class MainWindowController: NSWindowController {
         topBar.onPaneModeToggle = { [weak self] in
             self?.togglePaneMode()
         }
+        // v0.8.1 Task 4.4：右侧工具簇接线收口到这份**活的** setupUI。
+        // 此前 onUndo / onSearchToggle / onOverview / onSync / onDedup / onPlugins / onSettings
+        // 只在 +WindowChrome.swift 的死 setupUI 里赋值，真机上点这些圆钮没有任何反应。
+        topBar.onUndo = { [weak self] in
+            guard let self else { return }
+            self.undoManager?.undo()
+            // 撤销后栈深度变了：↩ 的可用态必须当场回落（不能等下一次 state 发射）。
+            self.refreshTopBarNavigationAvailability()
+        }
+        // Plan 09.2 · P0 漏项修复：顶栏 < / > 此前是**彻底未接线**的哑按钮 ——
+        // `onBack` / `onForward` 全仓没有一处赋值，点下去毫无反应（不是视觉问题，是功能缺失）。
+        // 现在与 ⌘[ / ⌘] 走同一条 `PaneViewModel.goBack()/goForward()` 链路，但目标是
+        // **焦点目录卡**而不是「活动面板」：卡片流里焦点卡未必属于活动槽位
+        // （同侧双卡时 activePaneSlot 是标签归属、不是渲染焦点，两者会分叉）。
+        // 工具卡 / 搜索卡 / 起始页 / 预览卡聚焦时按设计忽略（没有目录历史可退）。
+        topBar.onBack = { [weak self] in
+            guard let self else { return }
+            _ = self.topBarGoBack()
+        }
+        topBar.onForward = { [weak self] in
+            guard let self else { return }
+            _ = self.topBarGoForward()
+        }
+        // Plan 09.3 · 新增「上一级」：与菜单 ⌘↑ 同源，目标是焦点目录卡。
+        // 只在焦点是目录卡时出场（`descriptor.showsGoUp`），到根 `/` 置灰。
+        topBar.onGoUp = { [weak self] in
+            guard let self else { return }
+            _ = self.topBarGoUp()
+        }
+        // Plan 09.3 · 卡片场景扩展动作：描述符里声明了 id，点击回宿主按 id 分发。
+        // 目前没有卡片注册额外动作（`extraActions` 为空），这里先把出口接好，
+        // 后续卡片类型只需在描述符里追加条目，顶栏与宿主都不用再改。
+        topBar.onContextAction = { [weak self] actionID in
+            self?.handleTopBarContextAction(id: actionID)
+        }
+        // Plan 09.3 · 设置卡分类切换 → `‹ | ›` 可用态跟着变。
+        noteTokens.append(ffObserveSelector(FFSettingsNavigationState.didChangeNotification,
+                                            selector: #selector(handleSettingsNavigationChanged(_:))))
+        // Plan 09.2：撤销栈深度不产生 `$state` 发射（registerUndo 只动 UndoManager），
+        // 所以 ↩ 的可用态必须靠 UndoManager 自己的通知驱动，否则撤销完一次仍亮着。
+        // 四个通知合起来覆盖「入栈（checkpoint / 组关闭）」与「撤销 / 重做完成」。
+        for name in [Notification.Name.NSUndoManagerCheckpoint,
+                     Notification.Name.NSUndoManagerDidCloseUndoGroup,
+                     Notification.Name.NSUndoManagerDidUndoChange,
+                     Notification.Name.NSUndoManagerDidRedoChange] {
+            noteTokens.append(ffObserveSelector(name,
+                                                selector: #selector(handleUndoStackChanged(_:)),
+                                                object: ffUndoManager))
+        }
+        // Q03：顶栏搜索圆钮 / ⌘⇧F 一律走「原地展开胶囊 + 360pt 玻璃下拉」。
+        // 旧 SearchPanelController 居中模态浮层已彻底断入口（文件保留不删）。
+        topBar.onSearchToggle = { [weak self] in
+            self?.toggleTopBarSearch() ?? false
+        }
+        topBar.onTopBarSearchQueryChange = { [weak self] text in
+            self?.refreshTopBarSearchHits(query: text)
+        }
+        topBar.onTopBarSearchSubmit = { [weak self] in
+            self?.promoteTopBarSearchToCard()
+        }
+        topBar.onTopBarSearchCancel = { [weak self] in
+            self?.collapseTopBarSearch()
+        }
+        topBar.onOverview = { [weak self] in
+            self?.toggleCardOverviewFromTopBar()
+        }
+        topBar.onSync = { [weak self] in
+            self?.openFolderSyncCardFromTopBar()
+        }
+        topBar.onDedup = { [weak self] in
+            guard let self else { return }
+            let scope = SmartFolderActionPolicy.directoryPath(
+                self.activePaneViewModel.currentPath,
+                isSmartFolder: self.activePaneViewModel.isSmartFolder) ?? ""
+            guard !scope.isEmpty else { return }
+            FFDuplicateScanToolPage.shared.openCardMode(scope: scope, in: self)
+        }
+        topBar.onPlugins = { [weak self] in
+            self?.openPluginCenterCardFromTopBar()
+        }
+        // N06：齿轮左键弹 Liquid Glass 快捷面板（面板内「打开完整设置…」仍回落到这里）。
+        topBar.onSettings = { [weak self] in
+            self?.menuSettings(nil)
+        }
+        // P3：轨道末尾 ⊕ = 新建目录卡片（走与 ⌘T 同一条 newTab 收口）。
+        // Q02： 不再盲目复制当前目录，而是打开/聚焦起始页（单例）。
+        topBar.onAddCard = { [weak self] in
+            guard let self else { return }
+            self.openOrFocusNewCard()
+        }
         mainContainer.addSubview(topBar)
+        // Plan 09.3：首帧就按当前焦点卡算一次描述符。
+        // 不刷的话窗口开出来左簇停在 `.sidebarOnly`（只有 ◧），
+        // 直到用户第一次点卡片才补齐 `‹ | ›` —— 真机观感是「顶栏按钮迟到一步」。
+        refreshTopBarNavigationAvailability(force: true)
 
-        // 2026-10-20 #3：标签条已提升到全局顶栏。
-        mainContainer.addSubview(taskProgressBar)
+        // v0.8.1 Task 1.2：卡片流舞台铺在操作区之上（与分栏几何同框）。
+        // 默认隐藏——卡片内容接管在 Task 1.3 / Phase 2 逐步完成，先保证既有面板零回归。
+        let deck = cardDeck.stageView
+        deck.isHidden = true
+        deck.translatesAutoresizingMaskIntoConstraints = false
+        // N06（2026-12-02）：底部 TaskProgressBar 已退役 —— 进度改由顶栏任务环承担。
+        // 视图对象仍保留（53 处引用要它做 startDirectProgress/completeDirectProgress
+        // 的转发口），但**不再进入布局链**：舞台与分栏直接锚到 mainContainer 底边，
+        // 所以进度条永远 0 高度、不再挤压卡片舞台。
         taskProgressBar.isHidden = true
+        mainContainer.addSubview(deck)
+        // P0：舞台四周同样留白（上 8 / 右 12 / 下 12）。左沿分两档：
+        // 侧栏可见时距侧栏右沿 +10（卡片不许压在侧栏上），折叠时距容器 +12。
+        deckLeadingToSidebar = deck.leadingAnchor.constraint(equalTo: sidebarView.trailingAnchor, constant: 10)
+        deckLeadingToContainer = deck.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor, constant: 12)
+        NSLayoutConstraint.activate([
+            deck.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor, constant: -12),
+            deck.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
+            deck.bottomAnchor.constraint(equalTo: mainContainer.bottomAnchor, constant: -12)
+        ])
+        updateDeckLeadingConstraint()
+        // 不遮挡侧边栏：舞台与侧边栏同属 mainSplitView 之外的兄弟层，
+        // 几何上舞台左沿恒在侧边栏右沿之后（见 FFCardDeckV081Tests）。
+        sidebarView.wantsLayer = true
+        sidebarView.layer?.zPosition = 1
+        // G03A（2026-11-29 真机缺陷）：侧栏圆角与裁切**只在 SwiftUI 那一层**做。
+        // 旧实现在这里又设了一次 8pt 圆角 + masksToBounds，与 SwiftUI 悬浮卡构成双层框：
+        // 外层把 8pt 呼吸带与卡片阴影一起裁掉，边缘出现一圈硬切、阴影也永远画不出来。
+        // 四周留白由 mainSplitView 的外沿约束（顶 8 / 左 12 / 底 12）提供，本层保持透明。
+        sidebarView.layer?.ff_applyContinuousCorner(0)
+        sidebarView.layer?.masksToBounds = false
+        deck.layer?.zPosition = 0
+
+        // B03（Plan 08 · M4）真实缺陷修复：侧栏独立调宽把手。
+        //
+        // 缺陷现场：卡片流接管时 `paneSplitView.isHidden = true`，mainSplitView 的
+        // visibleSubviewCount 降到 1，`FFSplitView.mouseDown` 早退；而 deck（ffRegion = .window）
+        // 正压在 mainSplitView 上方 —— 在侧栏右沿拖动直接命中 .window，**整个窗口被拖走**。
+        // 把手贴在「侧栏右沿 → 舞台左沿」那 10pt 缝隙正中，层级高于 deck，
+        // 自身 ffRegion = .panel 从根上阻断 dragWindow。
+        let handle = FFSidebarResizeHandle(frame: .zero)
+        handle.translatesAutoresizingMaskIntoConstraints = false
+        handle.wantsLayer = true
+        handle.layer?.zPosition = 20
+        mainContainer.addSubview(handle)
+        NSLayoutConstraint.activate([
+            handle.centerXAnchor.constraint(equalTo: sidebarView.trailingAnchor, constant: 5),
+            handle.topAnchor.constraint(equalTo: deck.topAnchor),
+            handle.bottomAnchor.constraint(equalTo: deck.bottomAnchor),
+            handle.widthAnchor.constraint(equalToConstant: FFSidebarResizeHandle.Metrics.hitWidth),
+        ])
+        sidebarResizeHandle = handle
+        handle.onDrag = { [weak self] delta in self?.applySidebarWidthDelta(delta) }
+        handle.onDragEnded = { [weak self] in self?.saveSidebarWidthOnly() }
+        // 2026-10-20 #3：标签条已提升到全局顶栏。
+        // taskProgressBar 的 addSubview 已上移到舞台之前（见 P0 顺序说明）。
 
         // 任务 F10-1: 移除 titlebarView 占位，mainSplitView 顶到顶部（v0.6.6）
         // 红绿灯由系统自动浮在侧边栏顶部上方（titlebarAppearsTransparent=true）
@@ -953,6 +1381,7 @@ public class MainWindowController: NSWindowController {
         // 任务 F11-9：底部进度栏使用动态高度约束（0=收起 / 28=展开），
         // mainSplitView.bottomAnchor 锚定到 taskProgressBar.topAnchor，
         // 这样进度栏展开时会将操作区整体上推，不会遮挡文件列表底部内容。
+        // N06：高度约束保留（外部代码仍可能读写它），但恒为 0 —— 视图不在布局链里。
         taskProgressBarHeightConstraint = taskProgressBar.heightAnchor.constraint(equalToConstant: 0)
         taskProgressBarHeightConstraint.priority = .required
         NSLayoutConstraint.activate([
@@ -962,15 +1391,14 @@ public class MainWindowController: NSWindowController {
             topBar.heightAnchor.constraint(equalToConstant: FFTopBarMetrics.height),
 
             // 内容区从全局顶栏下方开始；活动标签底边焊在顶栏底边。
-            mainSplitView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
-            mainSplitView.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor),
-            mainSplitView.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor),
-            // 双操作区直接贴到底部进度栏；无全局状态栏。详情回到每侧操作区。
-            mainSplitView.bottomAnchor.constraint(equalTo: taskProgressBar.topAnchor),
+            // P0：整个工作区画布增加四周呼吸留白——卡片边缘绝不能是窗口边缘。
+            // 顶 8 / 左右 12 / 底 12：侧栏与操作区都落在这一层留白之内，视觉上托在画布上。
+            mainSplitView.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
+            mainSplitView.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor, constant: 12),
+            mainSplitView.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor, constant: -12),
+            // N06：双操作区直接贴到画布底边（原「贴进度栏上沿」随进度栏一起退役）。
+            mainSplitView.bottomAnchor.constraint(equalTo: mainContainer.bottomAnchor, constant: -12),
 
-            taskProgressBar.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor),
-            taskProgressBar.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor),
-            taskProgressBar.bottomAnchor.constraint(equalTo: mainContainer.bottomAnchor),
             taskProgressBarHeightConstraint,
         ])
 
@@ -1041,7 +1469,7 @@ public class MainWindowController: NSWindowController {
         badge.alignment = .center
         badge.textColor = .labelColor
         badge.wantsLayer = true
-        badge.layer?.cornerRadius = 6
+        badge.layer?.ff_applyContinuousCorner(6)
         badge.layer?.masksToBounds = true
         badge.isHidden = true
         mainContainer.addSubview(badge)
@@ -1071,16 +1499,8 @@ public class MainWindowController: NSWindowController {
         sidebarRevealHost = revealHost
 
         // 2026-10-20 #3：标签条是浮层，需要跟着分栏逐帧对齐
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleWindowLayout),
-            name: NSWindow.didResizeNotification,
-            object: window)
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleWindowLayout),
-            name: NSWindow.didEndLiveResizeNotification,
-            object: window)
+        noteTokens.append(ffObserveSelector(NSWindow.didResizeNotification, selector: #selector(handleWindowLayout), object: window))
+        noteTokens.append(ffObserveSelector(NSWindow.didEndLiveResizeNotification, selector: #selector(handleWindowLayout), object: window))
 
         window.contentView = containerView
         // 2026-10-20 #5：窗口圆角改超椭圆 12（与面板同一套曲线；系统圆角是圆形弧，无 API 可改）
@@ -1089,9 +1509,7 @@ public class MainWindowController: NSWindowController {
             FFWindowShape.install(on: window)
         }
         for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(handleWindowShapeChange),
-                name: name, object: window)
+            noteTokens.append(ffObserveSelector(name, selector: #selector(handleWindowShapeChange), object: window))
         }
 
         // 2026-10-20 #1：窗口级面板拖拽控制器。
@@ -1130,14 +1548,27 @@ public class MainWindowController: NSWindowController {
         let previousCallback = ThemeManager.shared.onModeChanged
         ThemeManager.shared.onModeChanged = { [weak self] mode in
             previousCallback?(mode)
+            // 本轮真缺陷（Q01 取证实测）：旧实现在 async 块**里面**读 `NSApp.appearance`。
+            // 回调发出到 async 执行之间若又切了一次主题（脚本连切浅→深、或用户快速点两下），
+            // async 跑到时读到的已是**后一次**外观，于是这一次的卡片被钉成后一次的深浅色 ——
+            // 真机形态是「窗口浅色、工具卡正文一整块深色」（实测浅色截图平均亮度 0.41，
+            // 正常应为 0.95）。外观必须在**收到通知的此刻**快照下来，再带进 async。
+            let targetAppearance = NSApp.appearance
             DispatchQueue.main.async {
+                // P9：卡片栈不保证收到 viewDidChangeEffectiveAppearance（真机实测 0 回调），
+                // 主题切换必须点名刷新，否则卡头停在浅色白带、下面列表却是深色。
+                self?.cardDeck.refreshAppearance(in: targetAppearance)
+                // 总览浮层已换 SwiftUI（M8）：材质与文字色由系统按外观自动解析，
+                // 不再需要手动重刷死值；宿主本身透明，无需点名刷新。
                 self?.leftFileListView?.refreshAppearance()
                 self?.rightFileListView?.refreshAppearance()
                 self?.leftFileGridView?.refreshAppearance()
                 self?.rightFileGridView?.refreshAppearance()
                 self?.globalTopBar?.setThemeIcon(for: mode)
                 self?.globalTopBar?.refreshAppearance()
-                self?.sidebarView.needsDisplay = true
+                // 侧栏同理：needsDisplay 只标记侧栏容器自身，行内标签/图标是子视图，
+                // 不整树标脏就停在旧外观画出的像素上（真机 2026-11-25 深色侧栏文字消失）。
+                self?.sidebarView.ffRefreshAppearanceRecursively()
                 self?.leftDetailsBar?.refreshThemeColors()
                 self?.rightDetailsBar?.refreshThemeColors()
                 // 任务 F11-1: 刷新操作区容器与设备栏浮层的实体背景色（日间/夜间切换）
@@ -1156,8 +1587,9 @@ public class MainWindowController: NSWindowController {
                   let win = event.window, win === self.window,
                   let content = win.contentView,
                   let hit = content.hitTest(event.locationInWindow) else { return event }
-            if let side = self.paneSideForHitView(hit), side != self.activePane {
-                self.activatePane(side)
+            // N03：按槽位激活，第三栏的点击才能正确抢焦点（paneSideForHitView 会把 2 压成 .right）。
+            if let slot = self.paneSlotForHitView(hit), slot != self.activePaneSlot {
+                self.activatePane(slot: slot)
             }
             return event
         }
@@ -1177,6 +1609,37 @@ public class MainWindowController: NSWindowController {
             let fr = window.firstResponder
             if fr is NSTextView { return event }  // field editor / 任何文本视图编辑中
             if let tf = fr as? NSTextField, tf.isEditable { return event }
+            // Q03（2026-12-03 用户裁定·搜索重构）：⌘F / ⌘⇧F 就地分派。
+            // 必须早于菜单键等价处理 —— 否则旧的居中模态搜索面板会先被菜单弹出来。
+            // 目录卡聚焦 → 底坞主胶囊原地变过滤条；其余情况 → 顶栏原地展开胶囊。
+            // 文本编辑卡的 ⌘F 已在上面 `fr is NSTextView` 分支放行，走编辑器自己的响应链。
+            let commandF = ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutSearch, event: event)
+            let commandShiftF = event.keyCode == 3
+                && event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .shift]
+            if commandShiftF {
+                self.expandTopBarSearch()
+                return nil
+            }
+            if commandF {
+                if self.focusFolderCardFilterIfPossible() { return nil }
+                self.expandTopBarSearch()
+                return nil
+            }
+            // N04 Stage 5：拖拽进行中按 Esc → 强制安全回滚（卡片弹回原槽、Ghost 收起、
+            // 拆窗徽标隐藏、光栅化关闭）。拖拽期间没有任何视图持有 firstResponder 焦点，
+            // 只能在这个窗口级监视器里接。
+            if event.keyCode == 53, self.cardDeck.draggingCardID != nil {
+                self.cardDeck.cancelDrag()
+                return nil
+            }
+            // J03：预览卡片已打开时，空格 / Esc 就地关闭并把焦点还给源文件夹列表。
+            // 必须放在 isPaneKey 判断之前 —— 焦点落在预览卡片（非文件面板）时，
+            // 下面的 filePaneView(for:) 会返回 nil 而整条放行，空格就永远关不掉预览。
+            if self.handlePreviewDismissKey(event) { return nil }
+            // M02：预览卡片打开时接管方向键（←→ 换图、↑↓ 换源列表选中）。
+            // 同样必须在 isPaneKey 判断之前 —— 焦点落在预览卡片上时
+            // filePaneView(for:) 返回 nil，方向键会整条放行给响应链。
+            if self.handlePreviewNavigationKey(event) { return nil }
             // Wave2 P0-3：拦截键经 ShortcutCenter 读取设置（默认 空格/Return/Del，行为不变；
             // 用户改键后新键立即生效、旧键不再拦截）
             let isPaneKey = ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutQuicklook, event: event)
@@ -1251,7 +1714,7 @@ public class MainWindowController: NSWindowController {
     /// 内半圈被卡片不透明背景盖住，外半圈留在 8pt 留白里向外发散。
     /// 留白同时是发光的外扩空间：最外层描边 13pt（外扩 6.5pt）不会被包裹视图裁掉。
     /// 两个卡片之间经 split divider 分隔，视觉上呈现为左右两张独立圆角卡片。
-    private func makeCardWrapper(for content: NSView, side: PaneSide) -> NSView {
+    private func makeCardWrapper(for content: NSView, side: PaneSide, slotIndex: Int? = nil) -> NSView {
         let wrapper = FFCardWrapperView()
         wrapper.wantsLayer = true
         wrapper.layer?.backgroundColor = NSColor.clear.cgColor
@@ -1286,25 +1749,35 @@ public class MainWindowController: NSWindowController {
             }
         }
 
-        switch side {
-        case .left:  leftActiveBorder = glow
-        case .right: rightActiveBorder = glow
+        // N03：槽位 2 的包裹视图不参与 paneSplitView，也不接管左右焦点描边
+        // （卡片流接管期焦点由 FFWorkspaceCardView 的 1pt 强调描边表达）。
+        switch slotIndex ?? (side == .left ? 0 : 1) {
+        case 0: leftActiveBorder = glow
+        case 1: rightActiveBorder = glow
+        default: break
         }
         return wrapper
     }
 
     /// 创建面板容器（工具栏 + 文件列表/网格 + DetailsBar）
     /// v0.6.9: 超椭圆圆角 16pt + 实体背景（1px 边框已按 Wave4 Task 6 删除）
-    private func createPaneContainer(side: PaneSide) -> NSView {
-        FFDebug.log("createPaneContainer: side=\(side)")
-        let container = SquircleView(cornerRadius: FFVisualTokens.Radius.panel, squircleFactor: 5.0, autoUpdateMask: true)
+    /// N03：`slotIndex` 是槽位真源（0 左 / 1 右 / 2 第三栏）。
+    /// 第三栏沿用 `.right` 的行为分支（工具栏 / 面包屑 / 拖放语义一致），
+    /// 只在视图标识符与「保存引用」落点上区分，避免把 PaneSide 改成三值。
+    private func createPaneContainer(side: PaneSide, slotIndex: Int = 0) -> NSView {
+        FFDebug.log("createPaneContainer: side=\(side) slot=\(slotIndex)")
+        let paneIdentifier = slotIndex == 2 ? "third" : (side == .left ? "left" : "right")
+        let container = FFContinuousCornerView()
+        container.continuousCornerRadius = FFVisualTokens.Radius.panel
         // 2026-10-20 #1：面板卡片不再拖动窗口——窗口拖动只保留侧栏与卡片外留白。
         // 不改这一条的话，按住操作面板一拖，动的就是整个窗口。
         container.allowsWindowDrag = false
         container.translatesAutoresizingMaskIntoConstraints = false
         container.wantsLayer = true
-        // v0.6.9: 操作区实体背景（日间#F5F5F5/夜间#2D2D2D，Wave4 Task 3 起走 FFDesign 令牌）
-        container.layer?.backgroundColor = operationAreaBackgroundColor().cgColor
+        // 操作区实体背景走 FFDesign 令牌（T01 起该令牌是动态 provider）。
+        // 写 layer 必须按当前外观解析成 CGColor——直接 .cgColor 拿到的是赋值当刻的死值。
+        container.layer?.backgroundColor = ffLayerColor(operationAreaBackgroundColor(),
+                                                          in: container.effectiveAppearance)
         // Wave4 Task 6（审计 §3 装饰降噪）：删除 v0.6.9 的 1px 边框——卡片已有
         // 8pt 边距 + 阴影 + 圆角分层，边框叠用显多余
 
@@ -1321,6 +1794,8 @@ public class MainWindowController: NSWindowController {
         toolbar.delegate = self
         toolbar.side = side
         toolbar.translatesAutoresizingMaskIntoConstraints = false
+        // C1-v2（L0 §5.14）：26pt 行彻底移除、不可回滚。PaneToolbar 恒 0 高隐藏，
+        // 只保留 Row1 导航 + 面包屑；列表锚 toolbar.bottom 等价于直接顶到 hero 下方。
 
         // 面包屑导航栏（嵌入 PaneToolbar Row1）
         let breadcrumbBar = BreadcrumbBar()
@@ -1330,33 +1805,37 @@ public class MainWindowController: NSWindowController {
 
         // 文件列表
         let listView = FileListView()
-        listView.identifier = NSUserInterfaceItemIdentifier(side == .left ? "left" : "right")
+        listView.identifier = NSUserInterfaceItemIdentifier(paneIdentifier)
         listView.panelSide = side
         listView.translatesAutoresizingMaskIntoConstraints = false
+        // N06（2026-12-02）：容器内部一律捕获 slotIndex，不再捕获 side。
+        // 槽位 2 的 side 也是 .right，捕获 side 会让第三张卡的点击 / 选中 / 焦点
+        // 全部落到右栏（表现为「点第三张卡，第二张卡跳目录」）。
+        let slot = slotIndex
         listView.onDoubleClick = { [weak self] entry in
-            self?.handleDoubleClick(entry, side: side)
+            self?.handleDoubleClick(entry, slot: slot)
         }
         listView.onSelectionChanged = { [weak self] files in
-            self?.handleSelectionChanged(side: side, files: files)
+            self?.handleSelectionChanged(slot: slot, files: files)
         }
         listView.onActivatePane = { [weak self] in
-            self?.activatePane(side)
+            self?.activatePane(slot: slot)
         }
 
         // 网格视图（初始隐藏）
         let gridView = FileGridView()
-        gridView.identifier = NSUserInterfaceItemIdentifier(side == .left ? "left" : "right")
+        gridView.identifier = NSUserInterfaceItemIdentifier(paneIdentifier)
         gridView.panelSide = side
         gridView.translatesAutoresizingMaskIntoConstraints = false
         gridView.isHidden = true
         gridView.onDoubleClick = { [weak self] entry in
-            self?.handleDoubleClick(entry, side: side)
+            self?.handleDoubleClick(entry, slot: slot)
         }
         gridView.onSelectionChanged = { [weak self] files in
-            self?.handleSelectionChanged(side: side, files: files)
+            self?.handleSelectionChanged(slot: slot, files: files)
         }
         gridView.onActivatePane = { [weak self] in
-            self?.activatePane(side)
+            self?.activatePane(slot: slot)
         }
 
         // DetailsBar（每面板一个，可展开/收起）
@@ -1365,13 +1844,84 @@ public class MainWindowController: NSWindowController {
         detailsBar.translatesAutoresizingMaskIntoConstraints = false
         detailsBar.metadataProvider = FFMetadataService()
         // B2 底坞选中动作
-        detailsBar.onDockOpen = { [weak self] in self?.dockOpen(side) }
-        detailsBar.onDockCopy = { [weak self] in self?.dockCopy(side) }
-        detailsBar.onDockMove = { [weak self] in self?.dockMove(side) }
+        detailsBar.onDockOpen = { [weak self] in self?.dockOpen(slot: slot) }
+        detailsBar.onDockCopy = { [weak self] in self?.dockCopy(slot: slot) }
+        detailsBar.onDockMove = { [weak self] in self?.dockMove(slot: slot) }
         detailsBar.onDockMore = { [weak self, weak detailsBar] in
             guard let self, let detailsBar else { return }
-            self.dockMore(side, anchor: detailsBar)
+            self.dockMore(slot: slot, anchor: detailsBar)
         }
+        // v0.8.1 Task 2.1：40pt 药丸右侧主操作圆钮 = 复制到另一栏（HTML .circle-btn.sm.primary）。
+        detailsBar.onDockCopyToOther = { [weak self] in
+            guard let self else { return }
+            self.activatePane(slot: slot)
+            self.menuCopyToOther(nil)
+        }
+
+        // F05 真缺陷修复：245pt 展开大卡顶部的剪切 / 粘贴 / 移动到三枚圆钮
+        // 此前在 performInspectorAction 里是空 break（点了毫无反应）。
+        // 这里接到既有菜单动作（同一条文件操作 + 撤销路径），不新造 IO。
+        detailsBar.onInspectorCut = { [weak self] in
+            guard let self else { return }
+            self.activatePane(slot: slot)
+            self.menuCut(nil)
+        }
+        detailsBar.onInspectorPaste = { [weak self] in
+            guard let self else { return }
+            self.activatePane(slot: slot)
+            self.menuPaste(nil)
+        }
+        // L04（Plan 09 · M2）：展开卡缩略图单击 → 在当前焦点卡**正后方**插一张预览卡并聚焦。
+        // 走与空格预览完全相同的链路（FFPreviewToolPage 独立实例 + pendingFiles），
+        // 区别只是「插在焦点卡后面」而不是工具卡默认落点，用户点完立刻在右边看到结果。
+        detailsBar.onOpenPreviewCard = { [weak self] paths, index in
+            guard let self, !paths.isEmpty else { return }
+            self.openPreviewCard(for: paths, startingAt: index)
+        }
+        detailsBar.onInspectorMoveTo = { [weak self] in
+            guard let self else { return }
+            self.activatePane(slot: slot)
+            self.menuMoveToOther(nil)
+        }
+        // N06（2026-12-02）：带上目标路径的移动出口。
+        // 旧实现把 targetPath 整个丢掉、退化成「移动到对侧面板」，于是底坞气泡里
+        // 选第三张卡也只会挪到右栏。现在直接把目标路径交给同一条
+        // performCrossPaneOperation 链（冲突预检 / 进度 / 撤销一行未动），
+        // 源槽位用 slot 而不是 side，第三栏才不会自己挪给自己。
+        detailsBar.onInspectorMoveToTarget = { [weak self] targetPath in
+            guard let self else { return }
+            self.performCrossPaneOperation(side: slot == 0 ? "left" : "right",
+                                           isMove: true,
+                                           destPath: targetPath,
+                                           sourceSlot: slot)
+        }
+        detailsBar.onInspectorChooseFolder = { [weak self] in
+            guard let self else { return }
+            self.chooseDestinationFolderAndMove(sourceSlot: slot)
+        }
+        // N01：态 3「显示简介」→ 独立 FileInfoWindow（与菜单「显示简介」同一出口）。
+        // 取当前选中项的第一条；空选直接忽略，不弹空窗。
+        detailsBar.onInspectorShowInfo = { [weak self] in
+            guard let self else { return }
+            self.activatePane(slot: slot)
+            guard let path = self.viewModel(slot: slot).state.selectedFiles.first?.path else { return }
+            self.showFileInfo(forPath: path)
+        }
+
+        // G02（2026-11-29）：统一底坞的两条新出口。
+        // ① 态 1 小药丸点击 → 这一侧成为焦点卡（与点击卡片空白同一出口）。
+        detailsBar.onRequestFocus = { [weak self] in
+            self?.activatePane(slot: slot)
+        }
+        // ② ✦ 圆钮右键 → Kill Switch（与菜单「AI ▸ 本地 AI 开关」同一出口）。
+        detailsBar.onKillSwitchRequested = { [weak self] in
+            self?.menuToggleLocalAIKillSwitch(nil)
+        }
+
+        // v0.8.1 Task 2.2：底坞距底约束（终端抽屉开关时 −8 ↔ −144）。
+        let detailsBarBottomConstraint = detailsBar.bottomAnchor.constraint(
+            equalTo: container.bottomAnchor,
+            constant: -FFDockLayoutContract.dockBottomOffset(terminalOpen: isTerminalOpen(slot: slotIndex)))
 
         // 2026-10-21 C2：标签条提升到窗口级全局顶栏，由 setupUI 统一创建。
 
@@ -1396,10 +1946,17 @@ public class MainWindowController: NSWindowController {
 
         // B2：滚动驱动标题区收起/恢复。
         listView.onVerticalScrollOffset = { [weak self] offset in
-            self?.updateTitleScroll(side: side, offset: offset)
+            self?.updateTitleScroll(slot: slot, offset: offset)
         }
         gridView.onVerticalScrollOffset = { [weak self] offset in
-            self?.updateTitleScroll(side: side, offset: offset)
+            self?.updateTitleScroll(slot: slot, offset: offset)
+        }
+        // E00：卡头方向状态机需要最大偏移才能区分「向上回看」与「到底橡皮筋回弹」。
+        listView.onVerticalScrollMetrics = { [weak self] offset, maxOffset in
+            self?.updateTitleScroll(slot: slot, offset: offset, maxOffset: maxOffset)
+        }
+        gridView.onVerticalScrollMetrics = { [weak self] offset, maxOffset in
+            self?.updateTitleScroll(slot: slot, offset: offset, maxOffset: maxOffset)
         }
 
         // 内容裁切层：外层 SquircleView 保留背景与微光阴影，内层裁切工具栏/列表，
@@ -1459,24 +2016,29 @@ public class MainWindowController: NSWindowController {
             // v0.6.9: 详情栏浮层定位——底部留 8pt。
             // 2026-10-24：右侧让位（8 + 54 工具圆钮 + 8）与展开时铺满由工具协调器统一管理。
             detailsBar.leadingAnchor.constraint(equalTo: dockDetailsHost.leadingAnchor, constant: 8),
-            detailsBar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+            // 底坞距底：v0.8.1 Task 2.2 起由 FFDockLayoutContract.dockBottomOffset 决定
+            // （终端关闭 8pt / 抽屉打开 144pt），约束存起来供 setDockTerminalOpen 切换。
+            detailsBarBottomConstraint,
             // 高度由 ExpandableDetailsBar 内部 heightConstraint 控制
         ])
 
         // V0.8.0：详情栏浮层高度 → 列表/网格底部留白同步。
         // 详情栏是浮层（v0.6.9 决策），会盖住列表最后一行；列表按浮层高度在滚动内容
         // 底部预留空白，滚到底时最后一行完整露出。收起/展开/拖拽调高都会触发。
-        detailsBar.onHeightChanged = { [weak listView, weak gridView] height in
-            // FileListView 内部会补上浮层距底部的 8pt。
-            listView?.setBottomOverlayInset(height)
-            gridView?.setBottomOverlayInset(height)
+        // v0.8.1 Task 2.2：避让高度与终端抽屉维度都由 `FFDockLayoutContract` 唯一出口给出，
+        // 列表/网格不再各自补 +8；终端状态存在控制器上，两侧面板共用一份。
+        detailsBar.onHeightChanged = { [weak self, weak listView, weak gridView] height in
+            let terminalOpen = self?.isTerminalOpen(slot: slot) ?? false
+            listView?.applyDockBottomAvoidance(barHeight: height, terminalOpen: terminalOpen)
+            gridView?.applyDockBottomAvoidance(barHeight: height, terminalOpen: terminalOpen)
         }
-        // 初始同步：收起态 54pt。
-        listView.setBottomOverlayInset(detailsBar.currentHeight)
-        gridView.setBottomOverlayInset(detailsBar.currentHeight)
+        // 初始同步：收起态 40pt → 48pt 避让。
+        let initialTerminalOpen = isTerminalOpen(slot: slot)
+        listView.applyDockBottomAvoidance(barHeight: detailsBar.currentHeight, terminalOpen: initialTerminalOpen)
+        gridView.applyDockBottomAvoidance(barHeight: detailsBar.currentHeight, terminalOpen: initialTerminalOpen)
 
         // v0.7.4 项 3：详情栏名称行单击改名 → 调用对应侧 viewModel.renameFile
-        let paneVM = side == .left ? leftPaneViewModel : rightPaneViewModel
+        let paneVM = viewModel(slot: slotIndex)
         detailsBar.onRename = { [weak paneVM] oldPath, newName in
             paneVM?.renameFile(oldPath, to: newName)
         }
@@ -1488,6 +2050,29 @@ public class MainWindowController: NSWindowController {
             case .remove:
                 paneVM?.registerUndoRemoveTag(tag: tag, path: path)
             }
+        }
+        // E02（2026-11-27）：245pt 展开详情大卡的 7 色标签 / 删除 / 快速整理三条出口。
+        // 全部复用既有写操作入口（与右键菜单同源），不新开路径。
+        detailsBar.onAddTagRequest = { [weak paneVM] path, name in
+            guard let paneVM, let tag = TagCatalog.shared.tags.first(where: { $0.name == name }) else { return }
+            _ = TagBridge.shared.addTag(tag, path: path)
+            paneVM.registerUndoAddTag(tag: tag, path: path)
+        }
+        detailsBar.onRemoveTagRequest = { [weak paneVM] path, name in
+            guard let paneVM, let tag = TagCatalog.shared.tags.first(where: { $0.name == name }) else { return }
+            _ = TagBridge.shared.removeTagByName(name, path: path)
+            paneVM.registerUndoRemoveTag(tag: tag, path: path)
+        }
+        detailsBar.onDeleteRequest = { [weak self] in
+            guard let self else { return }
+            self.fileListView(slot: slot)?.actionsController.deleteSelected(nil)
+        }
+        detailsBar.onQuickOrganizeRule = { [weak self] action in
+            guard let self else { return }
+            let vm = self.viewModel(slot: slot)
+            // 点药丸即退出 AI 条（与「命令词回车」同一收口），避免输入框还挂着焦点。
+            detailsBar.closeAICommandBar()
+            self.presentQuickOrganize(action: action, for: vm)
         }
 
         // B2：工具簇独立宿主，便于按焦点栏整体显隐。
@@ -1506,15 +2091,87 @@ public class MainWindowController: NSWindowController {
             container: toolsHost,
             detailsBar: detailsBar,
             side: side,
-            contextProvider: { [weak self] in self?.toolContext(for: side) }
+            contextProvider: { [weak self] in self?.toolContext(slot: slot) }
         )
         // 2026-11-07 口径漂移清理：这个闭包只是「启用 R3 三态宽度」的存在性开关，
         // 返回值被 FFToolsBar.updateDockBarWidth() 有意忽略（真源已上提到
         // FFDockLayoutPolicy.preferredWidthR3(containerWidth:isExpanded:)）。
         // 这里不再计算 B2 固定几何 340/568/552，避免代码里并存两套宽度口径。
         toolsModule.dockBarWidthProvider = { _ in 0 }
+        // G02（2026-11-29）：底坞自己持有 ✦ 圆钮，外挂 40pt 圆钮从一开始就不上屏。
+        // 同时在 detailsBar 切态时重复收敛（尺寸变化 / 终端抽屉开合都会重排）。
+        toolsModule.setLegacyOrbHidden(true)
+        detailsBar.onLegacyToolOrbShouldHide = { [weak toolsModule] in
+            toolsModule?.setLegacyOrbHidden(true)
+        }
+        // v0.8.1 Task 2.3：底坞 ✦ 圆钮 → AI 输入条；右键 → Kill Switch。
+        toolsModule.onAICommandRequested = { [weak self] in
+            guard let self else { return }
+            self.menuAICommand(nil)
+        }
+        toolsModule.onKillSwitchRequested = { [weak self] in
+            guard let self else { return }
+            self.menuToggleLocalAIKillSwitch(nil)
+        }
         toolsModule.install()
         toolsModule.updateDockBarWidth()
+        toolsModule.setLocalAIEnabled(FFLocalAIKillSwitch.currentEnabled)
+
+        // v0.8.1 Task 2.3：AI 条实时过滤出口 + 关条后焦点还给文件列表。
+        detailsBar.paneSide = side
+        detailsBar.onAIQueryChange = { [weak self] query in
+            guard let self else { return }
+            self.applySearchQuery(slot: slot, query: query)
+        }
+        detailsBar.onAIQuickOrganize = { [weak self] in
+            guard let self else { return }
+            self.menuBatchOrganize(nil)
+        }
+        // v0.8.1 Task 5.2：回车提交——先按「快捷整理」命令词解析（0 AI 调用），
+        // 解析不出动作才当作搜索词实时过滤，绝不再拿自然语言去问大模型。
+        detailsBar.onAISubmit = { [weak self, weak detailsBar] query in
+            guard let self else { return }
+            let vm = self.viewModel(slot: slot)
+            if let action = FFQuickOrganizeRouter.action(forCommand: query) {
+                // 命令词要按「整理指令」处理：先撤掉它引起的实时过滤，再关条弹出预览。
+                self.applySearchQuery(slot: slot, query: "")
+                detailsBar?.closeAICommandBar()
+                self.presentQuickOrganize(action: action, for: vm)
+            } else {
+                self.applySearchQuery(slot: slot, query: query)
+            }
+        }
+        detailsBar.onAICommandClosed = { [weak self] in
+            guard let self else { return }
+            if let target = self.fileListView(slot: slot)?.keyFocusTarget {
+                self.window?.makeFirstResponder(target)
+            }
+        }
+        // Q03：卡内 ⌘F 原地过滤 —— 三个出口都收在底坞原位，不弹居中浮层。
+        // 过滤复用既有 applySearchQuery(slot:query:)：纯内存筛当前目录，零延迟。
+        detailsBar.filterDirectoryName = (viewModel(slot: slot).currentPath as NSString?)?.lastPathComponent ?? ""
+        detailsBar.onFilterQueryChange = { [weak self] query in
+            guard let self else { return }
+            self.applySearchQuery(slot: slot, query: query)
+            // 命中数回灌给过滤条（「N 项」），让用户在原地就知道筛掉了多少。
+            let count = self.viewModel(slot: slot).files.count
+            detailsBar.dockModel.filterMatchCount = count
+        }
+        detailsBar.onFilterPromote = { [weak self] in
+            guard let self else { return }
+            let query = detailsBar.dockModel.filterText
+            let path = self.viewModel(slot: slot).currentPath
+            // 升格前先退出过滤态，否则新搜索卡挂上来时底坞还压在旧词上。
+            detailsBar.closeFilterBar()
+            _ = self.openSearchCard(query: query, scopePath: path)
+        }
+        detailsBar.onFilterDismissed = { [weak self] in
+            guard let self else { return }
+            self.applySearchQuery(slot: slot, query: "")
+            if let target = self.fileListView(slot: slot)?.keyFocusTarget {
+                self.window?.makeFirstResponder(target)
+            }
+        }
 
         // B1：内容宿主覆盖在文件 UI 之上，只在工具标签激活时显示并让文件 UI 让位。
         let contentHost = FFPaneContentHostView()
@@ -1529,9 +2186,26 @@ public class MainWindowController: NSWindowController {
                                     toolsModule.button, toolsModule.closeButton,
                                     toolsModule.cluster, toolsModule.detailsCircle])
 
-        // 保存引用
-        switch side {
-        case .left:
+        // v0.8.1 Task 4.3：内置终端抽屉贴在卡片底部，默认收起。
+        // 高度固定 136pt，底坞开合时由 setDockTerminalOpen 统一抬到 144pt。
+        let terminalDrawer = FFTerminalDrawerView()
+        terminalDrawer.translatesAutoresizingMaskIntoConstraints = false
+        terminalDrawer.isHidden = true
+        terminalDrawer.onRequestClose = { [weak self] in
+            self?.setTerminalDrawerOpen(false, animated: true)
+        }
+        container.addSubview(terminalDrawer)
+        NSLayoutConstraint.activate([
+            terminalDrawer.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            terminalDrawer.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            terminalDrawer.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            terminalDrawer.heightAnchor.constraint(
+                equalToConstant: FFDockLayoutContract.terminalDrawerHeight),
+        ])
+
+        // 保存引用（N03：按槽位落点，槽位 2 写 thirdXxx 组）
+        switch slotIndex {
+        case 0:
             leftPaneToolbar = toolbar
             leftBreadcrumbBar = breadcrumbBar
             leftFileListView = listView
@@ -1541,9 +2215,12 @@ public class MainWindowController: NSWindowController {
             leftContentHost = contentHost
             leftGlassShell = glassShell
             leftToolsHost = toolsHost
+            leftTerminalDrawer = terminalDrawer
             leftTitleHeader = titleHeader
             leftTitleHeaderHeight = headerHeight
-        case .right:
+            leftDetailsBarBottomConstraint = detailsBarBottomConstraint
+            wireHeroActions(titleHeader: titleHeader, toolbar: toolbar, side: .left, slot: 0)
+        case 1:
             rightPaneToolbar = toolbar
             rightBreadcrumbBar = breadcrumbBar
             rightFileListView = listView
@@ -1553,155 +2230,50 @@ public class MainWindowController: NSWindowController {
             rightContentHost = contentHost
             rightGlassShell = glassShell
             rightToolsHost = toolsHost
+            rightTerminalDrawer = terminalDrawer
             rightTitleHeader = titleHeader
             rightTitleHeaderHeight = headerHeight
+            rightDetailsBarBottomConstraint = detailsBarBottomConstraint
+            wireHeroActions(titleHeader: titleHeader, toolbar: toolbar, side: .right, slot: 1)
+        default:
+            thirdPaneToolbar = toolbar
+            thirdBreadcrumbBar = breadcrumbBar
+            thirdFileListView = listView
+            thirdFileGridView = gridView
+            thirdDetailsBar = detailsBar
+            thirdToolsModule = toolsModule
+            thirdContentHost = contentHost
+            thirdGlassShell = glassShell
+            thirdToolsHost = toolsHost
+            thirdTerminalDrawer = terminalDrawer
+            thirdTitleHeader = titleHeader
+            thirdTitleHeaderHeight = headerHeight
+            thirdDetailsBarBottomConstraint = detailsBarBottomConstraint
+            wireHeroActions(titleHeader: titleHeader, toolbar: toolbar, side: .right, slot: 2)
         }
 
         return container
     }
 
-    // MARK: - 调宽把手判定（2026-10-20 第五轮）
-
-    /// 窗口坐标点是否命中调宽把手（中缝 / 侧栏缝的卡片外沿热区）
-    func isPointOnResizeHandle(windowPoint point: NSPoint) -> Bool {
-        mainSplitView?.handleHit(windowPoint: point) == true
-            || paneSplitView?.handleHit(windowPoint: point) == true
+    var tagCountWorkItem: DispatchWorkItem?
+    /// 代次：导航/切换面板期间旧统计可能晚于新统计返回，用它丢弃旧结果
+    var tagCountGeneration = 0
+    /// W01 兼容层：上次统计对应的廉价签名（只读派生，写请走 `tagCountSignaturesBySlot`）。
+    var lastTagCountSignature: [PaneSide: String] {
+        get { Dictionary(uniqueKeysWithValues: PaneSide.allCases.compactMap { side in
+            tagCountSignaturesBySlot[side == .left ? 0 : 1].map { (side, $0) } }) }
+        set { for (side, value) in newValue { tagCountSignaturesBySlot[side == .left ? 0 : 1] = value } }
     }
 
-    // MARK: - 跨窗口落点判定（2026-10-20 #4）
-
-    /// 找到包含某窗口坐标点的标签条
-    func tabStrip(near point: NSPoint) -> PaneTabStripView? {
-        for side in [PaneSide.left, .right] {
-            guard let strip = tabStrip(for: side) else { continue }
-            let frame = strip.convert(strip.bounds, to: nil)
-            if frame.contains(point) { return strip }
-        }
-        return nil
-    }
-
-    /// 面板卡片包裹视图（落点高亮用）
-    func paneWrapper(for side: PaneSide) -> NSView? {
-        side == .left ? leftPaneWrapper : rightPaneWrapper
-    }
-
-    /// 命中视图属于哪一侧面板（按压反馈用）
-    func paneSide(containing view: NSView) -> PaneSide? {
-        if let left = leftPaneWrapper, view === left || view.isDescendant(of: left) {
-            return .left
-        }
-        if let right = rightPaneWrapper, view === right || view.isDescendant(of: right) {
-            return .right
-        }
-        return nil
-    }
-
-    /// 当前窗口参与标签落点判定的几何（屏幕坐标）。
-    /// 拖动开始时缓存一次，拖动中只做矩形判定。
-    func dragGeometry() -> FFWindowDropGeometry? {
-        guard let window, let contentView = window.contentView else { return nil }
-
-        func screenRect(_ view: NSView) -> CGRect {
-            let inWindow = view.convert(view.bounds, to: nil)
-            return window.convertToScreen(inWindow)
-        }
-        func screenRect(_ rect: NSRect, in view: NSView) -> CGRect {
-            let inWindow = view.convert(rect, to: nil)
-            return window.convertToScreen(inWindow)
-        }
-
-        var tabStrips: [PaneSide: FFTabStripGeometry] = [:]
-        var paneContents: [PaneSide: FFPaneGeometry] = [:]
-        var invalidRects: [CGRect] = []
-
-        if isSidebarVisible {
-            invalidRects.append(screenRect(sidebarView))
-        }
-        // 侧栏隐藏时红绿灯浮在内容上；无论侧栏是否可见都加一条交通灯无效带。
-        let traffic = NSRect(x: 0, y: contentView.bounds.height - 36, width: 90, height: 36)
-        invalidRects.append(screenRect(traffic, in: contentView))
-
-        for side in PaneSide.allCases {
-            guard let strip = tabStrip(for: side), !strip.isHidden else { continue }
-            tabStrips[side] = FFTabStripGeometry(
-                rect: screenRect(strip),
-                tabRects: strip.allTabItems().map(screenRect)
-            )
-            if let addButtonRect = strip.addButtonFrame {
-                invalidRects.append(screenRect(addButtonRect, in: strip))
-            }
-            guard let wrapper = paneWrapper(for: side), !wrapper.isHidden else { continue }
-            let realCount = tabsStore(for: side)?.tabs.filter { !$0.isPlaceholder }.count ?? 0
-            paneContents[side] = FFPaneGeometry(rect: screenRect(wrapper), realTabCount: realCount)
-        }
-
-        return FFWindowDropGeometry(
-            windowID: ObjectIdentifier(self),
-            frame: window.frame,
-            isSinglePane: isSinglePaneMode,
-            activePane: activePane,
-            tabStrips: tabStrips,
-            paneContents: paneContents,
-            invalidRects: invalidRects
-        )
-    }
-
-    /// 窗口坐标点落在操作区的哪一侧。
-    ///
-    /// 双栏：按操作区中线分左右面板。
-    /// 单栏：同样按中线分左右半区——返回的是**落点半区**（新面板将出现的一侧），
-    /// 不是活动面板。旧实现单栏直接返回 `activePane`，导致拖到右半区仍出在左边。
-    func operationSide(near point: NSPoint) -> PaneSide? {
-        guard let cv = window?.contentView else { return nil }
-        let localX = cv.convert(NSPoint(x: point.x, y: 0), from: nil).x
-        let sidebarRight = sidebarView.superview.map {
-            cv.convert(sidebarView.frame, from: $0).maxX
-        } ?? 0
-        let midX = (sidebarRight + cv.bounds.maxX) / 2
-        return localX < midX ? .left : .right
-    }
-
-    /// 取某个槽位的面板卡片（拖影快照用）
-    func paneCard(for side: PaneSide) -> NSView? {
-        switch side {
-        case .left: return leftPaneContainer
-        case .right: return rightPaneContainer
-        }
-    }
-
-    /// 吐出关键面板几何（窗口坐标），供自动化拖拽测试定位起手点
-    func logPaneGeometry(_ tag: String = "") {
-        guard let cv = window?.contentView else { return }
-        func frame(_ v: NSView?) -> String {
-            guard let v, let sp = v.superview else { return "nil" }
-            let r = cv.convert(v.frame, from: sp)
-            return "x=\(Int(r.minX))..\(Int(r.maxX)) y=\(Int(r.minY))..\(Int(r.maxY))"
-        }
-        FFDebug.log("[GEO]\(tag) 窗口=\(Int(window?.frame.width ?? 0))x\(Int(window?.frame.height ?? 0)) 侧栏=\(frame(sidebarView)) 左卡片=\(frame(leftPaneToolbar?.superview)) 左工具栏=\(frame(leftPaneToolbar)) 右工具栏=\(frame(rightPaneToolbar)) 左标签条=\(frame(leftTabStrip)) 右标签条=\(frame(rightTabStrip))")
-    }
-
-    // MARK: - 任务 F10-3: 设备浮层（浮动在窗口左下角独立区域，v0.6.6）
-
-    /// 任务 F11-1: 操作区实体背景色（v0.6.7）
-    /// Wave4 Task 3：改读 FFDesign.operationAreaBackground 统一令牌
-    /// （日间 #F5F5F5，夜间 #2D2D2D，v0.6.7 基调不变），供 createPaneContainer
-    /// 初始设置与主题切换刷新共用
-    private func operationAreaBackgroundColor() -> NSColor {
-        FFDesign.operationAreaBackground
-    }
-
-    /// v0.6.9: 刷新左右操作区容器背景色（主题切换时调用）
-    /// Wave4 Task 6：1px 边框已删除，仅剩背景色刷新
-    private func refreshOperationAreaBackgrounds() {
-        let bgColor = operationAreaBackgroundColor().cgColor
-        leftPaneContainer?.layer?.backgroundColor = bgColor
-        rightPaneContainer?.layer?.backgroundColor = bgColor
-        // 2026-10-20 #4：标签焊接背板必须与卡片同色，主题切换时一起刷新，
-        // 否则接缝处会露出上一套主题的底色。
-        let color = operationAreaBackgroundColor()
-        leftTabStrip?.setBackdropColor(color)
-        rightTabStrip?.setBackdropColor(color)
-    }
+    // MARK-BRIDGE: deinit 来自原 MainWindowController.swift（SMB 状态段），deinit 不可放 extension
+    // Wave3 Task 6: FSEvents 风暴合帧状态（主线程专用——.fileSystemDidChange 由
+    // AppDelegate 主线程广播，本状态无需加锁）
+    /// 待 flush 的变更路径集合（去重）
+    var pendingChangedPaths: Set<String> = []
+    /// 合帧定时器（首个事件起算 0.3s，窗口期间事件只入集合，到点一次性 flush）
+    var fsChangeFlushWorkItem: DispatchWorkItem?
+    /// 合帧窗口（秒）：单事件延迟 ≤0.3s 可接受（实现计划 Task 6 注明的取舍）
+    static let fsChangeFlushInterval: Double = 0.3
 
     deinit {
         if let mouseEventMonitor {
@@ -1722,2728 +2294,4 @@ public class MainWindowController: NSWindowController {
         taskCoordinator.stop()
     }
 
-    private func setupBindings() {
-        leftPaneViewModel.$state
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                guard let self else { return }
-                self.leftPaneStore.apply(state: state)
-                self.leftPaneStore.syncSelection(from: state.selectedFiles)
-                self.updatePaneUI(side: .left, state: state)
-            }
-            .store(in: &cancellables)
-
-        rightPaneViewModel.$state
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                guard let self else { return }
-                self.rightPaneStore.apply(state: state)
-                self.rightPaneStore.syncSelection(from: state.selectedFiles)
-                self.updatePaneUI(side: .right, state: state)
-            }
-            .store(in: &cancellables)
-
-        focus.$activePane
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.updateActivePaneVisual()
-                // 切换活动面板时强制统计一次；此前该面板可能在后台加载完成。
-                let side = self.focus.activePane
-                let state = (side == .left ? self.leftPaneViewModel : self.rightPaneViewModel).state
-                self.lastTagCountSignature[side] = FFPerformancePolicy.tagCountSignature(state)
-                self.scheduleTagCountRefresh(side: side)
-            }
-            .store(in: &cancellables)
-    }
-
-    // MARK: - 批次 1 B1-07：SMB 状态提示
-
-    @objc private func handleSortPreferencesChanged() {
-        leftPaneViewModel.refresh()
-        rightPaneViewModel.refresh()
-    }
-
-    @objc private func handleSMBDisconnected(_ note: Notification) {
-        let volume = note.userInfo?["volumeName"] as? String ?? "网络卷"
-        showSMBStatus(FFSMBStatusText.reconnecting(volume: volume, attempt: 1, max: 3))
-    }
-
-    @objc private func handleSMBReconnected(_ note: Notification) {
-        let volume = note.userInfo?["volumeName"] as? String ?? "网络卷"
-        showSMBStatus(FFSMBStatusText.reconnected(volume: volume))
-    }
-
-    @objc private func handleSMBReconnectFailed(_ note: Notification) {
-        let volume = note.userInfo?["volumeName"] as? String ?? "网络卷"
-        showSMBStatus(FFSMBStatusText.failed(volume: volume), showsRetry: true)
-    }
-
-    @objc private func retrySMBReconnect() {
-        SMBBridge.shared.reconnectSavedConnections()
-    }
-
-    private func showSMBStatus(_ text: String, showsRetry: Bool = false) {
-        guard let content = window?.contentView else { return }
-        smbStatusHideWork?.cancel()
-
-        let toast: NSView
-        if let existing = smbStatusToast {
-            toast = existing
-        } else {
-            // R4-32: 这个 toast 容器建一次就长期复用，动态色必须随外观重新解析。
-            let container = FFDynamicBackgroundView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            container.backgroundFillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.97)
-            container.fillCornerRadius = 10
-            container.borderStrokeWidth = 0.5
-            container.borderStrokeColor = .separatorColor
-
-            let label = NSTextField(labelWithString: "")
-            label.font = NSFont.systemFont(ofSize: 12)
-            label.textColor = .labelColor
-            label.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(label)
-
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-                label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-                container.heightAnchor.constraint(equalToConstant: 32),
-            ])
-            content.addSubview(container)
-            NSLayoutConstraint.activate([
-                container.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-                container.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -56),
-            ])
-            smbStatusToast = container
-            smbStatusLabel = label
-            toast = container
-        }
-
-        if let label = smbStatusLabel {
-            label.stringValue = text
-        }
-        // 重试按钮：复用右侧约束，仅失败时添加
-        if showsRetry, let container = toast as? NSView,
-           let label = smbStatusLabel {
-            if container.viewWithTag(8801) == nil {
-                let button = NSButton(title: "重试", target: self, action: #selector(retrySMBReconnect))
-                button.bezelStyle = .inline
-                button.controlSize = .small
-                button.tag = 8801
-                button.translatesAutoresizingMaskIntoConstraints = false
-                container.addSubview(button)
-                NSLayoutConstraint.activate([
-                    button.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
-                    button.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
-                    button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-                ])
-            }
-        } else {
-            toast.viewWithTag(8801)?.removeFromSuperview()
-        }
-        toast.isHidden = false
-        toast.alphaValue = 1
-
-        let work = DispatchWorkItem { [weak self] in
-            self?.smbStatusToast?.isHidden = true
-        }
-        smbStatusHideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
-    }
-
-    // MARK: - B3 Task 8：规则运行提示与撤销
-
-    /// C2：标签管理「全部规则 → 立即运行」的上下文（当前栏路径 + 未过滤文件）。
-    /// 上下文只在这里组装，规则视图通过注入的 provider 取用，不自行反查窗口。
-    func tagRulesRunContext(for side: PaneSide) -> TagRulesRunContext? {
-        let viewModel = viewModel(for: side)
-        let path = viewModel.currentPath
-        guard !path.isEmpty else { return nil }
-        return TagRulesRunContext(folder: path, entries: viewModel.unfilteredFiles)
-    }
-
-    @objc private func handleTagRulesDidApply(_ note: Notification) {
-        guard let runID = note.userInfo?["runID"] as? UUID,
-              let count = note.userInfo?["count"] as? Int else { return }
-        // 多窗口：只提示与当前打开目录相关的运行（手动运行不相关目录时不打扰）。
-        let folder = note.userInfo?["folder"] as? String ?? ""
-        let leftMatches = !folder.isEmpty && leftPaneViewModel.currentPath == folder
-        let rightMatches = !folder.isEmpty && rightPaneViewModel.currentPath == folder
-        guard folder.isEmpty || leftMatches || rightMatches else { return }
-        let side: PaneSide
-        if leftMatches && rightMatches {
-            side = activePane
-        } else if leftMatches {
-            side = .left
-        } else if rightMatches {
-            side = .right
-        } else {
-            side = activePane
-        }
-        // 规则写入了标签缓存，但文件视图不会因 FileTagsDidChange 自动重绘：显式刷新。
-        if leftMatches {
-            leftFileListView?.reloadData()
-            leftFileGridView?.reloadData()
-        }
-        if rightMatches {
-            rightFileListView?.reloadData()
-            rightFileGridView?.reloadData()
-        }
-        showTagRuleToast(runID: runID, count: count, side: side)
-    }
-
-    /// C1：目录过大跳过自动运行。仅当本窗口正打开该目录时提示；
-    /// 通知已由服务端按目录 ~10s 去重。
-    /// Task 9 残留 1：可撤销 toast 正在显示时排队，绝不顶掉「撤销」入口。
-    @objc private func handleTagRulesDidSkip(_ note: Notification) {
-        guard let folder = note.userInfo?["folder"] as? String,
-              let count = note.userInfo?["count"] as? Int, !folder.isEmpty else { return }
-        let leftMatches = leftPaneViewModel.currentPath == folder
-        let rightMatches = rightPaneViewModel.currentPath == folder
-        guard leftMatches || rightMatches else { return }
-        let side: PaneSide
-        if leftMatches && rightMatches {
-            side = activePane
-        } else if leftMatches {
-            side = .left
-        } else {
-            side = .right
-        }
-        guard skipNoticeGate.receive(count: count, applyToastVisible: isTagRuleApplyToastVisible) else {
-            pendingSkipToastSide = side
-            return
-        }
-        showTagRuleSkipToast(count: count, side: side)
-    }
-
-    /// 当前是否有「已按规则更新 N 项 · 撤销」toast 正在显示。
-    private var isTagRuleApplyToastVisible: Bool {
-        guard let toast = tagRuleToast, !toast.isHidden, toast.mode == .applied,
-              tagRuleToastRunID != nil else { return false }
-        return true
-    }
-
-    private func flushPendingSkipToastIfNeeded() {
-        guard let count = skipNoticeGate.takePending() else { return }
-        let side = pendingSkipToastSide ?? activePane
-        pendingSkipToastSide = nil
-        showTagRuleSkipToast(count: count, side: side)
-    }
-
-    private func showTagRuleToast(runID: UUID, count: Int, side: PaneSide) {
-        guard let toast = prepareTagRuleToast(side: side) else { return }
-        tagRuleToastRunID = runID
-        toast.configure(count: count)
-        scheduleTagRuleToastHide()
-    }
-
-    private func showTagRuleSkipToast(count: Int, side: PaneSide) {
-        guard let toast = prepareTagRuleToast(side: side) else { return }
-        tagRuleToastRunID = nil
-        toast.configureSkipped(count: count)
-        scheduleTagRuleToastHide()
-    }
-
-    /// 复用/创建 toast 并挂到对应栏顶部；调用方负责配置内容。
-    private func prepareTagRuleToast(side: PaneSide) -> FFTagRuleToast? {
-        let wrapper = paneWrapper(for: side)
-        guard let host = (wrapper?.isHidden == false ? wrapper : nil) ?? window?.contentView else {
-            return nil
-        }
-        tagRuleToastHideWork?.cancel()
-
-        let toast: FFTagRuleToast
-        if let existing = tagRuleToast {
-            toast = existing
-            if toast.superview !== host {
-                toast.removeFromSuperview()
-                host.addSubview(toast)
-                installTagRuleToastConstraints(toast, in: host)
-            }
-        } else {
-            let created = FFTagRuleToast()
-            created.onUndo = { [weak self] in self?.undoTagRuleRunFromToast() }
-            created.onOpenRules = { [weak self] in self?.openTagRulesForManualRun() }
-            host.addSubview(created)
-            installTagRuleToastConstraints(created, in: host)
-            tagRuleToast = created
-            toast = created
-        }
-        toast.translatesAutoresizingMaskIntoConstraints = false
-        toast.isHidden = false
-        toast.alphaValue = 1
-        return toast
-    }
-
-    private func scheduleTagRuleToastHide() {
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.tagRuleToast?.isHidden = true
-            self.tagRuleToastHideWork = nil
-            // 排队中的超限提示在可撤销 toast 消失后再显示。
-            self.flushPendingSkipToastIfNeeded()
-        }
-        tagRuleToastHideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
-    }
-
-    /// 立即收起 toast（撤销/跳转时），并把排队中的超限提示放出来。
-    private func hideTagRuleToastAndFlushPending() {
-        tagRuleToastHideWork?.cancel()
-        tagRuleToastHideWork = nil
-        tagRuleToast?.isHidden = true
-        flushPendingSkipToastIfNeeded()
-    }
-
-    /// 超限 toast 的「查看规则」：跳到标签管理 → 全部规则，用户可在那里立即运行。
-    private func openTagRulesForManualRun() {
-        hideTagRuleToastAndFlushPending()
-        FFTagManagerToolPage.shared.pendingSection = .rules
-        _ = openToolTab(.tagManager)
-    }
-
-    private func installTagRuleToastConstraints(_ toast: FFTagRuleToast, in host: NSView) {
-        toast.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            toast.centerXAnchor.constraint(equalTo: host.centerXAnchor),
-            toast.topAnchor.constraint(equalTo: host.topAnchor, constant: 12),
-            toast.heightAnchor.constraint(equalToConstant: FFTagRuleToast.preferredHeight),
-            toast.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
-        ])
-    }
-
-    private func undoTagRuleRunFromToast() {
-        guard let runID = tagRuleToastRunID else { return }
-        hideTagRuleToastAndFlushPending()
-        // 撤销逐项写 xattr，不能卡主线程。
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = TagRuleService.shared.undo(runID: runID)
-            DispatchQueue.main.async {
-                self?.presentTagRuleUndoResult(result)
-            }
-        }
-    }
-
-    private func presentTagRuleUndoResult(_ result: TagUndoResult) {
-        // 撤销改写了 xattr；文件视图不监听 FileTagsDidChange，统一按展示刷新。
-        NotificationCenter.default.post(name: .refreshFileTags, object: nil)
-        switch TagRuleUndoPresentation.action(for: result) {
-        case .dismiss:
-            break
-        case .showConflicts(let skips):
-            FFTagUndoConflictSheet.present(skips: skips, from: window)
-        case .showError(let message):
-            let alert = NSAlert()
-            alert.messageText = "无法撤销"
-            alert.informativeText = message
-            if let window {
-                alert.beginSheetModal(for: window)
-            } else {
-                alert.runModal()
-            }
-        }
-    }
-
-    // MARK: - B3 Task 9：外部改名提示 / SMB 会话提示 / 标签变更刷新
-
-    /// FSEvents 批次检测到「一个库标签消失 + 一个库外新名出现」。
-    /// 只有本窗口正显示该目录时才提示，避免多窗口/无关目录被打扰。
-    @objc private func handleTagRenameCandidateDetected(_ note: Notification) {
-        guard let candidate = note.userInfo?["candidate"] as? TagRenameCandidate,
-              let folder = note.userInfo?["folder"] as? String, !folder.isEmpty else { return }
-        let leftMatches = leftPaneViewModel.currentPath == folder
-        let rightMatches = rightPaneViewModel.currentPath == folder
-        guard leftMatches || rightMatches else { return }
-
-        let excluded = Set([candidate.oldName, candidate.newName].map(TagIndexStore.normalize))
-        let mergeTargets = TagLibraryStore.shared.entries
-            .map(\.name)
-            .filter { !excluded.contains(TagIndexStore.normalize($0)) }
-        tagSyncPrompt.present(candidate: candidate,
-                              folder: folder,
-                              mergeTargets: mergeTargets,
-                              in: window,
-                              onRename: { [weak self] in
-                                  self?.applyExternalTagRename(candidate)
-                              },
-                              onMerge: { [weak self] target in
-                                  self?.applyExternalTagMerge(candidate, into: target)
-                              },
-                              onIgnore: {
-                                  // 忽略：新名进库，旧标签保留为 0 文件（文件保持新名）。
-                                  _ = TagLibraryStore.shared.add(name: candidate.newName, color: .none)
-                              })
-    }
-
-    /// 「改名为」：标签库改名 + 规则迁移 + 文件上的旧标签名批量改写。
-    /// 走 `TagManagerCoordinator` 复用合并语义与规则去重，不另写一套。
-    private func applyExternalTagRename(_ candidate: TagRenameCandidate) {
-        let library = TagLibraryStore.shared
-        let oldDisplay = library.tag(named: candidate.oldName)?.name ?? candidate.oldName
-        let result = TagManagerCoordinator().rename(oldDisplay, to: candidate.newName)
-        switch result {
-        case .renamed, .merged:
-            refreshFileViewsAfterTagChange()
-        case .added, .rejected:
-            NSSound.beep()
-        }
-    }
-
-    /// 「合并到…」：外部新名先临时进库（coordinator 要求来源存在），
-    /// 再合并到用户选择的目标标签（文件改用目标名 + 目标色）。
-    private func applyExternalTagMerge(_ candidate: TagRenameCandidate, into target: String) {
-        let library = TagLibraryStore.shared
-        if library.tag(named: candidate.newName) == nil {
-            _ = library.add(name: candidate.newName, color: .none)
-        }
-        switch TagManagerCoordinator().merge(source: candidate.newName, into: target) {
-        case .merged:
-            refreshFileViewsAfterTagChange()
-        case .rejected:
-            NSSound.beep()
-        }
-    }
-
-    /// SMB/只读卷写入降级：每卷每会话只提示一次，文案区分原因。
-    /// 窗口被 sheet 占用时先排队，等 sheet 结束再提示；gate 只在真正展示时消耗。
-    @objc private func handleTagSessionOnlyDetected(_ note: Notification) {
-        guard let volume = note.userInfo?["volume"] as? String,
-              let raw = note.userInfo?["reason"] as? String,
-              let reason = TagSessionReason(rawValue: raw) else { return }
-        enqueueSessionPrompt(volume: volume, reason: reason)
-    }
-
-    /// 已提示 / 已在排队的卷先去重（不消耗 gate）；真正展示时才 insert。
-    private func enqueueSessionPrompt(volume: String, reason: TagSessionReason) {
-        guard !volume.isEmpty, !sessionPromptGate.hasPrompted(for: volume) else { return }
-        guard !pendingSessionPrompts.contains(where: { $0.volume == volume }) else { return }
-        pendingSessionPrompts.append((volume: volume, reason: reason))
-        drainPendingSessionPrompts()
-    }
-
-    /// 依次展示排队的会话提示：有 sheet 时保留队列，等 didEndSheet 再继续。
-    private func drainPendingSessionPrompts() {
-        guard !pendingSessionPrompts.isEmpty else { return }
-        guard let window else {
-            let prompt = pendingSessionPrompts.removeFirst()
-            guard sessionPromptGate.shouldPrompt(for: prompt.volume) else {
-                drainPendingSessionPrompts()
-                return
-            }
-            presentSessionPrompt(prompt, in: nil)
-            drainPendingSessionPrompts()
-            return
-        }
-        guard window.attachedSheet == nil else { return }
-        let prompt = pendingSessionPrompts.removeFirst()
-        guard sessionPromptGate.shouldPrompt(for: prompt.volume) else {
-            drainPendingSessionPrompts()
-            return
-        }
-        presentSessionPrompt(prompt, in: window)
-    }
-
-    private func presentSessionPrompt(_ prompt: (volume: String, reason: TagSessionReason),
-                                      in window: NSWindow?) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = TagSessionPromptPolicy.title(for: prompt.reason)
-        alert.informativeText = "\(TagSessionPromptPolicy.message(for: prompt.reason))\n卷：\(prompt.volume)"
-        alert.addButton(withTitle: "好")
-        if let window {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
-        }
-    }
-
-    /// 当前 sheet 结束：继续展示排队中的会话提示（每次只弹一个，下一个等它结束）。
-    @objc private func handleWindowDidEndSheet(_ note: Notification) {
-        guard note.object as? NSWindow === window else { return }
-        // 等 sheet 完全结束（didEndSheet 回调期间再 beginSheet 可能被 AppKit 拒绝）。
-        DispatchQueue.main.async { [weak self] in
-            self?.drainPendingSessionPrompts()
-        }
-    }
-
-    /// 任一标签写入后合并刷新（0.25s 防抖）：外部改名/合并与规则批量写入
-    /// 会连续广播 `.fileTagsDidChange`，逐个重载会把主线程打爆。
-    @objc private func handleFileTagsDidChange(_ note: Notification) {
-        fileTagsReloadWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.refreshFileViewsAfterTagChange()
-        }
-        fileTagsReloadWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
-    }
-
-    private func refreshFileViewsAfterTagChange() {
-        leftFileListView?.reloadData()
-        leftFileGridView?.reloadData()
-        rightFileListView?.reloadData()
-        rightFileGridView?.reloadData()
-    }
-
-    private func setupNotifications() {
-        NotificationCenter.default.addObserver(self, selector: #selector(handleSortPreferencesChanged),
-                                               name: .sortPreferencesChanged, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleSMBDisconnected(_:)),
-                                               name: .smbVolumeDisconnected, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleSMBReconnected(_:)),
-                                               name: .smbVolumeReconnected, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleSMBReconnectFailed(_:)),
-                                               name: .smbVolumeReconnectFailed, object: nil)
-        // 强调色变更即时生效（DESIGN-SPEC C-04）。
-        // 此前 FFAccent 注释声称「设置改动即可全应用即时生效」，但全仓无人订阅
-        // .accentColorChanged——用户改完颜色要等下一次重绘才看得到。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleAccentColorChanged(_:)),
-            name: .accentColorChanged, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleSidebarDirectorySelected(_:)),
-            name: .sidebarDidSelectDirectory, object: nil
-        )
-        // #3：侧栏顶部单/双窗口切换按钮
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handlePaneModeToggle(_:)),
-            name: .sidebarDidTogglePaneMode, object: nil
-        )
-        // 2026-10-19 #10：侧栏显隐（侧栏顶部按钮发出）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleSidebarToggleVisibility(_:)),
-            name: .sidebarDidToggleVisibility, object: nil
-        )
-        // v0.8.0 P1: 收藏右键菜单的窗口级动作（新标签页 / 新窗口 / 显示简介）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleSidebarOpenInNewTab(_:)),
-            name: .sidebarDidRequestOpenInNewTab, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleSidebarOpenInNewWindow(_:)),
-            name: .sidebarDidRequestOpenInNewWindow, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleSidebarShowFavoriteInfo(_:)),
-            name: .sidebarDidRequestShowFavoriteInfo, object: nil
-        )
-        // 任务 F11-8: 订阅侧边栏标签点击筛选通知（问题3）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleSidebarTagSelected(_:)),
-            name: .sidebarDidSelectTag, object: nil
-        )
-        // 订阅 FileListView 右键菜单通知
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListCopy(_:)),
-            name: .fileListDidCopy, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListCut(_:)),
-            name: .fileListDidCut, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListPaste(_:)),
-            name: .fileListDidPaste, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListCopyToOther(_:)),
-            name: .fileListDidCopyToOther, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListMoveToOther(_:)),
-            name: .fileListDidMoveToOther, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListOpenInOther(_:)),
-            name: .fileListDidOpenInOther, object: nil
-        )
-        // 订阅 QuickLook 请求
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleQuickLookRequest(_:)),
-            name: .fileListRequestQuickLook, object: nil
-        )
-        // 订阅「添加到收藏夹」请求
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListAddFavorite(_:)),
-            name: .fileListDidAddFavorite, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListAddTag(_:)),
-            name: .fileListAddTag, object: nil
-        )
-        // F9-C: 订阅「显示简介」请求，弹出独立 FileInfoWindow
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListShowInfo(_:)),
-            name: .fileListShowInfo, object: nil
-        )
-        // J3-10: 订阅「整理当前目录…」请求，弹出整理预览 Sheet
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListBatchOrganize(_:)),
-            name: .fileListBatchOrganize, object: nil
-        )
-        // 任务 F10-10: 注册 OpenSettings 通知（v0.6.6）
-        // 修复问题3：侧边栏齿轮按钮发的 "OpenSettings" 通知无观察者，导致设置窗口打不开
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleOpenSettings(_:)),
-            name: .openSettings, object: nil
-        )
-        // B3 Task 6：侧栏标签区「管理标签…」→ 打开/聚焦标签管理工具标签页
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleOpenTagManager(_:)),
-            name: .openTagManagerRequested, object: nil
-        )
-        // B3 SF-3：侧栏「+」→ 打开智能文件夹编辑器（只响应来源窗口自己的请求）。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleCreateSmartFolderRequested(_:)),
-            name: .createSmartFolderRequested, object: nil
-        )
-        // B3 SF-4：侧栏智能文件夹行/「打开」→ 在当前活动栏打开虚拟源文件标签。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleOpenSmartFolderRequested(_:)),
-            name: .openSmartFolderRequested, object: nil
-        )
-        // B3 I2：侧栏右键「编辑条件…」→ 打开同一个编辑器（编辑已有条件）。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleEditSmartFolderRequested(_:)),
-            name: .editSmartFolderRequested, object: nil
-        )
-        // B7 #4：文件夹右键「在新标签页中打开」（当前面板组末尾新建并激活）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileListOpenInNewTab(_:)),
-            name: .fileListDidOpenInNewTab, object: nil
-        )
-        // 任务 F11-11: 注册侧边栏工具面板入口通知（C1）
-        // 查重 -> 打开 DuplicateScanWindowController；批量重命名 -> 转发 menuBatchRename；
-        // AI 工具 -> 调用活动面板视图 triggerAITagGeneration
-        // v0.6.9: 文件夹显示配置变更通知
-        // 隐藏文件 / 系统文件切换需重新过滤文件列表（数据层）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleRefreshHiddenFiles),
-            name: .refreshHiddenFiles, object: nil
-        )
-        // v0.7.4 修复 4：监听文件内容变更（重命名等），刷新详情栏显示新名字。
-        // 底层审查 FINDING：renameFile 后 state.selectedFiles 已更新（修复 2），
-        // 但详情栏（ExpandableDetailsBar）仅在 selectionDidChange 触发时刷新，
-        // 重命名后选中恢复可能被 isReloading 抑制，详情栏残留旧名字。此处主动刷新。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileContentChanged(_:)),
-            name: .fileListContentChanged, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleRefreshSystemFiles),
-            name: .refreshSystemFiles, object: nil
-        )
-        // 文件标签 / 文件后缀切换仅需刷新视图显示（展示层）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleRefreshFileTagsDisplay),
-            name: .refreshFileTags, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleRefreshFileExtensionsDisplay),
-            name: .refreshFileExtensions, object: nil
-        )
-        // Wave2 P0-4（多窗口）：FSEvents 变更由 AppDelegate 进程级 watcher 广播到各窗口，
-        // 本窗口仅刷新自身受影响的面板
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileSystemDidChangeNotification(_:)),
-            name: .fileSystemDidChange, object: nil
-        )
-        // B3 Task 8：规则批量执行完成 → 相关面板顶部显示「已按规则更新 N 项 · 撤销」。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleTagRulesDidApply(_:)),
-            name: .tagRulesDidApply, object: nil
-        )
-        // C1：超大目录跳过自动运行 → 非撤销 toast 指向「全部规则 → 立即运行」。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleTagRulesDidSkip(_:)),
-            name: .tagRulesDidSkip, object: nil
-        )
-        // B3 Task 9：FSEvents 检测到外部标签改名 → 弹「改名为/合并到/忽略」。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleTagRenameCandidateDetected(_:)),
-            name: .tagRenameCandidateDetected, object: nil
-        )
-        // B3 Task 9：SMB/只读卷写入降级 → 每卷每会话提示一次。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleTagSessionOnlyDetected(_:)),
-            name: .tagSessionOnlyDetected, object: nil
-        )
-        // B3 Task 9：sheet 结束 → 继续展示排队中的 SMB/只读提示（不丢一次会话提示）。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleWindowDidEndSheet(_:)),
-            name: NSWindow.didEndSheetNotification, object: window
-        )
-        // B3 Task 9：外部改名/批量写入后提示文件视图重绘标签点（合并 0.25s）。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleFileTagsDidChange(_:)),
-            name: .fileTagsDidChange, object: nil
-        )
-    }
-
-    /// 任务 F10-10: 处理 OpenSettings 通知，弹出设置窗口（修复问题3）
-    @objc private func handleOpenSettings(_ notification: Notification) {
-        switch notification.userInfo?["section"] as? String {
-        case "about":
-            SettingsWindowController.shared.showAboutSection()
-        case "tagManage":
-            SettingsWindowController.shared.showTagManagementSection()
-        default:
-            SettingsWindowController.shared.showWindow()
-        }
-    }
-
-    /// B3 Task 6：侧栏标签区「管理标签…」请求。
-    @objc private func handleOpenTagManager(_ notification: Notification) {
-        // 通知是广播：只处理来源窗口自己的请求，避免每个窗口都打开一份标签管理标签。
-        guard let source = notification.object as? NSWindow, source === window else { return }
-        FFTagManagerToolPage.shared.pendingSection = .tags
-        _ = openToolTab(.tagManager)
-    }
-
-    /// B3 SF-3：侧栏「+」新建智能文件夹。编辑器自行以 sheet 形式挂在当前窗口上。
-    @objc private func handleCreateSmartFolderRequested(_ notification: Notification) {
-        guard let source = notification.object as? NSWindow, source === window else { return }
-        presentSmartFolderEditor(folder: nil, initialCriteria: nil)
-    }
-
-    /// B3 SF-4：侧栏智能文件夹行/「打开」菜单 → 在当前活动栏打开结果页。
-    @objc private func handleOpenSmartFolderRequested(_ notification: Notification) {
-        guard let source = notification.object as? NSWindow, source === window,
-              let folder = notification.userInfo?["folder"] as? SmartFolder else { return }
-        openSmartFolder(folder)
-    }
-
-    /// B3 I2：侧栏右键「编辑条件…」→ 用同一个编辑器打开已有条件。
-    /// 只接受无损文件夹（非无损条件的重写在服务层被拒绝，这里提前拦下）。
-    @objc private func handleEditSmartFolderRequested(_ notification: Notification) {
-        guard let source = notification.object as? NSWindow, source === window,
-              let folder = notification.userInfo?["folder"] as? SmartFolder,
-              folder.isLossless else { return }
-        presentSmartFolderEditor(folder: folder, initialCriteria: nil)
-    }
-
-    /// 在当前活动面板新建（或复用同文件夹的）文件标签，内容为智能文件夹虚拟源。
-    /// 不新增 tab-content 枚举：仍走 `PaneTabSession` + `loadActiveTab` 的文件路径。
-    func openSmartFolder(_ folder: SmartFolder) {
-        let side = activePane
-        guard let store = tabsStore(for: side) else { return }
-        // B3 SF-4 review I3：工具标签不承载文件会话，不能把文件 VM 状态写进去。
-        if store.active.isFileTab {
-            store.updateActiveState(viewModel(for: side).captureSession())
-        }
-
-        // 同一栏已有该智能文件夹「文件」标签：选中并刷新（编辑器改名/改条件后复用最新对象）。
-        if let index = store.firstFileTabIndex(matchingSmartFolder: folder) {
-            var session = store.tabs[index]
-            session.state.smartFolder = folder
-            store.updateState(at: index, session.state)
-            if store.select(index) || store.activeIndex == index {
-                loadActiveTab(side: side)
-                return
-            }
-        }
-
-        var state = PaneState()
-        state.smartFolder = folder
-        state.path = folder.url.path
-        state.history = [folder.url.path]
-        state.historyIndex = 0
-        state.isLoading = true
-        store.add(PaneTabSession(state: state))
-        loadActiveTab(side: side)
-    }
-
-    /// 打开智能文件夹编辑器（新建/编辑共用）。空条件由编辑器拒绝保存（I7）。
-    func presentSmartFolderEditor(folder: SmartFolder?, initialCriteria: SmartFolderCriteria?) {
-        guard let window, window.attachedSheet == nil,
-              activeSmartFolderEditor == nil else { return }
-        let editor = FFSmartFolderEditorSheetController(
-            folder: folder, initialCriteria: initialCriteria)
-        activeSmartFolderEditor = editor
-        editor.onDismiss = { [weak self, weak editor] in
-            guard let self, let editor, self.activeSmartFolderEditor === editor else { return }
-            self.activeSmartFolderEditor = nil
-        }
-        guard editor.present(asSheetFor: window) else {
-            activeSmartFolderEditor = nil
-            return
-        }
-    }
-
-    /// B7 #4：文件夹「在新标签页中打开」→ 当前面板组末尾新建并激活
-    @objc private func handleFileListOpenInNewTab(_ notification: Notification) {
-        guard let sideName = notification.userInfo?["side"] as? String,
-              let path = notification.userInfo?["path"] as? String else { return }
-        let side: PaneSide = sideName == "left" ? .left : .right
-        newTab(in: side, path: path)
-    }
-
-    // MARK: - v0.7.0: 工具浮动面板
-
-    // MARK: - v0.6.9: 文件夹显示配置变更处理
-
-    /// 隐藏文件显示/隐藏切换：重新过滤文件列表（数据层）
-    @objc private func handleRefreshHiddenFiles() {
-        refreshPane(.left)
-        refreshPane(.right)
-    }
-
-    /// 系统文件显示/隐藏切换：重新过滤文件列表（数据层）
-    @objc private func handleRefreshSystemFiles() {
-        refreshPane(.left)
-        refreshPane(.right)
-    }
-
-    /// 文件标签显示/隐藏切换：刷新视图（展示层）
-    @objc private func handleRefreshFileTagsDisplay() {
-        leftFileListView?.reloadData()
-        rightFileListView?.reloadData()
-        leftFileGridView?.reloadData()
-        rightFileGridView?.reloadData()
-    }
-
-    /// 文件后缀显示/隐藏切换：刷新视图（展示层）
-    @objc private func handleRefreshFileExtensionsDisplay() {
-        leftFileListView?.reloadData()
-        rightFileListView?.reloadData()
-        leftFileGridView?.reloadData()
-        rightFileGridView?.reloadData()
-    }
-
-    // MARK: - 任务 F11-11: 侧边栏工具面板入口通知处理（C1）
-
-    /// 查重扫描入口：打开 DuplicateScanWindowController
-    @objc private func handleFileListAddTag(_ notification: Notification) {
-        guard let path = notification.userInfo?["path"] as? String else { return }
-        let currentTags = TagBridge.shared.getTags(path: path)
-        let allTags = sidebarView.allSidebarTags()
-        let dialog = TagSelectorDialog(filePath: path, currentTags: currentTags, allTags: allTags)
-        if let window = window {
-            dialog.beginSheetModal(for: window)
-        }
-    }
-
-    /// F9-C: 处理「显示简介」请求，弹出独立 FileInfoWindow（仿访达 Get Info）。
-    /// 若通知携带有效路径则显示该文件信息；否则回退到当前活动面板选中项的第一项。
-    @objc private func handleFileListShowInfo(_ notification: Notification) {
-        // Wave2 P0-4（多窗口）：仅响应本窗口面板发出的请求，简介弹窗只落在发起窗口
-        guard isOwnPaneNotification(notification) else { return }
-        var path = (notification.userInfo?["path"] as? String) ?? ""
-        if path.isEmpty {
-            path = activePaneViewModel.selectedFiles.first?.path ?? ""
-        }
-        guard !path.isEmpty else { return }
-        showFileInfo(forPath: path)
-    }
-
-    /// J3-10: 处理右键菜单「整理当前目录…」请求，弹出整理预览 Sheet。
-    /// Wave2 P0-4（多窗口）：仅响应本窗口面板发出的请求，Sheet 只落在发起窗口。
-    @objc private func handleFileListBatchOrganize(_ notification: Notification) {
-        guard isOwnPaneNotification(notification) else { return }
-        let target: PaneViewModel
-        if let source = notification.object as? NSView {
-            if source === leftFileListView || source === leftFileGridView {
-                target = leftPaneViewModel
-            } else if source === rightFileListView || source === rightFileGridView {
-                target = rightPaneViewModel
-            } else {
-                target = activePaneViewModel
-            }
-        } else {
-            target = activePaneViewModel
-        }
-        presentOrganizeSheet(for: target)
-    }
-
-    /// 沿视图层级向上查找 firstResponder 归属的 FileListView / FileGridView。
-    /// 全局键盘 monitor 用它把按键分派到正确的面板视图（不依赖 activePane）。
-    private func filePaneView(for view: NSView) -> NSView? {
-        var v: NSView? = view
-        while let current = v {
-            if current is FileListView || current is FileGridView {
-                return current
-            }
-            v = current.superview
-        }
-        return nil
-    }
-
-    /// Wave2 P0-4（多窗口）：面板级通知只接受本窗口两个面板视图发出的
-    /// （FFPaneActionsController 以 host 视图为 object post）。object 为 nil 时兼容旧 poster。
-    /// 防止 A 窗口右键复制/QuickLook/收藏等触发 B 窗口同名处理
-    /// （剪贴板双写、QuickLook 双开、收藏/标签重复添加、错误面板激活等）。
-    func isOwnPaneNotification(_ notification: Notification) -> Bool {
-        guard let source = notification.object as? AnyObject else { return true }
-        return source === leftFileListView || source === rightFileListView
-            || source === leftFileGridView || source === rightFileGridView
-    }
-
-    @objc private func handleQuickLookRequest(_ notification: Notification) {
-        // Wave2 P0-4（多窗口）：仅响应本窗口面板发出的请求
-        guard isOwnPaneNotification(notification) else { return }
-        // 切换到请求的面板
-        if let side = notification.userInfo?["side"] as? String {
-            FFDebug.log("handleQuickLookRequest side=\(side)")
-            if side == "left" { activePane = .left } else { activePane = .right }
-        }
-        // 调用已有的 QuickLook 逻辑
-        handleQuickLook()
-    }
-
-    // MARK: - Undo / Redo
-
-    @objc func undo(_ sender: Any?) {
-        ffUndoManager.undo()
-    }
-
-    @objc func redo(_ sender: Any?) {
-        ffUndoManager.redo()
-    }
-
-    /// 刷新指定面板（用于 undo/redo 闭包执行后）
-    func refreshPane(_ side: PaneSide) {
-        let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
-        vm.refresh()
-    }
-
-    // MARK: - FSEvents 文件系统监控
-
-    // Wave3 Task 6: FSEvents 风暴合帧状态（主线程专用——.fileSystemDidChange 由
-    // AppDelegate 主线程广播，本状态无需加锁）
-    /// 待 flush 的变更路径集合（去重）
-    private var pendingChangedPaths: Set<String> = []
-    /// 合帧定时器（首个事件起算 0.3s，窗口期间事件只入集合，到点一次性 flush）
-    private var fsChangeFlushWorkItem: DispatchWorkItem?
-    /// 合帧窗口（秒）：单事件延迟 ≤0.3s 可接受（实现计划 Task 6 注明的取舍）
-    private static let fsChangeFlushInterval: Double = 0.3
-
-    /// Wave2 P0-4（多窗口）：处理 AppDelegate 进程级 FSEvents 监控广播的文件系统变更通知：
-    /// 失效缓存 + 刷新受影响的面板（原 startFileSystemWatcher/handleFileSystemChange 链路，
-    /// watcher 上移 AppDelegate 后经通知分发到各窗口）
-    @objc private func handleFileSystemDidChangeNotification(_ notification: Notification) {
-        let changedPath = (notification.userInfo?["path"] as? String) ?? ""
-        guard !changedPath.isEmpty else { return }
-        handleFileSystemChange(changedPath: changedPath)
-    }
-
-    /// 处理文件系统变更通知：失效缓存 + 刷新受影响的面板
-    /// Wave1 P0-1/P1-5：旧实现每个事件在主线程做 2 次 invalidateCache 的
-    /// semaphore 往返；现将缓存失效批量移到后台队列，失效完成后回主线程刷新
-    /// 受影响面板（保持「先失效、后刷新」的顺序，刷新读到的是已失效缓存）。
-    /// watcher 仅在 active 状态回调，启动握手期间不会有事件，事件不丢失。
-    /// Wave3 Task 6（P1-5 风暴合帧）：git checkout/解压/网盘同步等风暴期间每秒数百事件，
-    /// 逐事件失效+刷新会导致主线程反复往返与重复 loadDirectory——现改为 0.3s 合帧：
-    /// 事件路径进去重 Set，到点一次性批量失效 + 每面板至多一次刷新。
-    private func handleFileSystemChange(changedPath: String) {
-        // 事件路径进去重集合（通知主线程串行回调，集合无需加锁）
-        pendingChangedPaths.insert(changedPath)
-        // 首个事件起算 0.3s 定时器；窗口期间后续事件只入集合不重置定时器
-        // （固定节拍：风暴期间每 0.3s flush 一批，单事件延迟有界、目录扫描频率受控）
-        guard fsChangeFlushWorkItem == nil else { return }
-        let item = DispatchWorkItem { [weak self] in
-            self?.flushFileSystemChanges()
-        }
-        fsChangeFlushWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fsChangeFlushInterval, execute: item)
-    }
-
-    /// Wave3 Task 6: flush 累积的变更事件（主线程）：批量失效 + 每面板至多一次刷新
-    /// B3 Task 9：同一批次先同步标签（外部改名检测 + 标签缓存失效），再做目录刷新。
-    private func flushFileSystemChanges() {
-        fsChangeFlushWorkItem = nil
-        guard !pendingChangedPaths.isEmpty else { return }
-        let paths = pendingChangedPaths
-        pendingChangedPaths = []
-
-        // 转发去重后的变更路径到内容索引（O(1) 内存 dirty 集合 + 异步 ffiQueue，主线程零等待）
-        for path in paths {
-            ContentIndexBridge.shared.markDirty(path: path)
-        }
-
-        // 检查变更路径是否影响当前面板显示的目录（主线程快照，后台不读 UI 状态）：
-        // 变更 = 面板当前目录本身，或其父目录 = 面板当前目录（目录内容变化）
-        let leftPath = leftPaneViewModel.currentPath
-        let rightPath = rightPaneViewModel.currentPath
-        func affects(_ panelPath: String) -> Bool {
-            paths.contains { path in
-                path == panelPath || (path as NSString).deletingLastPathComponent == panelPath
-            }
-        }
-        let affectsLeft = affects(leftPath)
-        let affectsRight = affects(rightPath)
-        // 外部改名检测必须在任何失效/刷新之前抓取「上次观察到的标签名」，
-        // 否则本批次的目录刷新会先把观察值更新成当前值，检测永远为空。
-        let folderBatches = changedPathsByVisibleFolder(paths, folders: [leftPath, rightPath])
-        for (folder, folderPaths) in folderBatches {
-            TagService.shared.syncExternalChanges(paths: folderPaths, folder: folder)
-        }
-        // syncExternalChanges 已在读取前自行失效这些路径的标签缓存；
-        // 此处只失效其余路径，避免 sync 重读后又被清空导致行渲染旧值/空值。
-        let syncedTagPaths = Set(folderBatches.values.joined())
-
-        // 一次后台调用批量失效全部去重路径及其父目录（Wave1 P0-1：主线程无 semaphore 往返）
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            for path in paths {
-                try? CoreBridge.shared.invalidateCache(path: path)
-                let parentDir = (path as NSString).deletingLastPathComponent
-                if !parentDir.isEmpty && parentDir != path {
-                    try? CoreBridge.shared.invalidateCache(path: parentDir)
-                }
-                // 未交给 sync 的路径仍需失效，刷新后才能读到 Finder 刚写入的新标签。
-                if !syncedTagPaths.contains(path) {
-                    TagService.shared.invalidate(path: path)
-                }
-            }
-            // 文件移动/删除自愈：旧路径已不存在时清掉索引关系；
-            // 新路径由下次浏览（TagCountService 记录）自然补回，不做全盘配对迁移。
-            for path in paths where !FileManager.default.fileExists(atPath: path) {
-                TagIndexStore.shared.forget(path: path)
-            }
-            // 缓存失效完成后回主线程刷新受影响的面板（每面板至多一次）
-            DispatchQueue.main.async { [weak self] in
-                if affectsLeft {
-                    self?.leftPaneViewModel.refresh()
-                }
-                if affectsRight {
-                    self?.rightPaneViewModel.refresh()
-                }
-            }
-        }
-    }
-
-    /// 按当前可见目录归类变更路径（只取直接子项；同名目录只算一次）。
-    private func changedPathsByVisibleFolder(_ paths: Set<String>,
-                                             folders: [String]) -> [String: [String]] {
-        var result: [String: [String]] = [:]
-        for folder in Set(folders) where !folder.isEmpty {
-            let matching = paths.filter { ($0 as NSString).deletingLastPathComponent == folder }
-            if !matching.isEmpty { result[folder] = Array(matching) }
-        }
-        return result
-    }
-
-    // MARK: - Keyboard Events
-
-    public override func keyDown(with event: NSEvent) {
-        // v0.7.0: Escape 关闭工具浮动面板
-        // Wave2 P0-3：以下键位统一经 ShortcutCenter 读取设置（默认值 = 原硬编码行为）。
-        // 修饰键判定为「精确匹配」——替换原 contains(.command) 的过松判定（⌘⇧1 不再误触 ⌘1）。
-
-        // QuickLook 预览（默认空格）
-        if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutQuicklook, event: event) {
-            handleQuickLook()
-            return
-        }
-
-        // Bug 5 修复：⌘O / ⌘↓（shortcut_open_file，默认 ⌘O）打开选中项
-        // 兜底处理（FileListView 已自行处理，此处主要服务网格视图等无 keyDown 实现的场景）
-        if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutOpenFile, event: event) {
-            handleOpenKey()
-            return
-        }
-
-        // Bug 5 修复：⌘↑（shortcut_go_up）上级目录（Finder 风格）
-        if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutGoUp, event: event) {
-            activePaneViewModel.goUp()
-            return
-        }
-
-        // ⌘1（shortcut_list_view）: 列表视图
-        if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutListView, event: event) {
-            activePaneViewModel.setViewMode(.list)
-            updateViewMode(side: activePane, mode: .list)
-            return
-        }
-
-        // ⌘2（shortcut_grid_view）: 网格视图
-        if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutGridView, event: event) {
-            activePaneViewModel.setViewMode(.grid)
-            updateViewMode(side: activePane, mode: .grid)
-            return
-        }
-
-        // ⌘D（shortcut_duplicate）: 复制选中项
-        if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutDuplicate, event: event) {
-            duplicateSelected()
-            return
-        }
-
-        super.keyDown(with: event)
-    }
-
-    // MARK: - Quick Look
-
-    private func handleQuickLook() {
-        let selected = activePaneViewModel.selectedFiles
-        FFDebug.log("handleQuickLook selectedCount=\(selected.count)")
-        guard !selected.isEmpty else { return }
-
-        // 获取当前面板所有可预览的文件（排除文件夹）
-        let previewableFiles = activePaneViewModel.files.filter { !$0.isDirectory }
-        let paths = previewableFiles.map { $0.path }
-        FFDebug.log("handleQuickLook previewableCount=\(previewableFiles.count) firstSelected=\(selected.first?.path ?? "nil")")
-
-        // 找到当前选中文件的索引
-        let currentPath = selected.first?.path
-        let currentIndex = paths.firstIndex(of: currentPath ?? "") ?? 0
-
-        FFDebug.log("handleQuickLook -> togglePreview files=\(paths.count) idx=\(currentIndex)")
-        QuickLookPreviewPanel.shared.togglePreview(files: paths, currentIndex: currentIndex, targetWindow: self.window)
-    }
-
-    // MARK: - Open Key (Cmd+O / Cmd+Down)
-
-    /// Bug 5 修复：Cmd+O / Cmd+Down 打开选中项（替代原 Enter 打开行为，对齐 macOS Finder）
-    private func handleOpenKey() {
-        guard let entry = activePaneViewModel.selectedFiles.first else { return }
-        if entry.isDirectory {
-            activePaneViewModel.navigate(to: entry.path)
-        } else {
-            NSWorkspace.shared.openFile(entry.path)
-        }
-    }
-
-    // MARK: - Duplicate
-
-    /// Wave2 P1：改 internal——⌘D 菜单入口 menuDuplicateSelected（MenuActions 扩展）调用
-    func duplicateSelected() {
-        let selected = activePaneViewModel.selectedFiles
-        guard !selected.isEmpty else { return }
-        // B3 SF-4：副本会写进「当前目录」；智能文件夹是只读虚拟目录，拒绝。
-        guard SmartFolderActionPolicy.isAllowed(
-            .duplicate, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
-
-        let destPath = activePaneViewModel.currentPath
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var copiedPairs: [(src: String, dst: String)] = []
-            for entry in selected {
-                let fileName = entry.name
-                let ext = (fileName as NSString).pathExtension
-                let baseName = (fileName as NSString).deletingPathExtension
-                let copyName = ext.isEmpty ? "\(baseName) 副本" : "\(baseName) 副本.\(ext)"
-                let dstPath = (destPath as NSString).appendingPathComponent(copyName)
-
-                do {
-                    try CoreBridge.shared.copyFile(src: entry.path, dst: dstPath)
-                    copiedPairs.append((src: entry.path, dst: dstPath))
-                } catch {
-                    DispatchQueue.main.async {
-                        self?.showError(error: error)
-                    }
-                    return
-                }
-            }
-
-            // 复制凭证：在复制完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
-            // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
-            let copyReceipts = FFCopyReceiptBox(FFCopyReceipt.readAll(paths: copiedPairs.map { $0.dst }))
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                self.activePaneViewModel.refresh()
-
-                // 注册撤销：校验凭证后把复制的文件移入废纸篓。undoDeleteCopied 会同步注册 redo（redoCopy），
-                // 而 redoCopy 处理器内又会注册反向 undo（= undoDeleteCopied），
-                // 从而形成无限撤销/重做闭环。
-                if !copiedPairs.isEmpty {
-                    let pairs = copiedPairs
-                    let receipts = copyReceipts
-                    let actionName = "复制 \(pairs.count) 个项目"
-                    self.ffUndoManager.registerUndo(withTarget: self) { ctrl in
-                        ctrl.undoDeleteCopied(pairs: pairs, receipts: receipts, actionName: actionName)
-                    }
-                    self.ffUndoManager.setActionName(actionName)
-                }
-            }
-        }
-    }
-
-    // MARK: - Wave2 P0-1：keyViewLoop（Tab/⇧Tab 焦点流转）
-
-    /// 构建窗口级 keyViewLoop：
-    /// 左面板（搜索框 → 排序 → 分组 → 视图切换 → 当前视图的列表/网格）
-    /// → 右面板（同序）→ 回绕到左面板首控件，首尾相接成环。
-    /// Tab 沿 nextKeyView 正向流转，⇧Tab 沿 previousKeyView 反向流转；
-    /// 列表/网格切换（updateViewMode）后需重建以切换链尾落点。
-    /// 测试用：返回当前窗口的 keyViewLoop 组成（顺序与 Tab 一致）。
-    func keyViewLoopForTesting() -> [NSView] {
-        buildKeyViewLoops()
-        var loop: [NSView] = []
-        if isSidebarVisible {
-            let sidebar = sidebarView
-            loop.append(sidebar.sidebarFocusableView)
-            loop.append(sidebar.toolPillFocusView)
-            if let page = sidebar.toolPageForTesting {
-                loop.append(contentsOf: page.focusableViewsForTesting())
-            }
-        }
-        loop.append(contentsOf: keyViewChain(for: .left))
-        loop.append(contentsOf: keyViewChain(for: .right))
-        return loop
-    }
-
-    private func buildKeyViewLoops() {
-        var loop: [NSView] = []
-        // 批次 1 B1-10：侧栏工具胶囊与工具页行排在面板之前
-        if isSidebarVisible {
-            let sidebar = sidebarView
-            loop.append(sidebar.sidebarFocusableView)
-            loop.append(sidebar.toolPillFocusView)
-            if let page = sidebar.toolPageForTesting {
-                loop.append(contentsOf: page.focusableViewsForTesting())
-            }
-        }
-        loop.append(contentsOf: keyViewChain(for: .left))
-        loop.append(contentsOf: keyViewChain(for: .right))
-        guard loop.count > 1 else { return }
-        for (index, view) in loop.enumerated() {
-            // 成环：每个视图的 nextKeyView 指向下一个，尾节点指回首节点。
-            // previousKeyView 由 AppKit 沿 nextKeyView 环自动推导（只读属性）。
-            view.nextKeyView = loop[(index + 1) % loop.count]
-        }
-    }
-
-    /// 网格默认用户首启焦点须落在当前可见视图（审查 Important 1）。
-    /// setupUI 阶段 initialFirstResponder 固定挂在左列表；若「默认视图」设置为 grid，
-    /// loadInitialDirectories 切到网格后 initialFirstResponder 仍指向隐藏的列表 tableView，
-    /// 键盘焦点会落在不可见视图。keyViewChain 尾节点即当前视图模式对应的焦点落点，
-    /// 视图模式初始应用/切换后调用本方法重挂初始焦点。
-    private func refreshInitialFirstResponder() {
-        window?.initialFirstResponder = keyViewChain(for: .left).last
-    }
-
-    /// 单面板的 keyView 链：工具栏控件（搜索/排序/分组/视图切换）+ 当前视图模式的文件视图焦点落点
-    private func keyViewChain(for side: PaneSide) -> [NSView] {
-        let toolbar = side == .left ? leftPaneToolbar : rightPaneToolbar
-        let list = side == .left ? leftFileListView : rightFileListView
-        let grid = side == .left ? leftFileGridView : rightFileGridView
-        let isGrid = (side == .left ? leftPaneViewModel : rightPaneViewModel).state.viewMode == .grid
-        var chain = toolbar?.keyViewControls() ?? []
-        // 按当前视图模式取列表/网格的焦点落点（分支取值避免可选类型提升后成员解析失败）
-        let focusTarget: NSView?
-        if isGrid {
-            focusTarget = grid?.keyFocusTarget
-        } else {
-            focusTarget = list?.keyFocusTarget
-        }
-        if let focusTarget = focusTarget {
-            chain.append(focusTarget)
-        }
-        return chain
-    }
-
-    // MARK: - UI Updates
-
-    private func updatePaneUI(side: PaneSide, state: PaneState) {
-        let toolbar = side == .left ? leftPaneToolbar : rightPaneToolbar
-        let breadcrumbBar = side == .left ? leftBreadcrumbBar : rightBreadcrumbBar
-        let fileListView = side == .left ? leftFileListView : rightFileListView
-
-        // B3 I5：智能文件夹的面包屑显示「名称 · 智能」，不显示 `.savedSearch` 文件名。
-        if let folder = state.smartFolder {
-            breadcrumbBar?.setSmartFolder(folder)
-        } else {
-            breadcrumbBar?.setPath(state.path)
-        }
-        toolbar?.setCanGoBack(state.historyIndex > 0)
-        toolbar?.setCanGoForward(state.historyIndex < state.history.count - 1)
-        toolbar?.setViewMode(state.viewMode)
-        toolbar?.setSearchQuery(state.searchQuery)
-        toolbar?.setSearchScope(state.searchScope)
-        toolbar?.setSortField(state.sortField)
-        toolbar?.setGroupBy(state.groupBy)
-        sidebarView.refreshToolPageContext()
-
-        // 2026-10-24 工具模块：选中/目录变化自动回详情
-        toolsModule(for: side)?.contextDidChange(path: state.path, selection: state.selectedFiles)
-
-        // 活体验收缺陷修复（列表重复行）触发源：updatePaneUI 由 $state sink 在**每次**
-        // 发射时调用（含 isLoading/selectedFiles 等与文件列表无关的字段变化），重赋同一
-        // viewModel 实例也会触发 FileListView/FileGridView 的 didSet（取消并重建订阅 +
-        // 全量 reloadData）。订阅反复重建会让视图自身 sink 的同步投递被丢弃，
-        // lastFilesCount 追加检测基准过期，最终把整表误判为「纯追加」再拼一遍
-        // （9 项显示 18 行）。改为仅实例变化时重新绑定；刷新由下方显式 reloadData 负责。
-        let paneVM = side == .left ? leftPaneViewModel : rightPaneViewModel
-        if fileListView?.viewModel !== paneVM {
-            fileListView?.viewModel = paneVM
-        }
-
-        // 更新网格视图
-        let grid = side == .left ? leftFileGridView : rightFileGridView
-        if grid?.viewModel !== paneVM {
-            grid?.viewModel = paneVM
-        }
-
-        let shouldReload = FFPaneReloadPolicy.shouldReloadList(
-            previous: lastRenderedState[side],
-            current: state
-        )
-        lastRenderedState[side] = state
-        if shouldReload {
-            fileListView?.reloadData()
-            grid?.reloadData()
-            // #7：导航 / 排序 / 筛选变化后同步标签标题与激活态
-            syncTabStrip(side: side, state: state)
-        } else {
-            // 选中变化不需要重建标签条；只把状态写回活动标签。
-            tabsStore(for: side)?.updateActiveState(state)
-        }
-
-        // 视图模式切换：只有真正变化才 reload / 重建 key loop。
-        if FFViewModePolicy.shouldApply(previous: lastAppliedViewMode[side],
-                                        current: state.viewMode) {
-            lastAppliedViewMode[side] = state.viewMode
-            updateViewMode(side: side, mode: state.viewMode)
-        }
-
-        // B2：标题区（每栏独立）
-        // B3 I5：标题走同一展示入口——智能文件夹显示「名称 · 智能」，
-        // 不能按 `state.path` 的末级名（会显示「报表.savedSearch」）。
-        let title = SmartFolderDisplay.paneTitle(path: state.path,
-                                                 smartFolder: state.smartFolder)
-        titleHeader(for: side)?.update(title: title, count: state.files.count)
-        refreshTitleHeaderMode(side: side)
-
-        // 问题7修复：刷新状态栏（项目数 + 磁盘可用空间）
-        // 磁盘空间走缓存 + 后台读取，不在每次状态发射时同步 statfs。
-        let detailsBar = side == .left ? leftDetailsBar : rightDetailsBar
-        let itemCount = state.files.count
-        // 详情栏只接受目录路径：智能文件夹给 `.savedSearch` 所在目录（I5）。
-        let detailsDirectoryPath = SmartFolderDisplay.detailsDirectoryPath(
-            path: state.path, smartFolder: state.smartFolder)
-        let diskFree = diskFreeText(for: detailsDirectoryPath)
-        // v0.7.4 修订 4：传入当前目录路径（未选中时详情栏显示该文件夹图标）
-        detailsBar?.updateStatus(itemCount: itemCount, diskFree: diskFree,
-                                 currentDirectoryPath: detailsDirectoryPath)
-
-        // 任务 F11-8: 状态变化时同步侧边栏标签高亮（导航清除 tagFilter / 切换活动面板时高亮需跟随）
-        if side == activePane {
-            // Wave2 P0-4（多窗口）：通知携带本窗口身份（object），其他窗口的侧边栏据此忽略
-            NotificationCenter.default.post(
-                name: .paneTagFilterChanged, object: window,
-                userInfo: ["tagFilter": state.tagFilter as Any,
-                           "tagFilters": state.tagFilters]
-            )
-            // DESIGN-SPEC §5.2：仅在目录/文件集合变化时统计标签（选中不触发）。
-            let signature = FFPerformancePolicy.tagCountSignature(state)
-            if lastTagCountSignature[side] != signature {
-                lastTagCountSignature[side] = signature
-                scheduleTagCountRefresh(side: side)
-            }
-        }
-    }
-
-    /// 工具组上下文：读取活动面板与选择，不触碰视图内部状态。
-    func toolContext() -> FFToolContext {
-        toolContext(for: activePane)
-    }
-
-    /// 指定面板的工具上下文（底栏工具模块按面板各自取）。
-    func toolContext(for side: PaneSide) -> FFToolContext {
-        let viewModel = side == .left ? leftPaneViewModel : rightPaneViewModel
-        // B3 I6：`.savedSearch` 不是目录——目录类工具（查重/批量整理）看到空路径时
-        // 走「先进入文件夹」，而不是去扫描一个文件。
-        let directoryPath = SmartFolderActionPolicy.directoryPath(
-            viewModel.state.path, isSmartFolder: viewModel.isSmartFolder) ?? ""
-        let context = toolCoordinator.context(activePane: side,
-                                              currentPath: directoryPath,
-                                              selection: viewModel.selectedFiles,
-                                              window: self)
-        context.hasTasks = FFTaskPresence.summary().hasTasks
-        return context
-    }
-
-    /// 指定面板的底栏工具模块。
-    private func toolsModule(for side: PaneSide) -> FFToolsModuleCoordinator? {
-        side == .left ? leftToolsModule : rightToolsModule
-    }
-
-    /// ⌘I：展开当前活动面板的操作区内详情栏；不再创建独立浮层。
-    func showDetailsForActiveSelection() {
-        let side = activePane
-        let viewModel = side == .left ? leftPaneViewModel : rightPaneViewModel
-        guard let bar = detailsBar(for: side) else { return }
-        // 工具模块打开时，⌘I 先回到详情再展开
-        toolsModule(for: side)?.closeTools()
-        bar.expand()
-        bar.update(with: viewModel.selectedFiles)
-    }
-
-    // MARK: - 标签计数（DESIGN-SPEC §5.2）
-
-    private var tagCountWorkItem: DispatchWorkItem?
-    /// 代次：导航/切换面板期间旧统计可能晚于新统计返回，用它丢弃旧结果
-    private var tagCountGeneration = 0
-    /// 上次统计对应的廉价签名；选中/加载状态发射不再重复触发 xattr 扫描。
-    private var lastTagCountSignature: [PaneSide: String] = [:]
-
-    /// 防抖 300ms 后统计当前活动面板目录内的标签分布并推给侧栏。
-    /// 触发源是 updatePaneUI——分页加载、搜索、排序都会多次进入，
-    /// 防抖把连续的进入合并成一次 xattr 扫描。
-    private func scheduleTagCountRefresh(side: PaneSide) {
-        tagCountWorkItem?.cancel()
-        tagCountGeneration += 1
-        let generation = tagCountGeneration
-        let viewModel = side == .left ? leftPaneViewModel : rightPaneViewModel
-        // 用未过滤列表作基数：筛选某标签时该标签自己的计数不应塌缩为筛后条数
-        let paths = viewModel.unfilteredFiles.map { $0.path }
-        guard !paths.isEmpty else {
-            sidebarView.updateTagCounts([:])
-            return
-        }
-
-        let work = DispatchWorkItem { [weak self] in
-            TagCountService.shared.count(paths: paths) { counts in
-                guard let self, self.tagCountGeneration == generation else { return }
-                self.sidebarView.updateTagCounts(counts)
-            }
-        }
-        tagCountWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300), execute: work)
-    }
-
-    /// 问题7修复：获取指定路径所在卷的可用磁盘空间。
-    /// 后台读取 + 按路径缓存，主线程先拿到 nil（或旧值），不阻塞状态刷新。
-    private func diskFreeText(for path: String) -> String? {
-        guard !path.isEmpty else { return nil }
-        if let cached = diskFreeCache[path] { return cached }
-        guard !diskFreePending.contains(path) else { return nil }
-        diskFreePending.insert(path)
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let text = Self.readDiskFreeSpace(path)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.diskFreePending.remove(path)
-                if let text {
-                    self.diskFreeCache[path] = text
-                }
-                self.refreshStatusBars(for: path)
-            }
-        }
-        return nil
-    }
-
-    private static func readDiskFreeSpace(_ path: String) -> String? {
-        do {
-            let attrs = try FileManager.default.attributesOfFileSystem(forPath: path)
-            if let freeSize = attrs[.systemFreeSize] as? UInt64 {
-                return ByteCountFormatter.string(fromByteCount: Int64(freeSize), countStyle: .file) + " 可用"
-            }
-        } catch {}
-        return nil
-    }
-
-    private func refreshStatusBars(for path: String) {
-        let text = diskFreeCache[path]
-        // 智能文件夹的磁盘空间按 `.savedSearch` 所在目录缓存/匹配（I5）。
-        let leftDirectoryPath = SmartFolderDisplay.detailsDirectoryPath(
-            path: leftPaneViewModel.state.path, smartFolder: leftPaneViewModel.state.smartFolder)
-        if leftDirectoryPath == path {
-            leftDetailsBar?.updateStatus(itemCount: leftPaneViewModel.state.files.count,
-                                         diskFree: text,
-                                         currentDirectoryPath: path)
-        }
-        let rightDirectoryPath = SmartFolderDisplay.detailsDirectoryPath(
-            path: rightPaneViewModel.state.path, smartFolder: rightPaneViewModel.state.smartFolder)
-        if rightDirectoryPath == path {
-            rightDetailsBar?.updateStatus(itemCount: rightPaneViewModel.state.files.count,
-                                          diskFree: text,
-                                          currentDirectoryPath: path)
-        }
-    }
-
-    /// 判定点击命中的视图属于哪个操作面板。
-    /// 归属范围 = 面板的工具栏（含面包屑/搜索/排序）/ 文件列表 / 网格 / 详情栏，
-    /// 命中任一即算操作该面板（与「用户在操作哪一侧」的直觉一致）。
-    private func paneSideForHitView(_ hit: NSView) -> PaneSide? {
-        let leftOwners: [NSView] = [leftPaneToolbar, leftFileListView, leftFileGridView, leftDetailsBar]
-            .compactMap { $0 as NSView? }
-        let rightOwners: [NSView] = [rightPaneToolbar, rightFileListView, rightFileGridView, rightDetailsBar]
-            .compactMap { $0 as NSView? }
-        func belongs(_ owner: NSView) -> Bool {
-            hit === owner || hit.isDescendant(of: owner)
-        }
-        if leftOwners.contains(where: belongs) { return .left }
-        if rightOwners.contains(where: belongs) { return .right }
-        return nil
-    }
-
-    // MARK: - 侧栏显隐（2026-10-19 #10）
-
-    /// 侧栏显隐的窗口级入口：侧栏顶部按钮、⌥⌘S 菜单项、左上角浮层开关都走这里。
-    /// R4-07：方法名刻意避开 AppKit 保留的 `toggleSidebar:`——NSWindow 自带同名方法，
-    /// 在响应链里排在窗口控制器之前，其 validateMenuItem 结果为 false，菜单项会永久置灰。
-    @objc func ffToggleSidebar(_ sender: Any?) {
-        setSidebarVisible(!isSidebarVisible, animated: true)
-    }
-
-    @objc private func handleSidebarToggleVisibility(_ notification: Notification) {
-        // 多窗口：只响应本窗口侧边栏发出
-        if let source = notification.object as? AnyObject,
-           !(source === sidebarView), !(source === window) { return }
-        ffToggleSidebar(notification.object)
-    }
-
-    /// 显隐侧栏。
-    ///
-    /// 收起 = 把主分栏分隔线推到 0（不是 removeFromSuperview）：侧栏上挂着工具面板等
-    /// 一批跨视图约束，从层级里摘掉会让它们全部失效。动画结束后才 `isHidden = true`，
-    /// 免得动画期间侧栏内容被压到 0 宽反复重排。
-    func setSidebarVisible(_ visible: Bool, animated: Bool) {
-        guard visible != isSidebarVisible,
-              let split = mainSplitView else { return }
-        let sidebar = sidebarView
-
-        // 分隔线归零后 frame 宽度就取不到了，隐藏前先记下来
-        if !visible, sidebar.frame.width >= MainWindowController.sidebarMinWidth {
-            savedSidebarWidthWhileHidden = sidebar.frame.width
-        }
-
-        isSidebarVisible = visible
-        UserDefaults.standard.set(!visible, forKey: Self.sidebarHiddenKey)
-        // 顶栏侧栏键常驻；旧的浮动开关退役，避免与顶栏按钮重叠。
-        sidebarRevealHost?.isHidden = true
-        globalTopBar?.setSidebarVisible(visible)
-        applySidebarHiddenToolbarInset()
-
-        // 动画期间放开最小宽度：0 宽是「收起」的合法状态
-        sidebarMinWidthOverride = 0
-        (mainSplitView as? FFSplitView)?.leadingMinWidth = 0
-        if visible { sidebar.isHidden = false }
-
-        let target = visible
-            ? max(MainWindowController.sidebarMinWidth,
-                  savedSidebarWidthWhileHidden ?? sidebarWidthPreference ?? MainWindowController.restoredSidebarWidth())
-            : 0
-        if visible {
-            sidebarWidthPreference = target
-        }
-
-        animateMainDivider(to: target, animated: animated) { [weak self] in
-            guard let self else { return }
-            if visible {
-                self.sidebarMinWidthOverride = nil
-                (self.mainSplitView as? FFSplitView)?.leadingMinWidth = MainWindowController.sidebarMinWidth
-            } else {
-                self.sidebarView.isHidden = true
-                self.mainSplitView?.setPosition(0, ofDividerAt: 0)
-                (self.mainSplitView as? FFSplitView)?.leadingMinWidth = 0
-            }
-            // 侧栏动画结束后 wrapperLeading 才变成最终值；必须再算一次标签条左缘，
-            // 否则 offset 仍停留在动画前的 0，标签条会压在红绿灯上。
-            self.updateTabStripFrames()
-            FFLayoutDiagnostics.logTransition("侧栏\(visible ? "显示" : "隐藏")完成", self)
-            FFLayoutDiagnostics.logNextRunLoop("侧栏\(visible ? "显示" : "隐藏")下一拍", self)
-        }
-    }
-
-    /// 主分栏分隔线动画：60fps 定时器按 ease-in-out 插值，0.18s 收放。
-    /// `isAdjustingPaneMode` 全程为真，禁止把动画中间的宽度写进 `sidebar_width`。
-    private func animateMainDivider(to target: CGFloat, animated: Bool, completion: @escaping () -> Void) {
-        guard let split = mainSplitView else { completion(); return }
-        sidebarAnimationTimer?.invalidate()
-        sidebarAnimationTimer = nil
-
-        let start = split.arrangedSubviews.first?.frame.width ?? 0
-        let duration = animated ? FFMotion.animationDuration(MainWindowController.sidebarAnimationDuration) : 0
-        guard duration > 0, abs(target - start) > 0.5 else {
-            isAdjustingPaneMode = true
-            split.setPosition(target, ofDividerAt: 0)
-            isAdjustingPaneMode = false
-            completion()
-            return
-        }
-
-        isAdjustingPaneMode = true
-        let startTime = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
-            guard let self, let split = self.mainSplitView else { timer.invalidate(); return }
-            let progress = min(1, (CACurrentMediaTime() - startTime) / duration)
-            // easeInOutQuad：两端慢、中间快，和系统侧栏动画的手感一致
-            let eased = progress < 0.5
-                ? 2 * progress * progress
-                : 1 - pow(-2 * progress + 2, 2) / 2
-            split.setPosition(start + (target - start) * CGFloat(eased), ofDividerAt: 0)
-            if progress >= 1 {
-                timer.invalidate()
-                self.sidebarAnimationTimer = nil
-                split.setPosition(target, ofDividerAt: 0)
-                self.isAdjustingPaneMode = false
-                completion()
-            }
-        }
-        sidebarAnimationTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    /// 标签条按分栏实际位置逐帧对齐。
-    ///
-    /// 标签条是浮在窗口顶的**窗口级**视图，而分栏（NSSplitView）在下面，
-    /// Auto Layout 无法表达「贴着某个 arranged subview 的边缘但浮在它上方」，
-    /// 因此这里手动算 frame。
-    ///
-    /// 2026-10-20 #3：标签条与工具栏**共用同一个避让量**
-    /// （`FFInteractionPolicy.titleContentInset`）——侧栏可见时从卡片左缘起，
-    /// 侧栏隐藏时从 x=106 起（红绿灯 70 + 浮动开关 96 + 10）。
-    /// 以前只有工具栏有避让、标签条没有，隐藏侧栏后第一个标签被红绿灯压住。
-    /// 窗口尺寸变化 → 重新对齐标签条
-    @objc private func handleWindowLayout() {
-        enforceWindowResizeLayout()
-        updateTabStripFrames()
-        alignTrafficLightsToTopBar()
-        applyDockNarrowMode()
-        // 窗口尺寸变了，超椭圆遮罩要跟着重算（否则圆角会被拉伸）
-        if let window { FFWindowShape.update(on: window) }
-    }
-
-    /// 进出全屏时增减遮罩（全屏带遮罩会露黑边）
-    @objc private func handleWindowShapeChange() {
-        DispatchQueue.main.async { [weak self] in
-            guard let window = self?.window else { return }
-            FFWindowShape.update(on: window)
-        }
-    }
-
-    /// 刷新全局顶栏：面板矩形、标签组可见性、卡片同色背板、发光轮廓。
-    ///
-    /// 标签组挂在窗口级顶栏里，不在分栏层级内；跨 NSSplitView 的 Auto Layout
-    /// 不可靠（实测 width 恒为 0），因此按 wrapper 的实际 frame 手动换算。
-    func updateTabStripFrames() {
-        guard let bar = globalTopBar else { return }
-        let barHeight = bar.bounds.height > 1 ? bar.bounds.height : FFTopBarMetrics.height
-
-        func paneRect(_ wrapper: NSView?) -> NSRect? {
-            guard let wrapper, let superview = wrapper.superview,
-                  wrapper.frame.width > 1 else { return nil }
-            let rect = bar.convert(wrapper.frame, from: superview)
-            return NSRect(x: rect.minX, y: 0, width: rect.width, height: barHeight)
-        }
-
-        bar.update(paneFrames: (paneRect(leftPaneWrapper), paneRect(rightPaneWrapper)),
-                   isSinglePane: isSinglePaneMode,
-                   activePane: activePane,
-                   sidebarVisible: isSidebarVisible)
-        bar.needsLayout = true
-        bar.layoutSubtreeIfNeeded()
-
-        // 背板颜色 = 面板卡片背景色（两者必须一致，否则接缝处会露出色差）
-        let cardColor = operationAreaBackgroundColor()
-        leftTabStrip?.setBackdropColor(cardColor)
-        rightTabStrip?.setBackdropColor(cardColor)
-
-        // 发光沿「面板 + 活动标签」合并轮廓
-        syncGlowTabRects()
-    }
-
-    /// 把活动标签的矩形喂给两侧发光视图。
-    ///
-    /// 标签在标签条坐标系里，发光在包裹视图坐标系里（发光铺满 wrapper）。
-    /// 两级坐标系都是左下原点，直接 convert 即可。
-    private func syncGlowTabRects() {
-        for (strip, glow, wrapper) in [(leftTabStrip, leftActiveBorder, leftPaneWrapper),
-                                       (rightTabStrip, rightActiveBorder, rightPaneWrapper)] {
-            guard let glow, let wrapper else { continue }
-            guard let strip, !strip.isHidden, let tabInStrip = strip.activeTabFrame else {
-                glow.tabRect = nil
-                continue
-            }
-            let inWrapper = wrapper.convert(tabInStrip, from: strip)
-            glow.tabRect = glow.convert(inWrapper, from: wrapper)
-        }
-    }
-
-    /// 侧栏收起后，最左那一栏顶到窗口最左边，工具栏要让开红绿灯与「显示侧栏」开关。
-    /// 双栏时最左恒为左栏；单栏时要看当前留在哪一侧。
-    private func applySidebarHiddenToolbarInset() {
-        // 2026-10-21 C2：顶栏独立占 44pt，红绿灯/侧栏开关不再压住面板工具栏；
-        // 两侧工具栏始终保留 8pt 缩进（修复隐藏侧栏后面包屑/搜索被推到 112）。
-        leftPaneToolbar?.leadingInset = 8
-        rightPaneToolbar?.leadingInset = 8
-        updateTabStripFrames()
-    }
-
-    // MARK: - 单/双窗口模式（2026-10-18 #3）
-
-    @objc private func handlePaneModeToggle(_ notification: Notification) {
-        // 多窗口：只响应本窗口侧边栏/窗口发出
-        if let source = notification.object as? AnyObject,
-           !(source === sidebarView), !(source === window) { return }
-        togglePaneMode()
-    }
-
-    /// 顶栏单双栏键入口。
-    func togglePaneMode() {
-        isSinglePaneMode.toggle()
-        UserDefaults.standard.set(isSinglePaneMode, forKey: Self.singlePaneModeKey)
-        // 2026-10-20 #2：0.36s 弹性过渡（窗口宽度同曲线、contentView 叠淡入淡出）
-        let single = isSinglePaneMode
-        isAnimatingPaneMode = true
-        FFPaneModeAnimator.animate(toSingle: single, window: window) { [weak self] in
-            guard let self else { return }
-            // 2026-10-27 B0：双 → 单收起后合并标签（隐藏侧并入可见侧、MRU、不关标签）。
-            // 注意 `FFPaneModeAnimator.animate` 会**同步**执行本闭包（结构变更先落地，
-            // 动画只负责淡入淡出观感），所以合并在调用 togglePaneMode 的当次调用里就完成。
-            if single {
-                self.mergePanesForCollapse()
-            }
-            self.applyPaneMode()
-        }
-        isAnimatingPaneMode = false
-    }
-
-    /// 顶栏主题键入口。
-    func toggleThemeFromTopBar() {
-        let newMode = ThemeManager.shared.currentMode.toggled
-        ThemeManager.shared.applyMode(newMode)
-        globalTopBar?.setThemeIcon(for: newMode)
-    }
-
-    private func updateDividerWidthBadge(text: String?, rect: NSRect?, in split: FFSplitView?) {
-        guard let badge = dividerWidthBadge, let container = mainContainerView else { return }
-        guard let text, let rect, let split, split.window != nil else {
-            badge.isHidden = true
-            return
-        }
-        badge.stringValue = text
-        let content = badge.intrinsicContentSize
-        let size = NSSize(width: max(52, content.width + 16), height: 22)
-        let converted = container.convert(rect, from: split)
-        let x = min(max(converted.midX - size.width / 2, 4),
-                    max(4, container.bounds.width - size.width - 4))
-        let y = min(max(converted.minY, 4),
-                    max(4, container.bounds.height - size.height - 4))
-        badge.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
-        container.addSubview(badge, positioned: .above, relativeTo: nil)
-        badge.isHidden = false
-    }
-
-    /// 供布局测试/窗口事件调用的统一入口。
-    func updateGlobalTopBarLayout() {
-        updateTabStripFrames()
-        globalTopBar?.needsLayout = true
-        globalTopBar?.layoutSubtreeIfNeeded()
-        alignTrafficLightsToTopBar()
-    }
-
-    /// 把系统红绿灯的垂直中心移到顶栏共用中线（水平位置保持系统默认）。
-    func alignTrafficLightsToTopBar() {
-        guard let window, !window.styleMask.contains(.fullScreen),
-              let content = window.contentView else { return }
-        let contentTopInWindow = content.convert(
-            NSPoint(x: 0, y: content.bounds.height), to: nil).y
-        let targetCenterY = contentTopInWindow - FFTopBarMetrics.centerline
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            guard let button = window.standardWindowButton(type),
-                  let superview = button.superview else { continue }
-            var frame = button.frame
-            let targetCenter = superview.convert(
-                NSPoint(x: frame.midX, y: targetCenterY), from: nil)
-            let newY = targetCenter.y - frame.height / 2
-            guard abs(frame.origin.y - newY) > 0.5 else { continue }
-            frame.origin.y = newY
-            button.frame = frame
-        }
-    }
-
-    /// 显示前完成侧栏/分栏初始定位（主窗口与拖出的新窗口共用）。
-    private func applyInitialSplitPositions() {
-        guard let window else { return }
-        window.contentView?.layoutSubtreeIfNeeded()
-        let preferredSidebar = max(MainWindowController.sidebarMinWidth,
-                                   MainWindowController.restoredSidebarWidth())
-        sidebarWidthPreference = preferredSidebar
-        let sidebarWidth = UserDefaults.standard.bool(forKey: Self.sidebarHiddenKey)
-            ? 0
-            : preferredSidebar
-        mainSplitView?.setPosition(sidebarWidth, ofDividerAt: 0)
-        if let split = paneSplitView, split.bounds.width > 1, !isSinglePaneMode {
-            split.adjustSubviews()
-            split.layoutSubtreeIfNeeded()
-            let saved = MainWindowController.restoredPaneLeftWidth()
-            let target = saved > 0 ? saved : split.bounds.width / 2
-            let minWidth = FFPaneWidthMath.effectiveMin(total: split.bounds.width)
-            let maxPos = max(minWidth, split.bounds.width - minWidth)
-            split.setPosition(min(max(target, minWidth), maxPos), ofDividerAt: 0)
-            split.adjustSubviews()
-            split.layoutSubtreeIfNeeded()
-            updatePaneWidthRatioFromSplit()
-        }
-        if UserDefaults.standard.bool(forKey: Self.sidebarHiddenKey) {
-            setSidebarVisible(false, animated: false)
-        }
-        updateGlobalTopBarLayout()
-    }
-
-    /// 拖标签生成的新窗口在显示前调用。
-    func prepareForInitialDisplay() {
-        applyInitialSplitPositions()
-    }
-
-    /// 应用单/双窗口布局：
-    /// - 单窗：收起非活动面板（只留活动面板占满操作区），窗口同步收窄被收起那一侧的宽度；
-    ///   最小宽度 760（侧栏 180 + 操作区 400 + 两侧留白）
-    /// - 双窗：两栏可见，窗口还原到进入单窗前的宽度（不低于 1060，W-07），分隔线回中线
-    /// 侧栏切换按钮图标同步更新。
-    func applyPaneMode() {
-        let single = isSinglePaneMode
-        let showLeft = !single || activePane == .left
-        let showRight = !single || activePane == .right
-
-        // review I2：单栏时被隐藏的一侧不再可见 → 停止其智能文件夹查询。
-        if single {
-            viewModel(for: showLeft ? .right : .left).suspendSmartFolderQuery()
-        }
-
-        if single {
-            // 只有「双 → 单」这次切换才动窗口宽度；单窗内切换活动面板不再重复缩放
-            let enteringSingle = (appliedSinglePaneMode != true)
-            let hidingWrapper = showLeft ? rightPaneWrapper : leftPaneWrapper
-            var hiddenWidth: CGFloat = 0
-            if enteringSingle {
-                hiddenWidth = max(0, hidingWrapper?.frame.width ?? 0)
-                if hiddenWidth < 1 {
-                    // 启动即单窗 / 尚未完成布局：按操作区中线估一栏宽度
-                    hiddenWidth = max(0, (paneSplitView?.bounds.width ?? 0) / 2)
-                }
-                if hiddenWidth > 1 { widthBeforeSinglePane = window?.frame.width }
-            }
-
-            setPaneVisible(showLeft, wrapper: leftPaneWrapper)
-            setPaneVisible(showRight, wrapper: rightPaneWrapper)
-            window?.minSize = NSSize(width: 760, height: 700)
-
-            if hiddenWidth > 1, let window = window {
-                var frame = window.frame
-                // origin 为左下角，X 不变即保持左边缘、向右收窄
-                frame.size.width = max(760, frame.width - hiddenWidth)
-                resizeWindowKeepingSidebar(frame)
-                appliedSinglePaneMode = true
-            }
-        } else {
-            setPaneVisible(true, wrapper: leftPaneWrapper)
-            setPaneVisible(true, wrapper: rightPaneWrapper)
-            window?.minSize = NSSize(width: 1060, height: 700)
-            if let window = window, let saved = widthBeforeSinglePane {
-                let target = max(1060, saved)
-                if abs(window.frame.width - target) > 1 {
-                    var frame = window.frame
-                    frame.size.width = target
-                    resizeWindowKeepingSidebar(frame)
-                }
-            }
-            widthBeforeSinglePane = nil
-            appliedSinglePaneMode = false
-            if let split = paneSplitView, split.bounds.width > 0 {
-                // 从单窗恢复时先强制布局，再把分隔线放回记忆中的左面板宽度。
-                // 仅靠异步 setPosition 在「刚插回第二个 arranged subview」时会被
-                // NSSplitView 的旧布局覆盖，表现是另一侧宽度恒为 0（看起来仍像单栏）。
-                split.adjustSubviews()
-                split.layoutSubtreeIfNeeded()
-                let saved = MainWindowController.restoredPaneLeftWidth()
-                let target = saved > 0 ? saved : split.bounds.width / 2
-                let maxPos = max(FFDividerGlowMath.minPaneWidth,
-                                 split.bounds.width - FFDividerGlowMath.minPaneWidth)
-                split.setPosition(min(target, maxPos), ofDividerAt: 0)
-                split.adjustSubviews()
-                split.layoutSubtreeIfNeeded()
-                updatePaneWidthRatioFromSplit()
-                FFDebug.log("[PANEMODE] dual split=\(split.bounds) frames=\(split.arrangedSubviews.map { $0.frame })")
-            }
-        }
-        if let screen = window?.screen ?? NSScreen.main, let window = window {
-            let clamped = FFWindowGeometry.clamped(window.frame, visible: screen.visibleFrame)
-            if clamped != window.frame {
-                window.setFrame(clamped, display: true, animate: false)
-            }
-        }
-        // review I2：恢复双栏后两侧重新可见，重启被暂停的智能文件夹查询（仅文件标签）。
-        if !single {
-            resumeSmartFolderQueryIfVisible(side: .left)
-            resumeSmartFolderQueryIfVisible(side: .right)
-        }
-        globalTopBar?.setSinglePaneMode(single)
-        leftFileListView?.setSinglePaneMode(single)
-        rightFileListView?.setSinglePaneMode(single)
-        // 单双栏切换后标签组/工具栏位置重算
-        applySidebarHiddenToolbarInset()
-        refreshAllTitleHeaders()
-        updateDockVisibility()
-        applyDockCompactMode()
-        // 2026-10-20 #3：不再有「单栏单标签 → 拖面板退化成拖窗口」这层状态分支。
-        // 拖面板只从标签起手，拖窗口只认区域白名单——行为不再随状态变化。
-        updateActivePaneVisual()
-        FFLayoutDiagnostics.logTransition("单双栏应用 single=\(single) active=\(activePane)", self)
-        FFLayoutDiagnostics.logNextRunLoop("单双栏下一拍 single=\(single) active=\(activePane)", self)
-    }
-
-    /// 切模式时改窗口宽度：**保持侧栏宽度不变**，且不污染 `sidebar_width` 记忆。
-    ///
-    /// NSSplitView 在窗口变窄时会先挤压持有优先级低的一侧；即便侧栏已设为
-    /// .defaultHigh，窗口宽度突变的瞬间仍可能先把侧栏压小，并被
-    /// `splitViewDidResizeSubviews` 记进 `sidebar_width`（实测单窗切一次，
-    /// 侧栏宽度就从 220 掉到 165）。这里改为：记下切换前的侧栏宽度 →
-    /// 改窗口尺寸 → 下一拍把分隔线放回原宽度，全程不写记忆。
-    func resizeWindowKeepingSidebar(_ frame: NSRect) {
-        guard let window = window else { return }
-        // 2026-10-27 B0：动画期间 `window.frame` 要到动画结束才更新（实测 animator 后
-        // 立即读取仍是旧 frame），所以目标 frame 必须在交给 animator 之前就夹进可见屏幕，
-        // 否则单→双恢复宽窗时会停在右缘出屏的位置。
-        let clampedFrame = (window.screen ?? NSScreen.main).map {
-            FFWindowGeometry.clamped(frame, visible: $0.visibleFrame)
-        } ?? frame
-        // 2026-10-20 #2：切换动画期间走 animator（同一条弹性曲线），否则瞬时跳变
-        if isAnimatingPaneMode {
-            isAdjustingPaneMode = true
-            window.animator().setFrame(clampedFrame, display: true)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                let saved = self.sidebarWidthPreference
-                    ?? max(MainWindowController.sidebarMinWidth, self.sidebarView.frame.width)
-                self.mainSplitView?.setPosition(saved, ofDividerAt: 0)
-                self.isAdjustingPaneMode = false
-            }
-            return
-        }
-        let sidebarWidth = sidebarWidthPreference
-            ?? max(MainWindowController.sidebarMinWidth, sidebarView.frame.width)
-        isAdjustingPaneMode = true
-        window.setFrame(clampedFrame, display: true)
-        window.contentView?.layoutSubtreeIfNeeded()
-        mainSplitView?.setPosition(sidebarWidth, ofDividerAt: 0)
-        isAdjustingPaneMode = false
-    }
-
-    /// B2 §3.6：双栏时底坞只在焦点栏显示；工具标签不显示文件底坞。
-    // MARK: - 底坞动作
-
-    func dockOpen(_ side: PaneSide) {
-        activatePane(side)
-        guard let entry = viewModel(for: side).selectedFiles.first else { return }
-        if entry.isDirectory {
-            viewModel(for: side).navigate(to: entry.path)
-        } else {
-            NSWorkspace.shared.openFile(entry.path)
-        }
-    }
-
-    func dockCopy(_ side: PaneSide) {
-        activatePane(side)
-        menuCopy(nil)
-    }
-
-    func dockMove(_ side: PaneSide) {
-        activatePane(side)
-        menuMoveToOther(nil)
-    }
-
-    func dockMore(_ side: PaneSide, anchor: NSView) {
-        activatePane(side)
-        let menu = NSMenu()
-        let trash = NSMenuItem(title: "移到废纸篓", action: #selector(menuMoveToTrash(_:)), keyEquivalent: "")
-        trash.target = self
-        menu.addItem(trash)
-        let copyPaths = NSMenuItem(title: "拷贝路径", action: #selector(menuCopyPaths(_:)), keyEquivalent: "")
-        copyPaths.target = self
-        menu.addItem(copyPaths)
-        menu.popUp(positioning: nil,
-                   at: NSPoint(x: 0, y: anchor.bounds.maxY + 4),
-                   in: anchor)
-    }
-
-    /// B2 §3.6：双栏底坞收起高度 44，单栏 54。
-    func applyDockCompactMode() {
-        leftDetailsBar?.setCompactDock(!isSinglePaneMode)
-        rightDetailsBar?.setCompactDock(!isSinglePaneMode)
-        leftToolsModule?.updateDockBarWidth()
-        rightToolsModule?.updateDockBarWidth()
-        applyDockNarrowMode()
-    }
-
-    /// B2 §3.6：焦点栏窄于 380 时动作条只留打开/复制/更多。
-    /// 宿主宽度未落定（0/1pt，启动早期）时跳过——否则 narrow=true 会卡死到下一次 resize
-    /// （2026-11-01 真机：窗口打开后无 resize 事件，「移动」钮一直缺失）。
-    func applyDockNarrowMode() {
-        let threshold = FFMainWindowMetrics.Dock.narrowPaneThreshold
-        let leftWidth = leftContentHost?.bounds.width ?? 0
-        let rightWidth = rightContentHost?.bounds.width ?? 0
-        if leftWidth > 1 {
-            leftDetailsBar?.setDockNarrow(leftWidth < threshold)
-        }
-        if rightWidth > 1 {
-            rightDetailsBar?.setDockNarrow(rightWidth < threshold)
-        }
-    }
-
-    func updateDockVisibility() {
-        for side in [PaneSide.left, .right] {
-            let content = tabsStore(for: side)?.active.content ?? .files
-            let show = side == activePane && content.isFiles
-            let toolsHost = side == .left ? leftToolsHost : rightToolsHost
-            let details = side == .left ? leftDetailsBar : rightDetailsBar
-            toolsHost?.isHidden = !show
-            details?.isHidden = !show
-        }
-    }
-
-    private func updateActivePaneVisual() {
-        leftActiveBorder?.isHidden = activePane != .left
-        rightActiveBorder?.isHidden = activePane != .right
-        FFPaneGlow.apply(to: leftPaneContainer, active: activePane == .left)
-        FFPaneGlow.apply(to: rightPaneContainer, active: activePane == .right)
-    }
-
-    /// 单窗模式下真正「关掉」一个操作区：把它从分栏里移除（而不是只 isHidden）。
-    ///
-    /// 2026-10-18 #5：NSSplitView 的 arranged subview 只设 isHidden 时，本工程里
-    /// 并没有被折叠——用户看到的是「两个操作区都在，窗口也没变小」。
-    /// 移除 subview 是确定性的做法：不在分栏里就不可能占宽度。
-    /// 重新显示时按左右顺序插回，并重建 holding priority。
-    private func setPaneVisible(_ visible: Bool, wrapper: NSView?) {
-        guard let wrapper = wrapper, let split = paneSplitView else { return }
-        if visible {
-            wrapper.isHidden = false
-            wrapper.translatesAutoresizingMaskIntoConstraints = false
-            if !split.arrangedSubviews.contains(wrapper) {
-                // 可能残留在 split.subviews 但不参与排列；先彻底摘掉再按左右序插回。
-                if wrapper.superview != nil {
-                    split.removeArrangedSubview(wrapper)
-                    wrapper.removeFromSuperview()
-                }
-                if wrapper === leftPaneWrapper {
-                    split.insertArrangedSubview(wrapper, at: 0)
-                } else {
-                    split.addArrangedSubview(wrapper)
-                }
-            }
-            // holding priority 按 subview 序号保存，重排后需重新设置
-            for (index, subview) in split.arrangedSubviews.enumerated() {
-                split.setHoldingPriority(index == 0 && split.arrangedSubviews.count > 1 ? .defaultLow : .defaultHigh,
-                                         forSubviewAt: index)
-            }
-        } else {
-            guard wrapper.superview != nil else { return }
-            split.removeArrangedSubview(wrapper)
-            wrapper.removeFromSuperview()
-        }
-    }
-
-    func updateViewMode(side: PaneSide, mode: ViewMode) {
-        let listView = side == .left ? leftFileListView : rightFileListView
-        let gridView = side == .left ? leftFileGridView : rightFileGridView
-
-        switch mode {
-        case .list:
-            // 活体验收缺陷修复（⌘2 焦点漂移）：先显示新视图，再把焦点从旧视图移出，
-            // 最后才隐藏旧视图——顺序不可颠倒。若直接隐藏 firstResponder 所在的旧视图，
-            // AppKit 会沿 keyViewLoop 把焦点漂移到「下一个」可见控件：左面板列表的
-            // nextKeyView 是右面板搜索框（buildKeyViewLoops 链序），⌘2 切网格后焦点
-            // 即落到右面板搜索框（蓝圈），键盘/视图操作从此打到另一面板。
-            listView?.isHidden = false
-            Self.moveFocusOff(window: window, from: gridView, to: listView?.keyFocusTarget)
-            gridView?.isHidden = true
-            listView?.reloadData()
-        case .grid:
-            gridView?.isHidden = false
-            Self.moveFocusOff(window: window, from: listView, to: gridView?.keyFocusTarget)
-            listView?.isHidden = true
-            gridView?.reloadData()
-        }
-        // Wave2 P0-1：视图模式切换后重建 keyViewLoop（链尾落点在列表/网格间切换）
-        buildKeyViewLoops()
-        // 网格默认用户首启焦点须落在当前可见视图（审查 Important 1）
-        refreshInitialFirstResponder()
-    }
-
-    /// 活体验收缺陷修复（⌘2 焦点漂移）：视图模式切换时把键盘焦点保持在原面板。
-    /// 若键盘焦点在即将隐藏的旧文件视图（或其子视图）内，先转移到同面板新视图的
-    /// 焦点落点，避免 AppKit 因 firstResponder 被隐藏而沿 keyViewLoop 漂移到另一面板
-    /// 的首控件（右面板搜索框）。文本编辑中（field editor NSTextView）不打断。
-    static func moveFocusOff(window: NSWindow?, from oldView: NSView?, to newTarget: NSView?) {
-        guard let window = window, let oldView = oldView, let newTarget = newTarget else { return }
-        guard shouldTransferFocus(firstResponder: window.firstResponder, from: oldView) else { return }
-        window.makeFirstResponder(newTarget)
-    }
-
-    /// 焦点转移判定（纯函数，internal 供单元测试）：firstResponder 在旧视图（或其子视图）
-    /// 内且非文本编辑中（field editor NSTextView）时需要转移。
-    static func shouldTransferFocus(firstResponder: Any?, from oldView: NSView?) -> Bool {
-        guard let oldView = oldView, let frView = firstResponder as? NSView else { return false }
-        if firstResponder is NSTextView { return false }  // 文本编辑中（field editor）不转移
-        return frView === oldView || frView.isDescendant(of: oldView)
-    }
-
-    private func loadInitialDirectories() {
-        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
-
-        // 接线设置项「启动时打开」（UserDefaults key "startup_location"）：
-        // 0 = 上次打开的位置（已实现持久化）/ 1 = 主目录 / 2 = 桌面
-        //
-        // J1 兜底：路径必须真实存在才交给面板，否则首开是一屏「无法加载此文件夹」。
-        // 原实现把 ~/Desktop 硬编码进去且不校验，设置项「上次位置」也只是注释里的
-        // 「暂回退到桌面」。现在候选序列 = 设置 → 上次位置 → 桌面 → 主目录。
-        let startupChoice = UserDefaults.standard.integer(forKey: "startup_location")
-        var leftStart = FFStartupPath.resolve(
-            choice: startupChoice,
-            lastLocation: UserDefaults.standard.string(forKey: FFStartupPath.lastLeftKey),
-            home: homePath,
-            isDirectory: FFStartupPath.isDirectoryOnDisk
-        )
-        var rightStart = FFStartupPath.resolveSecondary(
-            lastLocation: UserDefaults.standard.string(forKey: FFStartupPath.lastRightKey),
-            home: homePath,
-            subdirectory: "Documents",
-            isDirectory: FFStartupPath.isDirectoryOnDisk
-        )
-        // 测试宿主固定 /tmp：TCC 在每次重签后失效，若按用户上次路径（桌面/外置卷）
-        // 加载，系统提示会阻塞 contentsOfDirectory 并楔死共享枚举队列。
-        if MainWindowController.isRunningTests {
-            leftStart = "/tmp"
-            rightStart = "/tmp"
-        }
-
-        leftPaneViewModel.state.path = leftStart
-        leftPaneViewModel.state.history = [leftStart]
-        leftPaneViewModel.state.historyIndex = 0
-
-        rightPaneViewModel.state.path = rightStart
-        rightPaneViewModel.state.history = [rightStart]
-        rightPaneViewModel.state.historyIndex = 0
-
-        // 记住两侧当前目录，供下次启动还原。
-        // XCTest 会创建真实 MainWindowController，测试专用环境不得污染用户的首启路径。
-        if !MainWindowController.isRunningTests {
-            for (vm, key) in [(leftPaneViewModel, FFStartupPath.lastLeftKey),
-                              (rightPaneViewModel, FFStartupPath.lastRightKey)] {
-                // B3 I6：智能文件夹的 `path` 是 `.savedSearch` 文件，记住它会在下次启动时
-                // 直接打开一个「目录不存在」的文件路径；只持久化真实目录。
-                vm.$state
-                    .removeDuplicates { lhs, rhs in
-                        lhs.path == rhs.path && lhs.isSmartFolder == rhs.isSmartFolder
-                    }
-                    .sink { state in
-                        guard let path = SmartFolderActionPolicy.directoryPath(
-                            state.path, isSmartFolder: state.isSmartFolder),
-                            !path.isEmpty else { return }
-                        UserDefaults.standard.set(path, forKey: key)
-                    }
-                    .store(in: &cancellables)
-            }
-        }
-
-        // 接线设置项「默认视图」（UserDefaults key "default_view_mode"）：
-        // "list"（默认）= 列表；"grid" = 网格。启动时按设置初始化左右面板视图模式。
-        let viewModeStr = UserDefaults.standard.string(forKey: "default_view_mode") ?? "list"
-        let initialMode: ViewMode = (viewModeStr == "grid") ? .grid : .list
-        leftPaneViewModel.setViewMode(initialMode)
-        rightPaneViewModel.setViewMode(initialMode)
-        updateViewMode(side: .left, mode: initialMode)
-        updateViewMode(side: .right, mode: initialMode)
-        // 网格默认用户首启焦点须落在当前可见视图（审查 Important 1）：
-        // 首启按「默认视图」设置切到网格时，初始焦点改挂当前可见视图的落点
-        refreshInitialFirstResponder()
-
-        // 权限集中请求完成后再刷新两侧面板：
-        // 直接 refresh 会让目录列举撞上 TCC 授权对话框（系统调用阻塞 → 10s 后误报超时），
-        // 而且用户体感是「每打开一个文件夹被问一次」。
-        // 先立即加载：未受 TCC 保护的目录（如 /tmp）不必等权限门。
-        // 权限门并行进行；若初始加载因权限失败或目录为空，授权完成后再重试一次。
-        leftPaneViewModel.refresh()
-        rightPaneViewModel.refresh()
-        // 测试宿主不触发权限门：系统 TCC 弹窗无法自动应答，会阻塞枚举。
-        if !MainWindowController.isRunningTests {
-            FFPermissionGate.shared.prepareBeforeInitialLoad(window: window) { [weak self] in
-                guard let self = self else { return }
-                func needsRetry(_ vm: PaneViewModel) -> Bool {
-                    !vm.state.isLoading && (vm.state.error != nil || vm.state.files.isEmpty)
-                }
-                if needsRetry(self.leftPaneViewModel) {
-                    self.leftPaneViewModel.refresh()
-                }
-                if needsRetry(self.rightPaneViewModel) {
-                    self.rightPaneViewModel.refresh()
-                }
-            }
-        }
-    }
-
-    // MARK: - Actions
-
-    private func handleDoubleClick(_ entry: FileEntry, side: PaneSide) {
-        if entry.isDirectory {
-            let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
-            vm.navigate(to: entry.path)
-        } else {
-            NSWorkspace.shared.openFile(entry.path)
-        }
-    }
-
-    /// v0.7.4 修复 4：文件内容变更（重命名等）后刷新详情栏。
-    /// 详情栏显示选中文件的名称/路径，重命名后若不刷新会残留旧名字。
-    /// 通知携带目录路径，据此确定受影响的面板，用其 viewModel.selectedFiles 首项刷新详情栏。
-    @objc private func handleFileContentChanged(_ notification: Notification) {
-        let changedPath = (notification.userInfo?["path"] as? String) ?? ""
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            // 更新受影响面板（左/右）的详情栏。目录匹配的面板数据已刷新（refresh 或重载），
-            // selectedFiles 中旧路径条目已在 renameFile 中更新为新路径（修复 2）。
-            if changedPath == self.leftPaneViewModel.currentPath {
-                self.leftDetailsBar?.update(with: self.leftPaneViewModel.selectedFiles)
-            }
-            if changedPath == self.rightPaneViewModel.currentPath {
-                self.rightDetailsBar?.update(with: self.rightPaneViewModel.selectedFiles)
-            }
-        }
-    }
-
-    /// 详情栏跟随模型层选中态：移动/删除等程序化变更不会走视图选择回调，
-    /// 只有订阅 $state 才能保证选中项消失时详情栏同步清空。
-    private func bindDetailsBarsToSelection() {
-        leftPaneViewModel.$state.map(\.selectedFiles).removeDuplicates()
-            .sink { [weak self] files in self?.leftDetailsBar?.update(with: files) }
-            .store(in: &cancellables)
-        rightPaneViewModel.$state.map(\.selectedFiles).removeDuplicates()
-            .sink { [weak self] files in self?.rightDetailsBar?.update(with: files) }
-            .store(in: &cancellables)
-    }
-
-    private func handleSelectionChanged(side: PaneSide, files: [FileEntry]) {
-        // 防抖: 取消上一次未完成的选中变更 UI 更新，防止快速连续点击不同文件时
-        // 多次 layout 触发窗口跳动。将详情栏更新推迟到下一个 runloop，确保
-        // NSTableView 的选中态渲染完成后再更新详情栏，避免布局冲突。
-        selectionChangeWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            guard let detailsBar = side == .left ? self.leftDetailsBar : self.rightDetailsBar else { return }
-            // v0.7.4 修订: 传入完整选中数组，详情栏自行区分单选/多选/未选
-            detailsBar.update(with: files)
-        }
-        selectionChangeWorkItem = workItem
-        DispatchQueue.main.async(execute: workItem)
-    }
-
-    func activatePane(_ side: PaneSide) {
-        let previous = activePane
-        activePane = side
-        // 2026-10-24 工具模块：切换活动面板自动回详情
-        if previous != side {
-            leftToolsModule?.closeIfActivePaneChanged()
-            rightToolsModule?.closeIfActivePaneChanged()
-        }
-        updateActivePaneVisual()
-        updateDockVisibility()
-        // 单窗模式下切换活动面板 = 切换可见侧（applyPaneMode 会暂停被隐藏侧的查询）。
-        if isSinglePaneMode {
-            applyPaneMode()
-            resumeSmartFolderQueryIfVisible(side: side)
-        }
-        // Wave2 P0-2：激活面板时同步键盘焦点到对应面板的列表/网格，消除
-        // 「焦点面板 ≠ activePane」双真值源（menu 审计 §15：菜单操作按 activePane 执行，
-        // 键盘按 firstResponder 分派，二者不一致时操作打到另一面板）
-        syncKeyboardFocusWithActivePane(side)
-        // Wave2 P0-4（多窗口）：通知携带本窗口身份（object），其他窗口的侧边栏据此忽略
-        NotificationCenter.default.post(name: .paneDidActivate, object: window, userInfo: ["side": side == .left ? "left" : "right"])
-        // 任务 F11-8: 切换活动面板时同步侧边栏标签高亮（显示新活动面板的 tagFilter）
-        let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
-        NotificationCenter.default.post(
-            name: .paneTagFilterChanged, object: window,
-            userInfo: ["tagFilter": vm.state.tagFilter as Any,
-                       "tagFilters": vm.state.tagFilters]
-        )
-        sidebarView.refreshToolPageContext()
-    }
-
-    /// Wave2 P0-2：把键盘焦点同步到指定面板的列表/网格（按当前视图模式）。
-    /// - 文本编辑中（field editor / 可编辑文本框）不打断——搜索框输入、内联重命名不受点击影响；
-    /// - 焦点已属于目标面板的文件视图时不动（避免无谓的 firstResponder 抖动）；
-    /// - 其余情况（焦点在另一面板/侧边栏/窗口本身）转移到目标面板，保证「点哪面板，⌘C 等文件
-    ///   操作作用于哪面板」。
-    private func syncKeyboardFocusWithActivePane(_ side: PaneSide) {
-        guard let window = window else { return }
-        let fr = window.firstResponder
-        if fr is NSTextView { return }  // 文本编辑中（field editor）
-        if let tf = fr as? NSTextField, tf.isEditable { return }
-        // 目标面板当前视图模式的焦点落点（分支取值避免可选类型提升后成员解析失败）
-        let isGrid = (side == .left ? leftPaneViewModel : rightPaneViewModel).state.viewMode == .grid
-        let target: NSView?
-        let currentPane: NSView?
-        if isGrid {
-            target = (side == .left ? leftFileGridView : rightFileGridView)?.keyFocusTarget
-            currentPane = side == .left ? leftFileGridView : rightFileGridView
-        } else {
-            target = (side == .left ? leftFileListView : rightFileListView)?.keyFocusTarget
-            currentPane = side == .left ? leftFileListView : rightFileListView
-        }
-        guard let target = target else { return }
-        // 焦点已在目标面板的文件视图（或其子视图）内则无需转移
-        if let frView = fr as? NSView,
-           let focusedPane = filePaneView(for: frView),
-           focusedPane === currentPane {
-            return
-        }
-        window.makeFirstResponder(target)
-    }
-
-    /// 判断侧边栏通知发送者是否属于本窗口（活体缺陷：发送者是侧边栏内部
-    /// 数据源/outlineView 视图——数据源对象非 NSView 无法走视图树判定；
-    /// 设备浮层 outlineView 挂在 mainContainer 也不在 sidebarView 子树内。
-    /// 归属判定以「发送者所属 NSWindow === 本窗口」为准，未挂窗时退回视图树判定）
-    private func isOwnSidebarNotification(_ notification: Notification) -> Bool {
-        guard let source = notification.object as? NSView else {
-            return notification.object == nil // 旧 poster 兼容
-        }
-        if source === sidebarView { return true }
-        if let sourceWindow = source.window {
-            return sourceWindow === window
-        }
-        var current: NSView? = source
-        while let view = current {
-            if view === sidebarView { return true }
-            current = view.superview
-        }
-        return false
-    }
-
-    /// 强调色变更 → 三处选中态即时重绘（列表 / 网格 / 侧栏统一取 FFAccent）
-    @objc private func handleAccentColorChanged(_ notification: Notification) {
-        sidebarView.needsDisplay = true
-        sidebarView.refreshSelectionAppearance()
-        leftFileListView?.refreshAppearance()
-        rightFileListView?.refreshAppearance()
-        leftFileGridView?.refreshAppearance()
-        rightFileGridView?.refreshAppearance()
-        // 活动面板微光跟随统一强调色。
-        leftActiveBorder?.ringColor = FFAccent.current
-        rightActiveBorder?.ringColor = FFAccent.current
-        updateActivePaneVisual()
-    }
-
-    @objc private func handleSidebarDirectorySelected(_ notification: Notification) {
-        // Wave2 P0-4（多窗口）：仅响应本窗口侧边栏发出的选择。发送者可能是
-        // SidebarView 自身或其内部数据源（收藏/设备 outlineView 的 dataSource），
-        // 用视图树归属判定（isOwnSidebarNotification），避免误杀本窗口导航
-        guard isOwnSidebarNotification(notification) else { return }
-        guard let entry = (notification.userInfo?["entry"] as? FileEntry) ?? (notification.object as? FileEntry) else { return }
-        let vm = activePane == .left ? leftPaneViewModel : rightPaneViewModel
-        vm.navigate(to: entry.path)
-    }
-
-    /// 任务中心「定位」的落点（R4-24）：把活动面板带到任务对象上——
-    /// 目录直接进入，文件进入父目录并选中它。
-    func revealTaskLocation(path: String) {
-        window?.makeKeyAndOrderFront(nil)
-        var isDir = ObjCBool(false)
-        let isDirectory = FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
-            && isDir.boolValue
-        if isDirectory {
-            activePaneViewModel.navigate(to: path)
-        } else {
-            activePaneViewModel.navigate(to: (path as NSString).deletingLastPathComponent,
-                                         selecting: path)
-        }
-    }
-
-    // MARK: - v0.8.0 P1：收藏右键菜单的窗口级动作
-
-    /// 在新标签页中打开收藏目录
-    @objc private func handleSidebarOpenInNewTab(_ notification: Notification) {
-        guard isOwnSidebarNotification(notification),
-              let path = notification.userInfo?["path"] as? String else { return }
-        openDirectoryInNewWindow(path: path, asTab: true)
-    }
-
-    /// 在新窗口中打开收藏目录
-    @objc private func handleSidebarOpenInNewWindow(_ notification: Notification) {
-        guard isOwnSidebarNotification(notification),
-              let path = notification.userInfo?["path"] as? String else { return }
-        openDirectoryInNewWindow(path: path, asTab: false)
-    }
-
-    /// 显示收藏目录的「简介」窗口
-    @objc private func handleSidebarShowFavoriteInfo(_ notification: Notification) {
-        guard isOwnSidebarNotification(notification),
-              let path = notification.userInfo?["path"] as? String else { return }
-        showFileInfo(forPath: path)
-    }
-
-    /// 新建窗口并在左面板导航到指定目录；`asTab` 为真时并入当前窗口的标签页。
-    ///
-    /// 窗口创建/持有归 MainWindowController（AppDelegate.extras 强引用），
-    /// SidebarView 仅发意图通知，不直接建窗——保持多窗口簿记单点。
-    private func openDirectoryInNewWindow(path: String, asTab: Bool) {
-        // #7：新标签页 = 当前活动面板新增一个标签，不再使用系统窗口标签
-        if asTab {
-            newTab(in: activePane, path: path)
-            return
-        }
-        let controller = MainWindowController()
-        if let reference = window {
-            let origin = reference.frame.origin
-            controller.window?.setFrameOrigin(NSPoint(x: origin.x + 28, y: origin.y - 28))
-        }
-        (NSApp.delegate as? AppDelegate)?.registerWindowController(controller)
-        controller.showWindow(nil)
-        controller.leftPaneViewModel.navigate(to: path)
-
-        guard asTab, let host = window, host.tabbingMode != .disallowed,
-              let newWindow = controller.window else { return }
-        // 标签页合并要求两窗口 tabbingIdentifier 一致
-        if host.tabbingIdentifier.isEmpty {
-            host.tabbingIdentifier = "FlowFinderMain"
-        }
-        newWindow.tabbingIdentifier = host.tabbingIdentifier
-        host.addTabbedWindow(newWindow, ordered: .above)
-        newWindow.makeKeyAndOrderFront(nil)
-    }
-
-    /// 任务 F11-8: 处理侧边栏标签点击，设置当前活动面板的标签筛选（问题3）。
-    /// - 点击标签 -> 筛选当前面板，仅显示含该标签的文件
-    /// - 再次点击同一标签 -> 取消筛选（setTagFilter 内部判断）
-    /// 筛选状态变化后发布 paneTagFilterChanged 通知，侧边栏据此高亮对应标签
-    @objc private func handleSidebarTagSelected(_ notification: Notification) {
-        // Wave2 P0-4（多窗口）：仅响应本窗口侧边栏发出的标签点击（object=SidebarView 实例；
-        // object 为 nil 时兼容旧 poster）。避免 A 窗口点击标签筛选 B 窗口面板。
-        guard isOwnSidebarNotification(notification) || (notification.object is Tag) else { return }
-        guard let tag = (notification.userInfo?["tag"] as? Tag) ?? (notification.object as? Tag) else { return }
-        let additive = notification.userInfo?["additive"] as? Bool ?? false
-        let vm = activePane == .left ? leftPaneViewModel : rightPaneViewModel
-        vm.toggleTagFilter(tag, additive: additive)
-        // 发布通知让侧边栏更新标签高亮。观察方（SidebarView）按 object as? NSWindow
-        // 过滤他窗口，必须携带本窗口对象（round-2 复核：object: self 对 NSWindow
-        // 转型失败会被观察方跳过过滤，跨窗口高亮串扰依旧）
-        NotificationCenter.default.post(
-            name: .paneTagFilterChanged, object: window,
-            userInfo: ["tagFilter": vm.state.tagFilter as Any,
-                       "tagFilters": vm.state.tagFilters]
-        )
-    }
-}
-
-// MARK: - PaneToolbarDelegate
-
-extension MainWindowController: PaneToolbarDelegate {
-    func paneToolbarDidClickBack(_ toolbar: PaneToolbar) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        _ = vm.goBack()
-    }
-
-    func paneToolbarDidClickForward(_ toolbar: PaneToolbar) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        _ = vm.goForward()
-    }
-
-    func paneToolbarDidClickUp(_ toolbar: PaneToolbar) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        vm.goUp()
-    }
-
-    func paneToolbarDidClickRefresh(_ toolbar: PaneToolbar) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        vm.refresh()
-    }
-
-    func paneToolbar(_ toolbar: PaneToolbar, didChangeSearchQuery query: String) {
-        let side: PaneSide = toolbar === leftPaneToolbar ? .left : .right
-        applySearchQuery(side: side, query: query)
-    }
-
-    /// 工具栏搜索入口（含双栏镜像）。
-    func applySearchQuery(side: PaneSide, query: String) {
-        let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
-        vm.setSearchQuery(query)
-
-        // J2-07 双栏：任一侧输入都镜像到另一侧，两侧各自过滤当前目录。
-        guard vm.state.searchScope == .bothPanes else { return }
-        let peerSide: PaneSide = side == .left ? .right : .left
-        let peerVM = peerSide == .left ? leftPaneViewModel : rightPaneViewModel
-        let peerToolbar = peerSide == .left ? leftPaneToolbar : rightPaneToolbar
-        peerVM.setSearchScope(.bothPanes)
-        peerToolbar?.setSearchScope(.bothPanes)
-        peerVM.setSearchQuery(query)
-        peerToolbar?.setSearchQuery(query)
-    }
-
-    func paneToolbar(_ toolbar: PaneToolbar, didChangeSearchScope scope: FFSearchScope) {
-        let side: PaneSide = toolbar === leftPaneToolbar ? .left : .right
-        let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
-        let peerSide: PaneSide = side == .left ? .right : .left
-        let peerVM = peerSide == .left ? leftPaneViewModel : rightPaneViewModel
-        let peerToolbar = peerSide == .left ? leftPaneToolbar : rightPaneToolbar
-
-        vm.setSearchScope(scope)
-        toolbar.setSearchScope(scope)
-
-        if scope == .bothPanes {
-            peerVM.setSearchScope(.bothPanes)
-            peerToolbar?.setSearchScope(.bothPanes)
-            let query = vm.state.searchQuery
-            peerVM.setSearchQuery(query)
-            peerToolbar?.setSearchQuery(query)
-        } else if peerVM.state.searchScope == .bothPanes {
-            // 离开双栏：另一侧停止镜像并恢复完整列表
-            peerVM.setSearchScope(.current)
-            peerToolbar?.setSearchScope(.current)
-            peerVM.setSearchQuery("")
-            peerToolbar?.setSearchQuery("")
-        }
-    }
-
-    func paneToolbar(_ toolbar: PaneToolbar, didChangeSortField field: SortField, ascending: Bool) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        vm.setSortField(field, ascending: ascending)
-    }
-
-    func paneToolbar(_ toolbar: PaneToolbar, didChangeGroupBy groupBy: String) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        vm.setGroupBy(groupBy)
-    }
-
-    func paneToolbar(_ toolbar: PaneToolbar, didChangeViewMode mode: ViewMode) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        vm.setViewMode(mode)
-    }
-
-    // MARK: - 核心旅程 J3：⌘F → ↑↓ → Enter
-
-    /// 搜索框 ↓/↑：焦点交给本面板当前视图并选中首 / 末项
-    func paneToolbarDidRequestMoveToResults(_ toolbar: PaneToolbar, toLast: Bool) {
-        let isLeft = toolbar == leftPaneToolbar
-        let vm = isLeft ? leftPaneViewModel : rightPaneViewModel
-        activatePane(isLeft ? .left : .right)
-        switch vm.state.viewMode {
-        case .list:
-            (isLeft ? leftFileListView : rightFileListView)?.focusFirstSelectableRow(toLast: toLast)
-        case .grid:
-            (isLeft ? leftFileGridView : rightFileGridView)?.focusFirstSelectableItem(toLast: toLast)
-        }
-    }
-
-    /// 搜索框 Enter：打开结果。无选中时先落到第一项再打开，避免「回车没反应」
-    func paneToolbarDidRequestOpenResult(_ toolbar: PaneToolbar) {
-        let isLeft = toolbar == leftPaneToolbar
-        let vm = isLeft ? leftPaneViewModel : rightPaneViewModel
-        activatePane(isLeft ? .left : .right)
-        // 空搜索词（含纯空白）时 Enter 不打开任何结果：清空搜索后列表会恢复全量，
-        // 此时再落首项+打开会让「清空后回车」直接进入第一个文件夹。
-        guard !vm.state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
-        if vm.selectedFiles.isEmpty {
-            paneToolbarDidRequestMoveToResults(toolbar, toLast: false)
-        }
-        // 让步一帧：选中 → selectedFiles 是同步的，但视图选中态需先落地再打开
-        DispatchQueue.main.async { [weak self] in
-            self?.menuOpen(nil)
-        }
-    }
-
-    func paneToolbar(_ toolbar: PaneToolbar, didClickPath path: String) {
-        let vm = toolbar == leftPaneToolbar ? leftPaneViewModel : rightPaneViewModel
-        vm.navigate(to: path)
-    }
-
-    // 任务 F10-10: 补实现查重/批量重命名回调（v0.6.6）
-    // 修复问题17：PaneToolbarDelegate 协议提供了默认空实现，MainWindowController 未覆写，
-    // 导致工具按钮点击查重扫描/批量重命名时无任何响应（菜单栏菜单可用，工具栏按钮不可用）
-    func paneToolbarDidClickDedupScan(_ toolbar: PaneToolbar) {
-        DuplicateScanWindowController.shared.showWindow()
-    }
-
-    func paneToolbarDidClickBatchRename(_ toolbar: PaneToolbar) {
-        // 转发到现有 menuBatchRename 逻辑：需至少选中 2 个文件
-        let selected = activePaneViewModel.selectedFiles
-        guard selected.count >= 2 else {
-            // 选中不足 2 个时提示用户（与 menuBatchRename 的 validateMenuItem 行为一致）
-            let alert = NSAlert()
-            alert.messageText = "批量重命名"
-            alert.informativeText = "请至少选中 2 个文件后再使用批量重命名。"
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "好")
-            if let window = window { alert.beginSheetModal(for: window) { _ in } }
-            return
-        }
-        menuBatchRename(nil)
-    }
-}
-
-// MARK: - BreadcrumbBarDelegate
-
-extension MainWindowController: BreadcrumbBarDelegate {
-    func breadcrumbBar(_ bar: BreadcrumbBar, didSelectPath path: String) {
-        let vm = bar == leftBreadcrumbBar ? leftPaneViewModel : rightPaneViewModel
-        // BreadcrumbBar 按路径分隔符拆分后重组路径会丢失前导 "/"，
-        // 此处补回前导斜杠以确保绝对路径正确
-        let absolutePath = path.hasPrefix("/") ? path : "/" + path
-        vm.navigate(to: absolutePath)
-    }
-}
-
-// MARK: - NSSplitViewDelegate
-
-extension MainWindowController: NSSplitViewDelegate {
-    /// 限制每个面板的最小坐标，防止工具栏元素重叠
-    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        // 主 split view（sidebar + panes）：sidebar 最小 160（DESIGN-SPEC B-01）
-        // 侧栏收起时放开到 0，否则分隔线推不到底（2026-10-19 #10）
-        if splitView === mainSplitView {
-            return sidebarMinWidthOverride ?? MainWindowController.sidebarMinWidth
-        }
-        // pane split view（left + right panes）：首选 400，窗口窄时软降到 360
-        if splitView === paneSplitView {
-            return FFPaneWidthMath.effectiveMin(total: splitView.bounds.width)
-        }
-        return proposedMinimumPosition
-    }
-
-    /// 限制每个面板的最大坐标，防止一个面板占据过多空间
-    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        // 主 split view：sidebar 最大 280（DESIGN-SPEC B-01）
-        if splitView === mainSplitView {
-            return MainWindowController.sidebarMaxWidth
-        }
-        // pane split view：留出同样的最小宽度给另一个面板
-        if splitView === paneSplitView {
-            let totalWidth = splitView.bounds.width
-            let minPane = FFPaneWidthMath.effectiveMin(total: totalWidth)
-            return max(totalWidth - minPane, minPane)
-        }
-        return proposedMaximumPosition
-    }
-
-    /// 拖动时实时更新布局 + 记忆侧栏宽度
-    public func splitViewDidResizeSubviews(_ notification: Notification) {
-        // 触发布局更新
-        if let splitView = notification.object as? NSSplitView {
-            splitView.window?.layoutIfNeeded()
-            // 分栏位置变化会改变标签组位置，实时重算。
-            updateTabStripFrames()
-            // Phase 3：宽度记忆只在用户拖拽松手时写（onResizeDragEnded），
-            // 窗口缩放/单双切换/程序化 setPosition 都不写。
-        }
-    }
-}
-
-// MARK: - PaneSide
-
-enum FFViewModePolicy {
-    static func shouldApply(previous: ViewMode?, current: ViewMode) -> Bool {
-        previous != current
-    }
-}
-
-/// 只有影响列表内容的字段变化才整表 reload；选中变化交给列表自己处理。
-enum FFPaneReloadPolicy {
-    static func shouldReloadList(previous: PaneState?, current: PaneState) -> Bool {
-        guard let previous else { return true }
-        return previous.path != current.path
-            || previous.files != current.files
-            || previous.viewMode != current.viewMode
-            || previous.searchQuery != current.searchQuery
-            || previous.tagFilter != current.tagFilter
-            || previous.sortField != current.sortField
-            || previous.sortAscending != current.sortAscending
-            || previous.groupBy != current.groupBy
-    }
-}
-
-enum PaneSide: Hashable, CaseIterable {
-    case left
-    case right
-}
-
-// MARK: - NSWindowDelegate
-
-// 任务 F10-1: 显式声明 NSWindowDelegate 协议遵循（v0.6.6）
-// NSWindowController 父类虽在 ObjC 层声明 <NSWindowDelegate>，但 Swift 编译器要求
-// 显式遵循才能将 MainWindowController 实例赋值给 window.delegate。
-// windowDidBecomeKey/ResignKey/BecomeMain/ResignMain 等回调已在类内实现（见类内 MARK 区）。
-extension MainWindowController: NSWindowDelegate {}
-
-// MARK: - QLPreviewPanelController（常驻 responder，问题 8 修复）
-
-/// 常驻实现 QLPreviewPanelController informal protocol：
-/// MainWindowController 位于 window 的 responder chain（window → windowController），
-/// QLPreviewPanel 显示时沿链自动找到本控制器，无需临时插入/移除 responder。
-extension MainWindowController {
-    public override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
-        return true
-    }
-
-    public override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = QuickLookPreviewPanel.shared
-        panel.delegate = QuickLookPreviewPanel.shared
-        panel.currentPreviewItemIndex = QuickLookPreviewPanel.shared.currentIndex
-    }
-
-    public override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = nil
-        panel.delegate = nil
-    }
-}
-
-// MARK: - B3 Task 9：外部标签改名提示
-
-/// FSEvents 外部改名候选的提示（非模态 sheet）：
-/// 「改名为「新名」」/「合并到…」/「忽略」。
-/// 单飞行：同一时刻只展示一个提示，显示期间的重复候选丢弃（同批次不会产生第二个不同候选）。
-/// 动作闭包由 MainWindowController 注入，本类只负责取值与按钮语义。
-final class TagSyncPromptController {
-    private weak var alert: NSAlert?
-    private var isPresenting = false
-
-    func present(candidate: TagRenameCandidate,
-                 folder: String,
-                 mergeTargets: [String],
-                 in window: NSWindow?,
-                 onRename: @escaping () -> Void,
-                 onMerge: @escaping (String) -> Void,
-                 onIgnore: @escaping () -> Void) {
-        guard !isPresenting else { return }
-        isPresenting = true
-
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "检测到外部标签改名"
-        alert.informativeText = TagSyncPromptText.informativeText(candidate) + "\n目录：\(folder)"
-        alert.addButton(withTitle: TagSyncPromptText.renameTitle(candidate))
-
-        var targetPopup: NSPopUpButton?
-        if !mergeTargets.isEmpty {
-            alert.addButton(withTitle: TagSyncPromptText.mergeTitle)
-            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26),
-                                      pullsDown: false)
-            popup.addItems(withTitles: mergeTargets)
-            popup.setAccessibilityLabel("选择要合并到的标签")
-            alert.accessoryView = popup
-            targetPopup = popup
-        }
-        alert.addButton(withTitle: TagSyncPromptText.ignoreTitle)
-        self.alert = alert
-
-        let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard let self else { return }
-            self.isPresenting = false
-            self.alert = nil
-            switch TagSyncPromptText.action(for: response, hasMergeTargets: !mergeTargets.isEmpty) {
-            case .rename:
-                onRename()
-            case .merge:
-                onMerge(targetPopup?.titleOfSelectedItem ?? mergeTargets[0])
-            case .ignore:
-                onIgnore()
-            case .cancel:
-                // Esc / 取消 / 关闭窗口：不写标签库、不改标签，等下一次外部事件。
-                break
-            }
-        }
-
-        if let window, window.attachedSheet == nil {
-            alert.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            // 已有 sheet 占用窗口时用应用级 modal，避免 beginSheet 冲突。
-            handle(alert.runModal())
-        }
-    }
 }

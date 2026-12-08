@@ -1,3 +1,0 @@
-sandbox_extension_issue_file_to_process failed for /tmp/flowfinder-xctest-derived/Build/Products/Debug/FlowFinder.app: 1 (Operation not permitted)
-2026-10-23 11:32:33.463 FlowFinder[25675:4270272] [FlowFinder] L2 directory cache initialized at /Users/waltxao/Library/Application Support/FlowFinder/dir_cache.db
-2026-10-23 11:32:33.464 FlowFinder[25675:4270272] [FlowFinder] Content index initialized at /Users/waltxao/Library/Application Support/FlowFinder/content_index.sqlite

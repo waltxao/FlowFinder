@@ -1100,6 +1100,53 @@ public final class CoreBridge {
         }
     }
 
+    // MARK: - Task Scheduler (Sub-project 9) · v0.8.1 Task 4.1
+
+    /// 提交一个后台任务（`ff_task_submit` 的 Swift 侧唯一入口）。
+    ///
+    /// 为什么现在补：`ff_task_submit` 在 Rust 侧早已实现（`core/task_scheduler.rs:419`），
+    /// `FFIFunctions.swift` 也早有声明的 `ff_task_submit`，但 Swift 侧一直没有调用方——
+    /// 于是「跨卡大文件传输 / 查重 / 同步」只能各自起线程，取消令牌与进度无从收口。
+    ///
+    /// - Parameters:
+    ///   - name: 任务类型名，必须是 Rust `TaskType::from_str` 认识的值：
+    ///     `copy` / `move` / `delete` / `scan` / `index`（大小写不敏感）。
+    ///   - description: 人类可读描述，写进任务 params["description"]（可为 nil）。
+    ///   - priority: 0=Low / 1=Normal / 2=High。
+    /// - Returns: Rust 分配的任务 id（十进制字符串，传给 `cancelTask(taskId:)`）。
+    @discardableResult
+    func submitTask(name: String, description: String? = nil, priority: Int32 = 1) throws -> String {
+        let semaphore = DispatchSemaphore(value: 0)
+        var ffiResult: Int32 = -1
+        var outId: UnsafeMutablePointer<CChar>?
+
+        ffiQueue.async {
+            defer { semaphore.signal() }
+            name.withCString { cName in
+                if let description {
+                    description.withCString { cDesc in
+                        outId = nil
+                        ffiResult = ff_task_submit(cName, cDesc, priority, &outId)
+                    }
+                } else {
+                    outId = nil
+                    ffiResult = ff_task_submit(cName, nil, priority, &outId)
+                }
+            }
+        }
+
+        semaphore.wait()
+
+        // Rust 在成功时把 id 字符串的所有权交给我们，必须 free 掉，否则每次提交都漏一小块。
+        defer {
+            if let outId { ff_free_string(outId) }
+        }
+
+        guard ffiResult == 0, let outId else {
+            throw CoreBridgeError.ffiError(getLastError())
+        }
+        return String(cString: outId)
+    }
     // MARK: - Task Scheduler (Sub-project 9)
 
     /// 取消正在运行或等待中的任务

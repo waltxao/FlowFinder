@@ -162,20 +162,26 @@ extension MainWindowController {
             } else {
                 issues.append("\(name)缺少内容裁切层")
             }
-            if let toolbar, toolbar.frame.height < 10 {
-                issues.append("\(name)工具栏高度 \(Int(toolbar.frame.height))")
+            // C1-v2（L0 §5.14）：26pt 行彻底移除，PaneToolbar 恒 0 高隐藏为合法终态。
+            // 不再做「非 compact 时 ≥10pt」的高度不变量，避免把新规格误报成布局异常。
+            if let toolbar, !toolbar.isHidden {
+                issues.append("\(name)工具栏应恒隐藏")
             }
             let fileAreaHeight = max(list?.frame.height ?? 0, grid?.frame.height ?? 0)
             if fileAreaHeight < 60 {
                 issues.append("\(name)文件区高度 \(Int(fileAreaHeight))")
             }
             if let details = detailsBar(for: side) {
-                if details.frame.height < 40 {
+                // 1127 D07：非焦点侧合法高度是 28pt 态 1 小药丸，40 会把健康窗口误判成异常。
+                let minDockHeight = (side == activePane) ? FFDockLayoutContract.collapsedHeight : FFBottomDockMetrics.unfocusedHeight
+                if details.frame.height < minDockHeight - 0.5 {
                     issues.append("\(name)详情栏高度 \(Int(details.frame.height))")
                 }
                 if details.frame.minY > containerSize.height / 2 {
                     issues.append("\(name)详情栏悬空到顶部 y=\(Int(details.frame.minY)) 卡片高 \(Int(containerSize.height))")
-                } else if abs(details.frame.minY - 8) > 2 {
+                } else if abs(details.frame.minY - FFDockLayoutContract.dockBottomOffset(terminalOpen: false)) > 2 {
+                    // H03（2026-12-01）：底坞浮空量 8 → 12（outerInset 8 + dockFloatingGap 4），
+                    // 诊断阈值必须跟着契约走，否则健康窗口会被误报成「未贴底」。
                     issues.append("\(name)详情栏未贴底 y=\(Int(details.frame.minY))")
                 }
             }

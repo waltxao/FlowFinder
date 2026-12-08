@@ -80,10 +80,37 @@ class BreadcrumbBar: NSView, FFRegionAware {
     /// 2026-10-20 #1：面包屑不参与窗口拖动（它的空白处应留给工具栏的拖面板手势）
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// M4（Plan 09）· 双击空白处 → 请求把面包屑换成路径输入框。
+    /// 由卡片上抛给控制器，控制器再走既有的「前往文件夹」入口（`~` 展开、
+    /// 不存在目录提示、历史写入都在那条链里，这里不重复实现）。
+    var onRequestPathEdit: (() -> Void)?
+
+    /// 双击空白处才触发 —— 落点在某个分段按钮上方时由按钮自己吃掉事件，不会到这里。
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 2, let onRequestPathEdit else {
+            super.mouseDown(with: event)
+            return
+        }
+        onRequestPathEdit()
+    }
+
     weak var delegate: BreadcrumbBarDelegate?
 
     /// 当前路径（绝对路径）。set 后触发重建分段。
     private(set) var path: String = ""
+
+    /// E00（2026-11-27）：卡头轻量样式。
+    ///
+    /// 面板工具栏那套是「主路径导航」——根段带整机/磁盘图标、当前目录高亮成 accent 药丸。
+    /// 搬进卡片头部后会跟大标题抢注意力，还把 58pt 头挤成两层三种字号。
+    /// 卡头要的是安静的辅助信息：无根图标、11.5pt 次级文字、当前目录只用略深文字区分。
+    var isCardHeaderStyle: Bool = false {
+        didSet {
+            guard oldValue != isCardHeaderStyle else { return }
+            applyAlignment()
+            rebuildSegments()
+        }
+    }
 
     /// 当前为智能文件夹结果页时的文件夹名（I5）。非 nil 时面包屑显示「名称 · 智能」，
     /// 而不是 `.savedSearch` 路径。
@@ -97,6 +124,13 @@ class BreadcrumbBar: NSView, FFRegionAware {
     private let contentStack = NSStackView()
     /// 左侧溢出省略号按钮（仅当内容超出可见区域时显示）
     private let overflowButton = BreadcrumbOverflowButton()
+
+    /// 卡头靠左 / 面板靠右（E00）：两条互斥约束，按样式切换。
+    private var contentStackLeading: NSLayoutConstraint!
+    private var contentStackTrailing: NSLayoutConstraint!
+
+    /// 溢出状态计算中的重入标记（见 updateOverflowState）
+    private var isUpdatingOverflow = false
 
     /// 记录当前是否处于溢出状态（用于省略号显隐 + 渐变蒙层）
     private var isOverflowing = false {
@@ -173,7 +207,6 @@ class BreadcrumbBar: NSView, FFRegionAware {
             // 路径长时只能看到「磁盘 > 用户」这类前缀。改为 trailing 后恢复访达行为。
             contentStack.topAnchor.constraint(equalTo: clipContainer.topAnchor),
             contentStack.bottomAnchor.constraint(equalTo: clipContainer.bottomAnchor),
-            contentStack.trailingAnchor.constraint(equalTo: clipContainer.trailingAnchor, constant: 0),
 
             // 溢出按钮贴左
             overflowButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
@@ -181,6 +214,21 @@ class BreadcrumbBar: NSView, FFRegionAware {
             overflowButton.widthAnchor.constraint(equalToConstant: 20),
             overflowButton.heightAnchor.constraint(equalToConstant: 18),
         ])
+        // E00：面板工具栏要「靠右贴当前目录」，卡片头部要「靠左对齐图标与大标题」。
+        // 两条互斥约束按 isCardHeaderStyle 切换 —— 同一套分段渲染，两种对齐。
+        contentStackTrailing = contentStack.trailingAnchor.constraint(
+            equalTo: clipContainer.trailingAnchor, constant: 0)
+        contentStackLeading = contentStack.leadingAnchor.constraint(
+            equalTo: clipContainer.leadingAnchor, constant: 0)
+        contentStackLeading.priority = .defaultHigh
+        contentStackTrailing.isActive = true
+    }
+
+    /// 把对齐方式切到当前样式：面板靠右（访达行为），卡头靠左（对齐图标与标题）。
+    private func applyAlignment() {
+        guard contentStackLeading != nil, contentStackTrailing != nil else { return }
+        contentStackTrailing.isActive = !isCardHeaderStyle
+        contentStackLeading.isActive = isCardHeaderStyle
     }
 
     // MARK: - 公共 API（保留，MainWindowController 依赖）
@@ -229,7 +277,8 @@ class BreadcrumbBar: NSView, FFRegionAware {
             let short = name.split(separator: ".").first.map(String.init) ?? name
             if !short.isEmpty { return short }
         }
-        return "Macintosh HD"
+        // 3. 最终回退：与卡片头/侧栏/标签页共用同一出口（N00 统一根卷名）。
+        return FFVolumeDisplayName.fallbackRoot
     }
 
     /// 重建全部分段视图（路径按钮 + chevron 分隔符）
@@ -251,7 +300,7 @@ class BreadcrumbBar: NSView, FFRegionAware {
         for (index, seg) in segments.enumerated() {
             // 在每一段之前（除了第一段）插入 chevron 分隔符
             if index > 0 {
-                let chevron = BreadcrumbChevronButton()
+                let chevron = BreadcrumbChevronButton(isCardHeaderStyle: isCardHeaderStyle)
                 chevron.target = self
                 chevron.action = #selector(chevronClicked(_:))
                 // chevron 标识：其左侧段（上一段）的父目录路径
@@ -263,7 +312,7 @@ class BreadcrumbBar: NSView, FFRegionAware {
 
             let isCurrent = (index == lastIndex)
             let isRoot = (index == 0)
-            let button = BreadcrumbSegmentButton(name: seg.name, absolutePath: seg.absolutePath, isCurrent: isCurrent, isRoot: isRoot)
+            let button = BreadcrumbSegmentButton(name: seg.name, absolutePath: seg.absolutePath, isCurrent: isCurrent, isRoot: isRoot, isCardHeaderStyle: isCardHeaderStyle)
             button.target = self
             button.action = #selector(segmentClicked(_:))
             contentStack.addArrangedSubview(button)
@@ -273,8 +322,11 @@ class BreadcrumbBar: NSView, FFRegionAware {
         // 控件内部（字体/图标）就绪后再补量一次。
         measureFullContentWidth()
         invalidateIntrinsicContentSize()
+        // 同步先算一次：宽度只依赖 intrinsicContentSize，不依赖布局完成，
+        // 这样 setPath 返回时溢出态就已就绪（不再依赖 async 时序）。
+        updateOverflowState()
 
-        // 延迟到下一轮布局后再计算溢出（此时分段宽度已就绪）
+        // 延迟到下一轮布局后再补算一次（控件内部字体/图标就绪后宽度可能微调）
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.measureFullContentWidth()
@@ -322,6 +374,11 @@ class BreadcrumbBar: NSView, FFRegionAware {
     /// 半截文字（实测「Iris」显示成「ris」）压在省略号按钮下面。
     /// 现在按可见区宽度从右往左累加，放不下的整段隐藏，并给省略号预留位置。
     private func updateOverflowState() {
+        // 防重入：本方法会改分段 isHidden，可能触发新一轮布局再回调 layout()
+        guard !isUpdatingOverflow else { return }
+        isUpdatingOverflow = true
+        defer { isUpdatingOverflow = false }
+
         let views = contentStack.arrangedSubviews
         guard !views.isEmpty else {
             isOverflowing = false
@@ -365,10 +422,10 @@ class BreadcrumbBar: NSView, FFRegionAware {
 
     override func layout() {
         super.layout()
-        // 布局变化后重新检测溢出（窗口缩放等场景）
-        DispatchQueue.main.async { [weak self] in
-            self?.updateOverflowState()
-        }
+        // 布局变化后重新检测溢出（窗口缩放等场景）。
+        // 必须同步执行：async 版本在测试宿主/其它类已排满主队列时会被推迟到
+        // 断言之后（跨类混跑时 284pt 溢出用例假红），且窗口缩放要求当拍就位。
+        updateOverflowState()
     }
 
     // MARK: - 测试缝隙
@@ -408,6 +465,13 @@ class BreadcrumbBar: NSView, FFRegionAware {
     /// - Parameter anchorView: 弹出锚点视图
     /// 菜单内容：segmentPath 所在父目录下的所有子目录（兄弟目录）。
     /// 当前 segmentPath 项标记为选中态。
+    ///
+    /// N01：目录枚举原本在点击瞬间同步读盘（网络卷 / 大目录会把主线程卡住），
+    /// 现在父目录存在性判断留在主线程（一次 stat，毫秒级），
+    /// 枚举与 isDirectory 探测全部下后台，回主线程才建菜单并弹出。
+    /// 用 `siblingMenuGeneration` 防止连点时旧结果盖掉新菜单。
+    private var siblingMenuGeneration = 0
+
     private func showSiblingMenu(for segmentPath: String, anchorView: NSView) {
         let url = URL(fileURLWithPath: segmentPath)
         let parentPath = url.deletingLastPathComponent().path
@@ -416,17 +480,38 @@ class BreadcrumbBar: NSView, FFRegionAware {
         // 父目录不存在或不可读则不弹
         guard FileManager.default.fileExists(atPath: standardizedParent) else { return }
 
+        siblingMenuGeneration += 1
+        let generation = siblingMenuGeneration
+        weak var weakAnchor = anchorView
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let items = BreadcrumbBar.siblingDirectoriesSync(at: standardizedParent)
+            DispatchQueue.main.async {
+                guard let self, self.siblingMenuGeneration == generation,
+                      let anchor = weakAnchor, anchor.window != nil else { return }
+                self.presentSiblingMenu(items: items,
+                                        parentPath: standardizedParent,
+                                        segmentPath: segmentPath,
+                                        anchorView: anchor)
+            }
+        }
+    }
+
+    /// 主线程建菜单并弹出（数据已就绪）。
+    private func presentSiblingMenu(items: [String],
+                                    parentPath: String,
+                                    segmentPath: String,
+                                    anchorView: NSView) {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let items = siblingDirectories(at: standardizedParent)
         if items.isEmpty {
             let emptyItem = NSMenuItem(title: "无同级目录", action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             menu.addItem(emptyItem)
         } else {
             for dirName in items {
-                let fullPath = (standardizedParent as NSString).appendingPathComponent(dirName)
+                let fullPath = (parentPath as NSString).appendingPathComponent(dirName)
                 let menuItem = NSMenuItem(title: dirName, action: #selector(siblingItemClicked(_:)), keyEquivalent: "")
                 menuItem.target = self
                 menuItem.representedObject = fullPath
@@ -442,14 +527,19 @@ class BreadcrumbBar: NSView, FFRegionAware {
         menu.popUp(positioning: nil, at: location, in: anchorView)
     }
 
-    /// 获取指定目录下的子目录名（已排序，仅目录）
-    private func siblingDirectories(at dirPath: String) -> [String] {
+    /// 获取指定目录下的子目录名（已排序，仅目录）。**阻塞读盘，必须在后台线程调用。**
+    static func siblingDirectoriesSync(at dirPath: String) -> [String] {
         guard let contents = try? FileManager.default.contentsOfDirectory(atPath: dirPath) else { return [] }
         return contents.sorted().filter { name in
             let full = (dirPath as NSString).appendingPathComponent(name)
             var isDir: ObjCBool = false
             return FileManager.default.fileExists(atPath: full, isDirectory: &isDir) && isDir.boolValue
         }
+    }
+
+    /// 测试钩子：直接暴露同步版本，便于断言排序与仅目录语义。
+    func siblingDirectoriesForTesting(at dirPath: String) -> [String] {
+        BreadcrumbBar.siblingDirectoriesSync(at: dirPath)
     }
 
     /// 选中同级目录菜单项：跳转
@@ -506,7 +596,8 @@ class BreadcrumbBar: NSView, FFRegionAware {
             grad.frame = NSRect(x: 0, y: 0, width: 24, height: bounds.height)
             // 适配明暗模式：使用 windowBackgroundColor
             let bg = NSColor.windowBackgroundColor.usingColorSpace(.deviceRGB) ?? NSColor.white
-            grad.colors = [bg.cgColor, bg.withAlphaComponent(0).cgColor]
+            grad.colors = [ffLayerColor(bg, in: effectiveAppearance),
+                           ffLayerColor(bg.withAlphaComponent(0), in: effectiveAppearance)]
             grad.startPoint = CGPoint(x: 0, y: 0.5)
             grad.endPoint = CGPoint(x: 1, y: 0.5)
             // 替换已有蒙层（避免叠加）
@@ -521,31 +612,37 @@ class BreadcrumbBar: NSView, FFRegionAware {
 
     // MARK: - 右键菜单（任务 B3 保留：复制路径/粘贴路径跳转/在访达中打开/在终端中打开）
 
+    /// 面包屑右键（v0.8.1 Task 3.2 · C-03 场景）：仅路径级操作。
+    /// 骨架与文案取自 `FFDynamicContextMenuBuilder.items(for: .breadcrumbBar)`，
+    /// 顺序（复制路径 → 粘贴路径跳转 → 在访达中打开 → 在终端中打开）在那一处维护。
     override func menu(for event: NSEvent) -> NSMenu? {
+        let titles = FFDynamicContextMenuBuilder.Titles.self
         let menu = NSMenu()
-
-        let copyItem = NSMenuItem(title: "复制路径", action: #selector(copyPathToClipboard), keyEquivalent: "")
-        copyItem.image = FFIcon.template(.copy, size: FFIcon.Metrics.menu)
-        copyItem.target = self
-        menu.addItem(copyItem)
-
-        let pasteItem = NSMenuItem(title: "粘贴路径跳转", action: #selector(pastePathAndNavigate), keyEquivalent: "")
-        pasteItem.image = FFIcon.template(.clipboardPaste, size: FFIcon.Metrics.menu)
-        pasteItem.target = self
-        menu.addItem(pasteItem)
-
-        menu.addItem(.separator())
-
-        let finderItem = NSMenuItem(title: "在访达中打开", action: #selector(openInFinder), keyEquivalent: "")
-        finderItem.image = FFIcon.template(.folder, size: FFIcon.Metrics.menu)
-        finderItem.target = self
-        menu.addItem(finderItem)
-
-        let terminalItem = NSMenuItem(title: "在终端中打开", action: #selector(openInTerminal), keyEquivalent: "")
-        terminalItem.image = FFIcon.template(.terminal, size: FFIcon.Metrics.menu)
-        terminalItem.target = self
-        menu.addItem(terminalItem)
-
+        for item in FFDynamicContextMenuBuilder.items(for: .breadcrumbBar(folderURL: URL(fileURLWithPath: path))) {
+            if item.role == .separator {
+                menu.addItem(.separator())
+                continue
+            }
+            let selector: Selector?
+            switch item.title {
+            case titles.copyPath: selector = #selector(copyPathToClipboard)
+            case titles.pastePathJump: selector = #selector(pastePathAndNavigate)
+            case titles.revealInFinder: selector = #selector(openInFinder)
+            case titles.openInTerminal: selector = #selector(openInTerminal)
+            default: selector = nil
+            }
+            guard let selector else { continue }
+            let menuItem = NSMenuItem(title: item.title, action: selector, keyEquivalent: "")
+            menuItem.target = self
+            switch item.title {
+            case titles.copyPath: menuItem.image = FFIcon.template(.copy, size: FFIcon.Metrics.menu)
+            case titles.pastePathJump: menuItem.image = FFIcon.template(.clipboardPaste, size: FFIcon.Metrics.menu)
+            case titles.revealInFinder: menuItem.image = FFIcon.template(.folder, size: FFIcon.Metrics.menu)
+            case titles.openInTerminal: menuItem.image = FFIcon.template(.terminal, size: FFIcon.Metrics.menu)
+            default: break
+            }
+            menu.addItem(menuItem)
+        }
         return menu
     }
 
@@ -594,22 +691,25 @@ private class BreadcrumbSegmentButton: NSButton {
     }
     private let isCurrent: Bool
     private let isRoot: Bool
+    /// E00：卡头轻量样式（无根图标、11.5pt 次级文字、当前段不上 accent 药丸）。
+    private let isCardHeaderStyle: Bool
     /// 该分段对应的绝对路径（点击时回传）
     let absolutePath: String
     private let displayName: String
 
-    init(name: String, absolutePath: String, isCurrent: Bool, isRoot: Bool) {
+    init(name: String, absolutePath: String, isCurrent: Bool, isRoot: Bool, isCardHeaderStyle: Bool = false) {
         self.displayName = name
         self.absolutePath = absolutePath
         self.isCurrent = isCurrent
         self.isRoot = isRoot
+        self.isCardHeaderStyle = isCardHeaderStyle
         super.init(frame: .zero)
         self.isBordered = false
         self.bezelStyle = .inline
-        self.imagePosition = isRoot ? .imageLeading : .imageOnly
+        self.imagePosition = (isRoot && !isCardHeaderStyle) ? .imageLeading : .imageOnly
         self.translatesAutoresizingMaskIntoConstraints = false
         self.wantsLayer = true
-        self.applySquircleCornerRadius(4)
+        self.applyContinuousCorner(4)
         // Wave2 P0-3：恢复默认焦点环（原 .none 致键盘焦点完全不可见——审计焦点环 §4）
         self.focusRingType = .default
         self.toolTip = absolutePath
@@ -623,9 +723,12 @@ private class BreadcrumbSegmentButton: NSButton {
 
     /// 配置外观（标题颜色/字重 + 根图标）。响应明暗模式切换时也会调用。
     private func configureAppearance() {
-        let color: NSColor = isCurrent ? FFAccent.current : NSColor.secondaryLabelColor
-        let weight: NSFont.Weight = isCurrent ? .semibold : .regular
-        let font = NSFont.systemFont(ofSize: 12, weight: weight)
+        // E00：卡头样式改用低一档的灰阶，避免路径栏跟大标题抢主色。
+        let color: NSColor = isCardHeaderStyle
+            ? NSColor.secondaryLabelColor
+            : (isCurrent ? FFAccent.current : NSColor.secondaryLabelColor)
+        let weight: NSFont.Weight = (isCurrent && !isCardHeaderStyle) ? .semibold : .regular
+        let font = FFDesign.Font.system(isCardHeaderStyle ? 11.5 : 12, weight: weight)
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
@@ -638,7 +741,7 @@ private class BreadcrumbSegmentButton: NSButton {
         self.attributedTitle = NSAttributedString(string: displayName, attributes: attrs)
 
         // 根分段显示图标：根卷用电脑图标，挂载卷用磁盘图标
-        if isRoot {
+        if isRoot && !isCardHeaderStyle {
             // 根卷用显示器、挂载卷用硬盘：Lucide 模板图，contentTintColor 负责染色
             let icon: FFIconName = absolutePath == "/" ? .monitor : .hardDrive
             self.image = FFIcon.template(icon, size: 13)
@@ -682,9 +785,12 @@ private class BreadcrumbSegmentButton: NSButton {
     override func updateLayer() {
         if isCurrent {
             // 当前分段：accent 色淡背景胶囊
-            layer?.backgroundColor = FFAccent.current.withAlphaComponent(0.12).cgColor
+            // E00：卡头当前段不上 accent 药丸（大标题已经强调过）。
+            layer?.backgroundColor = isCardHeaderStyle
+                ? NSColor.clear.cgColor
+                : FFAccent.current.withAlphaComponent(0.12).cgColor
         } else if isHovering {
-            layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+            layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor, in: effectiveAppearance)
         } else {
             layer?.backgroundColor = NSColor.clear.cgColor
         }
@@ -710,6 +816,16 @@ private class BreadcrumbChevronButton: NSButton {
 
     /// 该 chevron 左侧段的绝对路径（点击时弹出其兄弟目录）
     var representedPath: String?
+    /// E00：卡头轻量样式（更小更淡的 chevron）。
+    private var isCardHeaderStyle: Bool = false
+
+    convenience init(isCardHeaderStyle: Bool) {
+        self.init(frame: .zero)
+        self.isCardHeaderStyle = isCardHeaderStyle
+        self.contentTintColor = isCardHeaderStyle ? NSColor.quaternaryLabelColor : NSColor.tertiaryLabelColor
+        // 宽度仍用 14pt 命中区（不再叠一条 10pt 约束，否则与 init(frame:) 的 14 冲突）。
+        self.image = FFIcon.template(.chevronRight, size: isCardHeaderStyle ? 9 : 12)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -718,7 +834,7 @@ private class BreadcrumbChevronButton: NSButton {
         self.imagePosition = .imageOnly
         self.translatesAutoresizingMaskIntoConstraints = false
         self.wantsLayer = true
-        self.applySquircleCornerRadius(3)
+        self.applyContinuousCorner(3)
         // Wave2 P0-3：恢复默认焦点环（原 .none 致键盘焦点完全不可见——审计焦点环 §4）
         self.focusRingType = .default
         self.contentTintColor = NSColor.tertiaryLabelColor
@@ -762,7 +878,9 @@ private class BreadcrumbChevronButton: NSButton {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = isHovering ? NSColor.controlBackgroundColor.cgColor : NSColor.clear.cgColor
+        layer?.backgroundColor = isHovering
+            ? ffLayerColor(NSColor.controlBackgroundColor, in: effectiveAppearance)
+            : NSColor.clear.cgColor
     }
 }
 
@@ -784,7 +902,7 @@ private class BreadcrumbOverflowButton: NSButton {
         self.imagePosition = .imageOnly
         self.translatesAutoresizingMaskIntoConstraints = false
         self.wantsLayer = true
-        self.applySquircleCornerRadius(3)
+        self.applyContinuousCorner(3)
         // Wave2 P0-3：恢复默认焦点环（原 .none 致键盘焦点完全不可见——审计焦点环 §4）
         self.focusRingType = .default
         self.contentTintColor = NSColor.secondaryLabelColor
@@ -827,6 +945,8 @@ private class BreadcrumbOverflowButton: NSButton {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = isHovering ? NSColor.controlBackgroundColor.cgColor : NSColor.clear.cgColor
+        layer?.backgroundColor = isHovering
+            ? ffLayerColor(NSColor.controlBackgroundColor, in: effectiveAppearance)
+            : NSColor.clear.cgColor
     }
 }

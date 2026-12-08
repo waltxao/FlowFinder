@@ -8,6 +8,7 @@
 //
 
 import Cocoa
+import Defaults
 
 // MARK: - Menu Actions
 
@@ -62,6 +63,54 @@ extension MainWindowController: NSMenuItemValidation {
         // 任务 T12: 统一走 DeleteConfirmDialog.confirmDelete（全应用唯一确认入口）
         DeleteConfirmDialog.confirmDelete(fileCount: selectedFiles.count, window: window) { [weak self] in
             self?.activePaneViewModel.deleteSelected()
+        }
+    }
+
+    /// T07（Plan 07）· 永久删除：跳过废纸篓、**每次**强制 .critical 二次确认。
+    ///
+    /// 三条安全约束（缺一条都是事故）：
+    /// ① 绝不读 `delete_confirm_disabled`：那个开关只对「移到废纸篓」有意义，
+    ///    普通删除设了「不再询问」不代表用户同意永久删除；
+    /// ② 默认焦点在「取消」：Enter 永远安全退出，破坏性按钮必须显式点；
+    /// ③ 不可撤销 —— 所以文案必须写清「无法通过废纸篓或 ⌘Z 撤销」。
+    @objc func menuDeleteImmediately(_ sender: Any?) {
+        let selectedFiles = activePaneViewModel.selectedFiles
+        guard !selectedFiles.isEmpty else { NSSound.beep(); return }
+        guard !activePaneViewModel.state.isDeleting else { return }
+        DeleteConfirmDialog.confirmImmediateDelete(
+            fileCount: selectedFiles.count,
+            sampleName: selectedFiles.count == 1 ? selectedFiles[0].name : nil,
+            window: window) { [weak self] in
+            self?.performImmediateDelete(paths: selectedFiles.map { $0.path })
+        }
+    }
+
+    /// 实际执行永久删除（后台逐项 removeItem，汇总失败项后回主线程提示）。
+    private func performImmediateDelete(paths: [String]) {
+        guard !paths.isEmpty else { return }
+        let dirs = Set(paths.map { ($0 as NSString).deletingLastPathComponent })
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var failures: [String] = []
+            for path in paths {
+                do {
+                    try FileManager.default.removeItem(atPath: path)
+                } catch {
+                    failures.append((path as NSString).lastPathComponent)
+                }
+            }
+            for dir in dirs { try? CoreBridge.shared.invalidateCache(path: dir) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.activePaneViewModel.refresh()
+                guard !failures.isEmpty else { return }
+                let alert = NSAlert()
+                alert.messageText = "部分项目未能删除"
+                alert.informativeText = "以下项目因权限不足或正在使用而未被删除：\n"
+                    + failures.prefix(10).joined(separator: "\n")
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "好")
+                if let window = self.window { alert.beginSheetModal(for: window) { _ in } }
+            }
         }
     }
 
@@ -142,7 +191,7 @@ extension MainWindowController: NSMenuItemValidation {
     /// Wave2 P0-2：文本编辑分流——firstResponder 处于文本编辑状态时把标准编辑 action
     /// 转发给文本系统（field editor / 可编辑文本框），返回 true 表示已处理。
     /// 覆盖所有可编辑控件：面板搜索框、内联重命名、新建文件夹弹窗、批量重命名、文件说明等。
-    private func dispatchToTextEditing(action: Selector) -> Bool {
+    func dispatchToTextEditing(action: Selector) -> Bool {
         guard let firstResponder = window?.firstResponder else { return false }
         // NSTextField 编辑中 firstResponder 是其内部 field editor（NSTextView）
         if let textView = firstResponder as? NSTextView {
@@ -204,6 +253,36 @@ extension MainWindowController: NSMenuItemValidation {
         guard !clipboardItems.isEmpty,
               let operation = clipboardOperation else { return }
         performPasteOperation(srcs: clipboardItems, operation: operation)
+    }
+
+    /// T03（Plan 07）· ⌥⌘V「将项目移到这里」：把剪贴板里的文件**移动**到当前目录。
+    ///
+    /// 与 `menuPaste` 的分工：粘贴跟随剪贴板语义（⌘C 复制 / ⌘X 剪切），而移动粘贴**恒为移动** ——
+    /// 用户按 ⌥ 就是在说「不管我是怎么复制的，我要它搬过来」，这与 Finder 的 ⌥⌘V 逐字对齐。
+    ///
+    /// 三条守卫（缺一条都会造成真实事故）：
+    /// ① 文本编辑态不劫持：`firstResponder` 是 NSTextView 时 ⌥⌘V 属于输入法/文本粘贴；
+    /// ② 智能文件夹无真实目录，直接返回；
+    /// ③ 过滤「源已在目标目录内」的自移动：同目录移动会命中冲突预检或产生 0 长度移动，
+    ///    真机表现是弹出一个莫名其妙的冲突面板。
+    /// 触发后清空内部剪贴板（`clipboardItems` / `clipboardOperation`），防止连按误移动第二批。
+    @objc func menuMovePaste(_ sender: Any?) {
+        if dispatchToTextEditing(action: #selector(NSText.paste(_:))) { return }
+        guard SmartFolderActionPolicy.isAllowed(
+            .paste, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
+        let destPath = activePaneViewModel.currentPath
+        var sources = readFileURLsFromGeneralPasteboard()
+        if sources.isEmpty { sources = clipboardItems }
+        guard !sources.isEmpty else { NSSound.beep(); return }
+        // 同目录源过滤：`standardizedFileURL` 收掉 `//` 与 `../`，避免「其实是同一个目录」漏判。
+        let destKey = URL(fileURLWithPath: destPath).standardizedFileURL.path
+        let movable = sources.filter {
+            URL(fileURLWithPath: $0).deletingLastPathComponent().standardizedFileURL.path != destKey
+        }
+        guard !movable.isEmpty else { NSSound.beep(); return }
+        performPasteOperation(srcs: movable, operation: .cut)
+        clipboardItems = []
+        clipboardOperation = nil
     }
 
     /// 粘贴落盘共用实现（既有跨面板粘贴的冲突预检 + 进度栏 + 撤销注册路径）：
@@ -447,19 +526,16 @@ extension MainWindowController: NSMenuItemValidation {
         }
         undoManager?.setActionName(actionName)
         Self.undoRedoQueue.async { [weak self] in
-            let captured = receipts.snapshot()
-            for pair in pairs {
-                guard let receipt = captured[pair.dst] else {
-                    FFDebug.log("[UNDO] 缺少复制凭证，跳过移入废纸篓: \(pair.dst)")
-                    continue
-                }
-                do {
-                    if try !FFCopyUndoPolicy.undo(receipt, remover: FFTrashMover()) {
-                        FFDebug.log("[UNDO] 目标已变化，跳过移入废纸篓: \(pair.dst)")
-                    }
-                } catch {
-                    FFDebug.log("[UNDO] 移到废纸篓失败: \(pair.dst) \(error)")
-                }
+            // v0.8.1 Task 4.1：改走全链原子撤销——预检全部目标凭证，
+            // 中途失败就把已删的从废纸篓搬回去，绝不留「删一半」的中间态。
+            let result = FFCopyUndoBatch.undo(pairs: pairs,
+                                              receipts: receipts.snapshot(),
+                                              remover: FFTrashRestoreMover())
+            if let failure = result.failure {
+                FFDebug.log("[UNDO] 批量撤销失败并已回滚：\(failure)")
+            }
+            if !result.skipped.isEmpty {
+                FFDebug.log("[UNDO] 目标已变化/缺凭证，跳过 \(result.skipped.count) 项")
             }
             DispatchQueue.main.async {
                 self?.refreshPane(.left)
@@ -548,7 +624,17 @@ extension MainWindowController: NSMenuItemValidation {
         guard let side = notification.userInfo?["side"] as? String else { return }
         // 问题12修复：取出右键点击文件路径，传入操作方法做空选兜底
         let clickedPath = notification.userInfo?["clickedPath"] as? String
-        performCrossPaneOperation(side: side, isMove: false, clickedPath: clickedPath)
+        // N06：右键「复制到 ▸ 某张卡」与「选择其他文件夹…」都走这条通知。
+        let destPath = notification.userInfo?["destPath"] as? String
+        if (notification.userInfo?["chooseFolder"] as? Bool) == true {
+            chooseDestinationFolder(sourceSlot: (notification.userInfo?["slot"] as? Int) ?? activePaneSlot,
+                                    isMove: false)
+            return
+        }
+        let slot = (notification.userInfo?["slot"] as? Int) ?? (side == "left" ? 0 : 1)
+        performCrossPaneOperation(side: side, isMove: false, clickedPath: clickedPath,
+                                  destPath: destPath,
+                                  sourceSlot: slot)
     }
 
     @objc func handleFileListMoveToOther(_ notification: Notification) {
@@ -557,7 +643,17 @@ extension MainWindowController: NSMenuItemValidation {
         guard let side = notification.userInfo?["side"] as? String else { return }
         // 问题12修复：取出右键点击文件路径，传入操作方法做空选兜底
         let clickedPath = notification.userInfo?["clickedPath"] as? String
-        performCrossPaneOperation(side: side, isMove: true, clickedPath: clickedPath)
+        // N06：右键「移动到 ▸ 某张卡」与「选择其他文件夹…」都走这条通知。
+        let destPath = notification.userInfo?["destPath"] as? String
+        if (notification.userInfo?["chooseFolder"] as? Bool) == true {
+            chooseDestinationFolder(sourceSlot: (notification.userInfo?["slot"] as? Int) ?? activePaneSlot,
+                                    isMove: true)
+            return
+        }
+        let slot = (notification.userInfo?["slot"] as? Int) ?? (side == "left" ? 0 : 1)
+        performCrossPaneOperation(side: side, isMove: true, clickedPath: clickedPath,
+                                  destPath: destPath,
+                                  sourceSlot: slot)
     }
 
     @objc func handleFileListOpenInOther(_ notification: Notification) {
@@ -578,14 +674,30 @@ extension MainWindowController: NSMenuItemValidation {
     ///   2. 同目录保护——源与目标为同一目录时提示并返回
     ///   3. 改用 parallelMove/parallelCopy 批量接口，解决跨卷 move 失败问题
     ///      （parallelMove 内部对跨卷移动自动回退为复制+删除）
-    private func performCrossPaneOperation(side: String, isMove: Bool, clickedPath: String? = nil) {
-        let sourceVM: PaneViewModel = side == "left" ? leftPaneViewModel : rightPaneViewModel
-        let destVM: PaneViewModel = side == "left" ? rightPaneViewModel : leftPaneViewModel
+    /// N06（2026-12-02）：支持「指定目标目录」与「指定源槽位」。
+    ///
+    /// 旧签名只能落到「对侧面板的 currentPath」，于是三件事都做不到：
+    /// ① 底坞气泡里选中第三张卡的目标；② 右键「移动到 ▸ 某张卡」；
+    /// ③ 面板里「选择其他文件夹…」挑一个不在任何卡里的目录。
+    /// 新增两个可选参数后，目标路径由调用方给出，源槽位也不再被压成左右二元
+    /// （第三栏 = 槽位 2）。其余链路（同目录保护 / 空选兜底 / 冲突 / 撤销 / 进度）
+    /// 一行未动。
+    func performCrossPaneOperation(side: String,
+                                   isMove: Bool,
+                                   clickedPath: String? = nil,
+                                   destPath explicitDestPath: String? = nil,
+                                   sourceSlot explicitSourceSlot: Int? = nil) {
+        let sourceSlot = explicitSourceSlot ?? (side == "left" ? 0 : 1)
+        let sourceVM: PaneViewModel = viewModel(slot: sourceSlot)
+        let destSlot = explicitDestPath == nil ? (sourceSlot == 0 ? 1 : 0) : sourceSlot
+        let destVM: PaneViewModel = viewModel(slot: destSlot)
         // B3 SF-4：目标面板是智能文件夹（只读虚拟目录）时不能复制/移动进去。
-        guard SmartFolderActionPolicy.isAllowed(.paste, isSmartFolder: destVM.isSmartFolder) else {
+        // 用户在 NSOpenPanel 里挑的真实目录不适用这条（那条路径不是虚拟目录）。
+        guard explicitDestPath != nil
+                || SmartFolderActionPolicy.isAllowed(.paste, isSmartFolder: destVM.isSmartFolder) else {
             return
         }
-        let destPath = destVM.currentPath
+        let destPath = explicitDestPath ?? destVM.currentPath
 
         // 问题12修复：同目录保护——源与目标为同一目录，操作无意义
         if sourceVM.currentPath == destPath {
@@ -808,14 +920,149 @@ extension MainWindowController: NSMenuItemValidation {
 
     // MARK: - Menu Bar Cross-Pane Actions
 
+    /// N06：目标气泡里的一项所携带的上下文。
+    /// NSMenuItem.representedObject 要能在 ObjC 侧存活，所以用 NSObject 子类而不是 Swift struct。
+    final class FFCrossPaneTargetPayload: NSObject {
+        let destPath: String?
+        let sourceSlot: Int
+        let isMove: Bool
+        init(destPath: String?, sourceSlot: Int, isMove: Bool) {
+            self.destPath = destPath
+            self.sourceSlot = sourceSlot
+            self.isMove = isMove
+        }
+    }
+
     @objc func menuCopyToOther(_ sender: Any?) {
-        let side = activePane == .left ? "left" : "right"
-        performCrossPaneOperation(side: side, isMove: false)
+        routeCrossPaneShortcut(isMove: false)
     }
 
     @objc func menuMoveToOther(_ sender: Any?) {
-        let side = activePane == .left ? "left" : "right"
-        performCrossPaneOperation(side: side, isMove: true)
+        routeCrossPaneShortcut(isMove: true)
+    }
+
+    /// N06（2026-12-02）：⌘⇧C / ⌘⇧X 与底坞、右键走同一条路由。
+    ///
+    /// 为什么不再直接「送对侧」：三栏之后「对侧」不是一个确定目标，同一张源卡可能有
+    /// 2–5 个可写目录卡（同屏可见 + 轨道堆叠）。规则收敛成一条——
+    /// **目标恰好 1 个就直接执行（保留旧快捷键的零点击手感），否则弹同款目标气泡**。
+    /// 单栏时目标数为 0，同样弹气泡（里面只剩「选择其他文件夹…」），不再静默无反应。
+    private func routeCrossPaneShortcut(isMove: Bool) {
+        let slot = activePaneSlot
+        let targets = dockMoveTargets(sourceSlot: slot)
+        if targets.count == 1, let only = targets.first {
+            performCrossPaneOperation(side: slot == 0 ? "left" : "right",
+                                      isMove: isMove,
+                                      destPath: only.id,
+                                      sourceSlot: slot)
+        } else {
+            presentCrossPaneTargetPicker(isMove: isMove, sourceSlot: slot)
+        }
+    }
+
+    /// 弹「移动到 ▸ / 复制到 ▸」同款目标气泡（右键子菜单与 ⌘⇧X/⌘⇧C 共用一份构建逻辑）。
+    ///
+    /// 用 NSMenu.popUp 而不是 NSPopover：菜单能贴着鼠标点弹出、自带键盘上下选择、
+    /// 点外部自动关闭，与右键子菜单完全同一套交互语义（用户不需要学第二种）。
+    func presentCrossPaneTargetPicker(isMove: Bool, sourceSlot: Int) {
+        let vm = viewModel(slot: sourceSlot)
+        guard !vm.selectedFiles.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let targets = dockMoveTargets(sourceSlot: sourceSlot)
+        let menu = NSMenu(title: isMove ? "移动到" : "复制到")
+        for group in [FFDockMoveTargetGroup.visible, .stacked] {
+            let rows = targets.filter { $0.group == group }
+            guard !rows.isEmpty else { continue }
+            if group == .stacked { menu.addItem(.separator()) }
+            // 分组标题不可点：它是分组说明，不是目标（点它没有任何语义）。
+            let header = NSMenuItem(title: group.title, action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for target in rows {
+                let item = NSMenuItem(title: target.name,
+                                      action: #selector(handleCrossPaneTargetItem(_:)),
+                                      keyEquivalent: "")
+                item.target = self
+                item.representedObject = FFCrossPaneTargetPayload(destPath: target.id,
+                                                                 sourceSlot: sourceSlot,
+                                                                 isMove: isMove)
+                item.toolTip = target.id
+                item.image = FFIcon.template(.folder, size: FFIcon.Metrics.menu)
+                menu.addItem(item)
+            }
+        }
+        if !targets.isEmpty { menu.addItem(.separator()) }
+        let choose = NSMenuItem(title: "选择其他文件夹…",
+                                action: #selector(handleCrossPaneChooseFolderItem(_:)),
+                                keyEquivalent: "")
+        choose.target = self
+        choose.representedObject = FFCrossPaneTargetPayload(destPath: nil,
+                                                            sourceSlot: sourceSlot,
+                                                            isMove: isMove)
+        choose.image = FFIcon.template(.folderPlus, size: FFIcon.Metrics.menu)
+        menu.addItem(choose)
+
+        guard let window = self.window, let host = window.contentView else { return }
+        let screenPoint = NSEvent.mouseLocation
+        let inWindow = window.convertPoint(fromScreen: screenPoint)
+        let inHost = host.convert(inWindow, from: nil)
+        menu.popUp(positioning: nil, at: inHost, in: host)
+    }
+
+    /// 气泡里选中某张目标卡：把它的目录当 destPath 走同一条跨面板链。
+    @objc func handleCrossPaneTargetItem(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? FFCrossPaneTargetPayload,
+              let destPath = payload.destPath else { return }
+        performCrossPaneOperation(side: payload.sourceSlot == 0 ? "left" : "right",
+                                  isMove: payload.isMove,
+                                  destPath: destPath,
+                                  sourceSlot: payload.sourceSlot)
+    }
+
+    /// 气泡里「选择其他文件夹…」：交回 NSOpenPanel（与底坞同一个出口）。
+    @objc func handleCrossPaneChooseFolderItem(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? FFCrossPaneTargetPayload else { return }
+        chooseDestinationFolder(sourceSlot: payload.sourceSlot, isMove: payload.isMove)
+    }
+
+    /// N06（2026-12-02）：底坞「选择其他文件夹…」→ NSOpenPanel → 同一条跨面板移动链。
+    ///
+    /// 为什么不新写一条 IO：冲突预检 / 进度 / 撤销注册 / 失败汇总全在
+    /// performCrossPaneOperation 里，重写一遍必然与既有行为分叉（尤其撤销）。
+    /// 这里只负责「让用户挑一个目录」并把它当 destPath 传进去。
+    func chooseDestinationFolderAndMove(sourceSlot: Int) {
+        chooseDestinationFolder(sourceSlot: sourceSlot, isMove: true)
+    }
+
+    /// 复制版的「选择其他文件夹…」。
+    func chooseDestinationFolderAndCopy(sourceSlot: Int) {
+        chooseDestinationFolder(sourceSlot: sourceSlot, isMove: false)
+    }
+
+    /// N06：挑一个不在任何卡里的目录作为目标（移动 / 复制共用）。
+    func chooseDestinationFolder(sourceSlot: Int, isMove: Bool) {
+        let vm = viewModel(slot: sourceSlot)
+        guard !vm.selectedFiles.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = isMove ? "移动到此" : "复制到此"
+        panel.message = "选择要把 \(vm.selectedFiles.count) 个项目\(isMove ? "移动" : "复制")到的文件夹"
+        if !vm.currentPath.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: vm.currentPath)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        performCrossPaneOperation(side: sourceSlot == 0 ? "left" : "right",
+                                  isMove: isMove,
+                                  destPath: url.path,
+                                  sourceSlot: sourceSlot)
     }
 
     @objc func menuOpenInOther(_ sender: Any?) {
@@ -855,6 +1102,25 @@ extension MainWindowController: NSMenuItemValidation {
         BatchRenameWindowController.shared.showWindow(selectedFiles: selected, paneViewModel: activePaneViewModel)
     }
 
+    // MARK: - v0.8.1 Task 4.4 · 卡片文本编辑（⌘S 原子保存）
+
+    /// 焦点所在的文本编辑卡片：从 firstResponder 沿 superview 链向上找。
+    ///
+    /// 严格按焦点评判——焦点不在编辑卡时 ⌘S 不响应（PLAN 模块 D 第 3 条）。
+    func focusedTextEditorCard() -> FFTextEditorCardView? {
+        guard var view = window?.firstResponder as? NSView else { return nil }
+        while true {
+            if let card = view as? FFTextEditorCardView { return card }
+            guard let parent = view.superview else { return nil }
+            view = parent
+        }
+    }
+
+    @objc func menuSaveFocusedCard(_ sender: Any?) {
+        guard let card = focusedTextEditorCard() else { return }
+        _ = card.saveNow()
+    }
+
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         // Bug 8 修复：先 guard action 非 nil（separator 等无 action 项不会进入此回调，
         // 但仍做防御性检查），避免后续比较中误访问
@@ -863,6 +1129,10 @@ extension MainWindowController: NSMenuItemValidation {
         let hasSelection = !activePaneViewModel.selectedFiles.isEmpty
 
         switch action {
+        case #selector(menuSaveFocusedCard(_:)):
+            // 只在焦点卡是文本编辑卡时可用；没有编辑卡时菜单项置灰。
+            guard let card = focusedTextEditorCard() else { return false }
+            return !card.isReadonly
         case #selector(menuBatchRename(_:)):
             // R4-11：禁用时说明阈值，否则用户只知道「点了没反应」
             let enough = activePaneViewModel.selectedFiles.count >= 2
@@ -873,11 +1143,30 @@ extension MainWindowController: NSMenuItemValidation {
         case #selector(NSText.paste(_:)):
             guard !activePaneViewModel.isSmartFolder else { return false }
             return NSPasteboard.general.availableType(from: [.fileURL, .string]) != nil
+        // T03（Plan 07）：⌥⌘V 移动粘贴的可用性与粘贴同源（有文件剪贴板 + 非智能文件夹），
+        // 但只认**文件** URL：把一段文字「移动」过来没有是语义的。
+        case #selector(menuMovePaste(_:)):
+            guard !activePaneViewModel.isSmartFolder else { return false }
+            return !readFileURLsFromGeneralPasteboard().isEmpty || !clipboardItems.isEmpty
         // B3 SF-4：新建文件夹同理（⇧⌘N 与菜单）。
         case #selector(menuNewFolder(_:)):
             return !activePaneViewModel.isSmartFolder
+        // v0.8.1 Task 4.3：终端抽屉开关态反映在对勾上（菜单项恒可用）。
+        case #selector(menuToggleTerminalDrawer(_:)):
+            // H04：打勾跟活动面板自己的终端状态走（另一侧开着不代表这一侧开着）。
+            item.state = isTerminalOpen(activePane) ? .on : .off
+            return true
         // R4-10：撤销/重做从右键菜单挪回 编辑 菜单后，这里补上状态校验——
         // 否则栈为空时菜单亮着、点了没反应。
+        // Plan 09.3：`‹` `›` `↑` 三个菜单项的可用态与顶栏同源 —— 焦点卡不支持历史导航
+        // （起始页 / 标签管理 / 查重 / 同步 / 预览…）、或已到栈底 / 根目录时置灰，
+        // 免得菜单亮着点下去毫无反应。
+        case #selector(menuGoBack(_:)):
+            return topBarContextDescriptor().canGoBack
+        case #selector(menuGoForward(_:)):
+            return topBarContextDescriptor().canGoForward
+        case #selector(menuGoUp(_:)):
+            return topBarContextDescriptor().canGoUp
         case NSSelectorFromString("undo:"):
             return ffUndoManager.canUndo
         case NSSelectorFromString("redo:"):
@@ -895,7 +1184,7 @@ extension MainWindowController: NSMenuItemValidation {
             return !isSinglePaneMode && (activePaneViewModel.selectedFiles.first?.isDirectory ?? false)
         // Wave2 P0-4：「显示隐藏文件」菜单项展示当前开关状态（对勾）
         case #selector(menuToggleHiddenFiles(_:)):
-            item.state = UserDefaults.standard.bool(forKey: FFUserDefaultsKeys.showHiddenFiles) ? .on : .off
+            item.state = Defaults[.showHiddenFiles] ? .on : .off
             return true
         // Bug 8 修复：对需要选中文本才能生效的菜单项做防御性校验，避免无选中时误触导致后续 nil 访问
         // Wave2 P0-2：剪切/复制已改标准 selector（copy:/cut:），校验同步跟随；
@@ -919,6 +1208,9 @@ extension MainWindowController: NSMenuItemValidation {
                                                      isSmartFolder: activePaneViewModel.isSmartFolder)
         // 内联重命名仅支持单选，多选时菜单项应禁用（审查 Minor 1），
         // 与 menuRename action 内 count == 1 的前置校验保持一致
+        // v0.8.1 Task 2.3：AI 输入条常开可点（打开/关闭由它自己判断）。
+        case #selector(menuAICommand(_:)):
+            return true
         case #selector(menuRename(_:)):
             return activePaneViewModel.selectedFiles.count == 1
         default:
@@ -939,8 +1231,7 @@ extension MainWindowController: NSMenuItemValidation {
     @objc func menuToggleHiddenFiles(_ sender: Any?) {
         // Wave2 P0-4：接通真实状态翻转（与 PaneToolbar.toggleShowHidden 同一路径）：
         // 状态存 UserDefaults + 广播 refreshHiddenFiles（两面板重新过滤刷新）
-        let current = UserDefaults.standard.bool(forKey: FFUserDefaultsKeys.showHiddenFiles)
-        UserDefaults.standard.set(!current, forKey: FFUserDefaultsKeys.showHiddenFiles)
+        Defaults[.showHiddenFiles].toggle()
         NotificationCenter.default.post(name: .refreshHiddenFiles, object: nil)
     }
 
@@ -948,16 +1239,25 @@ extension MainWindowController: NSMenuItemValidation {
         activePaneViewModel.refresh()
     }
 
+    // Plan 09.3（2026-12-07）· 菜单导航与顶栏 / 快捷键收口到**同一条**链路。
+    //
+    // 缺陷：这三个动作原先一律打 `activePaneViewModel`（= `activePane` 那一侧的面板）。
+    // 卡片流接管期同侧双卡同屏时，`activePane` 记的是**标签归属槽位**，而用户眼睛盯着的是
+    // **渲染焦点卡**（见 `containerSlot(forCardID:)` 的 B01 注释）。两者分叉时，用户按 ⌘↑
+    // 会把另一张卡的目录退掉 —— 与 09.2 修掉的顶栏哑按钮是同一类「点错对象」。
+    //
+    // 现在三个入口共用 `topBarGoBack/Forward/Up`：它们内部按 `focusedFolderNavigationSlot()`
+    // 解析目标，工具卡聚焦时自动忽略（不越权去动背后隐藏面板）。
     @objc func menuGoBack(_ sender: Any?) {
-        _ = activePaneViewModel.goBack()
+        _ = topBarGoBack()
     }
 
     @objc func menuGoForward(_ sender: Any?) {
-        _ = activePaneViewModel.goForward()
+        _ = topBarGoForward()
     }
 
     @objc func menuGoUp(_ sender: Any?) {
-        activePaneViewModel.goUp()
+        _ = topBarGoUp()
     }
 
     @objc func menuGoDesktop(_ sender: Any?) {
@@ -979,16 +1279,58 @@ extension MainWindowController: NSMenuItemValidation {
         activePaneViewModel.navigate(to: FileManager.default.homeDirectoryForCurrentUser.path)
     }
 
+    /// v0.8.1 Task 2.3：⌘K / 工具菜单 / 底坞 ✦ 圆钮的统一入口。
+    @objc func menuAICommand(_ sender: Any?) {
+        guard let bar = detailsBar(for: activePane) else { return }
+        bar.toggleAICommandBar()
+        syncAIModeAcrossPanes()
+    }
+
+    /// Kill Switch：右键底坞 ✦ → 关闭所有后台索引、卸载模型句柄、熄灭 AI 光效。
+    @objc func menuToggleLocalAIKillSwitch(_ sender: Any?) {
+        let next = !Defaults[.localAIEnabled]
+        setLocalAIEnabled(next)
+    }
+
+    /// 全栏统一 AI 开关状态（左右栏圆钮 + AI 条图标 + placeholder）。
+    func syncAIModeAcrossPanes() {
+        let enabled = Defaults[.localAIEnabled]
+        for side in PaneSide.allCases {
+            guard let bar = detailsBar(for: side) else { continue }
+            bar.setLocalAIEnabled(enabled)
+        }
+        leftToolsModule?.setLocalAIEnabled(enabled)
+        rightToolsModule?.setLocalAIEnabled(enabled)
+    }
+
+    /// Kill Switch 落地：先关 AI 条，再切状态，最后把焦点还给文件列表。
+    func setLocalAIEnabled(_ enabled: Bool) {
+        Defaults[.localAIEnabled] = enabled
+        for side in PaneSide.allCases {
+            guard let bar = detailsBar(for: side) else { continue }
+            if !enabled, bar.isAICommandOpen { bar.closeAICommandBar() }
+            bar.setLocalAIEnabled(enabled)
+        }
+        leftToolsModule?.setLocalAIEnabled(enabled)
+        rightToolsModule?.setLocalAIEnabled(enabled)
+        // 架构文档 :167：Kill Switch 熄灭 AI 光效 —— 索引与模型句柄由 Phase 5 接管，
+        // 本 Task 只负责状态位与 UI 光效，占位出口在 FFLocalAIKillSwitch。
+        FFLocalAIKillSwitch.shared.apply(enabled: enabled)
+    }
+
     @objc func menuConnectServer(_ sender: Any?) {
         guard let window = window else { return }
         let dialog = ConnectServerDialog { result in
-            guard let url = result.smbURL() else { return }
-            SMBBridge.shared.mount(url: url.absoluteString) { mountResult in
+            // N07：SMB / FTP / WebDAV 走 NetFS，SFTP 走 sshfs，统一入口在 FFNetworkMountService。
+            let request = result.mountRequest()
+            guard let url = result.mountURL() else { return }
+            FFNetworkMountService.shared.mount(request) { mountResult in
                 DispatchQueue.main.async {
                     switch mountResult {
                     case .success(let mountedPath):
                         // 批次 1 B1-08：勾选「下次自动连接」的连接写入持久列表
-                        if result.autoConnect {
+                        // （持久重连链目前只覆盖 SMB，其余协议按需连接。）
+                        if result.autoConnect, result.`protocol` == .smb {
                             FFSMBConnectionStore.save(FFSavedSMBConnection(
                                 url: url.absoluteString,
                                 mountPoint: nil,
@@ -1053,28 +1395,25 @@ extension MainWindowController: NSMenuItemValidation {
     }
 
     @objc func menuShowWelcome(_ sender: Any?) {
-        OnboardingWindowController.shared.show(force: true)
+        // L1 第三轴批 4：帮助菜单「欢迎使用 FlowFinder」改为工具标签页。
+        // 首次启动引导窗口（AppDelegate.showIfNeeded）保留为独立机制。
+        _ = AppCoordinator.shared.openTool(.welcome, in: self)
     }
 
+    /// Q03（2026-12-03 用户裁定·搜索重构）：⌘F 不再开居中模态浮层。
+    ///
+    /// 新语义分两档（与计划逐字一致）：
+    /// - 焦点在目录卡上 → 底坞主胶囊原地变成本目录过滤条（实时、零延迟）；
+    /// - 焦点不在目录卡上（顶栏 / 总览等）→ 与 ⌘⇧F 同路，顶栏原地展开搜索胶囊。
     @objc func menuSearch(_ sender: Any?) {
-        let toolbar = activePane == .left ? leftPaneToolbar : rightPaneToolbar
-        toolbar?.focusSearchField()
+        if focusFolderCardFilterIfPossible() { return }
+        expandTopBarSearch()
     }
 
-    /// Wave2 P1：全局搜索面板（⌘⇧F，原 ⌘F 行为）
+    /// Q03：⌘⇧F = 顶栏原地展开搜索胶囊（264pt / 窄窗 196pt）+ 360pt 玻璃下拉。
     @objc func menuGlobalSearch(_ sender: Any?) {
-        // B3 I6：智能文件夹的 currentPath 是 `.savedSearch` 文件，不是搜索根；
-        // 传空路径让搜索面板回到「全部范围」。
-        let path = SmartFolderActionPolicy.directoryPath(
-            activePaneViewModel.currentPath,
-            isSmartFolder: activePaneViewModel.isSmartFolder) ?? ""
-        SearchPanelController.shared.onNavigateToPath = { [weak self] resultPath in
-            self?.activePaneViewModel.navigate(to: (resultPath as NSString).deletingLastPathComponent,
-                                               selecting: resultPath)
-        }
-        SearchPanelController.shared.showPanel(initialQuery: "", searchPath: path)
+        expandTopBarSearch()
     }
-
     /// Wave2 P1：⌥⌘C 拷贝路径——多选时每行一个路径，写入系统剪贴板
     @objc func menuCopyPaths(_ sender: Any?) {
         let paths = activePaneViewModel.selectedFiles.map { $0.path }
@@ -1093,8 +1432,10 @@ extension MainWindowController: NSMenuItemValidation {
         // 智能文件夹没有可扫描的真实目录（path 是 `.savedSearch` 文件）。
         guard SmartFolderActionPolicy.isAllowed(
             .directoryTool, isSmartFolder: activePaneViewModel.isSmartFolder) else { return }
-        // 工具默认作用于当前活动面板目录，而不是把用户丢回主目录。
-        DuplicateScanWindowController.shared.showWindow(scanPath: activePaneViewModel.state.path)
+        // L1 第三轴批 1：查重改为工具标签页，走 Coordinator 显式传本窗口。
+        // 扫描路径仍预填当前活动面板目录（由工具页从宿主反查后写入）。
+        FFDuplicateScanToolPage.shared.pendingScanPath = activePaneViewModel.state.path
+        _ = AppCoordinator.shared.openTool(.duplicateScan, in: self)
     }
 
     // MARK: - J3-10 批量整理
@@ -1107,55 +1448,179 @@ extension MainWindowController: NSMenuItemValidation {
     }
 
     /// 弹出整理预览 Sheet；目录为空 / 读取失败 / 无可整理文件时以 sheet alert 提示。
+    ///
+    /// N01：此入口原先进旧 AppKit `FFOrganizeSheet`（自绘灰底表格，与全站玻璃 Sheet 不一致）。
+    /// 现在统一走 `FFQuickOrganizeRouter` + `FFQuickOrganizeSheet`：
+    /// 默认动作取「按类型整理」（与旧 Sheet 默认的「按类型」一致），
+    /// 用户可在 Sheet 内的规则胶囊里切到「按日期 / 批量重命名 / 清理重复 / 发票归集」，
+    /// 切换时通过 `replan` 重算 Plan-Diff——旧 Sheet 的「模式下拉」语义被完整保留。
     func presentOrganizeSheet(for viewModel: PaneViewModel) {
+        presentOrganizeSheet(for: viewModel, defaultAction: .byFileType)
+    }
+
+    /// 带默认动作的整理入口（右键菜单与工具页可按语义给不同起点）。
+    func presentOrganizeSheet(for viewModel: PaneViewModel,
+                              defaultAction: FFQuickOrganizeAction) {
         let directory = viewModel.currentPath
-        func infoAlert(_ text: String, critical: Bool = false) {
-            let alert = NSAlert()
-            alert.messageText = "批量整理"
-            alert.informativeText = text
-            alert.alertStyle = critical ? .critical : .informational
-            alert.addButton(withTitle: "好")
-            if let window = window { alert.beginSheetModal(for: window) { _ in } }
-        }
         // 智能文件夹的 path 是 `.savedSearch` 文件，不是可扫描/整理的目录。
         guard SmartFolderActionPolicy.isAllowed(
             .directoryTool, isSmartFolder: viewModel.isSmartFolder) else {
-            infoAlert("智能文件夹没有可整理的真实目录。")
+            presentOrganizeInfo("智能文件夹没有可整理的真实目录。")
             return
         }
         guard !directory.isEmpty else {
-            infoAlert("请先进入要整理的文件夹。")
+            presentOrganizeInfo("请先进入要整理的文件夹。")
             return
         }
         let entries: [FileEntry]
         do {
             entries = try FFOrganizePlanner.candidates(inDirectory: directory)
         } catch {
-            infoAlert("无法读取目录内容：\(error.localizedDescription)", critical: true)
+            presentOrganizeInfo("无法读取目录内容：\(error.localizedDescription)", critical: true)
             return
         }
         guard !entries.isEmpty else {
-            infoAlert("当前目录没有可整理的文件（子文件夹与隐藏文件不参与）。")
+            presentOrganizeInfo("当前目录没有可整理的文件（子文件夹与隐藏文件不参与）。")
             return
         }
-        let sheet = FFOrganizeSheet(directory: directory, entries: entries)
-        sheet.onExecute = { [weak viewModel] plan, dir in
-            viewModel?.performOrganize(plan: plan, directory: dir)
+
+        let router = FFQuickOrganizeRouter(thirdParty: FFThirdPartyOrganizeCompiler())
+        let config = FFAISettings.load()
+        let url = URL(fileURLWithPath: directory)
+        Task { @MainActor [weak self, weak viewModel] in
+            guard let self, let viewModel else { return }
+            do {
+                let (engine, diff) = try await router.buildPlan(action: defaultAction,
+                                                                directory: url,
+                                                                entries: entries,
+                                                                aiConfig: config)
+                guard !diff.items.isEmpty || !diff.skipped.isEmpty else {
+                    self.presentOrganizeInfo("没有需要整理的文件。")
+                    return
+                }
+                let preview = FFQuickOrganizePreview.make(action: defaultAction, diff: diff)
+                let sheet = FFQuickOrganizeSheet(directory: directory,
+                                                 action: defaultAction,
+                                                 preview: preview,
+                                                 diff: diff)
+                sheet.replan = { next in
+                    let (_, nextDiff) = try await router.buildPlan(action: next,
+                                                                   directory: url,
+                                                                   entries: entries,
+                                                                   aiConfig: config)
+                    return nextDiff
+                }
+                sheet.onExecute = { [weak viewModel] planDiff, dir in
+                    // 出口是 Plan-Diff；本地规则产出的 move 项走既有执行器（整批一次 ⌘Z）。
+                    viewModel?.performOrganize(plan: planDiff.legacyPlan(), directory: dir)
+                }
+                if let window = self.window { sheet.beginSheetModal(for: window) }
+                FFDebug.log("[ORGANIZE] legacy-entry action=\(defaultAction.rawValue) engine=\(engine.rawValue) items=\(diff.items.count)")
+            } catch let error as FFQuickOrganizeError {
+                self.presentOrganizeInfo(error.localizedMessage, critical: true)
+            } catch let error as FFPlanDiffError {
+                self.presentOrganizeInfo(error.localizedMessage, critical: true)
+            } catch let error as FFThirdPartyAIError {
+                self.presentOrganizeInfo(error.localizedMessage, critical: true)
+            } catch {
+                self.presentOrganizeInfo("生成整理计划失败：\(error.localizedDescription)", critical: true)
+            }
         }
-        if let window = window {
-            sheet.beginSheetModal(for: window)
+    }
+
+    // MARK: - v0.8.1 Task 5.2 ·「快捷整理」本地规则优先路由器
+
+    /// AI 条「⚡ 快捷整理」与右键快捷整理的统一出口：先本地规则，语义动作才按配置路由 AI。
+    /// 计划生成后一律进 FFOrganizeSheet 逐行确认，绝不直接写盘。
+    func presentQuickOrganize(action: FFQuickOrganizeAction, for viewModel: PaneViewModel) {
+        let directory = viewModel.currentPath
+        guard SmartFolderActionPolicy.isAllowed(.directoryTool, isSmartFolder: viewModel.isSmartFolder),
+              !directory.isEmpty else { return }
+        let entries: [FileEntry]
+        do {
+            entries = try FFOrganizePlanner.candidates(inDirectory: directory)
+        } catch {
+            presentOrganizeInfo("无法读取目录内容：\(error.localizedDescription)", critical: true)
+            return
         }
+        guard !entries.isEmpty else {
+            presentOrganizeInfo("当前目录没有可整理的文件（子文件夹与隐藏文件不参与）。")
+            return
+        }
+        // 第三方 API 编译器在 Task 5.3 接上：本地 AI 尚无生成模型，仍走 FFUnavailableAICompiler，
+        // 但错误文案会明确说「本地 AI 模型尚未就绪」，不会被当成第三方失败。
+        let router = FFQuickOrganizeRouter(thirdParty: FFThirdPartyOrganizeCompiler())
+        let config = FFAISettings.load()
+        let url = URL(fileURLWithPath: directory)
+        Task { @MainActor [weak self, weak viewModel] in
+            guard let self, let viewModel else { return }
+            do {
+                let (engine, diff) = try await router.buildPlan(action: action,
+                                                               directory: url,
+                                                               entries: entries,
+                                                               aiConfig: config)
+                guard !diff.items.isEmpty || !diff.skipped.isEmpty else {
+                    self.presentOrganizeInfo("没有需要整理的文件。")
+                    return
+                }
+                // E05：整理预览换成 SwiftUI 玻璃 Sheet（FFQuickOrganizeSheet 继承 FFModalSheet，
+                // 保持既有的 sheet 圆角 / 遮罩 / Esc 取消语义）。
+                let preview = FFQuickOrganizePreview.make(action: action, diff: diff)
+                let sheet = FFQuickOrganizeSheet(directory: directory,
+                                                 action: action,
+                                                 preview: preview,
+                                                 diff: diff)
+                sheet.replan = { [weak self] next in
+                    guard self != nil else { return diff }
+                    let (_, nextDiff) = try await router.buildPlan(action: next,
+                                                                   directory: url,
+                                                                   entries: entries,
+                                                                   aiConfig: config)
+                    return nextDiff
+                }
+                sheet.onExecute = { [weak viewModel] planDiff, dir in
+                    viewModel?.performOrganize(plan: planDiff.legacyPlan(), directory: dir)
+                }
+                if let window = self.window { sheet.beginSheetModal(for: window) }
+                FFDebug.log("[ORGANIZE] action=\(action.rawValue) engine=\(engine.rawValue) items=\(diff.items.count) aiCalls=\(router.aiCallCount)")
+            } catch let error as FFQuickOrganizeError {
+                self.presentOrganizeInfo(error.localizedMessage, critical: true)
+            } catch let error as FFPlanDiffError {
+                self.presentOrganizeInfo(error.localizedMessage, critical: true)
+            } catch let error as FFThirdPartyAIError {
+                // 「还没填 Key / Base URL 写错 / 超时」都要原样告诉用户下一步怎么做。
+                self.presentOrganizeInfo(error.localizedMessage, critical: true)
+            } catch {
+                self.presentOrganizeInfo("生成整理计划失败：\(error.localizedDescription)", critical: true)
+            }
+        }
+    }
+
+    /// 统一的 sheet alert（整理相关的提示都走这里，避免每处各写一份 NSAlert）。
+    private func presentOrganizeInfo(_ text: String, critical: Bool = false) {
+        let alert = NSAlert()
+        alert.messageText = "快捷整理"
+        alert.informativeText = text
+        alert.alertStyle = critical ? .critical : .informational
+        alert.addButton(withTitle: "好")
+        if let window { alert.beginSheetModal(for: window) { _ in } }
     }
 
     @objc func menuTaskPanel(_ sender: Any?) {
-        TaskPanelWindowController.shared.showWindow()
+        // L1 第三轴批 2：任务中心改为工具标签页，窗口显式传参。
+        _ = AppCoordinator.shared.openTool(.taskCenter, in: self)
+    }
+
+    /// G10：应用菜单「检查更新…」的落点。
+    @objc func menuCheckForUpdates(_ sender: Any?) {
+        FFUpdater.shared.checkForUpdates(presentingFrom: window)
     }
 
     @objc func menuSettings(_ sender: Any?) {
-        // B1：优先作为工具标签打开；失败再回退旧设置窗口。
-        if !openToolTab(.settings) {
-            SettingsWindowController.shared.showWindow()
-        }
+        // P02-3（2026-12-03）：设置只保留**一套**（SwiftUI 设置卡）。
+        // 原来「失败再回退旧 AppKit 设置窗」的分支已删除：回退路径本身就是
+        // 「同一个功能两套 UI」的源头，且旧窗正在被停用。
+        _ = AppCoordinator.shared.openTool(.settings, in: self)
     }
 
     /// 需求 #3：手动复查文件访问权限（拒绝后可在系统设置里勾选，再回来点这个）
@@ -1192,9 +1657,11 @@ extension MainWindowController: NSMenuItemValidation {
         NSWorkspace.shared.open(url)
     }
 
-    /// Wave2 P1：帮助菜单「键盘快捷键」——打开设置窗口并选中快捷键分区
+    /// Wave2 P1：帮助菜单「键盘快捷键」——打开设置卡并直达快捷键分区。
+    /// P02-3（2026-12-03）：改为「写目标分区 → 开 SwiftUI 设置卡」，不再开旧 AppKit 窗。
     @objc func menuKeyboardShortcutsHelp(_ sender: Any?) {
-        SettingsWindowController.shared.showShortcutsSection()
+        FFSettingsNavigationState.shared.requestedCategory = .shortcuts
+        _ = AppCoordinator.shared.openTool(.settings, in: self)
     }
 
     // MARK: - Helpers
@@ -1216,45 +1683,13 @@ extension MainWindowController: NSMenuItemValidation {
         rightPaneViewModel.progressBarsCollapsed = { [weak self] in self?.hideProgressBar() }
     }
 
-    /// 展开底部进度栏（高度从 0 动画到 28pt 并显示）
-    /// - Parameter animated: 是否使用动画展开
-    private func showProgressBar(animated: Bool = true) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.taskProgressBar.isHidden = false
-            if animated {
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = FFMotion.animationDuration(0.2)
-                    context.allowsImplicitAnimation = true
-                    self.taskProgressBarHeightConstraint.animator().constant = TaskProgressBar.height
-                    self.taskProgressBar.layoutSubtreeIfNeeded()
-                }, completionHandler: nil)
-            } else {
-                self.taskProgressBarHeightConstraint.constant = TaskProgressBar.height
-            }
-        }
-    }
+    /// N06（2026-12-02）：底部进度栏退役后的展开钩子 —— 幂等空操作。
+    /// `PaneViewModel.progressBarsExpanded/Collapsed` 仍会调用它（批量移动内部时序依赖），
+    /// 但进度展示已由顶栏 `FFTaskRingButton` + `FFTaskPopoverSwiftUIView` 承担。
+    private func showProgressBar(animated: Bool = true) {}
 
-    /// 收起底部进度栏（高度从 28 动画回 0 并隐藏）
-    /// - Parameter animated: 是否使用动画收起
-    private func hideProgressBar(animated: Bool = true) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            if animated {
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = FFMotion.animationDuration(0.2)
-                    context.allowsImplicitAnimation = true
-                    self.taskProgressBarHeightConstraint.animator().constant = 0
-                    self.taskProgressBar.layoutSubtreeIfNeeded()
-                }, completionHandler: {
-                    self.taskProgressBar.isHidden = true
-                })
-            } else {
-                self.taskProgressBarHeightConstraint.constant = 0
-                self.taskProgressBar.isHidden = true
-            }
-        }
-    }
+    /// N06：同上，收起钩子也退役为幂等空操作。
+    private func hideProgressBar(animated: Bool = true) {}
 
     /// 菜单栏「显示 → 显示列」的点击处理（2026-10-20 #3）。
     ///
@@ -1264,6 +1699,137 @@ extension MainWindowController: NSMenuItemValidation {
         FFListColumnMenu.handleSelection(sender)
     }
 
+
+
+    // MARK: - v0.8.1 Task 4.3 · 内置终端抽屉
+
+    /// ⌘' / 工具菜单「内置终端」：开合活动面板底部的 PTY 抽屉。
+    ///
+    /// 只做状态翻转，真正的落位（底坞抬到 144pt、列表加 136pt 避让、shell 切目录）
+    /// 全部在 `setTerminalDrawerOpen` 里，保证菜单、快捷键、抽屉关闭钮三个入口行为一致。
+    @objc func menuToggleTerminalDrawer(_ sender: Any?) {
+        setTerminalDrawerOpen(!isTerminalOpen(activePane), for: activePane, animated: true)
+    }
+    // MARK: - v0.8.1 Task 3.1 · Drop Stack 迁入与撤销
+
+    /// 暂存篮「全部迁入焦点卡」：把篮里每一项移进当前活动面板目录，并注册 ⌘Z 回滚。
+    ///
+    /// 三条纪律：
+    /// 1. 只把**成功**的配对写进撤销闭包——失败项绝不进，否则 ⌘Z 会去移一个没迁成功的路径；
+    /// 2. 走与普通移动完全一致的 `undoMoveBack` / `redoMove` 链路，不引入第二套撤销语义；
+    /// 3. 迁完刷新两栏 + 暂存篮（失败项留在篮里，由用户处置）。
+    func flushDropStack(_ stackView: FFDropStackView) {
+        guard !stackView.store.isEmpty else { return }
+        let destination = activePaneViewModel.currentPath
+        guard !destination.isEmpty else { return }
+        let mover: FFDropStackMover = { src, dst in
+            do {
+                try CoreBridge.shared.moveFile(src: src, dst: dst)
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+
+        Self.undoRedoQueue.async { [weak self, weak stackView] in
+            guard let stackView else { return }
+            let result = stackView.store.flush(into: destination, mover: mover)
+            DispatchQueue.main.async { [weak self, weak stackView] in
+                guard let self, let stackView else { return }
+                stackView.refresh()
+                self.refreshPane(.left)
+                self.refreshPane(.right)
+
+                if result.didMoveAnything {
+                    let pairs = result.pairs
+                    let actionName = "暂存迁入 \(pairs.count) 个项目"
+                    self.ffUndoManager.registerUndo(withTarget: self) { ctrl in
+                        ctrl.undoMoveBack(pairs: pairs, actionName: actionName)
+                    }
+                    self.ffUndoManager.setActionName(actionName)
+                }
+
+                if !result.failures.isEmpty {
+                    let detail = result.failures.prefix(3)
+                        .map { "\(($0.path as NSString).lastPathComponent)：\($0.reason)" }
+                        .joined(separator: "\n")
+                    self.showError(error: NSError(
+                        domain: "FlowFinder", code: -1,
+                        userInfo: [NSLocalizedDescriptionKey:
+                                   "\(result.failures.count) 项未能迁入（已留在暂存篮）：\n\(detail)"]))
+                }
+            }
+        }
+    }
+
+    // MARK: - v0.8.1 Task 4.2 · Drop Stack 打包为 ZIP
+
+    /// 暂存篮「打包为 ZIP」：把篮里每一项打进焦点卡目录下的 `DropStack-yyyyMMdd-HHmm.zip`。
+    ///
+    /// 三条纪律：
+    /// 1. 目标文件已存在时不覆盖——改名加 `-2` 直到不冲突（打包是用户主动动作，
+    ///    但静默覆盖别人的 zip 是不可接受的副作用）；
+    /// 2. 打包成功**不清空**暂存篮：文件还在原处，用户可能要继续迁入；清空是「清空」菜单的事；
+    /// 3. 失败弹 sheet 说明原因，不留下半成品 zip（Rust 侧失败即不 finish，文件可能残留，
+    ///    这里主动清掉空壳）。
+    func zipDropStack(_ stackView: FFDropStackView) {
+        guard !stackView.store.isEmpty else { return }
+        let destinationDirectory = activePaneViewModel.currentPath
+        guard !destinationDirectory.isEmpty else { return }
+        let sources = stackView.store.items.map { $0.path }
+
+        Self.undoRedoQueue.async { [weak self, weak stackView] in
+            var target = (destinationDirectory as NSString)
+                .appendingPathComponent(FFArchiveService.suggestedZipName())
+            var suffix = 2
+            while FileManager.default.fileExists(atPath: target) {
+                let base = FFArchiveService.suggestedZipName()
+                let ext = (base as NSString).pathExtension
+                let stem = (base as NSString).deletingPathExtension
+                target = (destinationDirectory as NSString)
+                    .appendingPathComponent("\(stem)-\(suffix).\(ext)")
+                suffix += 1
+                if suffix > 99 { break }
+            }
+
+            do {
+                let count = try FFArchiveService.create(sources: sources, destination: target)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.refreshPane(.left)
+                    self.refreshPane(.right)
+                    FFDebug.log("[DROPSTACK] 已打包 \(count) 项 → \(target)")
+                }
+            } catch {
+                // 失败时清掉可能残留的空壳 zip（Rust 在 add_file 中途失败不会 finish）。
+                try? FileManager.default.removeItem(atPath: target)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    let alert = NSAlert()
+                    alert.messageText = "打包失败"
+                    alert.informativeText = error.localizedDescription
+                    alert.alertStyle = .warning
+                    alert.addButton(withTitle: "好")
+                    if let window = self.window {
+                        alert.beginSheetModal(for: window) { _ in }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 自己作为唯一订阅者：暂存篮发意图，本窗口执行。
+    @objc func handleDropStackZipRequest(_ note: Notification) {
+        guard let stackView = note.object as? FFDropStackView,
+              stackView === sidebarView.dropStackView else { return }
+        zipDropStack(stackView)
+    }
+    /// 自己作为唯一订阅者：暂存篮发意图，本窗口执行（多窗口时 object 判等过滤）。
+    @objc func handleDropStackFlushRequest(_ note: Notification) {
+        guard let stackView = note.object as? FFDropStackView,
+              stackView === sidebarView.dropStackView else { return }
+        flushDropStack(stackView)
+    }
     func showError(error: Error) {
         let alert = NSAlert()
         alert.messageText = "错误"
@@ -1273,4 +1839,3 @@ extension MainWindowController: NSMenuItemValidation {
         if let window = window { alert.beginSheetModal(for: window) { _ in } }
     }
 }
-

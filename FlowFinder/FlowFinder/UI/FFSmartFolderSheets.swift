@@ -308,6 +308,8 @@ struct SpotlightIndexStatus: Equatable {
 /// Spotlight 计数实现：统计已索引的本地卷，命中超过上限即收口；
 /// 部分卷未索引时在数字后附说明（不再禁用计数）。
 final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
+    var noteTokens: [FFNoteSelectorToken] = []
+
     /// 与结果页的显示上限一致；超过后不追求精确数。
     static let maxCount = 5000
 
@@ -365,12 +367,8 @@ final class SmartFolderSpotlightCounter: NSObject, SmartFolderHitCounting {
         query.searchScopes = status.searchScopes
         query.notificationBatchingInterval = 0.2
         self.query = query
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(queryDidUpdate(_:)),
-            name: .NSMetadataQueryDidUpdate, object: query)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(queryDidFinish(_:)),
-            name: .NSMetadataQueryDidFinishGathering, object: query)
+        noteTokens.append(ffObserveSelector(.NSMetadataQueryDidUpdate, selector: #selector(queryDidUpdate(_:)), object: query))
+        noteTokens.append(ffObserveSelector(.NSMetadataQueryDidFinishGathering, selector: #selector(queryDidFinish(_:)), object: query))
         query.start()
     }
 
@@ -520,6 +518,9 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         case failed(String)
     }
 
+    /// N07 步骤 2：透明标题栏后 contentView 覆盖整窗，内容顶部需让出的高度。
+    static let titlebarInset: CGFloat = 28
+
     let action: SmartFolderSaveAction
     private let editingFolder: SmartFolder?
     private let service: SmartFolderService
@@ -668,10 +669,18 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     override func loadWindow() {
         guard window == nil else { return }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
-                              styleMask: [.titled, .closable],
+                              styleMask: [.titled, .closable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = action == .create ? "新建智能文件夹" : "编辑智能文件夹"
+        // N07 步骤 2：与 FFModalSheet / FFTagRemovalSheet 统一视觉口径 —— 透明标题栏 +
+        // 12pt 连续曲率实体背景。此前 contentView 是裸 NSView，同一应用里智能文件夹编辑器
+        // 与其它 sheet 的圆角/底色不一致。
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = NSColor.windowBackgroundColor
+        window.setAccessibilityTitle(window.title)
         window.delegate = self
         self.window = window
         buildContent(in: window)
@@ -765,13 +774,19 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentStack = stack
 
-        let content = NSView()
+        // N07 步骤 2：内容容器换成 FFDynamicBackgroundView（12pt 连续曲率 + 动态窗口底色），
+        // 与 FFModalSheet / FFTagRemovalSheet 同源。stack 上边距额外让出透明标题栏高度。
+        let content = FFDynamicBackgroundView()
+        content.fillCornerRadius = FFDesignTokens.Modal.cornerRadius
         content.addSubview(stack)
         window.contentView = content
+        // 透明标题栏 + fullSizeContentView 时 contentView 覆盖整个窗口，
+        // 内容需自行让出标题栏高度（28pt 为 macOS 标准 titlebar 高度）。
+        let titlebarInset = Self.titlebarInset
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20 + titlebarInset),
             stack.widthAnchor.constraint(equalToConstant: 512),
             messageLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             hitCountLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -780,7 +795,7 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         // 两段式测量：先撑高量出内容高度，再收口到实际高度。
         window.setContentSize(NSSize(width: 560, height: 2000))
         content.layoutSubtreeIfNeeded()
-        let height = stack.fittingSize.height + 40
+        let height = stack.fittingSize.height + 40 + titlebarInset
         window.setContentSize(NSSize(width: 560, height: max(320, height)))
         content.layoutSubtreeIfNeeded()
 
@@ -1025,7 +1040,7 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     private func resizeWindowToFitContent() {
         guard let window, let stack = contentStack, let contentView = window.contentView else { return }
         contentView.layoutSubtreeIfNeeded()
-        let height = min(900, max(320, stack.fittingSize.height + 40))
+        let height = min(900, max(320, stack.fittingSize.height + 40 + Self.titlebarInset))
         let current = contentView.frame.height
         guard abs(height - current) > 0.5 else { return }
         var frame = window.frame
@@ -1083,7 +1098,11 @@ private final class FFSmartFolderTagPickerViewController: NSViewController {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.documentView = stack
+        // P6：翻转容器——标签数不足一屏时会沉到弹窗底部。
+        let flippedHost = FFFlippedDocumentView()
+        flippedHost.translatesAutoresizingMaskIntoConstraints = false
+        flippedHost.addSubview(stack)
+        scroll.documentView = flippedHost
 
         let container = NSView(frame: NSRect(origin: .zero, size: preferredContentSize))
         container.addSubview(scroll)
@@ -1092,9 +1111,14 @@ private final class FFSmartFolderTagPickerViewController: NSViewController {
             scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
             scroll.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
             scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            stack.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            flippedHost.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            flippedHost.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            flippedHost.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            flippedHost.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.leadingAnchor.constraint(equalTo: flippedHost.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: flippedHost.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: flippedHost.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: flippedHost.bottomAnchor),
         ])
         view = container
     }

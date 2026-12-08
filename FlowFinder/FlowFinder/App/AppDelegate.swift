@@ -24,10 +24,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // N00（2026-12-02）：悬停提示统一 0.35s 延迟。
+        // 系统默认 tooltip 延迟约 1.0–1.5s，全仓一百多个 .help/.toolTip 读起来像「不响应」；
+        // 计划要求 350ms。这里必须在任何视图挂 toolTip 之前注册（register 只对尚未取值的键生效，
+        // 所以放在启动最前面，且用 register 而非 set —— 不覆盖用户自己改过的系统偏好）。
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 350])
         FFDebug.clear()
         FFDebug.log("AppDelegate: applicationDidFinishLaunching")
         // 2026-10-21：强调色收敛到单一来源；首次运行清除旧粉色自定义值。
         FFAccent.migrateToUnifiedAccent()
+
+        // G08：偏好升级到 Defaults 声明的强类型键（键名与旧版逐字相同，故旧配置原样生效），
+        // 并常驻观察把变更翻译成既有通知；快捷键旧字符串一次性迁移到 KeyboardShortcuts 存储。
+        FFPrefs.start()
+        FFShortcutBridge.migrateLegacyShortcutsIfNeeded()
+
+        // Q04：官方内置插件默认全开；用户停用过的按其开关恢复到插件注册表，
+        // 并把已启用的接缝（搜索筛选 chip / 结果徽标等）重新装回。
+        FFPluginRegistry.shared.installEnabledBuiltins()
+
+        // G11：本地语义引擎（mlx-swift）与既有 Kill Switch 同一条出口。
+        // 关闭「本地 AI」时立刻卸载模型并清 GPU 缓存；重新打开时清加载闸门以便按需懒加载。
+        FFLocalAIKillSwitch.shared.onDisable = {
+            FFEmbeddingRuntime.shared.applyEnabled(false)
+        }
+        FFLocalAIKillSwitch.shared.onEnable = {
+            FFEmbeddingRuntime.shared.applyEnabled(true)
+        }
 
         // 任务 F11-3: 全局 ErrorBoundary（v0.6.7）
         // 捕获未处理异常，弹窗提示而非崩溃。轻量进程重启依赖 terminate 后由
@@ -70,11 +93,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 失败时仅记录日志，不阻断启动 —— L1 内存缓存仍然可用。
         initPersistentDirectoryCache()
 
-        // 初始化独立内容索引（FTS5）。db 路径位于
-        // ~/Library/Application Support/FlowFinder/content_index.sqlite。
-        // 失败时仅记录日志，不阻断启动 —— 搜索面板会显示对应状态并提供重建入口。
-        initContentIndex()
-
         // 测试宿主（XCTest）模式跳过主窗口创建：单元测试自建所需窗口。宿主应用的
         // 真实主窗口在测试进程里与用例的窗口/主队列异步块竞态，曾引发窗口释放后
         // AppKit 延迟簿记块悬空访问（NSZombie 实证 _endLiveResize SIGSEGV，运行器崩溃）。
@@ -85,6 +103,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 创建主窗口
         if !isRunningTests {
+            // 初始化独立内容索引（FTS5）。db 路径位于
+            // ~/Library/Application Support/FlowFinder/content_index.sqlite。
+            // 放在 !isRunningTests 分支里是必须的：Rust 侧 DB 路径是进程级 OnceLock，
+            // 测试宿主一旦抢先 init 用户库，端到端用例就只能读写用户索引。
+            // 失败仅记录日志，不阻断启动 —— 搜索面板会展示状态并提供重建入口。
+            initContentIndex()
+
             // 标签库启动引导：仅在 TagLibrary.json 不存在时迁移旧 UserDefaults /
             // 补种默认标签。测试宿主不执行，避免任何用例写入真实标签库。
             TagCatalog.shared.reload()
@@ -111,6 +136,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // 补一个同语义的自包含 watcher（不改 Rust；事件去重见 deliverFileSystemChange）。
             startVolumesFileSystemWatcher()
 
+            // Q01（Plan 08 · M5）：`--qa-tour` 启动参数进内建巡检器。
+            // 巡检进程与正常启动共用一条启动链（这样断言的是**真实**窗口与真实事件循环），
+            // 唯一区别是最后跑完一轮断言后自己退出。仅 DEBUG 编译进包。
+            #if DEBUG
+            if FFQATourRunner.shouldRun() {
+                FFQATourRunner.run(controller: controller,
+                                   options: FFQATourRunner.options())
+            }
+            #endif
+
             // 确保窗口可见并置前
             if let window = controller.window {
                 window.makeKeyAndOrderFront(nil)
@@ -131,9 +166,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     OnboardingWindowController.shared.showIfNeeded()
                 }
-                // 批次 1 B1-04：启动检查更新（开关 + 24h 节流在 checker 内判断）
+                // G10：Sparkle 2 自动更新的启动点。Info.plist 里是占位配置 / 测试宿主时
+                // startIfAvailable() 直接返回，不建 updater、不联网、不弹窗。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                    FFUpdateChecker.shared.checkOnLaunchIfNeeded()
+                    FFUpdater.shared.startIfAvailable()
+                    // 未接 Sparkle 的构建仍走既有 GitHub Releases 检查（开关 + 24h 节流在 checker 内）。
+                    if !FFUpdater.shared.isAvailable {
+                        FFUpdateChecker.shared.checkOnLaunchIfNeeded()
+                    }
                 }
                 // 批次 1 B1-08：启动重连已保存的 SMB 服务器
                 if FFAppSettings.smbAutoReconnect() {
@@ -163,6 +203,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
         guard !isRunningTests else { return }
+        // K02①：用户可能刚从「系统设置 › 隐私与安全性」授权回来，
+        // 权限预探结论必须整体失效，否则会一直用旧的 denied 挡住枚举。
+        FFDirectoryPermissionPreflight.forgetAll()
         SmartFolderService.shared.reload()
     }
 
@@ -233,6 +276,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let started = FFVolumesFSEventsWatcher.shared.start(root: root) { [weak self] changedPath in
+            // K02②：卷挂载/卸载后拖放用的卷身份缓存必须失效，否则拔盘再插会沿用旧身份。
+            FFVolumeIdentity.invalidateAll()
             self?.deliverFileSystemChange(changedPath)
         }
         if started {
@@ -330,16 +375,52 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// 标签全部拖出后应用可能处于无窗口状态；点 Dock 图标时补一个新窗口。
+    /// 主窗关掉或最小化后，点 Dock 图标必须能把主窗找回来（GitHub Issue #2）。
+    ///
+    /// 判据踩过两个坑，都记在这里免得再犯：
+    ///
+    /// ① 旧实现用 AppKit 传进来的 hasVisibleWindows：只要还剩任何一个可见窗口
+    ///   （关于面板、显示简介、查重窗口…），主窗就不重建，用户看到「点了 Dock 没反应」。
+    /// ② 第一版修复改成「有没有*可见*主窗」：主窗最小化时 isVisible 变成 false，
+    ///   于是被判成「没有主窗」→ 新开第二个窗口。
+    ///   （Issue #2 追加报告里「最小化约十秒后点 Dock 有概率点不开」正是这条路径。）
+    ///
+    /// 正确语义只有一条：**有没有主窗**。有就把它找回来（取消最小化 + 前置），
+    /// 没有才新建。不要用 isVisible 判活——窗口存在但暂时不可见（未激活、
+    /// 刚创建、隐藏）都是正常的，不该导致重复开窗。
     func applicationShouldHandleReopen(_ sender: NSApplication,
                                        hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
+        if let existing = existingMainWindow() {
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            existing.makeKeyAndOrderFront(nil)
+        } else {
             let controller = MainWindowController()
             registerWindowController(controller)
             controller.showWindow(nil)
             mainWindowController = controller
         }
         return true
+    }
+
+    /// 现存的主窗（含最小化的那些）；没有则为 nil。
+    ///
+    /// 判活用「是否还在 NSApp.windows 里」，不要用 isVisible——
+    /// 独立探针实测三种状态的真实取值：
+    ///
+    /// | 状态 | isVisible | isMiniaturized | 在 NSApp.windows |
+    /// |---|---|---|---|
+    /// | 正常显示 | true | false | 是 |
+    /// | 最小化（收进 Dock） | **false** | true | 是 |
+    /// | 已关闭 | false | false | **否** |
+    ///
+    /// 所以 isVisible 把「最小化」和「已关闭」混为一谈：用它判活会把最小化窗口
+    /// 当成不存在，于是点 Dock 时多开一个（Issue #2 追加报告那条路径）。
+    private func existingMainWindow() -> NSWindow? {
+        if let tracked = mainWindowController?.window,
+           NSApp.windows.contains(where: { $0 === tracked }) {
+            return tracked
+        }
+        return NSApp.windows.first { $0.windowController is MainWindowController }
     }
 
     // MARK: - ErrorBoundary 辅助

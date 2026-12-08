@@ -74,7 +74,7 @@ final class FFTagRemovalSheet: NSWindow {
     private func buildUI() {
         // R4-32: 动态色要在外观切换时重新解析，不能构建时钉死在 layer 上。
         let container = FFDynamicBackgroundView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: 190))
-        container.fillCornerRadius = 12
+        container.fillCornerRadius = FFDesignTokens.Modal.cornerRadius
         contentView = container
 
         // 标题

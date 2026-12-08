@@ -433,9 +433,19 @@ final class TagRuleStore {
     }
 
     private func saveLocked() {
-        guard let data = try? JSONEncoder().encode(Envelope(version: Self.schemaVersion,
-                                                            rules: storage)) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(Envelope(version: Self.schemaVersion, rules: storage))
+        } catch {
+            // N01：编码失败说明内存结构不可序列化，属真异常，不能静默丢盘。
+            FFLog.error("TagRuleStore 编码失败: \(error)", log: FFLog.bridge)
+            return
+        }
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            FFLog.error("TagRuleStore 写盘失败 \(fileURL.path): \(error)", log: FFLog.bridge)
+        }
     }
 
     private static func load(from url: URL) -> [TagRule] {
@@ -571,9 +581,18 @@ final class TagRunLogStore {
     }
 
     private func saveLocked() {
-        guard let data = try? JSONEncoder().encode(Envelope(version: Self.schemaVersion,
-                                                            runs: storage)) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(Envelope(version: Self.schemaVersion, runs: storage))
+        } catch {
+            FFLog.error("TagRuleRunStore 编码失败: \(error)", log: FFLog.bridge)
+            return
+        }
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            FFLog.error("TagRuleRunStore 写盘失败 \(fileURL.path): \(error)", log: FFLog.bridge)
+        }
     }
 
     private static func load(from url: URL) -> [TagRunRecord] {
@@ -1018,7 +1037,7 @@ final class TagRuleService {
 
     /// 非主线程调用改投主线程，UI 观察者不会被动跨线程刷新。
     private static func postOnMain(name: Notification.Name, userInfo: [AnyHashable: Any]?) {
-        let post = { NotificationCenter.default.post(name: name, object: nil, userInfo: userInfo) }
+        let post = { ffNotify(name: name, object: nil, userInfo: userInfo) }
         if Thread.isMainThread {
             post()
         } else {
@@ -1029,13 +1048,3 @@ final class TagRuleService {
 
 // MARK: - 通知
 
-extension Notification.Name {
-    /// 规则批量执行完成（userInfo: runID / count / folder），由规则 UI 与浏览器刷新消费。
-    static let tagRulesDidApply = Notification.Name("TagRulesDidApply")
-    /// 分栏一次目录加载结束（Task 8 自动运行规则的触发点）。
-    static let paneDidFinishLoading = Notification.Name("PaneDidFinishLoading")
-    /// 目录过大跳过自动运行（userInfo: folder / count），toast 指向「全部规则 → 立即运行」。
-    static let tagRulesDidSkip = Notification.Name("TagRulesDidSkip")
-    /// 规则状态已变（撤销完成等），供汇总页就地刷新。
-    static let tagRulesDidChange = Notification.Name("TagRulesDidChange")
-}

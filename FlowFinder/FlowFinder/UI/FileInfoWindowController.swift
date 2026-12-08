@@ -135,7 +135,7 @@ public class FileInfoWindowController: NSWindowController {
 
         // 权限信息
         permissionLabel = NSTextField(labelWithString: "")
-        permissionLabel.font = NSFont.systemFont(ofSize: 11)
+        permissionLabel.font = FFDesign.Text.sm
         permissionLabel.textColor = NSColor.secondaryLabelColor
         permissionLabel.lineBreakMode = .byTruncatingTail
         permissionLabel.cell?.truncatesLastVisibleLine = true
@@ -183,7 +183,7 @@ public class FileInfoWindowController: NSWindowController {
     /// 创建元信息值文本标签（单行、中间截断）
     private func makeValueLabel() -> NSTextField {
         let label = NSTextField(labelWithString: "")
-        label.font = NSFont.systemFont(ofSize: 12)
+        label.font = FFDesign.Text.caption
         label.textColor = NSColor.labelColor
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.truncatesLastVisibleLine = true
@@ -197,7 +197,7 @@ public class FileInfoWindowController: NSWindowController {
     /// 创建一行元信息：标题（固定宽度右对齐）+ 值视图（占满剩余宽度）
     private func makeInfoRow(title: String, valueView: NSView) -> NSStackView {
         let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = NSFont.systemFont(ofSize: 12)
+        titleLabel.font = FFDesign.Text.caption
         titleLabel.textColor = NSColor.secondaryLabelColor
         titleLabel.alignment = .right
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -425,7 +425,7 @@ private final class TagPillsContainerView: NSView {
 
         if tags.isEmpty {
             let none = NSTextField(labelWithString: "无标签")
-            none.font = NSFont.systemFont(ofSize: 12)
+            none.font = FFDesign.Text.caption
             none.textColor = NSColor.tertiaryLabelColor
             none.translatesAutoresizingMaskIntoConstraints = false
             addSubview(none)
@@ -494,16 +494,16 @@ private final class TagPillsContainerView: NSView {
 
     /// 计算单个药丸宽度：左 padding + dot + gap + text + 右 padding
     private func pillWidth(for tag: Tag) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: 12)
+        let font = FFDesign.Text.caption
         let textWidth = (tag.name as NSString).size(withAttributes: [.font: font]).width
         return pillHPadding + dotSize + pillGapIconText + ceil(textWidth) + pillHPadding
     }
 
     private func makePill(tag: Tag) -> NSView {
-        let pill = SquircleMaskedView()
+        let pill = FFContinuousCornerView()
         pill.wantsLayer = true
-        pill.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        pill.squircleRadius = pillHeight / 2  // 胶囊圆角
+        pill.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor, in: effectiveAppearance)
+        pill.continuousCornerRadius = pillHeight / 2  // 胶囊圆角
 
         let dot = NSView()
         dot.wantsLayer = true
@@ -511,10 +511,10 @@ private final class TagPillsContainerView: NSView {
         let tagColor = FFTagColorPalette.resolvedNSColor(forHex: tag.color)
         dot.isHidden = tagColor == nil
         dot.layer?.backgroundColor = tagColor?.cgColor
-        dot.layer?.cornerRadius = dotSize / 2
+        dot.layer?.ff_applyContinuousCorner(dotSize / 2)
 
         let label = NSTextField(labelWithString: tag.name)
-        label.font = NSFont.systemFont(ofSize: 12)
+        label.font = FFDesign.Text.caption
         label.textColor = NSColor.labelColor
         label.lineBreakMode = .byTruncatingTail
 

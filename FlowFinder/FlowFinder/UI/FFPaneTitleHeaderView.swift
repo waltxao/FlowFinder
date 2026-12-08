@@ -2,48 +2,67 @@ import AppKit
 
 /// 单栏大标题区（B2 §3.4）：22pt 标题 + 计数。
 /// 搜索统一放在 26pt 工具栏，大标题区不再重复提供搜索框。
-/// 双栏/工具标签下由控制器把高度收为 0，标题区隐藏。
+/// 工具标签下由控制器把高度收为 0，标题区隐藏；双栏文件标签与单栏同构（L0 §5.11 第四轴 D）。
 final class FFPaneTitleHeaderView: NSView {
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let countLabel = NSTextField(labelWithString: "")
+    /// 任务 9 接线：B2 对外契约（update / isHidden / 高度约束 / 测试探针）
+    /// 全部保留，内部改由 R1 的 FFHeroHeaderView 承载两态与动作簇。
+    private let hero = FFHeroHeaderView()
+    private var currentTitle = ""
+    private var currentCount = 0
+    private var currentBreadcrumb = ""
+
+    /// 动作簇回调：由 MainWindowController 接到本栏工具栏的既有入口，避免死按钮。
+    var onHeroAction: ((FFR1PaneHeaderItem, NSButton) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
 
-        titleLabel.font = FFDesign.Text.largeTitle
-        titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(titleLabel)
-
-        countLabel.font = FFDesign.Text.caption
-        countLabel.textColor = .secondaryLabelColor
-        countLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(countLabel)
-
+        hero.translatesAutoresizingMaskIntoConstraints = false
+        // 字体唯一真源 = FFDesign.Font / FFDesign.Text；字号取 FFR1HeroMetrics，
+        // 不在本类里写死 21/10 字面量。
+        hero.applyFonts(
+            title: FFDesign.Font.system(CGFloat(FFR1HeroMetrics.titleFontSize), weight: .semibold),
+            count: FFDesign.Font.system(CGFloat(FFR1HeroMetrics.countFontSize)),
+            breadcrumb: FFDesign.Text.caption)
+        hero.onPaneHeaderAction = { [weak self] item, button in
+            self?.onHeroAction?(item, button)
+        }
+        addSubview(hero)
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            countLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 10),
-            countLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            hero.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hero.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hero.topAnchor.constraint(equalTo: topAnchor),
+            hero.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
         setAccessibilityElement(false)
-        titleLabel.setAccessibilityLabel("当前文件夹")
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// B2 原契约：标题与项数由 MainWindowController 灌入。
     func update(title: String, count: Int) {
-        titleLabel.stringValue = title
-        countLabel.stringValue = "\(count) 项"
+        currentTitle = title
+        currentCount = count
+        hero.configure(directoryName: title, itemCount: count, breadcrumb: currentBreadcrumb)
     }
 
-    var titleForTesting: String { titleLabel.stringValue }
-    var countForTesting: String { countLabel.stringValue }
+    /// 任务 9：收起态显示面包屑（目录路径），由 MainWindowController 灌入。
+    func setBreadcrumb(_ text: String) {
+        currentBreadcrumb = text
+        hero.configure(directoryName: currentTitle, itemCount: currentCount, breadcrumb: text)
+    }
+
+    /// 任务 9：列表滚动触发两态（下滚收起 32 / 回顶展开 56）。
+    func setCollapsed(_ collapsed: Bool) {
+        hero.setCollapsed(collapsed, animated: true)
+    }
+
+    var titleForTesting: String { hero.titleForTesting }
+    var countForTesting: String { hero.countForTesting }
+    var heroForTesting: FFHeroHeaderView { hero }
 }

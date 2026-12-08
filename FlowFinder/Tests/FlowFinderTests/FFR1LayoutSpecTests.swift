@@ -9,11 +9,11 @@ import XCTest
 final class FFR1LayoutSpecTests: XCTestCase {
 
     func testHeroHeightsMatchLockedSpec() {
-        XCTAssertEqual(FFR1HeroMetrics.expandedHeight, 56.0)
-        XCTAssertEqual(FFR1HeroMetrics.collapsedHeight, 32.0)
+        XCTAssertEqual(FFR1HeroMetrics.expandedHeight, 46.0, "R1/T4：目录头展开 46pt")
+        XCTAssertEqual(FFR1HeroMetrics.collapsedHeight, 34.0, "R1/T4：目录头收起 34pt")
         XCTAssertEqual(FFR1HeroMetrics.transitionDuration, 0.2, accuracy: 0.0001)
-        XCTAssertEqual(FFR1HeroMetrics.height(isCollapsed: false), 56.0)
-        XCTAssertEqual(FFR1HeroMetrics.height(isCollapsed: true), 32.0)
+        XCTAssertEqual(FFR1HeroMetrics.height(isCollapsed: false), 46.0)
+        XCTAssertEqual(FFR1HeroMetrics.height(isCollapsed: true), 34.0)
     }
 
     func testHeroTypographyTokensMatchDemoCSS() {
@@ -38,11 +38,11 @@ final class FFR1LayoutSpecTests: XCTestCase {
     }
 
     func testHeroHeaderViewTwoStatesKeepActionCluster() {
-        let hero = FFHeroHeaderView(frame: NSRect(x: 0, y: 0, width: 480, height: 56))
+        let hero = FFHeroHeaderView(frame: NSRect(x: 0, y: 0, width: 480, height: 46))
         hero.configure(directoryName: "Users", itemCount: 12, breadcrumb: "Macintosh HD / Users")
 
         XCTAssertFalse(hero.isCollapsed)
-        XCTAssertEqual(hero.currentHeightForTesting, 56.0)
+        XCTAssertEqual(hero.currentHeightForTesting, 46.0)
         XCTAssertTrue(hero.showsTitleForTesting)
         XCTAssertFalse(hero.showsBreadcrumbForTesting)
         XCTAssertEqual(hero.actionItemCountForTesting, 3)
@@ -50,36 +50,32 @@ final class FFR1LayoutSpecTests: XCTestCase {
         hero.setCollapsed(true, animated: false)
 
         XCTAssertTrue(hero.isCollapsed)
-        XCTAssertEqual(hero.currentHeightForTesting, 32.0)
+        XCTAssertEqual(hero.currentHeightForTesting, 34.0)
         XCTAssertFalse(hero.showsTitleForTesting)
         XCTAssertTrue(hero.showsBreadcrumbForTesting)
         XCTAssertEqual(hero.actionItemCountForTesting, 3)
     }
 
-    // R1-B 任务 6：窗口级 chrome 条（纯组件，未接线到主窗口）。
-    func testWindowChromeBarSlotsFollowLockedOrder() {
-        let bar = FFWindowChromeBar(frame: NSRect(x: 0, y: 0, width: 900, height: 36))
-        XCTAssertEqual(bar.slotItemsForTesting, FFR1ChromeMetrics.orderedItems)
-        XCTAssertEqual(bar.slotItemsForTesting.count, 8)
-        XCTAssertEqual(bar.arrangedSlotCountForTesting, 8)
-        XCTAssertTrue(FFR1ChromeMetrics.orderedItems.allSatisfy { bar.view(for: $0) != nil })
-        XCTAssertFalse(bar.view(for: .leftTabGroup) === bar.view(for: .rightTabGroup))
-        XCTAssertTrue(bar.tabGroupsClipForTesting, "标签组横向截断")
-        XCTAssertTrue(bar.tabGroupsRelinquishWidthFirstForTesting, "窄窗优先让标签组让出宽度")
+    // E07A：FFWindowChromeBar 已退场（生产 0 引用，原先只有测试在用 7 处断言）。
+    // 槽位顺序与条高真源全部收敛到 FFR1ChromeMetrics，不再依赖任何视图实例。
+    func testWindowChromeSlotsFollowLockedOrder() {
+        let items = FFR1ChromeMetrics.orderedItems
+        XCTAssertEqual(items.count, 8, "R1 轴 2：8 槽位")
+        XCTAssertEqual(items, [
+            .trafficLights, .backForward, .sidebarToggle,
+            .leftTabGroup, .rightTabGroup, .search, .themeToggle, .paneModeToggle
+        ])
+        XCTAssertEqual(Set(items.map { $0.rawValue }).count, 8, "槽位不重复")
+        XCTAssertEqual(FFR1ChromeMetrics.tabStripHeight, 30.0, "标签条并入 chrome 行的最小条高")
     }
 
-    func testChromeSearchTogglesWithoutReorderingSlots() {
-        let bar = FFWindowChromeBar(frame: NSRect(x: 0, y: 0, width: 900, height: 36))
-        XCTAssertEqual(bar.searchButtonTitleForTesting, "搜索")
-        XCTAssertFalse(bar.isSearchExpanded)
-        XCTAssertTrue(bar.searchFieldIsHiddenForTesting)
-
-        bar.toggleSearch()
-        XCTAssertTrue(bar.isSearchExpanded)
-        XCTAssertFalse(bar.searchFieldIsHiddenForTesting)
-
-        bar.toggleSearch()
-        XCTAssertFalse(bar.isSearchExpanded)
-        XCTAssertEqual(bar.slotItemsForTesting, FFR1ChromeMetrics.orderedItems)
+    func testChromeSearchSlotIsSingleAndOrderStable() {
+        // 搜索为「点击展开」式；槽位唯一，且顺序不随展开态变化（原视图已退场，守真源）。
+        let items = FFR1ChromeMetrics.orderedItems
+        XCTAssertEqual(items.filter { $0 == .search }.count, 1)
+        XCTAssertEqual(items.first, .trafficLights)
+        XCTAssertEqual(items.last, .paneModeToggle)
+        XCTAssertEqual(items.firstIndex(of: .leftTabGroup)! + 1, items.firstIndex(of: .rightTabGroup)!)
+        XCTAssertEqual(FFR1ChromeMetrics.orderedItems, items, "重复取值顺序稳定")
     }
 }

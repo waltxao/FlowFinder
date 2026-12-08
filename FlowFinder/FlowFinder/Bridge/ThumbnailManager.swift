@@ -8,9 +8,19 @@ public final class ThumbnailManager {
     public static let shared = ThumbnailManager()
 
     private let generator = QLThumbnailGenerator.shared
+
+    /// K02②：缩略图内存缓存红线（字节）。
+    /// 只靠 countLimit 无法约束内存 —— 500 张 44×44@2x 约 0.8MB，500 张 512×512@2x 约 80MB，
+    /// 相差两个数量级。改为「条数 + 总字节」双上限，每张按 cgImage 像素字节数计价
+    /// （pixelW × pixelH × 4，RGBA8）。64MB 上限对齐「无 AI 常驻 < 180MB」的门槛。
+    static let thumbnailMemoryCostLimit = 64 * 1024 * 1024
+    /// K02②：工作区图标缓存红线（字节）。图标是 18–32pt 的小图，32MB 足够 1000 条。
+    static let workspaceIconMemoryCostLimit = 32 * 1024 * 1024
+
     private let memoryCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 500  // 大目录优化：200 → 500，提高缓存命中率
+        cache.totalCostLimit = ThumbnailManager.thumbnailMemoryCostLimit
         return cache
     }()
 
@@ -22,6 +32,7 @@ public final class ThumbnailManager {
     private let workspaceIconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 1000  // 大目录优化：500 → 1000，提高缓存命中率
+        cache.totalCostLimit = ThumbnailManager.workspaceIconMemoryCostLimit
         return cache
     }()
 
@@ -47,7 +58,19 @@ public final class ThumbnailManager {
 
     /// 活跃请求（用于取消）。请求完成后必须移除，否则会泄漏 QLThumbnailGenerator.Request 对象。
     private var activeRequests: [String: QLThumbnailGenerator.Request] = [:]
+    /// K02②：每个在飞请求的票根。cancelGeneration 把票根作废后，迟到的回调
+    /// 发现票根失配就直接丢弃 —— 快速滑动胶片条时旧图不会盖住新图，也不写缓存。
+    private var requestTokens: [String: Int] = [:]
+    private var nextRequestToken: Int = 0
     private let lock = NSLock()
+
+    /// K02②：内存缓存的计价与命中统计（NSCache 不公开 totalCost，自己记账给测试与诊断用）。
+    private let statsLock = NSLock()
+    private var memoryCacheCost: Int = 0
+    private var memoryCacheEntries: Int = 0
+    private var cancelledRequestCount: Int = 0
+    private var memoryCostByKey: [String: Int] = [:]
+    private var memoryOrder: [String] = []
 
     private init() {}
 
@@ -77,16 +100,26 @@ public final class ThumbnailManager {
             return
         }
 
+        // K02②：登记票根。cancelGeneration(for:) 作废它之后，本请求后续所有
+        // 落库与回调都会在 isCurrentToken 处被丢弃。
+        lock.lock()
+        nextRequestToken += 1
+        let token = nextRequestToken
+        requestTokens[path] = token
+        lock.unlock()
+
         // 2. 磁盘缓存 / 3. 生成 全部放到后台队列，主线程回调
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
+            guard self.isCurrentToken(token, for: path) else { return }
 
             // 2. 查磁盘缓存（后台线程）
             if let diskImage = self.loadFromDiskCache(cacheKey: cacheKey as String) {
-                self.memoryCache.setObject(diskImage, forKey: cacheKey)
+                guard self.isCurrentToken(token, for: path) else { return }
+                self.storeInMemoryCache(diskImage, forKey: cacheKey)
                 DispatchQueue.main.async { completion(diskImage) }
                 return
             }
@@ -107,15 +140,32 @@ public final class ThumbnailManager {
             let reqRef = request
 
             // 记录活跃请求
+            //
+            // K02②/N08（2026-12-03 全量回归实测）：登记必须与票根原子成对。
+            // 上面那次 isCurrentToken 检查与这里之间夹着一次磁盘缓存 I/O，用户在这段
+            // 窗口里滑走会先走 cancelGeneration（票根与 activeRequests 一起被清），
+            // 随后这里又把 Request 写回 activeRequests —— 这条早已作废的请求就永久
+            // 留在表里，hasActiveGeneration 恒为 true（真机上表现为关窗/换图后仍有
+            // 在飞 QL 请求，单跑不复现、全量跑必现）。票根失配就既不登记也不发请求。
             self.lock.lock()
-            self.activeRequests[path] = reqRef
+            let stillCurrentAtRegistration = (self.requestTokens[path] == token)
+            if stillCurrentAtRegistration {
+                self.activeRequests[path] = reqRef
+            }
             self.lock.unlock()
+            guard stillCurrentAtRegistration else { return }
 
             self.generator.generateBestRepresentation(for: request) { [weak self] thumbnail, error in
+                guard let self = self else { return }
                 // 请求完成（无论成功/失败）都必须从 activeRequests 移除，避免泄漏 Request 对象。
-                self?.lock.lock()
-                self?.activeRequests.removeValue(forKey: path)
-                self?.lock.unlock()
+                self.lock.lock()
+                self.activeRequests.removeValue(forKey: path)
+                let stillCurrent = (self.requestTokens[path] == token)
+                if stillCurrent { self.requestTokens.removeValue(forKey: path) }
+                self.lock.unlock()
+
+                // K02②：票根已作废（用户滑走了 / 换了图）→ 丢弃结果，不写缓存也不回调。
+                guard stillCurrent else { return }
 
                 if let error = error {
                     FFLog.error("[Thumb] 生成失败: \(path) - \(error.localizedDescription)", log: FFLog.thumbnail)
@@ -147,9 +197,9 @@ public final class ThumbnailManager {
                 }
                 FFLog.debug("[Thumb] 生成成功: \(path) \(Int(pixelW))x\(Int(pixelH)) point=\(image.size)", log: FFLog.thumbnail)
 
-                // 写入缓存
-                self?.memoryCache.setObject(image, forKey: cacheKey)
-                self?.saveToDiskCache(image: image, path: path, cacheKey: cacheKey as String)
+                // 写入缓存（按像素字节计价，受 totalCostLimit 约束）
+                self.storeInMemoryCache(image, forKey: cacheKey)
+                self.saveToDiskCache(image: image, path: path, cacheKey: cacheKey as String)
 
                 DispatchQueue.main.async { completion(image) }
             }
@@ -218,7 +268,8 @@ public final class ThumbnailManager {
             }()
 
             if let image = image {
-                self.workspaceIconCache.setObject(image, forKey: key)
+                // K02②：工作区图标同样按像素字节计价，受 32MB 红线约束。
+                self.workspaceIconCache.setObject(image, forKey: key, cost: Self.pixelCost(of: image))
             }
 
             // 4. 取出所有等待的 completion，主线程一次性回调
@@ -233,17 +284,141 @@ public final class ThumbnailManager {
     }
 
     /// 取消指定路径的缩略图生成
+    ///
+    /// K02②：不只是 generator.cancel —— 同时作废票根，让已经进入回调队列的
+    /// 旧结果也失效（QLThumbnailGenerator 对已开始渲染的请求不保证不再回调）。
     /// - Parameter path: 文件路径
     public func cancelGeneration(for path: String) {
         lock.lock()
-        if let request = activeRequests[path] {
-            generator.cancel(request)
-            activeRequests.removeValue(forKey: path)
-        }
+        requestTokens.removeValue(forKey: path)
+        let request = activeRequests.removeValue(forKey: path)
+        statsLock.lock()
+        cancelledRequestCount += 1
+        statsLock.unlock()
         lock.unlock()
+        if let request = request {
+            generator.cancel(request)
+        }
+    }
+
+    /// K02②：批量取消（胶片条换图 / 关窗时一次清干净）。
+    public func cancelGenerations(for paths: [String]) {
+        for path in paths { cancelGeneration(for: path) }
+    }
+
+    /// K02②：该路径是否还有在飞请求（测试与诊断用）。
+    public func hasActiveGeneration(for path: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeRequests[path] != nil || requestTokens[path] != nil
+    }
+
+    // MARK: - K02② 内存红线诊断（测试用只读快照）
+
+    /// 当前内存缓存的记账字节数与条数。NSCache 不公开 totalCost，这里自己累计。
+    public var memoryCacheCostForTesting: Int {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        return memoryCacheCost
+    }
+
+    public var memoryCacheEntryCountForTesting: Int {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        return memoryCacheEntries
+    }
+
+    public var cancelledRequestCountForTesting: Int {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        return cancelledRequestCount
+    }
+
+    public var thumbnailMemoryCostLimitForTesting: Int { Self.thumbnailMemoryCostLimit }
+    public var thumbnailMemoryCountLimitForTesting: Int { memoryCache.countLimit }
+    public var thumbnailMemoryTotalCostLimitForTesting: Int { memoryCache.totalCostLimit }
+    public var workspaceIconMemoryTotalCostLimitForTesting: Int { workspaceIconCache.totalCostLimit }
+
+    /// K02②：把一张图按**正式落库路径**记进内存缓存（测试用）。
+    ///
+    /// 为什么不直接暴露 memoryCache：内存红线的判据是「记账值 ≤ totalCostLimit」，
+    /// 只有走 `storeInMemoryCache` 才会驱动记账与驱逐，直接往 NSCache 塞图会绕过被测逻辑。
+    public func ingestMemoryCacheForTesting(_ image: NSImage, forKey key: String) {
+        storeInMemoryCache(image, forKey: key as NSString)
+    }
+
+    /// 清空内存缓存（测试隔离用，不动磁盘缓存）。
+    public func resetMemoryCachesForTesting() {
+        memoryCache.removeAllObjects()
+        workspaceIconCache.removeAllObjects()
+        statsLock.lock()
+        memoryCacheCost = 0
+        memoryCacheEntries = 0
+        memoryCostByKey.removeAll()
+        memoryOrder.removeAll()
+        statsLock.unlock()
     }
 
     // MARK: - Private
+
+    /// K02②：票根是否仍然有效（未取消、未被同路径的新请求顶替）。
+    private func isCurrentToken(_ token: Int, for path: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestTokens[path] == token
+    }
+
+    /// K02②：按像素字节数（RGBA8）计价写入内存缓存，受 totalCostLimit 约束。
+    ///
+    /// 记账用「key → cost 的有序表」模拟 NSCache 的驱逐顺序：写入后若总字节超过
+    /// 红线，就按插入顺序（最旧优先）把自己这边的记账一起裁掉。这样
+    /// 「memoryCacheCostForTesting ≤ totalCostLimit」是可以直接断言的硬事实，
+    /// 而不是「NSCache 应该会自己裁」的推测。
+    private func storeInMemoryCache(_ image: NSImage, forKey key: NSString) {
+        let cost = Self.pixelCost(of: image)
+        memoryCache.setObject(image, forKey: key, cost: cost)
+
+        statsLock.lock()
+        let k = key as String
+        if let previous = memoryCostByKey[k] {
+            memoryCacheCost -= previous
+        } else {
+            memoryOrder.append(k)
+        }
+        memoryCostByKey[k] = cost
+        memoryCacheCost += cost
+
+        // 按插入顺序驱逐记账，直到落回红线内。
+        var cursor = 0
+        while memoryCacheCost > Self.thumbnailMemoryCostLimit, cursor < memoryOrder.count {
+            let victim = memoryOrder[cursor]
+            cursor += 1
+            guard let victimCost = memoryCostByKey[victim] else { continue }
+            memoryCostByKey[victim] = nil
+            memoryCacheCost -= victimCost
+        }
+        if cursor > 0 { memoryOrder.removeFirst(cursor) }
+
+        // 条数上限同样记账。
+        while memoryOrder.count > memoryCache.countLimit {
+            let victim = memoryOrder.removeFirst()
+            if let victimCost = memoryCostByKey.removeValue(forKey: victim) {
+                memoryCacheCost -= victimCost
+            }
+        }
+        memoryCacheEntries = memoryOrder.count
+        statsLock.unlock()
+    }
+
+    /// 单张图的像素字节数（RGBA8）。拿不到 rep 时按 point size × 2x 估算。
+    static func pixelCost(of image: NSImage) -> Int {
+        if let rep = image.representations.first {
+            let bytes = max(rep.pixelsWide, 1) * max(rep.pixelsHigh, 1) * 4
+            return max(bytes, 1)
+        }
+        let fallback = Int(max(image.size.width, 1) * max(image.size.height, 1) * 4 * 4)
+        return max(fallback, 1)
+    }
 
     private func cacheKey(for path: String, size: CGSize) -> NSString {
         return "\(path)_\(Int(size.width))x\(Int(size.height))" as NSString

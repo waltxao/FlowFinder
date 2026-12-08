@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 
 // MARK: - FFPaneViewHost 协议
 
@@ -95,6 +96,21 @@ final class FFPaneActionsController: NSObject {
         host?.panelSide != .right
     }
 
+    /// N06（2026-12-02）：反查本视图所在槽位。
+    ///
+    /// panelSide 只有左右二元，第三栏也报 .right——「移动到 ▸」如果继续按
+    /// panelSide 推目标，第三张卡会被告知「目标在对侧」，指回第二张卡。
+    /// 视图实例是唯一可靠的身份，按实例比对三个槽位的列表/网格。
+    private func resolvedSlot() -> Int? {
+        guard let wc = host?.hostWindow?.windowController as? MainWindowController,
+              let hostView = host as? NSView else { return nil }
+        for slot in [0, 1, 2]
+        where wc.fileListView(slot: slot) === hostView || wc.fileGridView(slot: slot) === hostView {
+            return slot
+        }
+        return nil
+    }
+
     // MARK: - 右键菜单 Action 方法
 
     /// 右键点击未选中项时先选中它；点击已选中项则保留多选。
@@ -131,6 +147,27 @@ final class FFPaneActionsController: NSObject {
                                                 isSmartFolder: host?.viewModel?.isSmartFolder == true)
         else { return }
         NotificationCenter.default.post(name: .fileListDidPaste, object: host, userInfo: ["side": sideString()])
+    }
+
+    /// T03（Plan 07）：右键菜单里按住 ⌥ 原地替换「粘贴」的**移动粘贴**（等同于 ⌥⌘V）。
+    ///
+    /// 出口直接转到 `MainWindowController.menuMovePaste`：那条链已经处理好
+    /// 「源在目标目录内的自移动过滤、冲突解决、任务进度、缓存失效、`undoMoveBack` 撤销」。
+    /// 这里只做两件本层才有的事：智能文件夹守卫、把右键点击项并入选中（右键未选中项时，
+    /// 用户语义是「移到这里」，与「粘贴到这里」一致 —— 都不作用于某个具体文件）。
+    @objc func movePasteSelected(_ sender: Any?) {
+        guard SmartFolderActionPolicy.isAllowed(.paste,
+                                                isSmartFolder: host?.viewModel?.isSmartFolder == true)
+        else { return }
+        guard let windowController = host?.hostWindow?.windowController as? MainWindowController else { return }
+        windowController.menuMovePaste(sender)
+    }
+
+    /// T02（Plan 07）：右键「制作副本」—— 直接复用 ⌘D 的 `duplicateSelected`，
+    /// 命名递增、撤销闭环、缓存失效全在同一条链上，不新增第二套实现。
+    @objc func duplicateSelected(_ sender: Any?) {
+        guard let windowController = host?.hostWindow?.windowController as? MainWindowController else { return }
+        windowController.menuDuplicateSelected(sender)
     }
 
     /// Wave2 P1：右键菜单「拷贝路径」——多选时每行一个路径；无选中时回退右键点击项
@@ -219,6 +256,265 @@ final class FFPaneActionsController: NSObject {
                                         userInfo: ["name": entry.name, "path": entry.path])
     }
 
+    /// T07（Plan 07）：右键「立即删除…」—— 转窗口控制器的同一出口，保证两条入口
+    /// 走完全相同的二次确认与执行链（绝不在视图层再写一套删除）。
+    @objc func deleteImmediately(_ sender: Any?) {
+        ensureClickedItemSelected()
+        guard let wc = host?.hostWindow?.windowController as? MainWindowController else { return }
+        wc.menuDeleteImmediately(sender)
+    }
+
+    // MARK: - T04–T10（Plan 07）新增右键动作
+
+    /// 统一的错误提示（中文 sheet）。所有新动作共用，避免各处手搓 NSAlert。
+    private func presentError(_ message: String) {
+        guard let window = host?.hostWindow else {
+            NSSound.beep()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "操作未完成"
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window) { _ in }
+    }
+
+    /// 当前右键目标（多选时取全部选中项；右键未选中项时只取该项）。
+    private func actionTargets() -> [FileEntry] {
+        let selected = host?.selectedEntries ?? []
+        if !selected.isEmpty { return selected }
+        if let clicked = host?.clickedEntry { return [clicked] }
+        return []
+    }
+
+    // MARK: T04 压缩 / 解压
+
+    /// 压缩为 ZIP：单选取源名、多选固定「归档」，冲突递增 2 / 3。
+    @objc func compressToZip(_ sender: Any?) {
+        guard !(host?.viewModel?.isSmartFolder ?? false) else { return }
+        let entries = actionTargets()
+        guard !entries.isEmpty else { return }
+        guard let destDir = host?.viewModel?.currentPath else { return }
+        let sources = entries.map { $0.path }
+        let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: destDir)) ?? [])
+        let zipName = FFArchiveService.suggestedCompressTarget(sources: sources,
+                                                               inDirectory: destDir,
+                                                               existingNames: existing)
+        let zipPath = (destDir as NSString).appendingPathComponent(zipName)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let count = try FFArchiveService.create(sources: sources, destination: zipPath)
+                try? CoreBridge.shared.invalidateCache(path: zipPath)
+                try? CoreBridge.shared.invalidateCache(path: destDir)
+                DispatchQueue.main.async {
+                    self?.host?.reloadPaneData()
+                    FFLog.debug("[T04] 压缩完成 \(count) 项 -> \(zipPath)", log: FFLog.ui)
+                }
+            } catch {
+                // 失败时要清掉半成品 zip：留着会让用户以为「压缩成功了」。
+                try? FileManager.default.removeItem(atPath: zipPath)
+                DispatchQueue.main.async {
+                    self?.presentError("压缩失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    /// 解压到此处（zip 同级目录）。
+    @objc func extractZipHere(_ sender: Any?) {
+        extractSelectedZip(intoSelfNamedFolder: false)
+    }
+
+    /// 解压到文件夹（新建同名文件夹再解进去）。
+    @objc func extractZipToFolder(_ sender: Any?) {
+        extractSelectedZip(intoSelfNamedFolder: true)
+    }
+
+    private func extractSelectedZip(intoSelfNamedFolder: Bool) {
+        guard !(host?.viewModel?.isSmartFolder ?? false) else { return }
+        let entries = actionTargets()
+        guard entries.count == 1, let zip = entries.first else { return }
+        guard zip.path.lowercased().hasSuffix(".zip") else { return }
+        guard let parent = host?.viewModel?.currentPath else { return }
+        let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? [])
+        var destDir = parent
+        if intoSelfNamedFolder {
+            let folderName = FFArchiveService.suggestedExtractFolderName(forZipName: zip.name,
+                                                                        existingNames: existing)
+            destDir = (parent as NSString).appendingPathComponent(folderName)
+        }
+        let zipPath = zip.path
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let count = try FFArchiveService.extract(zipPath: zipPath,
+                                                         destinationDirectory: destDir)
+                try? CoreBridge.shared.invalidateCache(path: destDir)
+                try? CoreBridge.shared.invalidateCache(path: parent)
+                DispatchQueue.main.async {
+                    self?.host?.reloadPaneData()
+                    FFLog.debug("[T04] 解压完成 \(count) 个文件 -> \(destDir)", log: FFLog.ui)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.presentError("解压失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    // MARK: T05 共享
+
+    /// 共享…：系统 NSSharingServicePicker（含隔空投送 / 信息 / 邮件 / 备忘录等扩展）。
+    @objc func shareSelected(_ sender: Any?) {
+        let entries = actionTargets()
+        let urls = entries.map { URL(fileURLWithPath: $0.path) }
+        guard !urls.isEmpty else { return }
+        guard let anchorView = host as? NSView else { return }
+        let mouse = anchorView.window?.mouseLocationOutsideOfEventStream ?? .zero
+        let localPoint = anchorView.convert(mouse, from: nil)
+        let rect = NSRect(x: localPoint.x, y: localPoint.y, width: 1, height: 1)
+        let picker = NSSharingServicePicker(items: urls)
+        picker.show(relativeTo: rect, of: anchorView, preferredEdge: .minY)
+    }
+
+    // MARK: T06 新建空白文件
+
+    /// 新建空白文件（子菜单三项分别带 representedObject：扩展名 / nil = 自定义）。
+    @objc func createBlankFile(_ sender: Any?) {
+        guard !(host?.viewModel?.isSmartFolder ?? false) else { return }
+        guard let dir = host?.viewModel?.currentPath else { return }
+        let ext = (sender as? NSMenuItem)?.representedObject as? String
+        if let ext {
+            createBlankFile(in: dir, defaultExtension: ext)
+        } else {
+            promptCustomBlankFileName(in: dir)
+        }
+    }
+
+    private func createBlankFile(in dir: String, defaultExtension: String) {
+        let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
+        let base = FFNaming.untitledFileBase
+        let seed = defaultExtension.isEmpty ? base : "\(base).\(defaultExtension)"
+        // R07（2026-12-04，Plan 07 真机取证）：直接套 nextAvailableName 会让**第一个**
+        // 空白文件就叫「未命名 副本.txt」—— 那个函数语义是「造副本」，恒加副本后缀。
+        // 取名口径抽到 FFDuplicateNaming.availableNewFileName，真机回归可断言。
+        let desired = FFDuplicateNaming.availableNewFileName(seed: seed, existingNames: existing)
+        let path = (dir as NSString).appendingPathComponent(desired)
+        do {
+            try Data().write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+            try? CoreBridge.shared.invalidateCache(path: dir)
+            // 与 createNewFolderAndRename 保持一致体验：创建后立刻进内联重命名。
+            host?.viewModel?.refresh()
+            host?.reloadPaneData()
+            registerBlankFileUndo(path: path)
+        } catch {
+            presentError("无法创建文件：\(error.localizedDescription)")
+        }
+    }
+
+    private func promptCustomBlankFileName(in dir: String) {
+        guard let window = host?.hostWindow else { return }
+        let alert = NSAlert()
+        alert.messageText = "新建空白文件"
+        alert.informativeText = "输入文件名（可带后缀，如 notes.md）。"
+        alert.addButton(withTitle: "创建")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(string: "\(FFNaming.untitledFileBase).txt")
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 三条硬校验：不得含路径分隔符 / 冒号，不得是 . 或 ..，不得为空。
+            guard !raw.isEmpty, !raw.contains("/"), !raw.contains(":"),
+                  raw != ".", raw != ".." else {
+                self?.presentError("文件名不合法：不得包含 / 或 :，也不能是 . 或 ..")
+                return
+            }
+            let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
+            let name = existing.contains(raw)
+                ? FFDuplicateNaming.nextAvailableName(for: raw,
+                                                     isDirectory: false,
+                                                     existingNames: existing)
+                : raw
+            let path = (dir as NSString).appendingPathComponent(name)
+            do {
+                try Data().write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+                try? CoreBridge.shared.invalidateCache(path: dir)
+                self?.host?.viewModel?.refresh()
+                self?.host?.reloadPaneData()
+                self?.registerBlankFileUndo(path: path)
+            } catch {
+                self?.presentError("无法创建文件：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// 新建空文件的撤销：把刚建的空文件移入废纸篓。
+    private func registerBlankFileUndo(path: String) {
+        guard let wc = host?.hostWindow?.windowController as? MainWindowController else { return }
+        wc.registerBlankFileCreationUndo(path: path)
+    }
+
+    // MARK: T08 在访达中显示 / 内置终端
+
+    /// 在访达中显示：把这一批选中项交给 Finder 并选中它们。
+    @objc func revealInFinderSelecting(_ sender: Any?) {
+        let urls = actionTargets().map { URL(fileURLWithPath: $0.path) }
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    /// 在内置终端中打开：仅单选文件夹且终端插件启用时可见。
+    @objc func openInBuiltInTerminal(_ sender: Any?) {
+        guard let entry = actionTargets().first, entry.isDirectory else { return }
+        guard let wc = host?.hostWindow?.windowController as? MainWindowController else { return }
+        wc.openBuiltInTerminal(atPath: entry.path)
+    }
+
+    // MARK: T10 替身 / 显示原身
+
+    /// 制作替身：在当前目录建软链接（命名走「name 替身」递增），注册撤销。
+    @objc func makeAliasSelected(_ sender: Any?) {
+        guard !(host?.viewModel?.isSmartFolder ?? false) else { return }
+        guard let dir = host?.viewModel?.currentPath else { return }
+        let entries = actionTargets()
+        guard !entries.isEmpty else { return }
+        var made: [String] = []
+        for entry in entries {
+            do {
+                let link = try FFAliasHelper.makeSymlink(for: entry.path, inDirectory: dir)
+                made.append(link)
+            } catch {
+                presentError("制作替身失败：\(error.localizedDescription)")
+                break
+            }
+        }
+        guard !made.isEmpty else { return }
+        try? CoreBridge.shared.invalidateCache(path: dir)
+        host?.viewModel?.refresh()
+        host?.reloadPaneData()
+        if let wc = host?.hostWindow?.windowController as? MainWindowController {
+            wc.registerSymlinkCreationUndo(paths: made)
+        }
+    }
+
+    /// 显示原身：解析软链接 / Alias 目标，导航到其父目录并选中它。
+    @objc func showOriginalSelected(_ sender: Any?) {
+        let entries = actionTargets()
+        guard entries.count == 1, let link = entries.first else { return }
+        guard let original = FFAliasHelper.resolveOriginalURL(at: URL(fileURLWithPath: link.path)) else {
+            presentError("原身不存在或已被移动。")
+            return
+        }
+        guard let hostView = host as? NSView,
+              let wc = host?.hostWindow?.windowController as? MainWindowController,
+              let slot = wc.slot(forPaneView: hostView) else { return }
+        wc.viewModel(slot: slot).navigate(to: original.deletingLastPathComponent().path,
+                                          selecting: original.path)
+    }
+
     @objc func showInfoMenu(_ sender: Any?) {
         let targetPath = host?.clickedEntry?.path ?? host?.viewModel?.selectedFiles.first?.path
         FFLog.debug("[F10-10] showInfoMenu clicked, clickedEntry=\(host?.clickedEntry?.path ?? "nil"), fallback selectedFirst=\(host?.viewModel?.selectedFiles.first?.path ?? "nil"), final=\(targetPath ?? "nil")", log: FFLog.ui)
@@ -278,7 +574,163 @@ final class FFPaneActionsController: NSObject {
                                         userInfo: ["side": sideString(), "path": entry.path])
     }
 
+    // MARK: - N06（2026-12-02）「移动到 ▸ / 复制到 ▸」二级子菜单动作
+
+    /// 子项携带的目标目录（NSMenuItem.representedObject = 路径字符串）。
+    private func targetPath(from sender: Any?) -> String? {
+        (sender as? NSMenuItem)?.representedObject as? String
+    }
+
+    @objc func moveToTargetPane(_ sender: Any?) {
+        postCrossPane(destPath: targetPath(from: sender), isMove: true, chooseFolder: false)
+    }
+
+    @objc func copyToTargetPane(_ sender: Any?) {
+        postCrossPane(destPath: targetPath(from: sender), isMove: false, chooseFolder: false)
+    }
+
+    /// N06：按卡池重建「移动到 ▸ / 复制到 ▸」的子项。
+    ///
+    /// 目标来自 `dockMoveTargets(sourceSlot:)`——与底坞气泡完全同源，避免
+    /// 「右键能选到、底坞选不到」这类两套口径的漂移。子项用 representedObject
+    /// 携带目标路径，动作统一走 moveToTargetPane / copyToTargetPane。
+    private func rebuildCrossPaneSubmenu(_ item: NSMenuItem, isMove: Bool) {
+        guard let submenu = item.submenu else { return }
+        submenu.removeAllItems()
+        guard let wc = host?.hostWindow?.windowController as? MainWindowController else { return }
+        let slot = resolvedSlot() ?? wc.activePaneSlot
+        let targets = wc.dockMoveTargets(sourceSlot: slot)
+
+        let action = isMove
+            ? #selector(FFPaneActionsController.moveToTargetPane(_:))
+            : #selector(FFPaneActionsController.copyToTargetPane(_:))
+        for group in [FFDockMoveTargetGroup.visible, .stacked] {
+            let items = targets.filter { $0.group == group }
+            guard !items.isEmpty else { continue }
+            if group == .stacked {
+                submenu.addItem(.separator())
+                let header = NSMenuItem(title: group.title, action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                submenu.addItem(header)
+            }
+            for target in items {
+                let row = NSMenuItem(title: target.name, action: action, keyEquivalent: "")
+                row.target = self
+                row.representedObject = target.id
+                row.image = FFIcon.template(.folder, size: FFIcon.Metrics.menu)
+                row.toolTip = target.id
+                submenu.addItem(row)
+            }
+        }
+        submenu.addItem(.separator())
+        let choose = NSMenuItem(
+            title: "选择其他文件夹…",
+            action: isMove
+                ? #selector(FFPaneActionsController.moveToChosenFolder(_:))
+                : #selector(FFPaneActionsController.copyToChosenFolder(_:)),
+            keyEquivalent: ""
+        )
+        choose.target = self
+        choose.image = FFIcon.template(.folderPlus, size: FFIcon.Metrics.menu)
+        submenu.addItem(choose)
+    }
+    @objc func moveToChosenFolder(_ sender: Any?) {
+        postCrossPane(destPath: nil, isMove: true, chooseFolder: true)
+    }
+
+    @objc func copyToChosenFolder(_ sender: Any?) {
+        postCrossPane(destPath: nil, isMove: false, chooseFolder: true)
+    }
+
+    /// 统一出口：把「目标目录 / 是否移动 / 是否让用户挑目录」塞进通知 userInfo。
+    /// 外壳侧（MainWindowController）据此直调 performCrossPaneOperation(destPath:)。
+    private func postCrossPane(destPath: String?, isMove: Bool, chooseFolder: Bool) {
+        ensureClickedItemSelected()
+        var info: [String: Any] = [
+            "side": sideString(),
+            "clickedPath": host?.clickedEntry?.path as Any,
+        ]
+        if let destPath { info["destPath"] = destPath }
+        if chooseFolder { info["chooseFolder"] = true }
+        // N06：第三栏的 panelSide 也是 .right，必须把真实槽位带出去，
+        // 否则「第三张卡右键移动」会被当成右栏（= 第二张卡）发起的操作。
+        if let slot = resolvedSlot() { info["slot"] = slot }
+        NotificationCenter.default.post(
+            name: isMove ? .fileListDidMoveToOther : .fileListDidCopyToOther,
+            object: host,
+            userInfo: info
+        )
+    }
+
     /// B7 #4：文件夹右键「在新标签页中打开」——当前面板组末尾新建并激活
+
+    // MARK: - v0.8.1 Task 3.1 / 3.2 新增入口
+
+    /// 右键「放入 Drop Stack 暂存篮」：把选中项（或右键点击项）入栈，不动磁盘。
+    @objc func addToDropStack(_ sender: Any?) {
+        let urls = menuTargetURLs()
+        guard !urls.isEmpty else { return }
+        guard let stackView = hostDropStackView() else { return }
+        stackView.store.add(urls: urls)
+        stackView.refresh()
+    }
+
+    /// 右键「在卡片中预览与编辑」：把单个文本文件送进预览工具页（Task 4.4 再加编辑）。
+    @objc func previewInCard(_ sender: Any?) {
+        let urls = menuTargetURLs()
+        guard FFDynamicContextMenuBuilder.showsPreviewInCard(for: urls), let url = urls.first else { return }
+        guard let windowController = host?.hostWindow?.windowController as? MainWindowController else { return }
+        FFPreviewToolPage.shared.pendingFiles = [url.path]
+        FFPreviewToolPage.shared.pendingIndex = 0
+        _ = AppCoordinator.shared.openTool(.preview, in: windowController)
+    }
+
+    /// 右键「⚡ 快捷整理」：走与 AI 条药丸同一个出口（整理预览 Sheet）。
+    @objc func quickOrganize(_ sender: Any?) {
+        guard let windowController = host?.hostWindow?.windowController as? MainWindowController else { return }
+        windowController.menuBatchOrganize(sender)
+    }
+
+    /// 空白画布右键「在此打开内置终端」：用系统「终端」打开当前目录（内置 PTY 抽屉在 Task 4.3）。
+    /// 右键「在内置终端中打开」。
+    ///
+    /// B01（Plan 08 · M4）真实缺陷修复：旧实现是 Phase 3 遗留占位 —— 菜单写着
+    /// 「在此打开内置终端」，实际却硬编码启动 `/System/Applications/Utilities/Terminal.app`，
+    /// 把用户丢给系统终端、内置终端抽屉一次都没被用过。现在改为走
+    /// `MainWindowController.openBuiltInTerminal(atPath:)`（B01 已在该出口补上真实 PTY 拉起），
+    /// 并在终端插件被停用时给出可读提示而不是静默无反应。
+    @objc func openTerminalHere(_ sender: Any?) {
+        guard let path = host?.viewModel?.currentPath, !path.isEmpty else { return }
+        guard Defaults[.disabledBuiltinPluginIDs].contains(FFBuiltinPlugins.terminalID) == false else {
+            presentError("内置终端插件已停用，可在插件中心重新启用后再试。")
+            return
+        }
+        guard let windowController = host?.hostWindow?.windowController as? MainWindowController else { return }
+        windowController.openBuiltInTerminal(atPath: path)
+    }
+
+    /// 空白画布右键「显示/隐藏点文件」：转交窗口级开关（与「显示」菜单同一状态）。
+    @objc func toggleHiddenFilesFromMenu(_ sender: Any?) {
+        guard let windowController = host?.hostWindow?.windowController as? MainWindowController else { return }
+        windowController.menuToggleHiddenFiles(sender)
+    }
+
+    /// 菜单目标：右键点击项若在多选内取全部选中项，否则只取点击项。
+    private func menuTargetURLs() -> [URL] {
+        if let clicked = host?.clickedEntry {
+            let selected = host?.selectedEntries ?? []
+            let inSelection = selected.contains { $0.path == clicked.path }
+            let entries = inSelection ? selected : [clicked]
+            return entries.map { URL(fileURLWithPath: $0.path) }
+        }
+        return (host?.selectedEntries ?? []).map { URL(fileURLWithPath: $0.path) }
+    }
+
+    /// 本面板所在窗口的暂存篮（侧栏底部的唯一那一只）。
+    private func hostDropStackView() -> FFDropStackView? {
+        guard let windowController = host?.hostWindow?.windowController as? MainWindowController else { return nil }
+        return windowController.sidebarView.dropStackView
+    }
     @objc func openInNewTab(_ sender: Any?) {
         guard let entry = host?.clickedEntry else { return }
         NotificationCenter.default.post(name: .fileListDidOpenInNewTab, object: host,
@@ -633,24 +1085,48 @@ extension FFPaneActionsController: NSMenuDelegate {
         // 隐藏：打开 / 复制 / 剪切 / 移动与复制到另一面板 / 重命名 / 移动到废纸篓 /
         //       添加到收藏 / 标签 / AI打标 / 显示简介 / 用所选新建文件夹
         if isBlankArea {
-            var keepTitles: Set<String> = ["粘贴", "新建文件夹", FFNaming.duplicateScanBase]
+            // v0.8.1 Task 3.2：空白画布按设计系统的「隐藏文件专属组」给项——
+            // 粘贴 / 新建文件夹 / 在此打开内置终端 / 显示隐藏点文件 / 自动打标签 /
+            // 查重 / 批量整理 / 快捷整理 / 显示简介。
+            // 绝不出现删除 / 重命名 / 跨栏搬运单文件项（那些依赖选中）。
+            var keepTitles: Set<String> = [
+                "粘贴", "新建文件夹", FFNaming.duplicateScanBase,
+                FFDynamicContextMenuBuilder.Titles.openTerminalHere,
+                FFDynamicContextMenuBuilder.Titles.toggleHiddenFiles,
+                FFDynamicContextMenuBuilder.Titles.autoTag,
+                FFNaming.batchOrganizeBase,
+                FFDynamicContextMenuBuilder.Titles.quickOrganize,
+                FFDynamicContextMenuBuilder.Titles.showInfo,
+            ]
             if isSmartFolder {
                 keepTitles.remove("粘贴")
                 keepTitles.remove("新建文件夹")
                 // 目录范围工具在虚拟源里没有可扫描/整理的目录。
                 keepTitles.remove(FFNaming.duplicateScanBase)
+                keepTitles.remove(FFNaming.batchOrganizeBase)
+                keepTitles.remove(FFDynamicContextMenuBuilder.Titles.quickOrganize)
             }
             for item in menu.items {
                 if item.isSeparatorItem { continue }
                 item.isHidden = !keepTitles.contains(item.title)
             }
+            // R07（2026-12-04，Plan 07 真机取证）：空白画布的 T06「新建空白文件 ▸」
+            // 由 applyPlan07DynamicItems 按 isBlankArea 显隐，而这一段提前 return 会把它跳过 ——
+            // 真机右键空白处实测该项恒 hidden，等于入口不存在。这里补上同一次调用。
+            applyPlan07DynamicItems(to: menu, isBlankArea: isBlankArea, isSmartFolder: isSmartFolder)
             return
         }
 
-        // 非空白处（点击了文件或有选中）：全部恢复可见，再按需动态调整
+        // 非空白处（点击了文件或有选中）：恢复可见，再按需动态调整。
+        // 空白画布专属项（在此打开内置终端 / 显示隐藏点文件）在选中态必须保持隐藏——
+        // 它们描述的是「这个目录」，不是「这几个文件」。
+        let blankCanvasOnly: Set<String> = [
+            FFDynamicContextMenuBuilder.Titles.openTerminalHere,
+            FFDynamicContextMenuBuilder.Titles.toggleHiddenFiles,
+        ]
         for item in menu.items {
             if item.isSeparatorItem { continue }
-            item.isHidden = false
+            item.isHidden = blankCanvasOnly.contains(item.title)
         }
         if isSmartFolder {
             // 写入型入口（粘贴 / 新建文件夹 / 用所选新建文件夹）在虚拟目录里隐藏。
@@ -677,14 +1153,20 @@ extension FFPaneActionsController: NSMenuDelegate {
             tagsItem.isHidden = !(singleSelected || hasClickedSingle)
         }
 
-        // "移动/复制到另一面板"箭头方向
+        // "移动到 ▸ / 复制到 ▸"：图标方向 + 子菜单重建
         let left = isLeftPane
-        if let moveItem = menu.items.first(where: { $0.title == "移动到另一面板" }) {
+        if let moveItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.moveToOtherPane
+        }) {
             moveItem.image = FFIcon.template(left ? .arrowRight : .arrowLeft,
                                              size: FFIcon.Metrics.menu)
+            rebuildCrossPaneSubmenu(moveItem, isMove: true)
         }
-        if let copyOtherItem = menu.items.first(where: { $0.title == "复制到另一面板" }) {
+        if let copyOtherItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.copyToOtherPane
+        }) {
             copyOtherItem.image = FFIcon.template(.copy, size: FFIcon.Metrics.menu)
+            rebuildCrossPaneSubmenu(copyOtherItem, isMove: false)
         }
 
         // "在对侧面板打开"仅当右键点击项为文件夹时显示
@@ -702,19 +1184,39 @@ extension FFPaneActionsController: NSMenuDelegate {
         } else {
             otherIsSmartFolder = windowController?.rightPaneViewModel.isSmartFolder ?? false
         }
-        if isSinglePane {
-            for title in ["移动到另一面板", "复制到另一面板", "在对侧面板打开"] {
-                menu.items.first(where: { $0.title == title })?.isHidden = true
+        // N06：三栏 + 轨道堆叠后，「另一面板」不再是唯一目标——
+        // 单栏时只要卡池里还有别的目录卡，「移动到 ▸」仍有意义，所以不再整项隐藏，
+        // 只隐藏其中指向「对侧面板」的那一项（子菜单重建时按单栏过滤）。
+        if isSinglePane || otherIsSmartFolder {
+            for item in menu.items where item.submenu != nil {
+                guard item.title == FFDynamicContextMenuBuilder.Titles.moveToOtherPane
+                        || item.title == FFDynamicContextMenuBuilder.Titles.copyToOtherPane else { continue }
+                if let submenu = item.submenu {
+                    let hasRealTarget = submenu.items.contains {
+                        !$0.isSeparatorItem && $0.isEnabled && $0.representedObject != nil
+                    }
+                    item.isHidden = !hasRealTarget
+                }
             }
         }
-        if otherIsSmartFolder {
-            for title in ["移动到另一面板", "复制到另一面板"] {
-                menu.items.first(where: { $0.title == title })?.isHidden = true
-            }
+        if isSinglePane {
+            menu.items.first(where: { $0.title == "在对侧面板打开" })?.isHidden = true
         }
 
-        // B7 #4：「在新标签页中打开」仅对单个文件夹显示
-        if let newTabItem = menu.items.first(where: { $0.title == "在新标签页中打开" }) {
+        // v0.8.1 Task 3.2：「在卡片中预览与编辑」仅对单个文本类文件显示
+        if let previewItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.previewInCard
+        }) {
+            let urls = (host?.selectedEntries ?? []).map { URL(fileURLWithPath: $0.path) }
+            let clicked = host?.clickedEntry.map { [URL(fileURLWithPath: $0.path)] } ?? []
+            previewItem.isHidden = !FFDynamicContextMenuBuilder.showsPreviewInCard(
+                for: urls.isEmpty ? clicked : urls)
+        }
+
+        // B7 #4：「在新卡片中打开」仅对单个文件夹显示
+        if let newTabItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.openInNewCard
+        }) {
             let single = (host?.selectedEntries.count ?? 0) <= 1
             newTabItem.isHidden = !(single && (host?.clickedEntry?.isDirectory ?? false))
         }
@@ -741,6 +1243,225 @@ extension FFPaneActionsController: NSMenuDelegate {
             batchItem.isEnabled = enough
             batchItem.toolTip = enough ? nil : FFNaming.batchRenameRequires
         }
+
+        applyPlan07DynamicItems(to: menu, isBlankArea: isBlankArea, isSmartFolder: isSmartFolder)
+    }
+
+    /// T04–T10（Plan 07）· 右键菜单新增项的显隐判定，集中一处。
+    ///
+    /// 为什么单独抽出来：`updateMainMenu` 已有 50+ 行显隐逻辑，再插 8 组条件会让
+    /// 「这一项到底什么时候出现」彻底不可读。这里按「数据前提 → 显隐」两段写，
+    /// 每一组都有一行注释说明它依赖什么。
+    private func applyPlan07DynamicItems(to menu: NSMenu,
+                                         isBlankArea: Bool,
+                                         isSmartFolder: Bool) {
+        let selected = host?.selectedEntries ?? []
+        let targets = selected.isEmpty ? (host?.clickedEntry.map { [$0] } ?? []) : selected
+        let clicked = host?.clickedEntry
+
+        // T01：打开方式 ▸ —— 仅单选普通文件（目录有 Finder 自己的「打开方式」，这里不重复）。
+        if let openWithItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.openWith
+        }) {
+            let isSingleFile = targets.count == 1 && !targets[0].isDirectory
+            openWithItem.isHidden = !isSingleFile
+            if isSingleFile {
+                rebuildOpenWithSubmenu(openWithItem, fileURL: URL(fileURLWithPath: targets[0].path))
+            }
+        }
+
+        // T02：制作副本 —— 有选中、非只读虚拟目录。
+        if let dupItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.duplicate
+        }) {
+            dupItem.isHidden = targets.isEmpty || isSmartFolder
+            dupItem.isEnabled = !targets.isEmpty && !isSmartFolder
+        }
+
+        // T04：压缩为 ZIP —— 有选中即可（目录也能打包）。
+        if let zipItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.compressToZip
+        }) {
+            zipItem.isHidden = targets.isEmpty || isSmartFolder
+        }
+
+        // T04：解压两项 —— 仅「单选 + .zip」。
+        let isSingleZip = targets.count == 1
+            && targets[0].path.lowercased().hasSuffix(".zip")
+        for title in [FFDynamicContextMenuBuilder.Titles.extractHere,
+                      FFDynamicContextMenuBuilder.Titles.extractToFolder] {
+            menu.items.first(where: { $0.title == title })?.isHidden = !isSingleZip
+        }
+
+        // T08：在访达中显示 —— 有选中即可。
+        if let revealItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.revealInFinderSelecting
+        }) {
+            revealItem.isHidden = targets.isEmpty
+        }
+
+        // T08：在内置终端中打开 —— 单选文件夹 **且** 终端插件启用。
+        if let terminalItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.openInBuiltInTerminal
+        }) {
+            let isSingleFolder = targets.count == 1 && targets[0].isDirectory
+            // 直读持久化的停用清单，不碰 @MainActor 的注册表单例 ——
+            // 菜单构造这条路径是 nonisolated 的，跨隔离访问会在 Swift 6 严格并发下编译失败。
+            // `disabled_builtin_plugin_ids` 本身就是 isEnabled 的唯一数据源，读它等价、且无隔离问题。
+            let terminalEnabled = !Defaults[.disabledBuiltinPluginIDs]
+                .contains(FFBuiltinPlugins.terminalID)
+            terminalItem.isHidden = !(isSingleFolder && terminalEnabled && !isSmartFolder)
+        }
+
+        // T10：制作替身 —— 有选中、非只读虚拟目录。
+        if let aliasItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.makeAlias
+        }) {
+            aliasItem.isHidden = targets.isEmpty || isSmartFolder
+        }
+
+        // T10：显示原身 —— 仅单选且该项确实是软链接 / Alias。
+        if let originalItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.showOriginal
+        }) {
+            let isLink = targets.count == 1 && FFAliasHelper.isAliasOrSymlink(at: targets[0].path)
+            originalItem.isHidden = !isLink
+            originalItem.toolTip = isLink ? nil : "仅对替身 / 符号链接可用"
+        }
+
+        // T06：新建空白文件 ▸ —— 仅空白画布右键（目录区），且非只读虚拟目录。
+        if let blankItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.newBlankFile
+        }) {
+            blankItem.isHidden = !isBlankArea || isSmartFolder
+            if !blankItem.isHidden { rebuildNewBlankFileSubmenu(blankItem) }
+        }
+
+        // T05：共享… —— 有选中即可（目录也能共享）。
+        if let shareItem = menu.items.first(where: {
+            $0.title == FFDynamicContextMenuBuilder.Titles.share
+        }) {
+            shareItem.isHidden = targets.isEmpty
+        }
+
+        // 点击项缺失时兜底：右键点在空白处且没有选中，所有指向「具体文件」的项一律隐藏。
+        if clicked == nil && selected.isEmpty {
+            for title in [FFDynamicContextMenuBuilder.Titles.makeAlias,
+                          FFDynamicContextMenuBuilder.Titles.showOriginal,
+                          FFDynamicContextMenuBuilder.Titles.share] {
+                menu.items.first(where: { $0.title == title })?.isHidden = true
+            }
+        }
+    }
+
+    // MARK: T01 打开方式
+
+    /// 「打开方式 ▸」里每个应用项的 representedObject 携带应用 URL 与文件 URL。
+    private struct OpenWithPayload {
+        let appURL: URL
+        let fileURL: URL
+    }
+
+    /// T01：重建「打开方式 ▸」子菜单。
+    ///
+    /// 每次显示菜单时重建而不是构建时写死：候选应用列表随 LaunchServices 数据库变化
+    /// （刚安装/卸载过 app），构建时缓存会让菜单长期显示已不存在的应用。
+    private func rebuildOpenWithSubmenu(_ item: NSMenuItem, fileURL: URL) {
+        let submenu = NSMenu(title: FFDynamicContextMenuBuilder.Titles.openWith)
+        let apps = FFOpenWithHelper.candidateApps(for: fileURL)
+        for app in apps {
+            let title = FFOpenWithHelper.menuTitle(for: app)
+            let child = NSMenuItem(title: title,
+                                   action: #selector(openWithApplication(_:)),
+                                   keyEquivalent: "")
+            child.target = self
+            child.image = FFOpenWithHelper.menuIcon(for: app.url)
+            child.representedObject = OpenWithPayload(appURL: app.url, fileURL: fileURL)
+            submenu.addItem(child)
+            // 默认应用之后断开一条分隔线：置顶项与「其余候选」在语义上是两类。
+            if app.isDefault { submenu.addItem(.separator()) }
+        }
+        if apps.isEmpty {
+            let placeholder = NSMenuItem(title: FFOpenWithHelper.noApplicationTitle,
+                                         action: nil,
+                                         keyEquivalent: "")
+            placeholder.isEnabled = false
+            submenu.addItem(placeholder)
+        }
+        submenu.addItem(.separator())
+        let other = NSMenuItem(title: FFOpenWithHelper.otherApplicationTitle,
+                               action: #selector(openWithOtherApplication(_:)),
+                               keyEquivalent: "")
+        other.target = self
+        other.representedObject = fileURL
+        submenu.addItem(other)
+        item.submenu = submenu
+    }
+
+    /// T01：用指定应用打开文件。
+    @objc private func openWithApplication(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? OpenWithPayload else { return }
+        NSWorkspace.shared.open([payload.fileURL],
+                                withApplicationAt: payload.appURL,
+                                configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            guard let error else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.presentError("无法用该应用打开：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// T01：「其他…」—— 手动挑一个 .app。
+    @objc private func openWithOtherApplication(_ sender: NSMenuItem) {
+        guard let fileURL = sender.representedObject as? URL else { return }
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "打开"
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let appURL = panel.url else { return }
+            NSWorkspace.shared.open([fileURL],
+                                    withApplicationAt: appURL,
+                                    configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                guard let error else { return }
+                DispatchQueue.main.async {
+                    self?.presentError("无法用该应用打开：\(error.localizedDescription)")
+                }
+            }
+        }
+        if let window = host?.hostWindow {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(panel.runModal())
+        }
+    }
+
+    /// T06：重建「新建空白文件 ▸」三项（TXT / Markdown / 自定义）。
+    ///
+    /// 每次显示菜单时重建而不是构建时写死：`representedObject` 里带扩展名，
+    /// 菜单对象在多次右键之间会被复用，写死会让「自定义」也带上上一次的扩展名。
+    private func rebuildNewBlankFileSubmenu(_ item: NSMenuItem) {
+        let submenu = NSMenu(title: FFDynamicContextMenuBuilder.Titles.newBlankFile)
+        let specs: [(String, String)] = [("纯文本文档 (.txt)", "txt"),
+                                         ("Markdown 文档 (.md)", "md")]
+        for (title, ext) in specs {
+            let child = NSMenuItem(title: title,
+                                   action: #selector(createBlankFile(_:)),
+                                   keyEquivalent: "")
+            child.target = self
+            child.representedObject = ext
+            submenu.addItem(child)
+        }
+        submenu.addItem(.separator())
+        let custom = NSMenuItem(title: "自定义文件…",
+                                action: #selector(createBlankFile(_:)),
+                                keyEquivalent: "")
+        custom.target = self
+        submenu.addItem(custom)
+        item.submenu = submenu
     }
 
     // MARK: - 标签子菜单

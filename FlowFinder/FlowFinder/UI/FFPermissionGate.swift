@@ -98,6 +98,9 @@ final class FFPermissionGate {
             // 关键：并发请求时系统是**逐个**弹框的，先返回的 EPERM 往往是
             // 「对话框还没轮到」而不是真拒绝。这里对被判失败的目录做两次复查，
             // 只有复查仍失败才算拒绝——否则会在系统弹框上再叠一个引导弹窗。
+            // 复查同样有界：`isReadable` 走 `open(2)` 有界探测，最多 0.35s/次，
+            // 两轮合计 ≤1.4s。以前这里用无界 `contentsOfDirectory`，TCC 待应答时
+            // 会卡死在这里，整个启动门永不回调。
             var stillDenied: [Location] = []
             for attempt in 0..<2 {
                 if attempt > 0 { Thread.sleep(forTimeInterval: 0.6) }
@@ -112,9 +115,18 @@ final class FFPermissionGate {
         }
     }
 
-    /// 受保护目录当前是否可读（已授权 / 不需要授权 → true）
+    /// 受保护目录当前是否可读（已授权 / 不需要授权 → true）。
+    ///
+    /// **必须有界**：这里以前用 `contentsOfDirectory`，而 TCC 有待应答对话框时
+    /// 该调用会无限阻塞。它跑在 `requestAccess` 的复查循环里，一旦阻塞，
+    /// `completion` 永不回调 → `prepareBeforeInitialLoad` 永不放行 → **界面永不被构建**
+    /// （真机实测：进程只剩 5 行日志、主线程在 `mach_msg` 空转、窗口空白）。
+    /// 改用 `open(2)` 的有界探测：立即返回，超时按「不可读」上报，
+    /// 由 `report.timedOut` 表达「未确认」，不冒充「明确拒绝」。
+    static let readableProbeTimeout: TimeInterval = 0.35
+
     private static func isReadable(_ path: String) -> Bool {
-        (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil
+        FFDirectoryPermissionProbe.boundedIsReadable(path: path, timeout: readableProbeTimeout)
     }
 
     /// 手动复查（菜单「检查文件访问权限…」）：重置一次性标记后重新请求

@@ -9,7 +9,7 @@
 // indivisible state machine (schema, FTS sync, encoding, identity, state,
 // checkpoint, transactions, temp-replace, dirty set, migration, corruption).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +24,7 @@ use crate::core::search_engine::SearchResult;
 
 /// Schema version persisted via `PRAGMA user_version`. Only ever grows;
 /// migrations are additive-only (§9 of the contract).
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 /// Maximum indexed file size (4 MiB), matching the legacy `fileContainsText`
 /// cap of `4 * 1024 * 1024`.
@@ -58,6 +58,15 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chunks (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id    INTEGER NOT NULL,
+    ord       INTEGER NOT NULL,
+    text      TEXT    NOT NULL,
+    embedding BLOB    NOT NULL,
+    emb_norm  REAL    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
 ";
 
 /// Indexed extensions (all compared lower-case, §3.1).
@@ -370,6 +379,330 @@ pub fn query(
             size: size as u64,
             modified: mtime,
             is_dir: false,
+        });
+    }
+    Ok(())
+}
+
+// ── Hybrid retrieval: local chunk embeddings (§4.2) ─────────────────
+
+/// Dimensionality of the deterministic local embedding (hashing trick).
+pub const EMBED_DIM: usize = 128;
+
+/// Characters per chunk (§4.2: 512 chars, 64 overlap).
+pub const CHUNK_CHARS: usize = 512;
+
+/// Overlap between adjacent chunks, in characters.
+pub const CHUNK_OVERLAP: usize = 64;
+
+/// Per-document chunk cap. 32 chunks × 128 dims × 4B = 16 KiB of vector
+/// storage per document, keeping peak memory far below the 650 MB budget
+/// in the architecture document (§6.1 item 4).
+pub const MAX_CHUNKS_PER_DOC: usize = 32;
+
+/// RRF constant (§4.2): contribution = 1 / (RRF_K + rank).
+const RRF_K: f32 = 60.0;
+
+/// Characters of chunk text returned as the hit snippet.
+const SNIPPET_CHARS: usize = 160;
+
+/// One embedded chunk of a document, persisted in `chunks` (schema v2).
+#[derive(Debug, Clone)]
+pub struct EmbeddedChunk {
+    pub ord: u16,
+    pub text: String,
+    pub vector: Vec<f32>,
+}
+
+/// A fused hybrid-search hit: lexical (FTS5) + vector (cosine) via RRF.
+#[derive(Debug, Clone)]
+pub struct HybridHit {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified: i64,
+    /// Fused RRF score (higher is better).
+    pub score: f32,
+    /// 0-based lexical rank, or `None` when only the vector arm matched.
+    pub lexical_rank: Option<usize>,
+    /// Best cosine similarity across the document chunks (0.0 when absent).
+    pub vector_score: f32,
+    /// Leading text of the best-matching chunk (or the document head).
+    pub snippet: String,
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
+}
+
+/// FNV-1a 64-bit. Deterministic across runs and platforms, so an index
+/// built today keeps matching queries issued by any later build.
+fn fnv1a(token: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in token.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn flush_word(word: &str, out: &mut Vec<String>) {
+    if word.is_empty() {
+        return;
+    }
+    if word.chars().any(is_cjk) {
+        let chars: Vec<char> = word.chars().collect();
+        for c in &chars {
+            out.push(c.to_string());
+        }
+        for pair in chars.windows(2) {
+            out.push(pair.iter().collect::<String>());
+        }
+    }
+    out.push(word.to_string());
+}
+
+/// Tokenize for the hashing embedder: alphanumeric runs (lower-cased) plus
+/// single characters and adjacent bigrams inside CJK runs, so partial
+/// Chinese queries still match.
+fn tokenize_for_embedding(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut buf = String::new();
+    for ch in lower.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            buf.push(ch);
+        } else {
+            flush_word(&buf, &mut out);
+            buf.clear();
+        }
+    }
+    flush_word(&buf, &mut out);
+    out
+}
+
+fn l2_normalize(v: &mut [f32]) {
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > f32::EPSILON {
+        for x in v.iter_mut() {
+            *x /= norm;
+        }
+    }
+}
+
+/// Deterministic offline embedding: hashed bag of tokens with sublinear term
+/// frequency, signed to halve collision bias, then L2-normalized. No model
+/// file, no network, no allocation beyond `EMBED_DIM` floats — this is what
+/// keeps the index usable with the machine offline.
+pub fn embed_text(text: &str) -> Vec<f32> {
+    let mut counts: HashMap<u64, f32> = HashMap::new();
+    for token in tokenize_for_embedding(text) {
+        *counts.entry(fnv1a(&token)).or_insert(0.0) += 1.0;
+    }
+    let mut v = vec![0f32; EMBED_DIM];
+    for (hash, count) in counts {
+        let idx = (hash % EMBED_DIM as u64) as usize;
+        let sign = if (hash >> 63) & 1 == 1 { -1.0f32 } else { 1.0f32 };
+        v[idx] += sign * (1.0 + count.ln());
+    }
+    l2_normalize(&mut v);
+    v
+}
+
+/// Cosine similarity of two vectors (normalized ones give the dot product).
+pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let n = a.len().min(b.len());
+    a[..n].iter().zip(b[..n].iter()).map(|(x, y)| x * y).sum()
+}
+
+/// Split a document body into overlapping chunks (§4.2: 512 / 64), capped at
+/// `MAX_CHUNKS_PER_DOC`. Blank bodies yield no chunks.
+pub fn chunk_body(body: &str) -> Vec<String> {
+    let chars: Vec<char> = body.chars().collect();
+    if chars.is_empty() {
+        return Vec::new();
+    }
+    if chars.len() <= CHUNK_CHARS {
+        return vec![body.to_string()];
+    }
+    let step = CHUNK_CHARS - CHUNK_OVERLAP;
+    let mut out: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() && out.len() < MAX_CHUNKS_PER_DOC {
+        let end = (start + CHUNK_CHARS).min(chars.len());
+        out.push(chars[start..end].iter().collect::<String>());
+        if end == chars.len() {
+            break;
+        }
+        start += step;
+    }
+    out
+}
+
+/// Build the embeddings persisted alongside a document.
+pub fn embed_chunks(body: &str) -> Vec<EmbeddedChunk> {
+    chunk_body(body)
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let vector = embed_text(&text);
+            EmbeddedChunk {
+                ord: i as u16,
+                text,
+                vector,
+            }
+        })
+        .collect()
+}
+
+fn encode_vector(v: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(v.len() * 4);
+    for x in v {
+        bytes.extend_from_slice(&x.to_le_bytes());
+    }
+    bytes
+}
+
+fn decode_vector(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
+}
+
+fn snippet_of(text: &str) -> String {
+    text.chars().take(SNIPPET_CHARS).collect::<String>().replace('\n', " ")
+}
+
+/// Persist one document's chunks, replacing any earlier rows.
+pub fn replace_chunks(
+    conn: &Connection,
+    doc_id: i64,
+    chunks: &[EmbeddedChunk],
+) -> Result<(), ContentIndexError> {
+    conn.execute("DELETE FROM chunks WHERE doc_id = ?1", params![doc_id])?;
+    for chunk in chunks {
+        let blob = encode_vector(&chunk.vector);
+        let norm = (chunk.vector.iter().map(|x| x * x).sum::<f32>()).sqrt();
+        conn.execute(
+            "INSERT INTO chunks(doc_id, ord, text, embedding, emb_norm)
+             VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![doc_id, chunk.ord as i64, &chunk.text, blob, norm as f64],
+        )?;
+    }
+    Ok(())
+}
+
+/// Fuse FTS5 lexical recall with local vector cosine via Reciprocal Rank
+/// Fusion (§4.2). Fully offline; never opens a socket.
+///
+/// `cb` receives hits in descending fused score, capped at `max_results`.
+/// Chunk vectors are streamed one row at a time, so peak memory stays
+/// bounded by one embedding plus the result set.
+pub fn hybrid_query(
+    db_path: &str,
+    query: &str,
+    max_results: usize,
+    cb: &mut dyn FnMut(HybridHit),
+) -> Result<(), ContentIndexError> {
+    let cap = if max_results == 0 { 500 } else { max_results };
+    let conn = open_configured(db_path)?;
+    let trimmed = query.trim();
+
+    // Arm 1 — lexical (FTS5 MATCH, rank order).
+    let mut lexical: Vec<String> = Vec::new();
+    if !trimmed.is_empty() {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT d.path FROM content_fts JOIN documents d ON d.id = content_fts.rowid
+             WHERE content_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![trimmed, cap as i64], |r| r.get::<_, String>(0)) {
+                lexical.extend(rows.flatten());
+            }
+        }
+    }
+
+    // Arm 2 — vector (cosine over stored chunk embeddings).
+    let qvec = embed_text(trimmed);
+    let mut best: HashMap<String, (f32, String)> = HashMap::new();
+    if qvec.iter().any(|x| *x != 0.0) {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT d.path, c.text, c.embedding FROM chunks c
+             JOIN documents d ON d.id = c.doc_id",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            }) {
+                for (path, text, blob) in rows.flatten() {
+                    let score = cosine(&qvec, &decode_vector(&blob));
+                    let slot = best.entry(path).or_insert((f32::MIN, String::new()));
+                    if score > slot.0 {
+                        *slot = (score, text);
+                    }
+                }
+            }
+        }
+    }
+    let mut vector_ranked: Vec<(String, f32, String)> = best
+        .into_iter()
+        .filter(|(_, (s, _))| *s > 0.0)
+        .map(|(p, (s, t))| (p, s, t))
+        .collect();
+    vector_ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    vector_ranked.truncate(cap.saturating_mul(4));
+
+    // Fusion — Reciprocal Rank Fusion.
+    let mut fused: HashMap<String, f32> = HashMap::new();
+    let mut lex_rank: HashMap<String, usize> = HashMap::new();
+    for (i, p) in lexical.iter().enumerate() {
+        *fused.entry(p.clone()).or_insert(0.0) += 1.0 / (RRF_K + i as f32 + 1.0);
+        lex_rank.entry(p.clone()).or_insert(i);
+    }
+    for (i, (p, _, _)) in vector_ranked.iter().enumerate() {
+        *fused.entry(p.clone()).or_insert(0.0) += 1.0 / (RRF_K + i as f32 + 1.0);
+    }
+    let mut ordered: Vec<(String, f32)> = fused.into_iter().collect();
+    ordered.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    ordered.truncate(cap);
+
+    let mut vec_score: HashMap<String, (f32, String)> = HashMap::new();
+    for (p, s, t) in vector_ranked {
+        vec_score.insert(p, (s, t));
+    }
+
+    for (path, score) in ordered {
+        let meta = conn
+            .query_row(
+                "SELECT size, mtime, body FROM documents WHERE path = ?1",
+                params![&path],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)),
+            )
+            .optional()?;
+        let Some((size, modified, body)) = meta else {
+            continue;
+        };
+        let name = Path::new(&path)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let (vector_score, snippet) = match vec_score.remove(&path) {
+            Some((s, t)) => (s, snippet_of(&t)),
+            None => (0.0, snippet_of(&body)),
+        };
+        let lexical_rank = lex_rank.get(&path).copied();
+        cb(HybridHit {
+            path,
+            name,
+            size: size as u64,
+            modified,
+            score,
+            lexical_rank,
+            vector_score,
+            snippet,
         });
     }
     Ok(())
@@ -803,7 +1136,23 @@ fn prepare_doc(
         .optional()?;
 
     match existing {
-        Some((_id, dm, ds, _body)) if dm == mtime && ds == size as i64 => Ok(None),
+        Some((id, dm, ds, body)) if dm == mtime && ds == size as i64 => {
+            // Up-to-date text, but an index built by schema v1 has no vectors
+            // for this document. Re-emit it so the vector arm gets populated
+            // without forcing a full rebuild on upgrade (§9 additive migration).
+            let chunk_count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM chunks WHERE doc_id = ?1", params![id], |r| r.get(0))?;
+            if chunk_count > 0 || body.trim().is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(DocOp::Upsert {
+                path: path.to_string(),
+                mtime,
+                size,
+                body,
+                old: Some((id, String::new())),
+            }))
+        }
         Some((id, _, _, body)) => Ok(read_body(path, size).map(|new_body| DocOp::Upsert {
             path: path.to_string(),
             mtime,
@@ -868,12 +1217,18 @@ fn commit_docs(
                     "INSERT INTO content_fts(rowid, body) VALUES(?1, ?2)",
                     params![id, body],
                 )?;
+                // Schema v2: keep the vector arm in step with the lexical arm.
+                // Embedding is deterministic and pure-local, so this stays
+                // offline and costs one hash pass per chunk.
+                let chunks = embed_chunks(body);
+                replace_chunks(&tx, id, &chunks)?;
             }
             DocOp::Delete { id, body } => {
                 tx.execute(
                     "INSERT INTO content_fts(content_fts, rowid, body) VALUES('delete', ?1, ?2)",
                     params![id, body],
                 )?;
+                tx.execute("DELETE FROM chunks WHERE doc_id = ?1", params![id])?;
                 tx.execute("DELETE FROM documents WHERE id = ?1", params![id])?;
                 delta -= 1;
             }
@@ -945,8 +1300,12 @@ fn pause_wait(cancel: &AtomicBool, pause: &AtomicBool) {
 
 fn collect_candidates(root: &str) -> Vec<Candidate> {
     let mut out = Vec::new();
-    for entry in walkdir::WalkDir::new(root)
+    // jwalk：索引构建要遍历整个根目录并逐文件 stat，是这里最热的一段。
+    // follow_links(false) 与 skip_hidden(false) 保持旧行为（隐藏文件由下面
+    // 的 `starts_with('.')` 判断显式跳过，不能交给遍历器静默丢弃）。
+    for entry in jwalk::WalkDir::new(root)
         .follow_links(false)
+        .skip_hidden(false)
         .into_iter()
         .filter_map(|e| e.ok())
     {
@@ -1601,6 +1960,159 @@ mod tests {
         assert_eq!(json["status"], 2);
         assert_eq!(json["document_count"], 2);
         assert_eq!(json["paused"], false);
+    }
+
+    // ── Hybrid retrieval (schema v2) ───────────────────────────────
+
+    #[test]
+    fn test_embedding_is_deterministic_and_normalized() {
+        let a = embed_text("FlowFinder 项目发票 2026");
+        let b = embed_text("FlowFinder 项目发票 2026");
+        assert_eq!(a.len(), EMBED_DIM);
+        assert_eq!(a, b, "embedding must be deterministic across calls");
+        let norm = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-4, "embedding must be L2-normalized, got {}", norm);
+    }
+
+    #[test]
+    fn test_embedding_similarity_tracks_shared_tokens() {
+        let base = embed_text("年度发票 报销 凭证");
+        let near = embed_text("发票 报销 单据");
+        let far = embed_text("kubernetes deployment yaml");
+        assert!(
+            cosine(&base, &near) > cosine(&base, &far),
+            "shared Chinese tokens must score higher than unrelated text"
+        );
+    }
+
+    #[test]
+    fn test_chunking_respects_size_and_overlap() {
+        let body: String = "字".repeat(CHUNK_CHARS * 2);
+        let chunks = chunk_body(&body);
+        assert!(chunks.len() >= 3, "long body must split, got {}", chunks.len());
+        assert!(chunks.iter().all(|c| c.chars().count() <= CHUNK_CHARS));
+        // Overlap: the tail of chunk 0 reappears at the head of chunk 1.
+        let tail: String = chunks[0].chars().skip(CHUNK_CHARS - CHUNK_OVERLAP).collect();
+        assert!(chunks[1].starts_with(&tail), "adjacent chunks must overlap");
+    }
+
+    #[test]
+    fn test_chunking_caps_chunk_count() {
+        let body: String = "x".repeat(CHUNK_CHARS * (MAX_CHUNKS_PER_DOC + 10));
+        assert_eq!(chunk_body(&body).len(), MAX_CHUNKS_PER_DOC);
+        assert!(chunk_body("").is_empty());
+    }
+
+    #[test]
+    fn test_build_persists_chunks_for_each_document() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("t");
+        write_file(dir.path(), "note.md", "发票 报销 会议室".as_bytes());
+        init(&db).unwrap();
+        let cancel = TestBool::new(false);
+        let pause = TestBool::new(false);
+        assert_eq!(
+            build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &cancel, &pause),
+            BuildOutcome::Completed
+        );
+        let conn = Connection::open(&db).unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0)).unwrap();
+        assert!(n >= 1, "every indexed document must persist at least one chunk");
+        let dim: i64 = conn
+            .query_row("SELECT length(embedding) FROM chunks LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(dim as usize, EMBED_DIM * 4, "blob must hold EMBED_DIM f32 values");
+    }
+
+    #[test]
+    fn test_hybrid_query_fuses_lexical_and_vector_arms() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("t");
+        // Lexical hit: the query string appears verbatim.
+        write_file(dir.path(), "invoice-2026.txt", "quarterly invoice summary".as_bytes());
+        // Vector-only hit: shares Chinese tokens but not the literal query.
+        write_file(dir.path(), "note-zh.txt", "这是一份年度发票的报销凭证记录".as_bytes());
+        write_file(dir.path(), "unrelated.txt", "kubernetes deployment manifests".as_bytes());
+        init(&db).unwrap();
+        let cancel = TestBool::new(false);
+        let pause = TestBool::new(false);
+        build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &cancel, &pause);
+
+        let mut hits: Vec<HybridHit> = Vec::new();
+        hybrid_query(&db, "发票", 10, &mut |h| hits.push(h)).unwrap();
+        assert!(!hits.is_empty(), "hybrid query must return the Chinese note");
+        assert!(
+            hits[0].path.ends_with("note-zh.txt"),
+            "vector arm must rank the token-sharing note first, got {:?}",
+            hits.iter().map(|h| h.path.clone()).collect::<Vec<_>>()
+        );
+        assert!(!hits.iter().any(|h| h.path.ends_with("unrelated.txt")), "unrelated doc must not match");
+
+        // A literal English query must be served by the lexical arm.
+        let mut hits2: Vec<HybridHit> = Vec::new();
+        hybrid_query(&db, "invoice", 10, &mut |h| hits2.push(h)).unwrap();
+        assert!(
+            hits2.iter().any(|h| h.path.ends_with("invoice-2026.txt") && h.lexical_rank.is_some()),
+            "lexical arm must report a rank for the literal match"
+        );
+        assert!(hits2.iter().any(|h| !h.snippet.is_empty()), "hits must carry a snippet");
+    }
+
+    #[test]
+    fn test_hybrid_query_limit_and_empty_query() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("t");
+        for i in 0..6 {
+            write_file(dir.path(), &format!("doc{}.txt", i), format!("shared token {}", i).as_bytes());
+        }
+        init(&db).unwrap();
+        let cancel = TestBool::new(false);
+        let pause = TestBool::new(false);
+        build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &cancel, &pause);
+
+        let mut hits: Vec<HybridHit> = Vec::new();
+        hybrid_query(&db, "shared", 2, &mut |h| hits.push(h)).unwrap();
+        assert_eq!(hits.len(), 2, "max_results must cap the fused result set");
+
+        let mut empty: Vec<HybridHit> = Vec::new();
+        hybrid_query(&db, "   ", 10, &mut |h| empty.push(h)).unwrap();
+        assert!(empty.is_empty(), "blank query must not match anything");
+    }
+
+    #[test]
+    fn test_deleting_document_removes_its_chunks() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("t");
+        let file = write_file(dir.path(), "gone.txt", "临时 报销 凭证内容".as_bytes());
+        init(&db).unwrap();
+        let cancel = TestBool::new(false);
+        let pause = TestBool::new(false);
+        build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &cancel, &pause);
+        let before: i64 = {
+            let conn = Connection::open(&db).unwrap();
+            conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0)).unwrap()
+        };
+        assert!(before >= 1);
+
+        std::fs::remove_file(&file).unwrap();
+        mark_dirty(&file);
+        assert_eq!(
+            build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &cancel, &pause),
+            BuildOutcome::Completed
+        );
+        let after: i64 = {
+            let conn = Connection::open(&db).unwrap();
+            conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(after, 0, "deleted documents must not leave orphan chunks");
     }
 }
 

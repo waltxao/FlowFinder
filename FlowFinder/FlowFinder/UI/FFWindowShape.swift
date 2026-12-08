@@ -44,11 +44,11 @@ enum FFWindowShape {
 
         // 全屏由系统接管外观，带圆角会露黑边
         if window.styleMask.contains(.fullScreen) {
-            layer.cornerRadius = 0
+            layer.ff_applyContinuousCorner(0)
             layer.masksToBounds = false
             return
         }
-        layer.cornerRadius = cornerRadius
+        layer.ff_applyContinuousCorner(cornerRadius)
         layer.masksToBounds = true
         // 连续曲率圆角：与面板的超椭圆同族，不是普通圆弧
         layer.cornerCurve = .continuous
@@ -65,5 +65,13 @@ final class FFWindowRootView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
+    }
+
+    /// 外观变化后把圆角重新压回去：AppKit 在 appearance 切换时会重置手工 layer 属性，
+    /// 不重设会退回方角（窗口四角露出底色）。
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard let window else { return }
+        FFWindowShape.update(on: window)
     }
 }

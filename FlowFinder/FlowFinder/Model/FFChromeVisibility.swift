@@ -19,7 +19,9 @@ enum FFChromeVisibility {
         case .files:
             return FFChromeFlags(sidebar: true, topBar: true, tabStrip: true,
                                  fileToolbar: true, detailsBar: true, dock: true)
-        case .tool:
+        case .tool, .newCard, .search:
+            // Q02：起始页与工具标签同款——不占文件容器，也不显示底坞；
+            // 侧栏 / 顶栏 / 标签条保留，用户随时能切回别的卡。
             return FFChromeFlags(sidebar: true, topBar: true, tabStrip: true,
                                  fileToolbar: false, detailsBar: false, dock: false)
         }

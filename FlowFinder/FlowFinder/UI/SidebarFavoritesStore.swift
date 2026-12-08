@@ -117,10 +117,39 @@ final class SidebarFavoritesStore {
 
     // MARK: - 增删
 
+    /// 加收藏（**按路径去重**）。
+    ///
+    /// H05：旧实现无条件 `append` —— 把同一个目录从 Finder 拖进收藏区两次，
+    /// 侧栏就会出现两条一模一样的行，且两条各自维护失效状态，删掉一条另一条还在。
+    /// 收藏的身份是「目录路径」而不是新建的 UUID，所以同路径必须复用既有项。
+    /// 返回既有的那一项（调用方仍可拿 id 去设 availability），顺序与持久化都不动。
     @discardableResult
     func add(name: String, path: String) -> FavoriteItem {
+        if let index = items.firstIndex(where: { $0.path == path }) {
+            return items[index]
+        }
         let favorite = FavoriteItem(name: name, path: path)
         items.append(favorite)
+        persist()
+        return favorite
+    }
+
+    /// 按路径查收藏下标（拖放命中判定与去重共用）。
+    func index(ofPath path: String) -> Int? {
+        items.firstIndex(where: { $0.path == path })
+    }
+
+    /// 在指定插入位置加收藏（行间插入语义，`insertionIndex` 取值 0...count）。
+    /// 已存在同路径时只把它移动到该位置，不新增一条。
+    @discardableResult
+    func insert(name: String, path: String, insertionIndex: Int) -> FavoriteItem {
+        if let existing = index(ofPath: path) {
+            _ = move(fromIndex: existing, insertionIndex: insertionIndex)
+            return items[index(ofPath: path) ?? min(existing, items.count - 1)]
+        }
+        let favorite = FavoriteItem(name: name, path: path)
+        let target = min(max(insertionIndex, 0), items.count)
+        items.insert(favorite, at: target)
         persist()
         return favorite
     }

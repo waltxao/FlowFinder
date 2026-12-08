@@ -1,4 +1,6 @@
 import Cocoa
+// E05：内容层已换成 SwiftUI（外壳 / 撤销 / CoreBridge 不动）。
+import SwiftUI
 
 /// 批量重命名名称计算（纯函数，便于单测）。
 enum FFBatchRenamePattern {
@@ -108,6 +110,19 @@ public class BatchRenameWindowController: NSWindowController {
     private var onlyConflictsSwitch: NSButton!
     private var conflictLegendLabel: NSTextField!
 
+    // MARK: - E05 · SwiftUI 内容层状态
+
+    /// SwiftUI 宿主（contentView 已被它接管）。
+    private var swiftUIHost: NSHostingView<FFBatchRenameSwiftUIView>?
+    /// 当前草稿（规则 + 前缀/后缀/起始/步长/大小写）。
+    fileprivate var swiftUIDraft = FFBatchRenameDraft()
+    /// 只显示冲突行。
+    fileprivate var swiftUIOnlyConflicts = false
+    /// 当前参与重命名的文件（与 `files` 同一份，供 projected 预览使用）。
+    fileprivate var swiftUIFiles: [FileEntry] { files }
+    /// 预览结果（每行含冲突原因与扩展名提示）。
+    fileprivate var swiftUIRows: [FFBatchRenamePreviewRow] = []
+
     // 供 XCTest 读取真实控件与真实判定结果（R4-12）。
     var previewTableForTesting: NSTableView? { previewTableView }
     var patternFieldForTesting: NSTextField? { patternField }
@@ -145,11 +160,13 @@ public class BatchRenameWindowController: NSWindowController {
         // 任务 F11-2: 实体窗口背景（v0.6.7）
         window.isOpaque = true
         window.backgroundColor = NSColor.windowBackgroundColor
-        window.minSize = NSSize(width: 560, height: 400)
+        window.minSize = NSSize(width: 560, height: 480)
         window.center()
         window.setFrameAutosaveName("BatchRenameWindow")
         self.init(window: window)
         setupUI()
+        // 首帧就把 SwiftUI 内容装好：showWindow 才不会被旧 AppKit 表单闪一下。
+        installSwiftUIContent()
     }
 
     required init?(coder: NSCoder) {
@@ -331,7 +348,8 @@ public class BatchRenameWindowController: NSWindowController {
         previewTableView.addTableColumn(oldCol)
 
         let newCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("new"))
-        newCol.title = "新名称"
+        // v0.8.1 Task 4.3：标题点明「变化段高亮」，用户才知道看哪里。
+        newCol.title = "新名称（变化段高亮）"
         newCol.width = 300
         previewTableView.addTableColumn(newCol)
 
@@ -445,6 +463,9 @@ public class BatchRenameWindowController: NSWindowController {
         }
         computeExistingNames()
         updatePreview()
+        // E05：内容层换成 SwiftUI 玻璃 Sheet（外壳与撤销链不动）。
+        installSwiftUIContent()
+        refreshSwiftUIPreview()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -568,6 +589,8 @@ public class BatchRenameWindowController: NSWindowController {
         }
         renameButton.isEnabled = !hasConflict && hasAnyChange && !files.isEmpty
         updateLegend()
+        // E05：AppKit 侧的输入一改，SwiftUI 那份草稿与预览必须同步（同一真源）。
+        syncSwiftUIFromAppKit()
     }
 
     /// 图例给出结论 + 颜色含义：勾了「只看冲突」却一场冲突都没有时表格会整片空掉，
@@ -821,7 +844,7 @@ extension BatchRenameWindowController: NSTableViewDelegate {
 
         if cellView.textField == nil {
             let tf = NSTextField(labelWithString: "")
-            tf.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            tf.font = FFDesign.Text.base
             tf.lineBreakMode = .byTruncatingTail
             tf.translatesAutoresizingMaskIntoConstraints = false
             cellView.addSubview(tf)
@@ -843,22 +866,123 @@ extension BatchRenameWindowController: NSTableViewDelegate {
             cellView.textField?.textColor = NSColor.labelColor
             cellView.textField?.toolTip = nil
         case "new":
-            cellView.textField?.stringValue = index < previewNames.count ? previewNames[index] : ""
+            let newName = index < previewNames.count ? previewNames[index] : ""
             let reason = conflictReason(at: index)
             let warning = extensionWarning(at: index)
+            // v0.8.1 Task 4.3：变化段单独标色——两列几乎一样的字符串靠肉眼对账不可靠，
+            // 把「究竟哪个字变了」直接画出来。冲突时整串红字（此时重点不是差异而是错误）。
+            let baseFont = FFDesign.Text.base
             if reason != nil {
-                cellView.textField?.textColor = NSColor.systemRed
-            } else if warning != nil {
-                cellView.textField?.textColor = NSColor.systemOrange
+                cellView.textField?.attributedStringValue = NSAttributedString(
+                    string: newName,
+                    attributes: [.font: baseFont, .foregroundColor: NSColor.systemRed])
             } else {
-                cellView.textField?.textColor = NSColor.labelColor
+                let emphasis = warning != nil ? NSColor.systemOrange : FFAccent.current
+                cellView.textField?.attributedStringValue = FFRenameDiff.highlighted(
+                    newName: newName,
+                    oldName: entry.name,
+                    baseFont: baseFont,
+                    baseColor: NSColor.labelColor,
+                    emphasisColor: emphasis)
             }
             // 颜色之外必须说出原因，否则用户只知道有问题、不知道改哪里（R4-12）。
-            cellView.textField?.toolTip = reason ?? warning
+            let diffSummary = FFRenameDiff.compute(old: entry.name, new: newName).summary
+            cellView.textField?.toolTip = reason ?? warning ?? diffSummary
         default:
             break
         }
 
         return cellView
+    }
+}
+
+// MARK: - E05（2026-11-27）· SwiftUI 内容层
+
+extension BatchRenameWindowController {
+
+    /// 把窗口内容换成 SwiftUI 玻璃 Sheet —— **外壳、撤销、CoreBridge 一律不动**。
+    ///
+    /// 为什么不新建一个 Sheet 类：这个 controller 是 `shared` 单例，菜单 / ⌘⇧R /
+    /// 底坞三处入口都直接调它的 `showWindow(selectedFiles:paneViewModel:)`，
+    /// 而撤销注册依赖它持有的 `paneViewModel` 与 `registerUndoForBatchRename`。
+    /// 换壳不换骨架，才不会把「⌘Z 一次撤销整批」这条真能力弄丢。
+    func installSwiftUIContent() {
+        guard let window else { return }
+        let host = NSHostingView(rootView: makeSwiftUIView())
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        window.contentView = host
+        swiftUIHost = host
+    }
+
+    private func makeSwiftUIView() -> FFBatchRenameSwiftUIView {
+        FFBatchRenameSwiftUIView(
+            draft: Binding(
+                get: { [weak self] in self?.swiftUIDraft ?? FFBatchRenameDraft() },
+                set: { [weak self] value in
+                    guard let self else { return }
+                    self.swiftUIDraft = value
+                    self.refreshSwiftUIPreview()
+                }
+            ),
+            rows: swiftUIRows,
+            onlyConflicts: Binding(
+                get: { [weak self] in self?.swiftUIOnlyConflicts ?? false },
+                set: { [weak self] value in
+                    self?.swiftUIOnlyConflicts = value
+                    self?.refreshSwiftUIPreview()
+                }
+            ),
+            onCancel: { [weak self] in self?.close() },
+            onConfirm: { [weak self] in self?.performRename(nil) }
+        )
+    }
+
+    /// 供测试：SwiftUI 侧当前拿到的草稿与行（含冲突原因）。
+    var swiftUIStateForTesting: (draft: FFBatchRenameDraft, rows: [FFBatchRenamePreviewRow]) {
+        (swiftUIDraft, swiftUIRows)
+    }
+
+    /// 把 AppKit 侧的控件状态搬进 SwiftUI 草稿，并按当前目录快照重算行。
+    ///
+    /// 两个内容层共用同一份真源（模式/文案/起始/步长/大小写都来自上面的控件），
+    /// 这样「⌘Z 撤销整批」「部分失败提示」这些老能力继续走 AppKit 那条链，不会因为换皮丢功能。
+    func syncSwiftUIFromAppKit() {
+        var draft = FFBatchRenameDraft()
+        switch selectedMode {
+        case .pattern: draft.mode = .pattern
+        case .sequence: draft.mode = .sequence
+        case .caseChange: draft.mode = .caseChange
+        }
+        if let field = patternField { draft.pattern = field.stringValue }
+        if let field = prefixField { draft.prefix = field.stringValue }
+        if let field = suffixField { draft.suffix = field.stringValue }
+        if let field = startIndexField { draft.startIndex = Int(field.stringValue) ?? 1 }
+        if let field = stepField { draft.step = Int(field.stringValue) ?? 1 }
+        if let popup = casePopup, let title = popup.selectedItem?.title,
+           let option = FFBatchRenameCaseOption(rawValue: title) {
+            draft.caseOption = option
+        }
+        swiftUIDraft = draft
+        swiftUIRows = draft.preview(entries: files, existingNames: existingNamesByDir)
+        swiftUIHost?.rootView = makeSwiftUIView()
+    }
+
+    /// 重算预览并把结果推给 SwiftUI（真源仍在上面的 `previewNames` / `conflictReasons`）。
+    func refreshSwiftUIPreview() {
+        guard let files0 = swiftUIFiles as [FileEntry]?, !files0.isEmpty else {
+            swiftUIRows = []
+            swiftUIHost?.rootView = makeSwiftUIView()
+            return
+        }
+        let dirs = Set(files0.map { ($0.path as NSString).deletingLastPathComponent })
+        var existing: [String: Set<String>] = [:]
+        for dir in dirs {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+            let renaming = Set(files0.map(\.name))
+            existing[dir] = Set(names).subtracting(renaming)
+        }
+        swiftUIRows = swiftUIDraft.preview(entries: files0, existingNames: existing)
+        swiftUIHost?.rootView = makeSwiftUIView()
     }
 }

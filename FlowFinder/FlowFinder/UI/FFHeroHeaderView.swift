@@ -12,6 +12,10 @@ final class FFHeroHeaderView: NSView {
 
     private(set) var isCollapsed = false
 
+    /// 任务 9：动作簇三枚的回调，由接线层注入（组件只引用 FFR1*，不引用项目其它类型，
+    /// 因此 verify-r1-spec.swift 的独立编译通道不受影响）。
+    var onPaneHeaderAction: ((FFR1PaneHeaderItem, NSButton) -> Void)?
+
     private let titleLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
     private let breadcrumbLabel = NSTextField(labelWithString: "")
@@ -32,6 +36,15 @@ final class FFHeroHeaderView: NSView {
         breadcrumbLabel.stringValue = breadcrumb
     }
 
+    /// 任务 9 接线层注入字体：本组件只 import AppKit、不引用项目类型，
+    /// 因此字体必须由父层（FFPaneTitleHeaderView）用唯一真源 FFDesign.Font 传入，
+    /// 字号取 FFR1HeroMetrics。这样 swiftc 独立编译通道（verify-r1-spec.swift）仍可用。
+    func applyFonts(title: NSFont, count: NSFont, breadcrumb: NSFont) {
+        titleLabel.font = title
+        countLabel.font = count
+        breadcrumbLabel.font = breadcrumb
+    }
+
     func setCollapsed(_ collapsed: Bool, animated: Bool = true) {
         guard collapsed != isCollapsed else { return }
         isCollapsed = collapsed
@@ -44,11 +57,29 @@ final class FFHeroHeaderView: NSView {
         infoStack.spacing = 10
 
         actionCluster.orientation = .horizontal
-        actionCluster.spacing = 6
-        for item in FFR1PaneHeaderMetrics.orderedItems {
-            let button = NSButton(title: item.title, target: nil, action: nil)
-            button.bezelStyle = .rounded
+        actionCluster.spacing = 2
+        for (index, item) in FFR1PaneHeaderMetrics.orderedItems.enumerated() {
+            // R1/T4：旧的 .rounded 灰底文字大按钮视觉陈旧且抢标题。改成无边框纯图标按钮
+            // （26×26、圆角 6、悬停淡灰底），图标走 SF Symbols，无障碍标签与 tooltip 保留中文名。
+            let button = NSButton(title: "", target: nil, action: nil)
+            button.isBordered = false
+            button.bezelStyle = .regularSquare
+            button.setButtonType(.momentaryChange)
+            button.imagePosition = .imageOnly
+            button.image = FFIcon.template(item.icon, size: 15)
+            button.contentTintColor = .secondaryLabelColor
+            button.toolTip = item.tooltip
+            button.setAccessibilityLabel(item.title)
+            button.tag = index
+            button.target = self
+            button.action = #selector(handlePaneHeaderAction(_:))
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.widthAnchor.constraint(equalToConstant: 26).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            button.wantsLayer = true
+            button.layer?.ff_applyContinuousCorner(6)
             actionCluster.addArrangedSubview(button)
+            paneHeaderButtons.append(button)
         }
 
         let content = NSStackView(views: [infoStack, breadcrumbLabel, actionCluster])
@@ -57,6 +88,8 @@ final class FFHeroHeaderView: NSView {
         content.distribution = .fill
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
+        setAccessibilityElement(false)
+        titleLabel.setAccessibilityLabel("当前文件夹")
 
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: leadingAnchor,
@@ -65,6 +98,27 @@ final class FFHeroHeaderView: NSView {
                                               constant: -CGFloat(FFR1HeroMetrics.horizontalPadding)),
             content.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
+    }
+
+    /// R1/T4：卡头三枚无边框图标按钮（测试与悬停样式都读它）。
+    private(set) var paneHeaderButtons: [NSButton] = []
+
+    /// 悬停淡灰底（26×26 圆角 6）。
+    func setPaneHeaderButtonHovering(_ hovering: Bool, at index: Int) {
+        guard paneHeaderButtons.indices.contains(index) else { return }
+        let button = paneHeaderButtons[index]
+        button.layer?.backgroundColor = hovering
+            ? ffLayerColor(NSColor.labelColor.withAlphaComponent(0.08), in: effectiveAppearance)
+            : NSColor.clear.cgColor
+    }
+
+    /// 供测试断言：按钮必须是纯图标、无边框、26×26。
+    var paneHeaderButtonsForTesting: [NSButton] { paneHeaderButtons }
+
+    @objc private func handlePaneHeaderAction(_ sender: NSButton) {
+        let items = FFR1PaneHeaderMetrics.orderedItems
+        guard sender.tag >= 0, sender.tag < items.count else { return }
+        onPaneHeaderAction?(items[sender.tag], sender)
     }
 
     private func applyState(animated: Bool) {
@@ -83,6 +137,12 @@ final class FFHeroHeaderView: NSView {
     var showsTitleForTesting: Bool { !titleLabel.isHidden }
     var showsBreadcrumbForTesting: Bool { !breadcrumbLabel.isHidden }
     var actionItemCountForTesting: Int { actionCluster.arrangedSubviews.count }
+    var titleForTesting: String { titleLabel.stringValue }
+    var countForTesting: String { countLabel.stringValue }
+    var breadcrumbForTesting: String { breadcrumbLabel.stringValue }
+    var titleFontSizeForTesting: Double { Double(titleLabel.font?.pointSize ?? 0) }
+    var countFontSizeForTesting: Double { Double(countLabel.font?.pointSize ?? 0) }
+    var breadcrumbFontSizeForTesting: Double { Double(breadcrumbLabel.font?.pointSize ?? 0) }
     var paneHeaderActionsForTesting: [String] {
         actionCluster.arrangedSubviews.compactMap { ($0 as? NSButton)?.title }
     }

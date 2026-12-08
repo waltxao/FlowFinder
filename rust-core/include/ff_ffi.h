@@ -218,6 +218,42 @@ ff_error_t ff_content_index_query(const char *query, size_t max_results,
 /* Stats JSON (status/paused/document_count/...). Free with ff_free_string. */
 char *ff_content_index_stats(void);
 
+/* ── Hybrid content retrieval (schema v2) ─────────────────── */
+
+/* C-compatible hybrid-search hit. String fields are borrowed for the
+ * duration of the callback; do not retain them after it returns. */
+typedef struct {
+    char *path;
+    char *name;
+    uint64_t size;
+    int64_t modified;
+    /* Fused RRF score (higher is better). */
+    float score;
+    /* Best cosine similarity over the document chunks (0.0 when absent). */
+    float vector_score;
+    /* 0-based FTS5 rank, or -1 when only the vector arm matched. */
+    int64_t lexical_rank;
+    /* Leading text of the best-matching chunk (borrowed). */
+    char *snippet;
+} FFHybridHit;
+
+/* Callback for hybrid-search hits. */
+typedef void (*FFHybridHitCallback)(const FFHybridHit *hit, void *user_data);
+
+/* Hybrid (lexical FTS5 + local deterministic vector, RRF-fused) query.
+ * Fully offline, no model file. Non-ready state returns FF_ERR_NOT_FOUND. */
+ff_error_t ff_content_index_hybrid_query(const char *query, size_t max_results,
+                                         FFHybridHitCallback callback,
+                                         void *user_data);
+
+/* Dimensionality of the local embedding vector (for buffer sizing). */
+int ff_content_index_embedding_dim(void);
+
+/* DB path the content index was initialized with, or NULL when uninitialized.
+ * Free the returned string with ff_content_index_db_path_free. */
+const char *ff_content_index_db_path(void);
+void ff_content_index_db_path_free(char *p);
+
 /* ── Batch Rename & Organize API (Sub-project 6) ─────────── */
 typedef struct {
     char *original_path;
@@ -322,6 +358,30 @@ ff_error_t ff_hash_file(const char *path, char **out_hash);
  * call ff_last_error() for details. Must be freed with ff_free_string(). */
 char *ff_generate_tags(const char *path);
 
+
+/* ── v0.8.1 Task 4.2 · folder_sync / archive_ops ──────────────── */
+/* Compare two directory trees and return a JSON object:
+ * {"entries":[{"relative_path":"a.txt","status":"left_only",
+ *   "left_size":3,"right_size":null,"is_directory":false}],
+ *  "summary":{"left_only":1,"right_only":0,"left_newer":0,
+ *             "right_newer":0,"mismatch":0,"identical":0},
+ *  "actionable":1}
+ * Returns NULL on error (null/invalid path, root not a directory);
+ * call ff_last_error() for details. Must be freed with ff_free_string(). */
+char *ff_folder_sync_diff(const char *left, const char *right);
+
+/* List a zip archive without extracting it (reads the central directory only).
+ * Returns a heap-allocated JSON array: [{"name":"a.txt","size":5,"is_directory":false}].
+ * Returns NULL on error; call ff_last_error() for details.
+ * Must be freed with ff_free_string(). */
+char *ff_archive_list(const char *zip_path);
+
+/* Pack the given paths into a zip. `sources_json` is a JSON array of absolute paths
+ * (e.g. ["/tmp/a.txt","/tmp/folder"]); directories are added recursively keeping
+ * their relative structure. An existing destination zip is overwritten.
+ * Returns the number of file entries written, or a negative error code
+ * (call ff_last_error() for details). */
+int32_t ff_archive_create(const char *sources_json, const char *destination);
 #ifdef __cplusplus
 }
 #endif

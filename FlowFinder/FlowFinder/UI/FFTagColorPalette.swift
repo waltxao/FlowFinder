@@ -138,7 +138,7 @@ final class FFTagColorPopoverController: NSViewController {
         button.isBordered = false
         button.title = ""
         button.imagePosition = .noImage
-        button.layer?.cornerRadius = dotSize / 2
+        button.layer?.ff_applyContinuousCorner(dotSize / 2)
         button.tag = color.rawValue
         button.toolTip = color.displayName
         button.setAccessibilityLabel(color.displayName)

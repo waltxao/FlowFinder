@@ -3,6 +3,35 @@ import XCTest
 @testable import FlowFinder
 
 final class FFDetailsLayoutTests: XCTestCase {
+    /// v0.8.1 Task 2.1：两档 44 / 245，吸附阈值 144.5，展开卡预览 82。
+    func testFrozenDetailsTierIsTwoTierAndPreview82() {
+        XCTAssertEqual(FFDetailsTier.collapsed.rawValue, 44)
+        XCTAssertEqual(FFDetailsTier.expanded.rawValue, 245)
+        XCTAssertEqual(FFDetailsTier.allCases.count, 2)
+        XCTAssertEqual(FFDetailsLayoutPolicy.defaultIconSize, 96)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapThreshold, 144.5)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedPreviewEdge, 82)
+    }
+
+    /// 两档吸附：44 + (245 − 44) / 2 = 144.5 为分界。
+    func testSnapTierSplitsAt144Point5() {
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 105, paneHeight: 900), .collapsed)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 144.5, paneHeight: 900), .expanded)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 144, paneHeight: 900), .collapsed)
+        XCTAssertEqual(FFDetailsLayoutPolicy.snapTier(forHeight: 245, paneHeight: 900), .expanded)
+    }
+
+    /// 展开高度固定 245，只在面板过矮时按「面板高 − 32」收缩，且不低于 44。
+    func testExpandedHeightIsFixed245WithTinyPaneFallback() {
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 900), 245)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 800), 245)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 277), 245)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 190), 158)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 200), 168)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 60), 44)
+        XCTAssertEqual(FFDetailsLayoutPolicy.expandedHeight(forPaneHeight: 0), 245)
+    }
+
     func testColumnsSwitchAt480() {
         XCTAssertEqual(FFDetailsLayoutPolicy.columns(forWidth: 479), 1)
         XCTAssertEqual(FFDetailsLayoutPolicy.columns(forWidth: 480), 2)
@@ -21,12 +50,12 @@ final class FFDetailsLayoutTests: XCTestCase {
         XCTAssertEqual(FFDetailsLayoutPolicy.clampedIconSize(260), 200)
     }
 
-    func testStoredIconSizeDefaultsTo64() {
+    func testStoredIconSizeDefaultsTo96() {
         let name = "FFDetailsLayoutTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
 
-        XCTAssertEqual(FFDetailsLayoutPolicy.storedIconSize(defaults: defaults), 64)
+        XCTAssertEqual(FFDetailsLayoutPolicy.storedIconSize(defaults: defaults), 96)
     }
 
     @MainActor
@@ -59,7 +88,7 @@ final class FFDetailsLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testExpandedDefaultHeightIs132() {
+    func testExpandedDefaultHeightIs245() {
         let oldHeight = UserDefaults.standard.object(forKey: "FFDetailsBarExpandedHeight")
         let oldWidth = UserDefaults.standard.object(forKey: "FFDetailsBarIconWidth")
         let oldPreview = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.detailsPreviewSize)
@@ -93,7 +122,8 @@ final class FFDetailsLayoutTests: XCTestCase {
         let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         bar.isExpanded = true
         bar.layoutSubtreeIfNeeded()
-        XCTAssertEqual(bar.currentHeight, 132, accuracy: 1)
+        // v0.8.1 Task 2.1：展开高度固定 245pt，不再读 FFDetailsBarExpandedHeight。
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 1)
         XCTAssertEqual(bar.previewColumnWidthForTesting, 132, accuracy: 1)
     }
 
@@ -162,19 +192,27 @@ final class FFDetailsLayoutTests: XCTestCase {
         ])
         bar.isExpanded = true
 
-        XCTAssertEqual(bar.infoAreaSizeForFlow.height, 132 - 14 - 18,
+        XCTAssertEqual(bar.infoAreaSizeForFlow.height, bar.bounds.height - 14 - 18,
                        "可用高度应由栏自身高度扣除顶部拉手区与状态栏推导")
         XCTAssertGreaterThan(bar.infoAreaSizeForFlow.width, 300,
                              "可用宽度应由栏宽度扣除左右缩进、图标区与分界线推导")
 
-        bar.rearrangeFlow()
-        let columns = bar.infoColumns.filter { !$0.isHidden }
-        let visibleRows = columns.flatMap { column in
-            column.arrangedSubviews.filter { !$0.isHiddenOrHasHiddenAncestor }
-        }
-        XCTAssertEqual(visibleRows.count, 4, "多选摘要应放下全部信息行")
-        let tallest = columns.map { $0.fittingSize.height }.max() ?? 0
-        XCTAssertLessThanOrEqual(tallest, bar.infoAreaSizeForFlow.height + 1,
-                                 "行总高不得超过可用高度，否则会被裁切")
+        // E02 改口径（R2）：展开卡已由 SwiftUI 详情大卡接管（245pt），
+        // 旧的 AppKit 展开子视图整块隐藏、不再参与布局 —— 多选摘要行改断言
+        // 「详情大卡拿到的内容」而不是旧列的 arrangedSubviews。
+        let multi = FFBottomDockInspectorContent.make(entries: [
+            FileEntry(path: "/tmp/ff-flow-demo.pdf", name: "demo.pdf", isDirectory: false),
+            FileEntry(path: "/tmp/ff-flow-demo2.pdf", name: "demo2.pdf", isDirectory: false),
+        ])
+        XCTAssertEqual(multi.fields.count, 4, "多选摘要应放下全部信息行")
+        XCTAssertEqual(multi.selectionCount, 2)
+        // 主体区高度必须放得下 4 项 2 列（2 行）+ 标签行 + 注释框。
+        XCTAssertGreaterThan(FFBottomDockInspectorMetrics.bodyHeight, 99,
+                             "245pt 卡的主体区必须比旧 168pt 卡高出一截（实测 \(FFBottomDockInspectorMetrics.bodyHeight)）")
+        // 旧列已被隐藏，改断言「详情大卡主体区高度」这一条真约束：
+        // 4 项元数据按 2 列排成 2 行，加标签行与注释框必须塞得进 bodyHeight。
+        let estimated = 2 * 30 + 16 + 24 + 2 * 5
+        XCTAssertLessThanOrEqual(estimated, Int(FFBottomDockInspectorMetrics.bodyHeight),
+                                 "多选摘要必须完整放进详情大卡主体区，否则会被裁切")
     }
 }

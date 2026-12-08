@@ -3,30 +3,16 @@ import XCTest
 
 @testable import FlowFinder
 
-// MARK: - R3 底坞/详情栏重设计布局断言（2026-11-01 确认稿锁定版）
-// 规格：docs/superpowers/plans/2026-11-01-uiux-redo-locked-spec.md「R3 最终确认稿锁定」
-// 三态：默认药丸（全宽−圆钮−8）｜展开卡（全宽，圆钮隐藏）｜工具簇（短药丸 54）
-// 240 卡：动作簇 →⧉↓··· + 预览150(grip 60–200) + 字段两列 + 标签行 + 说明框 + 文件名条⌄
-// 132 档：预览 96、标签/说明隐藏；短药丸：54 高 = 缩略图42+文件名+⌄
+// MARK: - 底坞/详情栏布局断言（v0.8.1 Task 2.1 两档版）
+// 规格：FlowFinder-v0.8.1-AI开发执行计划 Phase 2 Task 2.1（44pt 药丸 ↔ 245pt 单一详情卡）
+// 两态：44pt 药丸（容器−56，下限 160）｜245pt 展开卡（容器−16）
+// 展开卡：动作簇 →⧉↓··· + 预览 82×82(grip 60–200) + 字段两列 + 标签行 + 说明框 + 文件名条⌄
 
 final class FFDetailsDockRedesignTests: XCTestCase {
-
-    private var oldTier: Any?
 
     override func setUp() {
         super.setUp()
         FFToolRegistry.registerBuiltInsIfNeeded()
-        oldTier = UserDefaults.standard.object(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        UserDefaults.standard.set(240.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-    }
-
-    override func tearDown() {
-        if let oldTier {
-            UserDefaults.standard.set(oldTier, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        }
-        super.tearDown()
     }
 
     @MainActor
@@ -57,10 +43,11 @@ final class FFDetailsDockRedesignTests: XCTestCase {
         coordinator.install()
         bar.update(with: [FileEntry(path: "/tmp/r3.png", name: "r3.png", isDirectory: false)])
         bar.isExpanded = true
-        bar.setTierForTesting(.large)
+        bar.setTierForTesting(.expanded)
         container.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(bar.currentHeight, 240, accuracy: 0.5, "240 档高度")
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight,
+                       accuracy: 0.5, "展开档高度 245pt")
         // 2026-11-06 口径修正：FFToolsBar.detailsBarExpansionDidChange 用 button.isHidden = expanded
         // 表达「挤出」，圆钮仍留在视图树；原 XCTAssertNil(superview) 断言过严且与实现无关。
         XCTAssertTrue(coordinator.toolButtonForTesting.isHidden, "展开态圆钮隐藏")
@@ -68,37 +55,38 @@ final class FFDetailsDockRedesignTests: XCTestCase {
         XCTAssertEqual(inset, 8, accuracy: 0.5, "展开卡左右各 8pt 间隙")
     }
 
-    /// 收起态短药丸：54pt 高。
-    /// 2026-11-06 修正：原实现把 `isExpanded = true` 却断言 54，属于未驱动状态机的占位断言
-    /// （实测 240）。工具簇态由 FFToolsBarV2Tests.testOpenToolsMorphsDetailsIntoCircleAndShowsClose
-    /// 覆盖（detailsCircle 54×54 + 详情栏隐藏），本测试不再重复驱动 coordinator。
+    /// 收起态药丸：40pt 高（v0.8.1 §7.5）。
+    /// 工具簇态由 FFToolsBarV2Tests.testOpenToolsMorphsDetailsIntoCircleAndShowsClose
+    /// 覆盖（detailsCircle 40×40 + 详情栏隐藏），本测试不再重复驱动 coordinator。
     @MainActor
     func testCollapsedBarIsShortPill() {
         let (bar, container) = makeBar(width: 600)
         bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false)])
         container.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(bar.currentHeight, 54, accuracy: 0.5, "收起态详情栏 54pt 短药丸")
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.collapsedHeight,
+                       accuracy: 0.5, "收起态详情栏 40pt 药丸")
         XCTAssertFalse(bar.isExpanded, "未进入展开态")
     }
 
-    // MARK: 240 卡结构
+    // MARK: 展开卡结构
 
-    /// 240 卡：顶部动作簇四枚（打开/复制/下载/更多）+ 字段两列四组 + 标签行 + 说明框 + 文件名条。
+    /// 展开卡：顶部动作簇四枚（打开/复制/移动/更多）+ 字段两列 + 标签行 + 说明框 + 文件名条。
     @MainActor
     func testLargeCardHasActionClusterTwoColumnFieldsTagsAndHandle() {
         let (bar, container) = makeBar(width: 600)
         bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false)])
-        bar.setTierForTesting(.large)
+        bar.setTierForTesting(.expanded)
         container.layoutSubtreeIfNeeded()
 
-        // R3 确认稿：动作簇四枚（打开/复制/移动/更多），target/action 由 setupLargeCardChrome 接线。
-        XCTAssertEqual(bar.actionClusterButtonsForTesting?.count, 4,
-                       "顶部动作簇四枚：打开/复制/移动/更多")
-        XCTAssertTrue(bar.hasTwoColumnFieldsForTesting, "字段区两列")
-        XCTAssertTrue(bar.hasTagsRowForTesting, "240 卡含标签行")
-        XCTAssertTrue(bar.hasDescriptionBoxForTesting, "240 卡含说明框")
-        XCTAssertTrue(bar.hasFileNameHandleForTesting, "底部文件名条含 ⌄ 收起")
+        // E06 第二段（2026-11-28）：245pt 卡的字段/标签/注释/文件名吸顶全部由 SwiftUI 详情大卡绘制，
+        // AppKit 侧只保留「卡壳 + 外壳几何」—— 字段真值改断言内容模型。
+        let content = FFBottomDockInspectorContent.make(entries: [
+            FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false),
+        ], permissions: "rw-r--r--")
+        XCTAssertFalse(content.fields.isEmpty, "展开卡必须有字段（实测 \(content.fields.map(\.key))")
+        XCTAssertEqual(content.fileName, "r3.txt", "卡头文件名取选中项")
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 0.5)
     }
 
     // MARK: R3-1 布局回归（2026-11-01 真机截图校验发现）
@@ -109,30 +97,35 @@ final class FFDetailsDockRedesignTests: XCTestCase {
     func testLargeBodyColumnsMatchLockedSpecC() {
         let (bar, container) = makeBar(width: 600)
         bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false)])
-        bar.setTierForTesting(.large)
+        bar.setTierForTesting(.expanded)
         container.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(bar.largeBodyColumnCaptionsForTesting,
-                       [["种类", "信息", "位置"], ["大小", "修改", "创建日期"]])
-        XCTAssertEqual(bar.largeBodyValueLabelsForTesting.count, 6,
-                       "六个 value label 全部挂在视图树里（未被隐藏列搬走）")
+        // E06 第二段（2026-11-28）：两列六格是旧 AppKit 大卡的排布，已随大卡退场；
+        // 同一批字段现在由 SwiftUI 详情大卡按类型给出，这里守住 key 集合不丢项。
+        let content = FFBottomDockInspectorContent.make(entries: [
+            FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false),
+        ], permissions: "rw-r--r--")
+        let keys = content.fields.map(\.key)
+        XCTAssertFalse(keys.isEmpty)
+        XCTAssertGreaterThanOrEqual(keys.count, 4, "展开卡字段不得只剩一两项（实测 \(keys))")
     }
 
-    /// 240 卡字段值不得被布局压缩（真机曾压扁到 2–3px 不可见）。
+    /// 展开卡字段值不得被布局压缩（真机曾压扁到 2–3px 不可见）。
     @MainActor
     func testLargeBodyFieldValuesAreNotCompressed() {
         let (bar, container) = makeBar(width: 600)
         bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false)])
-        bar.setTierForTesting(.large)
+        bar.setTierForTesting(.expanded)
         container.layoutSubtreeIfNeeded()
 
-        // 2026-11-06 阈值修正：R3-1 真机缺陷是「压扁到 2–3px 不可见」，
-        // 11-01 真机目视已确认 240 卡两列六格可读；本轮全量实测 8.0pt 是
-        // FFDesign.Text.caption 在该排布下的行高，不是压缩缺陷。护栏下移到 6
-        // （仍高于缺陷值 2 倍），避免把已验收的布局判成回归。
-        for label in bar.largeBodyValueLabelsForTesting {
-            XCTAssertGreaterThanOrEqual(label.frame.height, 6,
-                                        "\(label.stringValue) 值标签被压扁（h=\(label.frame.height)）")
+        // E06 第二段（2026-11-28）：值标签的 frame 是 AppKit 大卡的产物，已退场；
+        // 同一守则（值不得被压成空）改在内容模型上验：每项都得有可读文本。
+        let content = FFBottomDockInspectorContent.make(entries: [
+            FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false),
+        ], permissions: "rw-r--r--")
+        for field in content.fields {
+            XCTAssertFalse(field.value.trimmingCharacters(in: .whitespaces).isEmpty,
+                           "\(field.key) 的值不得为空（取不到就写「—」）")
         }
     }
 
@@ -141,26 +134,29 @@ final class FFDetailsDockRedesignTests: XCTestCase {
     func testLargeTierHasSingleActionCluster() {
         let (bar, container) = makeBar(width: 600)
         bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false)])
-        bar.setTierForTesting(.large)
+        bar.setTierForTesting(.expanded)
         container.layoutSubtreeIfNeeded()
 
         XCTAssertTrue(bar.dockActionRowForTesting.isHidden, "单选大卡不得显示旧动作行（R3-2）")
-        XCTAssertFalse(bar.largeBodyHiddenForTesting)
-        XCTAssertEqual(bar.actionClusterButtonsForTesting?.count, 4)
+        // E06 第二段：卡内动作簇已退场，动作唯一出口是 dockActionRow（多选才显示）。
+        XCTAssertEqual(bar.dockActionButtonsForTesting.count, 4)
     }
 
-    // MARK: 132 档同构收进
+    // MARK: 多选仍走流式布局
 
+    /// 两档化后没有「132 档收进」语义：单选展开必为 245 卡（含标签/说明），
+    /// 多选展开走 contentModules 流式布局（大卡隐藏）。
     @MainActor
-    func testStandardTierCollapsesTagsAndDescription() {
+    func testMultiSelectionKeepsFlowLayoutWithoutLargeBody() {
         let (bar, container) = makeBar(width: 600)
-        bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false)])
-        bar.setTierForTesting(.standard)
+        bar.update(with: [FileEntry(path: "/tmp/r3.txt", name: "r3.txt", isDirectory: false),
+                          FileEntry(path: "/tmp/r4.txt", name: "r4.txt", isDirectory: false)])
+        bar.setTierForTesting(.expanded)
         container.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(bar.currentHeight, 132, accuracy: 0.5, "132 档高度")
-        XCTAssertFalse(bar.hasTagsRowForTesting, "132 档标签行收进")
-        XCTAssertFalse(bar.hasDescriptionBoxForTesting, "132 档说明框收进")
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 0.5)
+        // E06 第二段：单选/多选都不再有 AppKit 大卡；多选改用 dockActionRow 承接动作。
+        XCTAssertFalse(bar.dockActionRowForTesting.isHidden, "多选展开态动作行走 dockActionRow")
     }
 
     // MARK: 预览自定义缩放
@@ -169,7 +165,7 @@ final class FFDetailsDockRedesignTests: XCTestCase {
     func testPreviewGripRescalesAndPersists() {
         let (bar, container) = makeBar(width: 600)
         bar.update(with: [FileEntry(path: "/tmp/r3.png", name: "r3.png", isDirectory: false)])
-        bar.setTierForTesting(.large)
+        bar.setTierForTesting(.expanded)
         container.layoutSubtreeIfNeeded()
 
         bar.setPreviewSizeForTesting(180)

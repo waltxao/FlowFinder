@@ -1766,3 +1766,80 @@ use std::ptr;
         assert_eq!(std::mem::offset_of!(FFSearchOptions, max_results), 0);
         assert_eq!(std::mem::offset_of!(FFSearchOptions, max_depth), 8);
     }
+
+    // ── v0.8.1 Task 4.2 · folder_sync / archive_ops ──────────────
+
+    fn tmp_dir(name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("ff42-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn read_ptr(p: *mut c_char) -> String {
+        assert!(!p.is_null(), "FFI 返回了 NULL，last_error: {}", {
+            let e = ff_last_error();
+            let s = if e.is_null() { "<null>".to_string() } else {
+                let out = unsafe { CStr::from_ptr(e) }.to_string_lossy().to_string();
+                ff_free_string(e);
+                out
+            };
+            s
+        });
+        let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().to_string();
+        ff_free_string(p);
+        s
+    }
+
+    #[test]
+    fn test_ff_folder_sync_diff_reports_entries() {
+        let l = tmp_dir("sync-l");
+        let r = tmp_dir("sync-r");
+        std::fs::write(l.join("only-left.txt"), b"abc").unwrap();
+        std::fs::write(r.join("only-right.txt"), b"abcd").unwrap();
+
+        let lp = CString::new(l.to_string_lossy().to_string()).unwrap();
+        let rp = CString::new(r.to_string_lossy().to_string()).unwrap();
+        let out = read_ptr(ff_folder_sync_diff(lp.as_ptr(), rp.as_ptr()));
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let entries = v["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(v["summary"]["left_only"], 1);
+        assert_eq!(v["summary"]["right_only"], 1);
+        assert_eq!(v["actionable"], 2);
+    }
+
+    #[test]
+    fn test_ff_folder_sync_diff_null_is_error() {
+        let out = ff_folder_sync_diff(ptr::null(), ptr::null());
+        assert!(out.is_null(), "null 入参必须返回 NULL");
+    }
+
+    #[test]
+    fn test_ff_archive_create_then_list() {
+        let ws = tmp_dir("archive");
+        let a = ws.join("a.txt");
+        std::fs::write(&a, b"hello").unwrap();
+        let zip_path = ws.join("out.zip");
+
+        let sources = serde_json::to_string(&vec![a.to_string_lossy().to_string()]).unwrap();
+        let sp = CString::new(sources).unwrap();
+        let dp = CString::new(zip_path.to_string_lossy().to_string()).unwrap();
+        let n = ff_archive_create(sp.as_ptr(), dp.as_ptr());
+        assert_eq!(n, 1, "应打包 1 个文件");
+
+        let zp = CString::new(zip_path.to_string_lossy().to_string()).unwrap();
+        let out = read_ptr(ff_archive_list(zp.as_ptr()));
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let arr = v.as_array().unwrap();
+        assert!(arr.iter().any(|e| e["name"] == "a.txt"), "包里应有 a.txt：{}", out);
+        assert_eq!(arr[0]["size"], 5);
+    }
+
+    #[test]
+    fn test_ff_archive_create_bad_json_is_error() {
+        let ws = tmp_dir("archive-bad");
+        let sp = CString::new("not json").unwrap();
+        let dp = CString::new(ws.join("x.zip").to_string_lossy().to_string()).unwrap();
+        assert_ne!(ff_archive_create(sp.as_ptr(), dp.as_ptr()), 0 as c_int * 1, "坏 JSON 必须报错");
+    }

@@ -48,9 +48,15 @@ final class FFColumnAdaptivePolicyTests: XCTestCase {
         XCTAssertEqual(layout.columns.first, .name)
     }
 
-    func testDefaultVisibleColumnsAreNameSizeModified() {
+    /// 批 3 已落地（L0 第二轴冻结：列表默认 4 列 名称/类型/大小/修改日期）。
+    func testFrozenDefaultColumnsAreFour() {
+        XCTAssertEqual(FFListColumn.allCases.filter(\.defaultVisible),
+                       [.name, .kind, .size, .modified])
+    }
+
+    func testDefaultVisibleColumnsAreNameKindSizeModified() {
         let defaults = FFListColumn.allCases.filter(\.defaultVisible)
-        XCTAssertEqual(defaults, [.name, .size, .modified])
+        XCTAssertEqual(defaults, [.name, .kind, .size, .modified])
     }
 
     func testColumnMenuHasLockEntryAndTogglesPreference() {

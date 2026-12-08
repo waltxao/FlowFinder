@@ -48,23 +48,22 @@ final class FFDetailsIntegrationTests: XCTestCase {
         XCTAssertFalse(controller.detailsBar(for: .right)?.isExpandedForTesting ?? true)
     }
 
-    private final class DetailsSpyProvider: FFMetadataProviding {
-        var paths: [String] = []
-        func load(path: String,
-                  completion: @escaping (Result<FFFileMetadata, Error>) -> Void) -> UUID {
-            paths.append(path)
-            return UUID()
-        }
-        func cancel(_ token: UUID) {}
-    }
-
-    func testExpandedDetailsBarUsesInjectedMetadataProvider() {
+    /// M04 阶段 A 之后的契约：展开卡的「类型专属信息」不再由 AppKit 信息列承载，
+    /// 而是由 SwiftUI 详情大卡（FFBottomDockInspectorContent）发布。
+    /// 回归点：选中变化后 inspectorContent 必须同步落到 dock 模型上，
+    /// 否则展开卡会停在上一轮的文件名/字段（真机表现为「详情不跟着选中走」）。
+    func testExpandedDetailsBarPublishesInspectorContentForSelection() {
         let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 500, height: 54))
-        let spy = DetailsSpyProvider()
-        bar.metadataProvider = spy
         bar.expand()
         bar.update(with: [entry("probe.txt")])
-        XCTAssertEqual(spy.paths, ["/tmp/probe.txt"])
+
+        let content = bar.inspectorContent
+        XCTAssertEqual(content.selectionCount, 1, "单选必须发布 1 项")
+        XCTAssertEqual(content.fileName, "probe.txt")
+        XCTAssertTrue(content.fields.contains { $0.key == "类型" },
+                      "详情大卡必须给出类型行")
+        XCTAssertEqual(bar.dockModelForTesting.inspectorContent, content,
+                       "详情内容必须同步到统一底坞模型，否则展开卡显示旧数据")
     }
 
     func testMenuToggleDetailsBarExpandsDetailsBarInsteadOfLegacyWindow() {

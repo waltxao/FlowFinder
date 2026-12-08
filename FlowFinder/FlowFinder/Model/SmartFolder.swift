@@ -83,10 +83,8 @@ enum SmartFolderDisplay {
         if let smartFolder {
             return headerTitle(smartFolder)
         }
-        return path == "/" ? "Macintosh HD" : {
-            let name = (path as NSString).lastPathComponent
-            return name.isEmpty ? path : name
-        }()
+        // N00：根卷名与访达/侧栏/面包屑统一走 FFVolumeDisplayName（此前硬编码 Macintosh HD）。
+        return FFVolumeDisplayName.displayName(forPath: path)
     }
 
     /// 详情栏等「目录消费者」的当前目录：智能文件夹的 `path` 是文件，
@@ -839,7 +837,7 @@ final class SmartFolderService {
         let previous = loadedSignature
         loadFolders()
         guard loadedSignature != previous else { return }
-        NotificationCenter.default.post(name: .smartFoldersDidChange, object: nil)
+        ffNotify(name: .smartFoldersDidChange, object: nil)
     }
 
     private func loadFolders() {
@@ -1319,10 +1317,3 @@ enum SmartFolderServiceError: Error, Equatable, LocalizedError {
     }
 }
 
-extension Notification.Name {
-    static let smartFoldersDidChange = Notification.Name("SmartFoldersDidChange")
-    static let openSmartFolderRequested = Notification.Name("OpenSmartFolderRequested")
-    static let createSmartFolderRequested = Notification.Name("CreateSmartFolderRequested")
-    /// 侧栏右键「编辑条件…」：object = 发起窗口，userInfo["folder"] = SmartFolder（I2）。
-    static let editSmartFolderRequested = Notification.Name("EditSmartFolderRequested")
-}

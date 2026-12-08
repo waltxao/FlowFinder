@@ -6,8 +6,9 @@ import Cocoa
 class MainMenu {
     /// 设置应用程序菜单栏
     static func setupMainMenu() {
+        // D00（2026-11-27）：buildMainMenu() 内部已调用过 buildMenuBody(mainMenu)，
+        // 这里再调一次会让系统菜单栏出现两套顶级菜单并在中间冒出一个空的 NSMenuItem。
         let mainMenu = buildMainMenu()
-        buildMenuBody(mainMenu)
 
         // C3: 应用已保存的快捷键设置（shortcut_* → 菜单项 keyEquivalent）
         applyShortcutSettings(to: mainMenu)
@@ -49,6 +50,11 @@ class MainMenu {
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "显示全部", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+        // G10：Sparkle 2 接管更新检查。签名固定为 ⌘R 会与视图刷新撞车，故用 ⇧⌘U。
+        let checkUpdatesItem = appMenu.addItem(withTitle: FFUpdater.menuTitle,
+                                               action: #selector(MainWindowController.menuCheckForUpdates(_:)),
+                                               keyEquivalent: "u")
+        checkUpdatesItem.keyEquivalentModifierMask = [.command, .shift]
         appMenu.addItem(withTitle: "设置…", action: #selector(MainWindowController.menuSettings(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
         // 需求 #3：文件访问权限是文件管理器的前置条件，给一个可反复触发的入口
@@ -76,6 +82,12 @@ class MainMenu {
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "打开", action: #selector(MainWindowController.menuOpen(_:)), keyEquivalent: "o")
         fileMenu.addItem(.separator())
+        // v0.8.1 Task 4.4：仅当焦点卡是文本编辑卡时可用（validateMenuItem 控制），
+        // 保存走 Data.write(.atomic)，不覆盖写坏原文件。
+        fileMenu.addItem(withTitle: "保存",
+                         action: #selector(MainWindowController.menuSaveFocusedCard(_:)),
+                         keyEquivalent: "s")
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "关闭标签页", action: #selector(MainWindowController.menuCloseTab(_:)), keyEquivalent: "w")
         let closeWindow = fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         closeWindow.keyEquivalentModifierMask = [.command, .shift]
@@ -83,6 +95,17 @@ class MainMenu {
         fileMenu.addItem(withTitle: FFNaming.moveToTrashBase,
                          action: #selector(MainWindowController.menuMoveToTrash(_:)),
                          keyEquivalent: "\u{8}")
+        // T07（Plan 07）· ⌥ 按住时原地替换为「立即删除…」→ ⌥⌘⌫。
+        // 与 Finder 逐字对齐：isAlternate 让同一物理键位在 ⌥ 下换文案与语义，
+        // 红色 attributedTitle 表明这是不可撤销的高危项；真正执行前仍强制 .critical 二次确认。
+        let deleteImmediatelyItem = fileMenu.addItem(withTitle: FFNaming.deleteImmediatelyTitle,
+                                                     action: #selector(MainWindowController.menuDeleteImmediately(_:)),
+                                                     keyEquivalent: "\u{8}")
+        deleteImmediatelyItem.keyEquivalentModifierMask = [.command, .option]
+        deleteImmediatelyItem.isAlternate = true
+        deleteImmediatelyItem.attributedTitle = NSAttributedString(
+            string: FFNaming.deleteImmediatelyTitle,
+            attributes: [.foregroundColor: NSColor.systemRed])
         fileMenu.addItem(.separator())
         let editTagsItem = fileMenu.addItem(withTitle: FFNaming.editTagsTitle,
                                             action: #selector(MainWindowController.menuEditTags(_:)),
@@ -106,6 +129,13 @@ class MainMenu {
         editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        // T03（Plan 07）· ⌥⌘V「将项目移到这里」：isAlternate 让按住 ⌥ 时原地替换「粘贴」，
+        // 与 Finder 的肌肉记忆逐字对齐（Finder 的 ⌥⌘V 就是「移动」而不是「复制」）。
+        let movePasteItem = editMenu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.movePaste,
+                                             action: #selector(MainWindowController.menuMovePaste(_:)),
+                                             keyEquivalent: "v")
+        movePasteItem.keyEquivalentModifierMask = [.command, .option]
+        movePasteItem.isAlternate = true
         editMenu.addItem(withTitle: "全选", action: #selector(MainWindowController.menuSelectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
         // Wave2 P1：重命名改内联行为（与 Enter 一致），热键 F2（keyCode 120，无修饰键）。
@@ -113,15 +143,20 @@ class MainMenu {
         let renameItem = editMenu.addItem(withTitle: "重命名", action: #selector(MainWindowController.menuRename(_:)), keyEquivalent: String(UnicodeScalar(0xF705)!))
         renameItem.keyEquivalentModifierMask = []
         editMenu.addItem(withTitle: FFNaming.batchRenameTitle, action: #selector(MainWindowController.menuBatchRename(_:)), keyEquivalent: "")
-        // Wave2 P1：⌘D 复制选中项菜单入口（键位展示跟随 shortcut_duplicate 设置）
-        editMenu.addItem(withTitle: "复制选中项", action: #selector(MainWindowController.menuDuplicateSelected(_:)), keyEquivalent: "d")
+        // T02（Plan 07）：文案与 Finder / 右键菜单统一为「制作副本」。
+        // 旧文案「复制选中项」与「复制（到剪贴板）」在同一个编辑菜单里并列，
+        // 读起来像同一件事的两个说法；「制作副本」才准确表达「在同一目录生成副本」。
+        // 键位仍是 ⌘D，并继续跟随 shortcut_duplicate 设置刷新展示。
+        editMenu.addItem(withTitle: FFNaming.makeDuplicateTitle, action: #selector(MainWindowController.menuDuplicateSelected(_:)), keyEquivalent: "d")
         // Wave2 P1：⌥⌘C 拷贝路径（多选时每行一个路径）
         let copyPaths = editMenu.addItem(withTitle: "拷贝路径", action: #selector(MainWindowController.menuCopyPaths(_:)), keyEquivalent: "c")
         copyPaths.keyEquivalentModifierMask = [.command, .option]
         editMenu.addItem(.separator())
-        let copyToOther = editMenu.addItem(withTitle: "复制到另一面板", action: #selector(MainWindowController.menuCopyToOther(_:)), keyEquivalent: "c")
+        // N06（2026-12-02）：三栏之后「另一面板」不是唯一目标，标题去掉方向暗示。
+        // 键位保持不变（⌘⇧C / ⌘⇧X）；目标恰好 1 个时直达，否则弹同款目标气泡。
+        let copyToOther = editMenu.addItem(withTitle: "复制到…", action: #selector(MainWindowController.menuCopyToOther(_:)), keyEquivalent: "c")
         copyToOther.keyEquivalentModifierMask = [.command, .shift]
-        let moveToOther = editMenu.addItem(withTitle: "移动到另一面板", action: #selector(MainWindowController.menuMoveToOther(_:)), keyEquivalent: "x")
+        let moveToOther = editMenu.addItem(withTitle: "移动到…", action: #selector(MainWindowController.menuMoveToOther(_:)), keyEquivalent: "x")
         moveToOther.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(withTitle: "在对侧面板打开", action: #selector(MainWindowController.menuOpenInOther(_:)), keyEquivalent: "")
 
@@ -187,7 +222,11 @@ class MainMenu {
                                            keyEquivalent: "g")
         goToFolderItem.keyEquivalentModifierMask = [.command, .shift]
         goMenu.addItem(.separator())
-        goMenu.addItem(withTitle: FFNaming.connectServerTitle, action: #selector(MainWindowController.menuConnectServer(_:)), keyEquivalent: "k")
+        // v0.8.1 Task 2.3：⌘K 让位给 AI 输入条，连接服务器改绑 ⌘⇧K。
+        let connectServerItem = goMenu.addItem(withTitle: FFNaming.connectServerTitle,
+                                               action: #selector(MainWindowController.menuConnectServer(_:)),
+                                               keyEquivalent: "k")
+        connectServerItem.keyEquivalentModifierMask = [.command, .shift]
 
         // Tools menu (工具)
         let toolsMenuItem = NSMenuItem()
@@ -200,6 +239,14 @@ class MainMenu {
         globalSearchItem.keyEquivalentModifierMask = [.command, .shift]
         let dupScanItem = toolsMenu.addItem(withTitle: FFNaming.duplicateScanTitle, action: #selector(MainWindowController.menuDuplicateScan(_:)), keyEquivalent: "d")
         dupScanItem.keyEquivalentModifierMask = [.command, .shift]
+        // v0.8.1 Task 2.3：AI 语义检索/命令输入条（⌘K，与底坞 ✦ 圆钮同一入口）。
+        toolsMenu.addItem(withTitle: "AI 输入条…",
+                          action: #selector(MainWindowController.menuAICommand(_:)),
+                          keyEquivalent: "k")
+        // v0.8.1 Task 4.3：内置终端抽屉（⌘'，与抽屉内关闭钮同一状态）。
+        toolsMenu.addItem(withTitle: "内置终端",
+                          action: #selector(MainWindowController.menuToggleTerminalDrawer(_:)),
+                          keyEquivalent: "'")
         toolsMenu.addItem(.separator())
         // R4-06：与侧栏/工具注册表同一名称——同一个东西不能有两个名字
         toolsMenu.addItem(withTitle: FFNaming.taskCenterBase, action: #selector(MainWindowController.menuTaskPanel(_:)), keyEquivalent: "0")
@@ -245,6 +292,8 @@ class MainMenu {
     /// shortcut_* UserDefaults key → 菜单项 action selector 映射。
     /// 无法映射的键（shortcut_quicklook / shortcut_duplicate）在设置页对应，但主菜单无对应菜单项，不在此映射。
     private static let shortcutMenuMap: [(key: String, action: Selector)] = [
+        // v0.8.1 Task 4.3：⌘' 内置终端抽屉
+        (FFUserDefaultsKeys.shortcutTerminalDrawer, #selector(MainWindowController.menuToggleTerminalDrawer(_:))),
         (FFUserDefaultsKeys.shortcutNewFolder, #selector(MainWindowController.menuNewFolder(_:))),
         (FFUserDefaultsKeys.shortcutOpenFile, #selector(MainWindowController.menuOpen(_:))),
         (FFUserDefaultsKeys.shortcutCloseWindow, #selector(NSWindow.performClose(_:))),
@@ -264,6 +313,7 @@ class MainMenu {
         (FFUserDefaultsKeys.shortcutDuplicateScan, #selector(MainWindowController.menuDuplicateScan(_:))),
         (FFUserDefaultsKeys.shortcutTaskPanel, #selector(MainWindowController.menuTaskPanel(_:))),
         (FFUserDefaultsKeys.shortcutConnectServer, #selector(MainWindowController.menuConnectServer(_:))),
+        (FFUserDefaultsKeys.shortcutAICommand, #selector(MainWindowController.menuAICommand(_:))),
         (FFUserDefaultsKeys.shortcutPreferences, #selector(MainWindowController.menuSettings(_:))),
         // Wave2 P0-3/P1：⌘D 复制选中项有菜单入口了，键位展示跟随 shortcut_duplicate 设置
         (FFUserDefaultsKeys.shortcutDuplicate, #selector(MainWindowController.menuDuplicateSelected(_:))),

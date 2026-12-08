@@ -47,7 +47,7 @@ class FFDynamicBackgroundView: NSView {
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = backgroundFillColor.cgColor
-            layer?.cornerRadius = fillCornerRadius
+            layer?.ff_applyContinuousCorner(fillCornerRadius)
             layer?.borderWidth = borderStrokeWidth
             layer?.borderColor = borderStrokeColor?.cgColor
         }
@@ -104,16 +104,19 @@ class FFModalSheet: NSWindow {
     private var primaryButton: NSButton!
     private var secondaryButton: NSButton?
 
-    /// 对话框默认宽度
-    private let defaultWidth: CGFloat = 420
+    /// 对话框默认宽度（N07 步骤 2：统一转发 FFDesignTokens.Modal，杜绝与 FFChoiceSheet 漂移）
+    private let defaultWidth = FFDesignTokens.Modal.width
+    /// C12（§5.37 冻结）：冲突类 sheet 的最小内容高度 280pt；
+    /// 动态布局仍按 body fittingSize 增高，避免硬钉死高度裁掉 footer 按钮。
+    private let minContentHeight = FFDesignTokens.Modal.minContentHeight
     /// header 高度
-    private let headerHeight: CGFloat = 40
+    private let headerHeight = FFDesignTokens.Modal.headerHeight
     /// footer 高度
-    private let footerHeight: CGFloat = 56
+    private let footerHeight = FFDesignTokens.Modal.footerHeight
     /// body 上下边距
-    private let bodyVerticalPadding: CGFloat = 12
+    private let bodyVerticalPadding = FFDesignTokens.Modal.bodyVerticalPadding
     /// body 左右边距
-    private let horizontalPadding: CGFloat = 20
+    private let horizontalPadding = FFDesignTokens.Modal.horizontalPadding
     /// 以 sheet 形式展示时的宿主窗口（close 时据此走 endSheet 正规结束 sheet 会话）
     private weak var sheetParentWindow: NSWindow?
 
@@ -130,7 +133,7 @@ class FFModalSheet: NSWindow {
         self.primaryAction = primaryAction
 
         // 初始 frame 临时值，后续根据 body 计算
-        let initialRect = NSRect(x: 0, y: 0, width: defaultWidth, height: 400)
+        let initialRect = NSRect(x: 0, y: 0, width: defaultWidth, height: minContentHeight)
         super.init(contentRect: initialRect,
                    styleMask: [.titled, .fullSizeContentView],
                    backing: .buffered,
@@ -152,7 +155,7 @@ class FFModalSheet: NSWindow {
         // 保留 12pt 圆角以维持 sheet 视觉风格；背景色为系统动态 windowBackgroundColor。
         let container = FFDynamicBackgroundView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        container.fillCornerRadius = 12
+        container.fillCornerRadius = FFDesignTokens.Modal.cornerRadius
         // 不设置 masksToBounds：避免裁剪 sheet 内容
         self.contentView = container
 
@@ -184,6 +187,8 @@ class FFModalSheet: NSWindow {
         closeButton.bezelStyle = .inline
         closeButton.image = FFIcon.template(.x, size: 12)
         closeButton.setAccessibilityLabel("关闭")
+        // N06 步骤 5：纯图标关闭钮同时要有原生 toolTip（鼠标用户）与无障碍标签（VoiceOver）。
+        closeButton.toolTip = "关闭 (Esc)"
         closeButton.imagePosition = .imageOnly
         closeButton.contentTintColor = .secondaryLabelColor
         closeButton.isBordered = false
@@ -313,7 +318,7 @@ class FFModalSheet: NSWindow {
             button.attributedTitle = NSAttributedString(
                 string: title,
                 attributes: [.foregroundColor: NSColor.white,
-                             .font: NSFont.systemFont(ofSize: 12, weight: .semibold)]
+                             .font: FFDesign.Font.system(12, weight: .semibold)]
             )
         case .destructive:
             button.contentTintColor = .white
@@ -322,14 +327,14 @@ class FFModalSheet: NSWindow {
             button.attributedTitle = NSAttributedString(
                 string: title,
                 attributes: [.foregroundColor: NSColor.white,
-                             .font: NSFont.systemFont(ofSize: 12, weight: .semibold)]
+                             .font: FFDesign.Font.system(12, weight: .semibold)]
             )
         case .plain:
             button.contentTintColor = FFAccent.current
             button.attributedTitle = NSAttributedString(
                 string: title,
                 attributes: [.foregroundColor: NSColor.labelColor,
-                             .font: NSFont.systemFont(ofSize: 12)]
+                             .font: FFDesign.Text.caption]
             )
         }
 
@@ -349,7 +354,7 @@ class FFModalSheet: NSWindow {
 
         // 计算 body 内容所需高度（fittingSize 包含所有约束的最小尺寸）
         let bodyHeight = bodyContainer.fittingSize.height
-        let totalHeight = headerHeight + bodyHeight + footerHeight
+        let totalHeight = max(minContentHeight, headerHeight + bodyHeight + footerHeight)
 
         self.setContentSize(NSSize(width: defaultWidth, height: totalHeight))
         contentView?.layoutSubtreeIfNeeded()

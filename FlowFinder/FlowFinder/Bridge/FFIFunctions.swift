@@ -135,6 +135,25 @@ public struct FFSearchResult_C {
     public var is_dir: Bool
 }
 
+/// C-compatible hybrid-search hit. Mirrors `FFHybridHit` from `ff_ffi.h`;
+/// the header type itself collides with Swift-side naming, so the bridge
+/// reads through this plain mirror instead.
+/// String fields are borrowed for the duration of the callback only.
+public struct FFHybridHit_C {
+    public var path: UnsafeMutablePointer<CChar>?
+    public var name: UnsafeMutablePointer<CChar>?
+    public var size: UInt64
+    public var modified: Int64
+    /// Fused RRF score (higher is better).
+    public var score: Float
+    /// Best cosine similarity over the document chunks (0 when absent).
+    public var vectorScore: Float
+    /// 0-based FTS5 rank, or -1 when only the vector arm matched.
+    public var lexicalRank: Int64
+    /// Leading text of the best-matching chunk (borrowed).
+    public var snippet: UnsafeMutablePointer<CChar>?
+}
+
 /// C-compatible search execution options (matches Rust FFSearchOptions).
 /// `max_results` caps delivered results (0 = unlimited); `max_depth` caps
 /// directory recursion (0 = unlimited).
@@ -172,6 +191,46 @@ public func ff_list_dir(
 @_silgen_name("ff_free_string")
 public func ff_free_string(_ string: UnsafeMutablePointer<CChar>?)
 
+
+// MARK: - v0.8.1 Task 4.2 · folder_sync / archive_ops
+
+/// 比对两个目录树（Rust `ff_folder_sync_diff`）。
+/// - Returns: 堆分配的 JSON C 字符串，必须用 `ff_free_string` 释放；失败时返回 NULL。
+@_silgen_name("ff_folder_sync_diff")
+public func ff_folder_sync_diff(
+    _ left: UnsafePointer<CChar>,
+    _ right: UnsafePointer<CChar>
+) -> UnsafeMutablePointer<CChar>?
+
+/// 零解压列出 zip 内容（Rust `ff_archive_list`）。
+/// - Returns: 堆分配的 JSON 数组 C 字符串，必须用 `ff_free_string` 释放；失败时返回 NULL。
+@_silgen_name("ff_archive_list")
+public func ff_archive_list(_ zipPath: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
+/// 打包若干路径为 zip（Rust `ff_archive_create`）。
+/// - Parameters:
+///   - sourcesJSON: JSON 字符串数组（绝对路径）。
+///   - destination: 输出 zip 路径。
+/// - Returns: 成功写入的文件条目数；负数为错误码。
+@_silgen_name("ff_archive_create")
+public func ff_archive_create(
+    _ sourcesJSON: UnsafePointer<CChar>,
+    _ destination: UnsafePointer<CChar>
+) -> Int32
+
+/// T04（Plan 07）· 整包解压（Rust `ff_archive_extract`）。
+/// - Parameters:
+///   - zipPath: 源 zip 绝对路径。
+///   - destDir: 解压目标目录（不存在会自动创建）。
+/// - Returns: 解出的文件数（不含目录条目）；负数为错误码。
+///
+/// 与 `ff_archive_list` 不同，这个函数**不返回堆字符串**，也就没有释放义务；
+/// 失败原因从 `CoreBridge.shared.getLastError()` 取（Rust 侧 set_last_error）。
+@_silgen_name("ff_archive_extract")
+public func ff_archive_extract(
+    _ zipPath: UnsafePointer<CChar>,
+    _ destDir: UnsafePointer<CChar>
+) -> Int32
 // MARK: - File Operations FFI Declarations
 
 /// Copy a file from src to dst
@@ -618,6 +677,29 @@ public func ff_content_index_query(
 /// - Returns: Heap-allocated JSON string, or nil on error.
 @_silgen_name("ff_content_index_stats")
 public func ff_content_index_stats() -> UnsafeMutablePointer<CChar>?
+
+// MARK: - Hybrid Content Retrieval (schema v2) FFI Declarations
+
+/// Run a hybrid (lexical + local vector, RRF-fused) content query.
+/// Fully offline. Non-ready state returns FF_ERR_NOT_FOUND (-4).
+/// - Parameters:
+///   - query: FTS5 MATCH expression (escaped by Swift, borrowed).
+///   - maxResults: Result cap (> 0; 0 is treated as 500 by Rust).
+///   - callback: Called per hit with a borrowed `FFHybridHit` pointer.
+///   - userData: Opaque pointer passed through to the callback.
+/// - Returns: 0 on success; -4 when the index is not ready.
+@_silgen_name("ff_content_index_hybrid_query")
+public func ff_content_index_hybrid_query(
+    _ query: UnsafePointer<CChar>,
+    _ maxResults: Int,
+    _ callback: @convention(c) (UnsafeRawPointer?, UnsafeMutableRawPointer?) -> Void,
+    _ userData: UnsafeMutableRawPointer?
+) -> Int32
+
+/// Dimensionality of the local embedding vector (for buffer sizing).
+@_silgen_name("ff_content_index_embedding_dim")
+public func ff_content_index_embedding_dim() -> Int32
+
 
 // MARK: - Batch Rename & Organize (Sub-project 6) FFI Declarations
 

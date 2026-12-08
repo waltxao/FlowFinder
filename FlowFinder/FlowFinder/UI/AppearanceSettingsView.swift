@@ -6,6 +6,8 @@ import Cocoa
 /// 用户点「深色」后界面变黑了，但三张卡看起来一模一样，认不出当前生效项。
 /// 这里自建卡片：选中态用强调色描边 + 淡底 + 图标着色三者共同表达。
 final class FFThemeCardButton: NSButton {
+    var noteTokens: [FFNoteSelectorToken] = []
+
 
     var isSelectedCard: Bool = false {
         didSet { guard oldValue != isSelectedCard else { return } ; refreshChrome() }
@@ -19,23 +21,19 @@ final class FFThemeCardButton: NSButton {
         bezelStyle = .regularSquare
         imagePosition = .imageAbove
         imageScaling = .scaleNone
-        font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        font = FFDesign.Font.system(12, weight: .medium)
         image = FFIcon.template(icon, size: 28)
         attributedTitle = NSAttributedString(
             string: title,
-            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            attributes: [.font: FFDesign.Font.system(12, weight: .medium),
                          .foregroundColor: NSColor.labelColor]
         )
         toolTip = title
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         translatesAutoresizingMaskIntoConstraints = false
         refreshChrome()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(refreshChrome),
-            name: .appearanceChanged, object: nil)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(refreshChrome),
-            name: .accentColorChanged, object: nil)
+        noteTokens.append(ffObserveSelector(.appearanceChanged, selector: #selector(refreshChrome)))
+        noteTokens.append(ffObserveSelector(.accentColorChanged, selector: #selector(refreshChrome)))
     }
 
     required init?(coder: NSCoder) {
@@ -55,7 +53,7 @@ final class FFThemeCardButton: NSButton {
         // layer 只吃 CGColor 快照：动态色必须在视图自身的外观里解析，
         // 否则深色模式下 controlBackgroundColor 会按 Aqua 解析成纯白（实测）。
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            self.layer?.cornerRadius = 10
+            self.layer?.ff_applyContinuousCorner(10)
             self.layer?.cornerCurve = .continuous
             self.layer?.borderWidth = selected ? 2 : 1
             self.layer?.borderColor = (selected ? accent : NSColor.separatorColor).cgColor
@@ -109,12 +107,12 @@ public class AppearanceSettingsView: NSView {
         }
 
         descriptionLabel = NSTextField(labelWithString: "")
-        descriptionLabel.font = NSFont.systemFont(ofSize: 11)
+        descriptionLabel.font = FFDesign.Text.sm
         descriptionLabel.textColor = NSColor.secondaryLabelColor
         descriptionLabel.translatesAutoresizingMaskIntoConstraints = false
 
         sizeTitleLabel = NSTextField(labelWithString: "界面尺寸")
-        sizeTitleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        sizeTitleLabel.font = FFDesign.Font.system(12, weight: .medium)
         sizeTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         sizeControl = NSSegmentedControl(
@@ -127,7 +125,7 @@ public class AppearanceSettingsView: NSView {
         sizeControl.translatesAutoresizingMaskIntoConstraints = false
 
         sizeHintLabel = NSTextField(labelWithString: "影响正文与图标尺寸；顶栏保持 44pt 高度。")
-        sizeHintLabel.font = NSFont.systemFont(ofSize: 11)
+        sizeHintLabel.font = FFDesign.Text.sm
         sizeHintLabel.textColor = NSColor.secondaryLabelColor
         sizeHintLabel.translatesAutoresizingMaskIntoConstraints = false
 

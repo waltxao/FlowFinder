@@ -100,6 +100,30 @@ final class FFMenuContractTests: XCTestCase {
         XCTAssertTrue(MainWindowController.instancesRespond(to: item.action!))
     }
 
+    // MARK: - D00（2026-11-27）系统菜单栏重复渲染
+
+    /// 真机缺陷：顶部菜单栏出现两套「文件/编辑/显示/前往/工具/窗口/帮助」，
+    /// 中间还夹着一个未命名的 `NSMenuItem`。根因是 `setupMainMenu()` 里
+    /// `buildMainMenu()` 已经调过一次 `buildMenuBody`，第 10 行又调第二次。
+    /// 这条断言直接盯住「重复」本身，而不是盯住某一行代码。
+    func testSetupMainMenuHasSingleSetOfTopLevelMenusWithoutUntitledItem() {
+        MainMenu.setupMainMenu()
+        defer { NSApp.mainMenu = nil }
+        let items = try! XCTUnwrap(NSApp.mainMenu).items
+        // 顶级 NSMenuItem 的 `title` 是构造时的默认值，真正显示的名字在 submenu 上。
+        let titles = items.map { $0.submenu?.title ?? "" }
+        XCTAssertEqual(items.count, 8,
+                       "顶级菜单应恰好 8 项（App + 文件/编辑/显示/前往/工具/窗口/帮助），实际 \(items.count) 项：\(titles)")
+        // 第 0 项是 App 菜单（submenu 无标题，显示的是进程名），允许且仅允许它为空。
+        XCTAssertEqual(titles.filter { $0.isEmpty }.count, 1,
+                       "除了第 0 项 App 菜单，不应存在没有 submenu 标题的空壳菜单项：\(titles)")
+        XCTAssertTrue(titles.first == "", "第 0 项必须是 App 菜单：\(titles)")
+        XCTAssertEqual(Set(titles).count, titles.count,
+                       "顶级菜单标题重复（两套菜单就是重复调用了 buildMenuBody）：\(titles)")
+        XCTAssertEqual(titles.filter { $0 == "文件" }.count, 1, "「文件」菜单只允许出现一次")
+        XCTAssertEqual(titles.filter { $0 == "帮助" }.count, 1, "「帮助」菜单只允许出现一次")
+    }
+
     // MARK: - R4-08 窗口菜单没有窗口清单
 
     func testWindowMenuIsRegisteredWithApp() {

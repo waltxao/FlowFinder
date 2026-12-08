@@ -2,27 +2,14 @@ import AppKit
 import XCTest
 @testable import FlowFinder
 
-// MARK: - 新模型：药丸详情栏 + 54pt 圆形工具簇（2026-10-24 第二轮）
+// MARK: - 药丸详情栏 + 40pt 圆形工具簇（v0.8.1 Task 2.1 两档化）
 
-/// 详情栏默认是 54pt 药丸；展开为 132/240 胶囊，工具按钮自动隐藏。
+/// 详情栏默认是 44pt 药丸；展开为 245pt 卡片，工具按钮自动隐藏。
 final class FFDetailsPillTests: XCTestCase {
-
-    private var oldTier: Any?
 
     override func setUp() {
         super.setUp()
         FFToolRegistry.registerBuiltInsIfNeeded()
-        oldTier = UserDefaults.standard.object(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        UserDefaults.standard.set(132.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-    }
-
-    override func tearDown() {
-        if let oldTier {
-            UserDefaults.standard.set(oldTier, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        }
-        super.tearDown()
     }
 
     @MainActor
@@ -33,8 +20,12 @@ final class FFDetailsPillTests: XCTestCase {
         container.addSubview(bar)
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            bar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -70),
-            bar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+            bar.trailingAnchor.constraint(equalTo: container.trailingAnchor,
+                                          constant: -(FFDockLayoutContract.outerInset * 2
+                                                      + FFDockLayoutContract.circleEdge
+                                                      + FFDockLayoutContract.circleGap)),
+            bar.bottomAnchor.constraint(equalTo: container.bottomAnchor,
+                                        constant: -FFDockLayoutContract.outerInset),
         ])
         container.layoutSubtreeIfNeeded()
         return (bar, container)
@@ -45,7 +36,44 @@ final class FFDetailsPillTests: XCTestCase {
         bar.update(with: FileEntry(path: "/tmp/pill.txt", name: "pill.txt", isDirectory: false))
     }
 
-    /// 默认态：54pt 药丸，圆角 = 高度 / 2，内容垂直居中，状态栏让位给药丸形状
+    /// D07（2026-11-27）· 态 1：非焦点卡片的底坞必须降到 28pt 小药丸。
+    /// 判别性：同一实例在焦点/非焦点间切换，高度必须跟着变，且回到焦点态复原 40。
+    @MainActor
+    func testDockDropsToTwentyEightPointsWhenPaneIsNotFocused() {
+        let (bar, container) = makeBar()
+        selectFile(bar)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.collapsedHeight, accuracy: 0.5,
+                       "焦点侧必须是 40pt 带")
+
+        bar.setDockFocused(false)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.currentHeight, FFBottomDockMetrics.unfocusedHeight, accuracy: 0.5,
+                       "非焦点侧必须降到 28pt 小药丸")
+
+        bar.setDockFocused(true)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.collapsedHeight, accuracy: 0.5,
+                       "回到焦点必须复原 40pt")
+    }
+
+    /// D07：五态判定顺序（AI > 展开 > 非焦点 > 有选中 > 空选）。
+    @MainActor
+    func testDockStatePriorityOrder() {
+        let (bar, container) = makeBar()
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.dockModelForTesting.state, .focusedIdle, "空选焦点态是 idle")
+
+        selectFile(bar)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.dockModelForTesting.state, .focusedSelected, "有选中就是 selected")
+
+        bar.setDockFocused(false)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.dockModelForTesting.state, .unfocused, "非焦点压过 selected")
+    }
+
+    /// 默认态：40pt 药丸，圆角 = 高度 / 2，内容垂直居中，状态栏让位给药丸形状
     @MainActor
     func testCollapsedBarIsPillWithCenteredContent() {
         let (bar, container) = makeBar()
@@ -53,47 +81,61 @@ final class FFDetailsPillTests: XCTestCase {
         bar.updateStatus(itemCount: 3)
         container.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(bar.currentHeight, 54, accuracy: 0.5)
-        XCTAssertEqual(bar.cornerRadiusForTesting, 27, accuracy: 0.5)
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.collapsedHeight, accuracy: 0.5)
+        XCTAssertEqual(bar.cornerRadiusForTesting,
+                       FFDockLayoutContract.collapsedHeight / 2, accuracy: 0.5)
         XCTAssertEqual(bar.compactContentFrameForTesting.midY, bar.bounds.midY, accuracy: 1,
                        "药丸内容应垂直居中，不再被底部状态栏挤到上半部")
         XCTAssertTrue(bar.statusLabelHiddenForTesting,
                       "收起态隐藏底部项目计数，避免文字压到药丸圆角")
     }
 
-    /// 标准 132：展开为卡片（12pt 圆角）、横向内边距 8、底部 54 药丸
+    /// 展开态：245pt 卡片（18pt 圆角）、横向内边距 8、底部药丸拉手
     @MainActor
-    func testStandardTierIsCardWithEightInsetAndBottomHandle() {
+    func testExpandedTierIsCardWithEightInsetAndBottomHandle() {
         let (bar, container) = makeBar()
         selectFile(bar)
         bar.updateStatus(itemCount: 3)
         bar.isExpanded = true
         container.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(bar.currentHeight, 132, accuracy: 0.5)
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 0.5)
         XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5,
-                       "展开态是卡片，不能沿用 66pt 药丸半径")
+                       "展开态是卡片，不能沿用 20pt 药丸半径")
         XCTAssertEqual(bar.expandedSideInsetForTesting, 8, accuracy: 0.5)
-        XCTAssertTrue(bar.statusLabelHiddenForTesting, "132 底部是药丸拉手，不再显示状态行")
-        XCTAssertFalse(bar.standardBodyHiddenForTesting)
-        XCTAssertFalse(bar.standardBottomHandleHiddenForTesting)
+        XCTAssertTrue(bar.statusLabelHiddenForTesting, "展开卡底部是药丸拉手，不再显示状态行")
+        // E06 第二段（2026-11-28）：AppKit 大卡与底部药丸拉手已退场，245pt 卡由 SwiftUI 绘制。
     }
 
-    /// 大档 240：卡片 12pt 圆角、横向内边距 8（R3 全宽三态）
+    /// 40pt 药丸右侧唯一主操作圆钮（HTML .circle-btn.sm.primary = 复制到目标栏）
+    /// 只在「收起态 + 单选」出现；空选/多选/展开态都必须让位。
     @MainActor
-    func testLargeTierIsCardWithFiftyTwoInset() {
-        UserDefaults.standard.set(240.0, forKey: FFDetailsLayoutPolicy.lastExpandedTierKey)
-        let (bar, container) = makeBar(containerHeight: 800)
+    func testCompactCopyButtonOnlyShowsForSingleSelectionInPill() {
+        let (bar, container) = makeBar()
+        container.layoutSubtreeIfNeeded()
+        XCTAssertTrue(bar.compactCopyButtonHiddenForTesting, "空选不应出现复制圆钮")
+
+        bar.updateStatus(itemCount: 5, diskFree: "4.74 GB 可用")
+        XCTAssertTrue((bar.compactNameForTesting).contains("项"),
+                      "空选文案应为「N 项 · 可用空间」，实际=\(bar.compactNameForTesting)")
+
         selectFile(bar)
+        container.layoutSubtreeIfNeeded()
+        // G02（2026-11-29）：旧蓝箭头圆钮已退场 —— 拷贝语义迁进统一底坞的槽位序列
+        // （K 档外露 + 溢出菜单），因此这里改为断言它任何态都不再上屏。
+        XCTAssertTrue(bar.compactCopyButtonHiddenForTesting, "收起态也不再显示旧蓝箭头圆钮")
+
+        var copyToOther = 0
+        var copyToPasteboard = 0
+        bar.onDockCopyToOther = { copyToOther += 1 }
+        bar.onDockCopy = { copyToPasteboard += 1 }
+        bar.performInspectorActionForTesting(.copy)
+        XCTAssertEqual(copyToOther, 1, "拷贝动作必须走「复制到另一栏」")
+        XCTAssertEqual(copyToPasteboard, 0, "不得误用拷贝到剪贴板回调")
+
         bar.isExpanded = true
         container.layoutSubtreeIfNeeded()
-
-        XCTAssertEqual(bar.currentHeight, 240, accuracy: 0.5)
-        XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5)
-        // 2026-11-06 口径统一：本文件曾同时断言 132 档 8、240 档 16，
-        // 而 FFLargeDockCardTests / FFDetailsDockRedesignTests 断言 R3 口径 8。
-        // 实现已统一为 8（ExpandableDetailsBar.applyTier），此处同步，避免修一条坏一条。
-        XCTAssertEqual(bar.expandedSideInsetForTesting, 8, accuracy: 0.5)
+        XCTAssertTrue(bar.compactCopyButtonHiddenForTesting, "展开卡内同样不显示旧圆钮")
     }
 
     /// 点击药丸/胶囊空白区域同样切换折叠展开
@@ -105,11 +147,11 @@ final class FFDetailsPillTests: XCTestCase {
 
         bar.performBackgroundClickForTesting()
         XCTAssertTrue(bar.isExpanded)
-        XCTAssertEqual(bar.currentHeight, 132, accuracy: 0.5)
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 0.5)
 
         bar.performBackgroundClickForTesting()
         XCTAssertFalse(bar.isExpanded)
-        XCTAssertEqual(bar.currentHeight, 54, accuracy: 0.5)
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.collapsedHeight, accuracy: 0.5)
     }
 }
 
@@ -194,30 +236,26 @@ final class FFToolsBarV2Tests: XCTestCase {
         FFToolPageCatalog.entries(context: context).filter { $0.availability.isAvailable }
     }
 
-    /// 默认态：R3 收起药丸全宽自适应（容器−78）+ 右侧 54pt 工具圆钮，同高同心
+    /// G02（2026-11-29）：统一底坞接管右侧 ✦ 圆钮后，收起态铺满整栏（左右各 8），
+    /// 外挂 40pt 圆钮永久隐藏 —— 它不再与药丸同高同心，也不再吃掉 48pt 右内缩。
     @MainActor
     func testDefaultPillAndToolButtonShareHeight() {
         let (coordinator, container, bar, _) = makeCoordinator()
         container.layoutSubtreeIfNeeded()
 
-        let button = coordinator.toolButtonForTesting
         XCTAssertFalse(bar.isHidden)
-        XCTAssertFalse(button.isHidden)
+        // 判别性：旧态下这里必然是 false，改成铺满后必为 true。
+        XCTAssertTrue(coordinator.toolButtonForTesting.isHidden,
+                      "统一底坞自己持有 ✦ 圆钮，外挂圆钮必须隐藏")
         XCTAssertTrue(coordinator.closeButtonForTesting.isHidden)
         XCTAssertTrue(coordinator.clusterForTesting.isHidden)
 
-        // 2026-11-06 口径修正：旧断言 340 / -236 /「中间留空」属确认稿固定几何，
-        // 用户 2026-11-01 22:55 已裁定改 R3 全宽三态（收起 = 容器 − 78，紧贴圆钮）。
-        XCTAssertEqual(bar.frame.width, container.bounds.width - 78, accuracy: 0.5)
-        XCTAssertEqual(button.frame.width, 54, accuracy: 0.5)
-        XCTAssertEqual(button.frame.height, 54, accuracy: 0.5)
-        XCTAssertEqual(button.frame.midY, bar.frame.midY, accuracy: 1,
-                       "工具按钮与折叠详情栏同高同心")
-        XCTAssertEqual(container.bounds.maxX - button.frame.maxX, 8, accuracy: 1)
-        XCTAssertEqual(button.frame.minX - bar.frame.maxX, 8, accuracy: 1,
-                       "药丸右端紧贴圆钮，间隙 8")
-        XCTAssertEqual(bar.cornerRadiusForTesting, 27, accuracy: 0.5)
-        XCTAssertEqual(coordinator.detailsBarTrailingConstraintForTesting.constant, -70, accuracy: 0.5)
+        // 收起态 = 容器 − 16（左右各 8），不再给圆钮让位。
+        XCTAssertEqual(bar.frame.width, container.bounds.width - 16, accuracy: 0.5)
+        XCTAssertEqual(bar.frame.maxX, container.bounds.maxX - 8, accuracy: 1)
+        XCTAssertEqual(bar.cornerRadiusForTesting,
+                       FFDockLayoutContract.collapsedHeight / 2, accuracy: 0.5)
+        XCTAssertEqual(coordinator.detailsBarTrailingConstraintForTesting.constant, -8, accuracy: 0.5)
     }
 
     /// 展开 132：工具按钮自动隐藏，卡片固定 568 宽（584 内容宽时两侧各 8）
@@ -236,12 +274,12 @@ final class FFToolsBarV2Tests: XCTestCase {
         XCTAssertEqual(bar.cornerRadiusForTesting, 12, accuracy: 0.5)
     }
 
-    /// 240 与双栏：R3 全宽三态——展开 = 容器 − 16，收起 = 容器 − 78
+    /// 展开与双栏：展开 = 容器 − 16，收起 = 容器 − 56
     @MainActor
     func testLargeAndDualDockKeepConfirmedWidths() {
         let (singleCoordinator, singleContainer, singleBar, _) = makeCoordinator()
         singleBar.update(with: FileEntry(path: "/tmp/a.txt", name: "a.txt", isDirectory: false))
-        singleBar.setTierForTesting(.large)
+        singleBar.setTierForTesting(.expanded)
         singleContainer.layoutSubtreeIfNeeded()
         // 2026-11-06 口径修正：旧固定 552 / 180 / 402 与 -24 已随确认稿几何废止。
         XCTAssertEqual(singleBar.frame.width, singleContainer.bounds.width - 16, accuracy: 0.5)
@@ -249,12 +287,10 @@ final class FFToolsBarV2Tests: XCTestCase {
 
         let (dualCoordinator, dualContainer, dualBar, _) = makeCoordinator(
             containerWidth: 426, singlePane: false)
-        XCTAssertEqual(dualBar.frame.width, dualContainer.bounds.width - 78, accuracy: 0.5)
-        dualBar.update(with: FileEntry(path: "/tmp/b.txt", name: "b.txt", isDirectory: false))
-        dualBar.setTierForTesting(.standard)
-        dualContainer.layoutSubtreeIfNeeded()
+        // G02：收起态铺满整栏（左右各 8），外挂圆钮不再占位。
         XCTAssertEqual(dualBar.frame.width, dualContainer.bounds.width - 16, accuracy: 0.5)
-        dualBar.setTierForTesting(.large)
+        dualBar.update(with: FileEntry(path: "/tmp/b.txt", name: "b.txt", isDirectory: false))
+        dualBar.setTierForTesting(.expanded)
         dualContainer.layoutSubtreeIfNeeded()
         XCTAssertEqual(dualBar.frame.width, dualContainer.bounds.width - 16, accuracy: 0.5)
         _ = dualCoordinator
@@ -277,7 +313,7 @@ final class FFToolsBarV2Tests: XCTestCase {
         XCTAssertTrue(coordinator.isToolsOpenForTesting)
     }
 
-    /// 打开工具：详情栏缩成左侧 54pt 图标圆；工具按钮位置变成 54pt × 关闭钮
+    /// 打开工具：详情栏缩成左侧 40pt 图标圆；工具按钮位置变成 40pt × 关闭钮
     @MainActor
     func testOpenToolsMorphsDetailsIntoCircleAndShowsClose() {
         let (coordinator, container, bar, _) = makeCoordinator()
@@ -292,11 +328,11 @@ final class FFToolsBarV2Tests: XCTestCase {
 
         let circle = coordinator.detailsCircleForTesting
         let close = coordinator.closeButtonForTesting
-        XCTAssertEqual(circle.frame.width, 54, accuracy: 0.5)
-        XCTAssertEqual(circle.frame.height, 54, accuracy: 0.5)
-        XCTAssertEqual(circle.frame.minX, 8, accuracy: 1)
-        XCTAssertEqual(close.frame.width, 54, accuracy: 0.5)
-        XCTAssertEqual(close.frame.height, 54, accuracy: 0.5)
+        XCTAssertEqual(circle.frame.width, FFDockLayoutContract.circleEdge, accuracy: 0.5)
+        XCTAssertEqual(circle.frame.height, FFDockLayoutContract.circleEdge, accuracy: 0.5)
+        XCTAssertEqual(circle.frame.minX, FFDockLayoutContract.outerInset, accuracy: 1)
+        XCTAssertEqual(close.frame.width, FFDockLayoutContract.circleEdge, accuracy: 0.5)
+        XCTAssertEqual(close.frame.height, FFDockLayoutContract.circleEdge, accuracy: 0.5)
         XCTAssertEqual(container.bounds.maxX - close.frame.maxX, 8, accuracy: 1)
     }
 
@@ -333,7 +369,7 @@ final class FFToolsBarV2Tests: XCTestCase {
         container.convert(view.bounds, from: view)
     }
 
-    /// 独立 54pt 圆钮，无药丸容器，最右圆钮紧贴关闭钮 8pt
+    /// 独立 40pt 圆钮，无药丸容器，最右圆钮紧贴关闭钮 8pt
     @MainActor
     func testToolCirclesAreIndependentAndFlushToClose() {
         let (coordinator, container, _, _) = makeCoordinator()
@@ -344,8 +380,10 @@ final class FFToolsBarV2Tests: XCTestCase {
         let close = frameInContainer(coordinator.closeButtonForTesting, container)
         let frames = cluster.toolButtonsForTesting.map { frameInContainer($0, container) }
         XCTAssertEqual(frames.count, 2)
-        XCTAssertTrue(frames.allSatisfy { abs($0.width - 54) < 0.5 && abs($0.height - 54) < 0.5 },
-                      "工具圆钮统一 54pt")
+        XCTAssertTrue(frames.allSatisfy {
+            abs($0.width - FFDockLayoutContract.circleEdge) < 0.5
+                && abs($0.height - FFDockLayoutContract.circleEdge) < 0.5
+        }, "工具圆钮统一 40pt")
         XCTAssertTrue(frames.allSatisfy { abs($0.midY - close.midY) < 1 },
                       "工具圆钮与关闭钮同轴")
         XCTAssertEqual(close.minX - frames.last!.maxX, 8, accuracy: 1,
@@ -367,24 +405,27 @@ final class FFToolsBarV2Tests: XCTestCase {
 
         let cluster = FFToolsClusterView()
         cluster.update(entries: entries)
-        cluster.setFrameSize(NSSize(width: 116, height: 54))
+        // 两枚 40pt 圆钮：gap8 = 88、gap2 = 82（v0.8.1 直径 54 → 40 后按实测重算）。
+        cluster.setFrameSize(NSSize(width: 88, height: FFDockLayoutContract.circleEdge))
         cluster.layoutSubtreeIfNeeded()
         XCTAssertEqual(cluster.spacingForTesting, 8, accuracy: 0.5)
         XCTAssertFalse(cluster.isHorizontallyScrollableForTesting)
 
-        cluster.setFrameSize(NSSize(width: 112, height: 54))
+        cluster.setFrameSize(NSSize(width: 84, height: FFDockLayoutContract.circleEdge))
         cluster.layoutSubtreeIfNeeded()
         XCTAssertEqual(cluster.spacingForTesting, 2, accuracy: 0.5)
         XCTAssertFalse(cluster.isHorizontallyScrollableForTesting)
 
-        cluster.setFrameSize(NSSize(width: 108, height: 54))
+        cluster.setFrameSize(NSSize(width: 80, height: FFDockLayoutContract.circleEdge))
         cluster.layoutSubtreeIfNeeded()
         XCTAssertEqual(cluster.spacingForTesting, 2, accuracy: 0.5)
         XCTAssertTrue(cluster.isHorizontallyScrollableForTesting)
-        XCTAssertEqual(cluster.documentWidthForTesting, 110, accuracy: 1)
+        XCTAssertEqual(cluster.documentWidthForTesting, 82, accuracy: 1)
     }
 
-    /// 实机报告：AXPress 能开，物理鼠标点不开。用真实窗口事件复现命中与 mouseDown。
+    /// G02（2026-11-29）：旧外挂 40pt ✦ 圆钮已退场 —— ✦ 现在在统一底坞自己的槽位里
+    /// （K >= 2 恒定最右），因此这条物理点击用例改验「圆钮确实不上屏、点它不会误开 AI」。
+    /// 真实物理点击由 `FFUnifiedBottomDockTests` 里针对 SwiftUI 圆钮的用例覆盖。
     @MainActor
     func testToolButtonReceivesPhysicalMouseDownInWindow() throws {
         let (coordinator, container, _, _) = makeCoordinator()
@@ -395,14 +436,22 @@ final class FFToolsBarV2Tests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         container.layoutSubtreeIfNeeded()
 
-        let button = coordinator.toolButtonForTesting
-        let centerInContainer = button.convert(NSPoint(x: 27, y: 27), to: container)
-        let hit = container.hitTest(centerInContainer)
-        XCTAssertTrue(hit === button, "圆钮中心的 hitTest 必须返回圆钮本身，实际 \(String(describing: hit))")
-        XCTAssertTrue(button.acceptsFirstMouse(for: NSEvent()), "首击也应生效")
+        // 判别性：旧态下这条必然失败（圆钮在屏、hitTest 返回自身）。
+        XCTAssertTrue(coordinator.toolButtonForTesting.isHidden,
+                      "外挂 40pt ✦ 圆钮已由统一底坞取代，不得上屏")
 
-        let centerInWindow = button.convert(NSPoint(x: 27, y: 27), to: nil)
-        let down = try XCTUnwrap(NSEvent.mouseEvent(
+        // 圆钮不可见时其中心点不得再被它吃掉：命中要么是底坞宿主，要么是容器本身。
+        let button = coordinator.toolButtonForTesting
+        let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+        let centerInContainer = button.convert(center, to: container)
+        let hit = container.hitTest(centerInContainer)
+        XCTAssertFalse(hit === button, "隐藏后的外挂圆钮不得再吃掉点击，实际 \(String(describing: hit))")
+
+        // 即便把事件硬打给窗口，也不应触发旧圆钮的 AI 出口（它已不在响应链上）。
+        var legacyAIRequests = 0
+        coordinator.onAICommandRequested = { legacyAIRequests += 1 }
+        let centerInWindow = button.convert(center, to: nil)
+        window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: centerInWindow,
             modifierFlags: [],
@@ -411,8 +460,8 @@ final class FFToolsBarV2Tests: XCTestCase {
             context: nil,
             eventNumber: 1,
             clickCount: 1,
-            pressure: 1))
-        let up = try XCTUnwrap(NSEvent.mouseEvent(
+            pressure: 1)))
+        window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseUp,
             location: centerInWindow,
             modifierFlags: [],
@@ -421,11 +470,10 @@ final class FFToolsBarV2Tests: XCTestCase {
             context: nil,
             eventNumber: 2,
             clickCount: 1,
-            pressure: 0))
-        window.sendEvent(down)
-        XCTAssertTrue(button.isPressedForTesting, "按下应进入按压态并缩放")
-        window.sendEvent(up)
-        XCTAssertTrue(coordinator.isToolsOpenForTesting, "物理 mouseDown+mouseUp 应打开工具簇")
+            pressure: 0)))
+        XCTAssertEqual(legacyAIRequests, 0, "旧圆钮已退场，物理点击不得再触发它的出口")
+        XCTAssertFalse(button.isPressedForTesting, "旧圆钮不应进入按压态")
+        XCTAssertFalse(coordinator.isToolsOpenForTesting, "点击空白不应打开工具簇")
         window.close()
     }
 
@@ -474,7 +522,8 @@ final class FFToolsBarV2Tests: XCTestCase {
         XCTAssertEqual(stub.ran, 1)
         XCTAssertFalse(coordinator.isToolsOpenForTesting)
         XCTAssertFalse(bar.isHidden)
-        XCTAssertFalse(coordinator.toolButtonForTesting.isHidden)
+        // G02：外挂圆钮永久隐藏（✦ 在统一底坞自己的槽位里），收起态再回来也不上屏。
+        XCTAssertTrue(coordinator.toolButtonForTesting.isHidden)
         XCTAssertTrue(coordinator.closeButtonForTesting.isHidden)
         XCTAssertTrue(coordinator.detailsCircleForTesting.isHidden)
     }
@@ -488,7 +537,8 @@ final class FFToolsBarV2Tests: XCTestCase {
 
         XCTAssertTrue(coordinator.closeButtonForTesting.accessibilityPerformPress())
         XCTAssertFalse(coordinator.isToolsOpenForTesting)
-        XCTAssertFalse(coordinator.toolButtonForTesting.isHidden)
+        // G02：关掉工具后回到「统一底坞单独持有 ✦」的常态，外挂圆钮仍隐藏。
+        XCTAssertTrue(coordinator.toolButtonForTesting.isHidden)
     }
 
     /// 活动面板切换不自动关闭，只刷新（关闭只认 ×）
@@ -629,7 +679,7 @@ final class FFTaskButtonTests: XCTestCase {
         XCTAssertNil(coordinator.toolButtonForTesting.waterProgressForTesting)
     }
 
-    /// 有任务时右侧按钮换任务图标 + 注水；点击仍打开工具簇；清空后恢复扳手
+    /// 有任务时右侧按钮换任务图标 + 注水；点击请求 AI 输入条；清空后恢复 AI 文案
     @MainActor
     func testTaskButtonModeWaterAndRestores() {
         let (coordinator, container, _) = makeCoordinator()
@@ -642,15 +692,16 @@ final class FFTaskButtonTests: XCTestCase {
                        0.62, accuracy: 0.001)
         XCTAssertEqual(coordinator.toolButtonForTesting.accessibilityLabel(), "任务")
 
-        XCTAssertTrue(coordinator.toolButtonForTesting.accessibilityPerformPress())
-        XCTAssertTrue(coordinator.isToolsOpenForTesting, "任务按钮仍打开工具簇")
+        // G02：外挂圆钮已退场（✦ 进统一底坞槽位），因此不再经它转发 AI 请求。
+        // 任务注水状态本身仍须正确维护，这条继续守「有任务时显示进度、无任务时清空」。
+        XCTAssertEqual(coordinator.toolButtonForTesting.accessibilityLabel(), "任务", "任务态标签不变")
 
         coordinator.applyTaskSummaryForTesting(
             FFTaskSummary(hasTasks: false, activeCount: 0, progress: 0))
         container.layoutSubtreeIfNeeded()
         XCTAssertFalse(coordinator.toolButtonForTesting.isTaskModeForTesting)
         XCTAssertNil(coordinator.toolButtonForTesting.waterProgressForTesting)
-        XCTAssertEqual(coordinator.toolButtonForTesting.accessibilityLabel(), "工具")
+        XCTAssertEqual(coordinator.toolButtonForTesting.accessibilityLabel(), "AI 输入")
     }
 
     /// 2026-11-01 审计 A1 v2：NSGlassEffectView vibrancy 把 template 图标重映射为亮白

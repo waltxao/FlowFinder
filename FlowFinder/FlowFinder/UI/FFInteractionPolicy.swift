@@ -170,8 +170,8 @@ enum FFInteractionPolicy {
 
     /// 全局顶栏高度（第二轮：36pt）。
     ///
-    /// 2026-10-21 第二轮：44 → 36，操作面板上边缘同步上移 8pt。
-    static let titleBandHeight: CGFloat = 36
+    /// v0.8.1 Task 1.1：36 → 42，操作面板上边缘同步下移 6pt。
+    static let titleBandHeight: CGFloat = 42
 
     /// 活动标签高度：底边焊在面板顶边上，向上凸出（第二轮：30pt）
     static let activeTabHeight: CGFloat = 30

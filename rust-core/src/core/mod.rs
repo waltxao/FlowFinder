@@ -1,3 +1,4 @@
+pub mod archive_ops;
 pub mod batch_ops;
 pub mod bulk_read;
 pub mod content_index;
@@ -5,6 +6,7 @@ pub mod cow_copy;
 pub mod dedup_engine;
 pub mod dir_cache;
 pub mod file_ops;
+pub mod folder_sync;
 pub mod fsevents;
 pub mod parallel_ops;
 pub mod path_guard;

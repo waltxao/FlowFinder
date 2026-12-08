@@ -26,6 +26,9 @@ enum FFErrorText {
         let title: String
         let detail: String
         let isPermission: Bool
+        /// 命中后把用户的原始错误串附在 detail 末尾（诊断用，绝不当标题）。
+        /// 只给「目录服务已产出中文但混了系统原文」这类兜底规则用。
+        var appendsRawText = false
     }
 
     private static let rules: [Rule] = [
@@ -83,13 +86,34 @@ enum FFErrorText {
             detail: "检查网络是否正常、服务器是否在线，然后重试。",
             isPermission: false
         ),
-        // C1：目录枚举超过 10s 时不能再一口咬定「磁盘或网络无响应」—— 权限未授予、iCloud
+        // C1：目录枚举超时（见 PaneViewModel.defaultDirectoryTimeout）时不能再一口咬定
+        // 「磁盘或网络无响应」—— 权限未授予、iCloud
         // 首次同步、网络卷无响应都会卡在同一处，文案要把三种可能同时摆出来。
         Rule(
             needles: ["目录读取超时", "directory list timeout", "timed out", "timeout"],
             title: "目录读取超时",
-            detail: "10 秒内没读完这个文件夹。常见原因有三种：① 还没获得访问权限（去「系统设置 › 隐私与安全性 › 文件和文件夹」确认）；② iCloud 正在同步这个目录；③ 网络卷无响应。点「重试」再试一次，或换到本机其他目录。",
+            detail: "\(Int(PaneViewModel.defaultDirectoryTimeout)) 秒内没读完这个文件夹。常见原因有三种：① 还没获得访问权限（去「系统设置 › 隐私与安全性 › 文件和文件夹」确认）；② iCloud 正在同步这个目录；③ 网络卷无响应。点下面的按钮再试一次，或换到本机其他目录。",
             isPermission: false
+        ),
+        // C12（§5.37）：网络卷断开的底层错误文本也统一翻成中文事实 + 下一步。
+        Rule(
+            needles: ["network volume", "volume disconnected", "server disconnected", "smb reconnect", "网络卷已断开"],
+            title: "网络卷已断开",
+            detail: "检查网络是否正常、服务器是否在线，然后点「重试连接」再试一次。",
+            isPermission: false
+        ),
+        // 目录服务（`FFDirectoryErrorText`）已经产出中文、但把 macOS 系统原文
+        // 拼进了正文时走这条兜底。真机实例（0.8.1-26112432，右栏 Desktop）：
+        // 标题被整段话占满 —— 「无法读取「Desktop」：未能打开文件"桌面"。点「重试」
+        // 再试一次。」，副标题又重复一遍下一步，且正文指的「重试」与全屏错误态
+        // 唯一按钮「重新加载」不是同一个名字，用户找不到那个按钮。
+        // 这里收敛为一句中性标题 + 下一步，原串降级为诊断行。
+        Rule(
+            needles: ["无法打开「", "无法读取「"],
+            title: "这个文件夹打不开",
+            detail: "它可能已被移动、删除，或当前没有访问权限。点下面的按钮再试一次。\n如果一直失败，把下面这条信息发给开发者：\n",
+            isPermission: false,
+            appendsRawText: true
         )
     ]
 
@@ -128,7 +152,8 @@ enum FFErrorText {
             return Message(title: rule.title, detail: rule.detail, isPermission: rule.isPermission)
         }
         for rule in rules where rule.needles.contains(where: { lower.contains($0) }) {
-            return Message(title: rule.title, detail: rule.detail, isPermission: rule.isPermission)
+            let detail = rule.appendsRawText ? rule.detail + text : rule.detail
+            return Message(title: rule.title, detail: detail, isPermission: rule.isPermission)
         }
         // 已是中文：原样作为标题，不再加工
         if containsCJK(text) {

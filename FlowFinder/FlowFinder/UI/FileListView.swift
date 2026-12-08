@@ -1,5 +1,6 @@
 import Cocoa
 import Combine
+import Defaults
 
 // MARK: - R-26: AX 行虚拟化
 
@@ -130,6 +131,53 @@ final class FFQuickLookTableView: NSTableView {
         NSAccessibility.post(element: self, notification: .selectedRowsChanged)
     }
 
+    // MARK: - Plan 09.4 · P0-5 · 右键菜单单一高亮
+
+    /// 右键菜单弹出前的选中语义（Finder 语义），**不碰菜单本身**（可单测）。
+    ///
+    /// - 命中未选中行 → 先把它选成唯一选中项（返回 false）；
+    /// - 命中已在选中的行 → 保留当前多选集，绝不把多选塌成单选（返回 true）；
+    /// - 命中空白区 → 清空选中（访达同语义）。
+    ///
+    /// 为什么单独抽出来：menu(for:) 内部会真的 popUpContextMenu（阻塞到菜单关闭），
+    /// 单测没法在里面断言。选中语义在这里，测试直接调本函数即可覆盖三种分支。
+    @discardableResult
+    func prepareContextMenuSelection(atRow row: Int) -> Bool {
+        guard row >= 0, row < numberOfRows else {
+            if !selectedRowIndexes.isEmpty { deselectAll(nil) }
+            return false
+        }
+        if selectedRowIndexes.contains(row) { return true }
+        selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        return false
+    }
+
+    /// 自绘唯一一层 FFAccent 胶囊，屏蔽 AppKit 系统那层满宽右键高亮轮廓。
+    ///
+    /// 缺陷现场（用户实操反馈）：列表已选中文件（紫色 8pt 圆角胶囊），右键弹菜单时
+    /// 原高亮被系统另一层矩形/蓝色右键高亮框覆盖，出现双层高亮框。
+    ///
+    /// 根因：FFTableRowView 只设了 selectionHighlightStyle = .none + 自绘胶囊，
+    /// 但 NSTableView 在**自己弹菜单**时仍会为 clickedRow 画一层系统右键高亮，
+    /// 直接压在自定义胶囊之上。
+    ///
+    /// 修法：本类接管 menu(for:) —— 先按 Finder 语义定选中集，再**自己**
+    /// NSMenu.popUpContextMenu，最后返回 nil。返回 nil 让 AppKit 认为
+    /// 「这张表没有菜单」，它那层右键高亮就再也不会被画出来；
+    /// 屏幕上只留下我们自绘的那一层 FFAccent 圆角胶囊。
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        prepareContextMenuSelection(atRow: row(at: point))
+        contextMenuPresentationCountForTesting += 1
+        guard let menu = self.menu else { return nil }
+        // 自己弹：菜单跟踪照常触发 NSMenuDelegate.menuNeedsUpdate（动态图标/可见性）。
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        return nil
+    }
+
+    /// 测试钩子：本表接管过多少次右键菜单（证明走的是本类路径，不是 AppKit 默认路径）。
+    var contextMenuPresentationCountForTesting: Int = 0
+
     override func accessibilityRowCount() -> Int { axRowCount }
 
     override func accessibilityRows() -> [NSAccessibilityRow]? {
@@ -222,7 +270,9 @@ final class FFQuickLookTableView: NSTableView {
             // firstResponder 也会拦截空格 → 永远走 side=left 通知。改为只在「self 或其子视图是
             // firstResponder」时拦截，让真正拥有焦点的面板处理空格。
             let fr = window?.firstResponder as? NSObject
-            let isMyResponder = (fr === self) || (fr is NSView && (fr as! NSView).isDescendant(of: self))
+            // N01：原 `(fr as! NSView)` 在 firstResponder 是 NSObject 非 NSView 时会崩；
+            // 条件里已判 `fr is NSView`，这里用 as? 保持同一语义但不留强制转换。
+            let isMyResponder = (fr === self) || ((fr as? NSView)?.isDescendant(of: self) == true)
             if !isMyResponder {
                 return super.performKeyEquivalent(with: event)
             }
@@ -315,6 +365,39 @@ enum FFDebug {
 /// - 当前排序列在右侧绘制升降序箭头（chevron.up / chevron.down）
 /// - 点击列头切换排序的逻辑由 NSTableView 标准机制处理（sortDescriptorPrototype +
 ///   tableView(_:sortDescriptorsDidChange:)），本类仅负责绘制
+/// 列头条容器：只负责把表头底色铺成操作区令牌色，其余交给每个 `FFPillHeaderCell`。
+///
+/// 为什么必须自绘：`NSTableHeaderView` 用**系统外观**自己画整条带渐变的表头底，
+/// 既不跟随 `tableView.backgroundColor`，也不跟随窗口深色；结果是「卡片深、列头白」。
+/// 而给 headerView 显式设 `appearance` 会波及整棵子树（反证：卡头整块被带成深色），
+/// 所以改由这里接管绘制：铺底色 → 按真实列矩形调用各列 cell 自己画药丸/文字/箭头。
+final class FFPillHeaderView: NSTableHeaderView {
+    override func draw(_ dirtyRect: NSRect) {
+        // Q00 P0-3（2026-12-03 用户裁定·底部灰白断层带）：卡片流接管后，列表整块正文
+        // 已经搬进卡片，卡片纸面（纯白）才是底色来源。列头若继续铺 #F5F5F5，
+        // 就会在卡头下方留一条比纸面暗的灰带。
+        //
+        // S02（2026-12-04，Plan 06）：**但不能就此不铺**。Q00 直接跳过填充，列头变成
+        // 100% 透明 —— 列表一滚动，行内容就从列头文字背后透上来，名称/大小/修改日期
+        // 与第一行文件字直接叠穿（真机 26120414 实拍）。改为：卡片内铺**同源纸面色**
+        // （FFCardSurfaceContext.cardPaperColor，取 sheen 顶端的不透明版），既挡住行，
+        // 又不重新长出灰带；卡片外仍走操作区令牌色。
+        if FFCardSurfaceContext.isInsideCard(self) {
+            FFCardSurfaceContext.cardPaperColor(self).setFill()
+            dirtyRect.fill()
+        } else {
+            FFDesign.operationAreaBackground.setFill()
+            dirtyRect.fill()
+        }
+        guard let tableView else { return }
+        for index in 0..<tableView.numberOfColumns {
+            let rect = headerRect(ofColumn: index)
+            guard rect.intersects(dirtyRect) else { continue }
+            tableView.tableColumns[index].headerCell.draw(withFrame: rect, in: self)
+        }
+    }
+}
+
 final class FFPillHeaderCell: NSTableHeaderCell {
 
     /// 药丸内边距（左右）
@@ -326,31 +409,46 @@ final class FFPillHeaderCell: NSTableHeaderCell {
 
     /// 绘制列头：圆角药丸背景 + 居中文字 + （排序列）排序箭头
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        // 任务 F10-7: 圆角药丸背景（次级填充色，仿访达列头）
-        // 上下各留 3pt 边距，使药丸在列头条内垂直居中
-        let pillInsetY: CGFloat = 3
-        let pillRect = NSRect(x: cellFrame.origin.x + 2,
-                              y: cellFrame.origin.y + pillInsetY,
-                              width: cellFrame.width - 4,
-                              height: cellFrame.height - pillInsetY * 2)
-        if let context = NSGraphicsContext.current?.cgContext {
-            context.saveGState()
-            // 药丸背景：次级填充色（浅灰，在玻璃材质上有层次感）
-            // macOS 14+ 用 secondarySystemFill，旧系统回退 controlBackgroundColor
-            if #available(macOS 14.0, *) {
-                NSColor.secondarySystemFill.setFill()
-            } else {
-                NSColor.controlBackgroundColor.setFill()
-            }
-            let path = NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6)
-            path.fill()
-            context.restoreGState()
+        // P9 真缺陷修复：浅色模式下列头是一条**深灰带**（实测 #454545）。
+        // 根因：NSTableHeaderView 用系统外观自己画整条表头背景，不跟随
+        // tableView.backgroundColor（operationAreaBackground）。
+        // 这里先把整格填成本栏底色，让表头与内容同色，只留 3% 药丸与 0.5pt 分隔线
+        // 表达层级；深色下同样收敛到 #2D2D2D，不再比卡片更亮。
+        //
+        // S02（2026-12-04，Plan 06）：卡片内同样必须**逐格**铺同源纸面底 ——
+        // 只靠 headerView.draw 铺一次不够：每个 cell 的 cellFrame 会盖掉那层底，
+        // 且灵活动画的列宽下 headerView 的 dirtyRect 不等于各 cell 的并集。
+        // 两处都铺同一份 FFCardSurfaceContext.cardPaperColor，颜色同源、无灰带。
+        if FFCardSurfaceContext.isInsideCard(controlView) {
+            FFCardSurfaceContext.cardPaperColor(controlView).setFill()
+            NSBezierPath(rect: cellFrame).fill()
+        } else {
+            FFDesign.operationAreaBackground.setFill()
+            NSBezierPath(rect: cellFrame).fill()
         }
+
+        // 2026-11-26（1126 计划 T01 Step 3）：拆除「套娃圆角灰框」。
+        // 此前这里在整格底色之上又画了一枚圆角 6pt、labelColor 3%/4.5% 的灰药丸，
+        // 于是列头成了「列头条底 + 圆角灰框 + 文字」三层套娃，深色下尤其脏。
+        // 设计稿 .col-head 是**极简平铺**：只保留整格底色 + 一条 0.5pt 底部分割线 +
+        // 文字/排序箭头。下面文字绘制仍按整格计算左右内边距，不再需要 pillRect。
+        let pillRect = NSRect(x: cellFrame.origin.x + 2,
+                              y: cellFrame.origin.y,
+                              width: cellFrame.width - 4,
+                              height: cellFrame.height)
+        // 底部 0.5pt 细线（消除「厚灰条」观感，同时保留列头与内容的边界）
+        let lineY = cellFrame.minY + 0.25
+        let line = NSBezierPath()
+        line.move(to: NSPoint(x: cellFrame.minX, y: lineY))
+        line.line(to: NSPoint(x: cellFrame.maxX, y: lineY))
+        line.lineWidth = 0.5
+        NSColor.separatorColor.withAlphaComponent(0.65).setStroke()
+        line.stroke()
 
         // 文字颜色：标签色
         // 任务 F10-11: 列头字号统一 11pt（访达列头标准，修正此前 13pt 偏大）（v0.6.6）
         let titleAttr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .font: FFDesign.Text.sm,
             .foregroundColor: NSColor.labelColor,
         ]
         let title = self.title as NSString
@@ -360,7 +458,7 @@ final class FFPillHeaderCell: NSTableHeaderCell {
         let ascending = self.sortAscendingForCurrentColumn(controlView: controlView)
         let hasSortIndicator = ascending != nil
 
-        // 文字区域：药丸内左右各留 horizontalPadding；排序列右侧为箭头预留空间
+        // 文字区域：整格内左右各留 horizontalPadding；排序列右侧为箭头预留空间
         var textRect = pillRect
         textRect.origin.x += horizontalPadding
         textRect.size.width -= horizontalPadding * 2
@@ -475,17 +573,46 @@ private class FFTableRowView: NSTableRowView {
         }
     }
 
+    /// M4（Plan 09）· 列表斑马纹（访达语义）。
+    ///
+    /// 只有 `row >= 0` 的**普通文件行**参与：分组标题行（`isGroupRow`）与占位行永远不画，
+    /// 否则隔行底色会在分组之间错位，读作「一段一段的灰块」。
+    /// 底色**严格内缩在安全留白内**（左右各 10pt）—— 旧访达是整行铺到卡边，
+    /// 在 14pt 双曲率圆角上会被啃掉一块；内缩后斑马纹是一条完整的圆角色带。
+    var isAlternateRow: Bool = false {
+        didSet {
+            guard oldValue != isAlternateRow else { return }
+            needsDisplay = true
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         // 修复 Issue 3：selectionHighlightStyle = .none 时 super.draw 不调 drawSelection(in:)，
         // 需手动在 cell 内容之前绘制选中高亮（inset + 圆角 + 间隙），
         // 再走 super.draw 画 cell 内容（覆盖在选中高亮之上），最后叠 Drop 高亮。
+        // M4：斑马纹必须画在选中高亮**之前**，否则选中行会透出半层灰。
+        let isDark = FFCardSurface.isDark(effectiveAppearance)
+        // M4（Plan 09）斑马纹 → **Plan 09.4 · P0-7 取消二次内缩**。
+        //
+        // 旧实现这里再 `insetBy(dx: safeHorizontalInset)` 一次，而外层 `contentHost`
+        // 已经左右各内缩 10pt —— 于是同一张目录卡里出现两条错位边线：斑马纹在 20pt、
+        // 选中胶囊在 6pt、分组头在 0pt、列头底线也在 0pt，四条线互相打架。
+        // 现在**只有一个基准**：`contentHost` 的安全留白。本视图的 bounds 就是
+        // contentHost 的 bounds，斑马纹铺满整行即与基准线严格对齐。
+        if isAlternateRow && !isSelected {
+            let ink = isDark
+                ? NSColor.white.withAlphaComponent(0.035)
+                : NSColor.black.withAlphaComponent(0.028)
+            ink.setFill()
+            bounds.fill()
+        }
         if isSelected {
             drawSelection(in: dirtyRect)
         }
         super.draw(dirtyRect)
         guard isDropTarget else { return }
         let rect = bounds.insetBy(dx: 2, dy: 1)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        let path = FFContinuousCornerPath.bezierPath(in: rect, cornerRadius: 5)
         FFAccent.current.withAlphaComponent(0.08).setFill()
         path.fill()
         FFAccent.current.setStroke()
@@ -507,12 +634,15 @@ private class FFTableRowView: NSTableRowView {
         let color = isEmphasized
             ? FFAccent.current
             : NSColor.unemphasizedSelectedContentBackgroundColor
-        // 访达样式：左右各内缩 4pt + 上下各内缩 1pt + 5pt 圆角，不再满宽直角填充。
-        // 修复 Issue 3：dy 从 0 改为 1——相邻选中行之间留出 2pt 间隙（上下各 1pt），
-        // 避免选中两个文件时选中框连成一片无法区分。
-        let rect = bounds.insetBy(dx: 4, dy: 1)
+        // R02（2026-12-03，Plan 05）：8pt 连续曲率悬浮胶囊。
+        // Plan 09.4 · P0-7：左右内缩 6 → **0**，与同一基线上的斑马纹严格等宽。
+        //
+        // 旧实现斑马纹内缩 10pt、选中胶囊内缩 6pt —— 选中行与相邻行左右各错位 4pt，
+        // 真机上肉眼可见「选中块比条纹窄一截」。现在两者的左右边都由 contentHost 的
+        // 安全留白给出（唯一基准），行内只保留上下 1pt 让相邻选中行之间留 2pt 间隙。
+        let rect = bounds.insetBy(dx: 0, dy: 1)
         color.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+        FFContinuousCornerPath.bezierPath(in: rect, cornerRadius: 8).fill()
     }
 }
 
@@ -530,17 +660,38 @@ private final class FFSectionHeaderRowView: NSTableRowView {
     var sectionTitle: String = ""
     /// 分组内文件数量（用于绘制计数徽章，如 "图片  12"）
     var sectionCount: Int = 0
+    /// M4（Plan 09）· 该分组当前是否已折叠（决定绘制 ▸ 还是 ▾）。
+    var isCollapsed: Bool = false {
+        didSet {
+            guard oldValue != isCollapsed else { return }
+            needsDisplay = true
+        }
+    }
+    /// M4（Plan 09）· 单击分组头 → 折叠 / 展开。
+    var onToggle: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        guard let onToggle else {
+            super.mouseDown(with: event)
+            return
+        }
+        onToggle()
+    }
 
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         // 浅灰背景（次级填充色，仿访达 section header）
+        //
+        // Plan 09.4 · P0-7：分组头的底色/底线也必须落在 contentHost 的**同一基准线**上。
+        // 旧实现直接 `dirtyRect.fill()` 铺满整行（含 0pt 边沿），与斑马纹 / 选中胶囊
+        // 的左右边线错位；现在只铺 bounds（= contentHost 安全留白内），底线同宽。
         if #available(macOS 14.0, *) {
             NSColor.tertiarySystemFill.setFill()
         } else {
             NSColor.controlBackgroundColor.withAlphaComponent(0.6).setFill()
         }
-        dirtyRect.fill()
+        bounds.fill()
 
         // 标题文字：小字号、次级标签色，左对齐留 12pt 边距（Wave4 Task 5：emphasis 令牌）
         let attrs: [NSAttributedString.Key: Any] = [
@@ -550,8 +701,20 @@ private final class FFSectionHeaderRowView: NSTableRowView {
         let title = sectionTitle as NSString
         let titleSize = title.size(withAttributes: attrs)
 
+        // M4（Plan 09）：折叠箭头（▾ 展开 / ▸ 折叠），与访达分组头一致。
+        let chevron = (isCollapsed ? "\u{25B8}" : "\u{25BE}") as NSString
+        let chevronAttrs: [NSAttributedString.Key: Any] = [
+            .font: FFDesign.Font.system(9, weight: .semibold),
+            .foregroundColor: NSColor.tertiaryLabelColor,
+        ]
+        let chevronSize = chevron.size(withAttributes: chevronAttrs)
+        chevron.draw(in: NSRect(x: 4,
+                                y: (bounds.height - chevronSize.height) / 2,
+                                width: chevronSize.width,
+                                height: chevronSize.height),
+                     withAttributes: chevronAttrs)
         // 标题绘制区域：垂直居中，左侧 12pt 边距
-        let titleX: CGFloat = 12
+        let titleX: CGFloat = 16
         let titleY = (bounds.height - titleSize.height) / 2
         let titleRect = NSRect(x: titleX, y: titleY, width: bounds.width - 24, height: titleSize.height)
         title.draw(in: titleRect, withAttributes: attrs)
@@ -561,7 +724,7 @@ private final class FFSectionHeaderRowView: NSTableRowView {
         if sectionCount > 0 {
             let countText = "\(sectionCount)" as NSString
             let countAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+                .font: FFDesign.Text.sm,
                 .foregroundColor: NSColor.tertiaryLabelColor,
             ]
             let countSize = countText.size(withAttributes: countAttrs)
@@ -577,6 +740,7 @@ private final class FFSectionHeaderRowView: NSTableRowView {
         } else {
             NSColor.gridColor.withAlphaComponent(0.5).setFill()
         }
+        // 底线同样只落在基准线内（不再整行铺到卡边）。
         NSRect(x: 0, y: 0, width: bounds.width, height: 0.5).fill()
     }
 
@@ -614,7 +778,7 @@ private final class FFStickySectionHeaderView: NSView {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(titleLabel)
 
-        countLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        countLabel.font = FFDesign.Text.sm
         countLabel.textColor = FFVisualTokens.hint
         countLabel.backgroundColor = .clear
         countLabel.isBezeled = false
@@ -674,11 +838,21 @@ private struct FFDisplayRow {
     let fileIndex: Int
     /// v0.6.9: 预计算该文件是否有标签，避免 heightOfRow 高频调用 TagBridge I/O
     var hasTags: Bool = false
+    /// M4（Plan 09）· 访达斑马纹：该行是否要铺隔行底色。
+    ///
+    /// 判据是「**组内**文件序号的奇偶」，不是表格行号：分组头占一行，用行号会让
+    /// 每个新分组的第一行底色翻转（视觉上是「一段一段的灰块」）。分组头行恒 false。
+    var alternateShade: Bool = false
 }
 
 /// NSTableView-based file list view with 4 columns (名称/修改日期/类型/大小)
 /// 标签以药丸形式内联显示在名称列的文件名之后
 public class FileListView: NSView, FFRegionAware {
+    /// §5.17 数据流第二批：selector 式通知观察 token（deinit 自动清理）
+    var noteTokens: [FFNoteSelectorToken] = []
+
+    private var contentChangedToken: FFNoteSelectorToken?
+
     /// 单栏 40 / 双栏 34（确认稿 ff-rowheight B）。
     var isSinglePaneMode = false
 
@@ -688,9 +862,54 @@ public class FileListView: NSView, FFRegionAware {
     /// 2026-10-20 #1：列表区不参与窗口拖动（列表空白处要保留框选）
     public override var mouseDownCanMoveWindow: Bool { false }
     private var tableView: NSTableView!
+
+    /// 供测试：列表头视图类型（P9 起必须是自绘的 `FFPillHeaderView`）。
+    var headerViewForTesting: NSTableHeaderView? { tableView?.headerView }
     private var scrollView: NSScrollView!
+    /// v0.8.1 Task 2.2：终端抽屉开合状态（Task 4.3 的真实抽屉落地前，只作为避让公式的一维）。
+    private(set) var dockTerminalOpen = false
+    /// M4（Plan 09）· 已折叠的分组 key 集合（访达语义：点分组头折叠/展开）。
+    /// 只影响 displayRows 的构建，不改 `viewModel` 的任何状态 —— 折叠是纯视觉的。
+    private var collapsedGroupKeys: Set<String> = []
+    /// 供测试：当前折叠的分组。
+    var collapsedGroupsForTesting: Set<String> { collapsedGroupKeys }
+    /// 供测试：切换某分组折叠态（生产路径由分组头单击触发）。
+    func toggleGroupCollapseForTesting(key: String) {
+        toggleGroupCollapse(key: key)
+    }
+
+    /// M4（Plan 09）：切换某个分组的折叠态并重建行。
+    /// 折叠后该组只留分组头（清单里那一组文件全部从 displayRows 消失），
+    /// 但 `viewModel.state.files` 一字不动 —— 所以选中集、排序、外部 API 全不受影响。
+    private func toggleGroupCollapse(key: String) {
+        if collapsedGroupKeys.contains(key) {
+            collapsedGroupKeys.remove(key)
+        } else {
+            collapsedGroupKeys.insert(key)
+        }
+        rebuildDisplayRows()
+        reloadData()
+    }
+    /// 最近一次应用的底坞高度（终端抽屉切换时要按它重算，不能丢）
+    private(set) var dockBarHeight: CGFloat = 0
     /// B2：滚动偏移回调（驱动单栏大标题收起/恢复）。
     var onVerticalScrollOffset: ((CGFloat) -> Void)?
+    /// E00：同一个滚动回调顺带给出 (当前偏移, 最大偏移) —— 卡头方向状态机要用最大偏移
+    /// 才能区分「向上回看」与「到底后的橡皮筋回弹」（后者不得误触发展开）。
+    var onVerticalScrollMetrics: ((CGFloat, CGFloat) -> Void)?
+    /// D06：供测试断言滚动条确实是悬浮 + 静止自动隐藏（计划 D06 的必写回归项）。
+    var scrollerConfigurationForTesting: (style: NSScroller.Style, autohides: Bool, vertical: Bool, horizontal: Bool) {
+        (scrollView.scrollerStyle, scrollView.autohidesScrollers,
+         scrollView.hasVerticalScroller, scrollView.hasHorizontalScroller)
+    }
+
+    /// H05：滚动容器是不是「真悬浮」子类（写 `.legacy` 也改不动、且不画槽）。
+    var scrollViewIsOverlayForTesting: Bool { scrollView is FFOverlayScrollView }
+    /// H05：直接对滚动容器写 `.legacy`，读回来必须仍是 `.overlay`。
+    func attemptLegacyScrollerStyleForTesting() -> NSScroller.Style {
+        scrollView.scrollerStyle = .legacy
+        return scrollView.scrollerStyle
+    }
 
     /// 滚动条 doubleValue 在 overlay scroller 下可能恒为 0，直接读 clip 原点。
     static func verticalOffset(clipOriginY: CGFloat, topInset: CGFloat = 0) -> CGFloat {
@@ -702,6 +921,8 @@ public class FileListView: NSView, FFRegionAware {
         let offset = Self.verticalOffset(clipOriginY: scrollView.contentView.bounds.origin.y,
                                          topInset: scrollView.contentInsets.top)
         onVerticalScrollOffset?(offset)
+        let maxOffset = max(0, tableView.bounds.height - scrollView.contentView.bounds.height)
+        onVerticalScrollMetrics?(offset, maxOffset)
     }
     private var cancellables = Set<AnyCancellable>()
     private var lastFilesCount: Int = -1
@@ -710,6 +931,12 @@ public class FileListView: NSView, FFRegionAware {
     private var stickyHeader: FFStickySectionHeaderView?
     // 任务 F11-5: 滚动监听观察者（clipView.boundsDidChange 通知）
     private var clipViewObserver: NSObjectProtocol?
+    /// T09（Plan 07）：目录大小计算的面板 token（切目录即取消该面板全部在途任务）。
+    private let folderSizeToken = UUID()
+    /// T09：已在途的目录路径（避免同一行每帧重复发请求）。
+    private var pendingFolderSizes = Set<String>()
+    /// T09：上一次算大小请求所属的目录（变了就取消一批在途任务）。
+    private var lastFolderSizePath: String = ""
 
     // 任务 F10-8: 显示行映射缓存。
     // 将"分组渲染"的显示行号映射为 (是否分组标题行, 文件在 viewModel.files 中的下标)。
@@ -826,13 +1053,11 @@ public class FileListView: NSView, FFRegionAware {
             reloadData()
             // 重命名等"数量不变"操作：state sink 只比较数量不刷新，需强制 reloadData
             // v0.7.4 修复：先移除旧 observer 再注册——viewModel 被多次赋值时，
-            // 不加 removeObserver 会累积重复监听，post 一次通知触发 N 次 forceReload
+            // 不加 token 释放会累积重复监听（noteTokens removeAll + contentChangedToken 复用），post 一次通知触发 N 次 forceReload
             // （实测日志出现 25 次重复 forceReload 风暴）。
-            NotificationCenter.default.removeObserver(self, name: .fileListContentChanged, object: nil)
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(forceReload(_:)),
-                name: .fileListContentChanged, object: nil
-            )
+            noteTokens.removeAll { $0 === contentChangedToken }
+            contentChangedToken = ffObserveSelector(.fileListContentChanged, selector: #selector(forceReload(_:)))
+            if let t = contentChangedToken { noteTokens.append(t) }
         }
     }
 
@@ -881,13 +1106,18 @@ public class FileListView: NSView, FFRegionAware {
                 rows.append(FFDisplayRow(isHeader: true, key: group.key, fileIndex: -1))
             }
             // 组内文件行（fileIndex 指向 viewModel.files 中的下标）
-            for entry in group.entries {
+            // M4（Plan 09）：已折叠的分组不铺文件行（只留上面那一行分组头）。
+            if showHeader, collapsedGroupKeys.contains(group.key) { continue }
+            // M4（Plan 09）：斑马纹按**组内序号**判奇偶，而不是表格行号 —— 否则每个
+            // 分组头之后的奇偶都会重新对不齐（读作「一段一段的灰块」）。
+            for (offset, entry) in group.entries.enumerated() {
                 if let idx = pathToIndex[entry.path] {
                     // v0.6.9: 预计算标签状态，避免 heightOfRow 高频 I/O
                     // TagBridge 已有内存缓存，重复调用为 O(1)
                     // 2026-10-20 #4：只读缓存，不在渲染路径做 xattr I/O
                     let hasTags = !TagBridge.shared.cachedTags(path: entry.path).isEmpty
-                    rows.append(FFDisplayRow(isHeader: false, key: group.key, fileIndex: idx, hasTags: hasTags))
+                    rows.append(FFDisplayRow(isHeader: false, key: group.key, fileIndex: idx,
+                                             hasTags: hasTags, alternateShade: offset % 2 == 1))
                 }
             }
         }
@@ -914,8 +1144,11 @@ public class FileListView: NSView, FFRegionAware {
         newRows.reserveCapacity(newCount)
         for i in startIndex..<viewModel.state.files.count {
             let entry = viewModel.state.files[i]
-            let hasTags = !TagBridge.shared.getTags(path: entry.path).isEmpty
-            newRows.append(FFDisplayRow(isHeader: false, key: "全部", fileIndex: i, hasTags: hasTags))
+            // P9：渲染路径只读缓存（同步 getxattr 会阻塞主线程，见 FileGridView.configureTagPills 注释）。
+            let hasTags = !TagBridge.shared.cachedTags(path: entry.path).isEmpty
+            // 增量追加也按组内序号的奇偶（这里恒为「全部」单分组，序号就是 i）
+            newRows.append(FFDisplayRow(isHeader: false, key: "全部", fileIndex: i,
+                                        hasTags: hasTags, alternateShade: i % 2 == 1))
         }
 
         let insertStart = displayRows.count
@@ -1024,9 +1257,7 @@ public class FileListView: NSView, FFRegionAware {
         }
         // G3: 移除 selector 版通知观察者（selector 观察者不会随 dealloc 自动移除，
         // 不清理则视图销毁后通知仍会向已释放对象发消息）
-        NotificationCenter.default.removeObserver(self, name: .fileListContentChanged, object: nil)
         // Wave4 Task 4: 移除列表密度变更观察者
-        NotificationCenter.default.removeObserver(self, name: .listDensityChanged, object: nil)
     }
 
     // MARK: - UI Setup
@@ -1039,7 +1270,9 @@ public class FileListView: NSView, FFRegionAware {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
-        scrollView = NSScrollView()
+        // H05：改用 FFOverlayScrollView —— `scrollerStyle = .overlay` 只是偏好，
+        // 外接鼠标时系统会把它切回 15pt 实底槽，把表头与最后一列顶开。
+        scrollView = FFOverlayScrollView()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
@@ -1079,6 +1312,9 @@ public class FileListView: NSView, FFRegionAware {
         qlTableView.onDropSessionEnded = { [weak self] in
             self?.endDragSession()
         }
+        // P9：列头条改自绘（见 FFPillHeaderView），否则表头永远按系统外观画成浅灰带，
+        // 深色下与卡片底割裂。menu 仍挂在 headerView 上（rebuildColumns 里设置）。
+        qlTableView.headerView = FFPillHeaderView()
         tableView = qlTableView
         qlTableView.axDataSource = self
         // 问题 2 诊断：确认每个面板都创建了 FFQuickLookTableView 且 onSpaceKey 已就位
@@ -1105,15 +1341,14 @@ public class FileListView: NSView, FFRegionAware {
         // 带标签行高在 heightOfRow 中按档位联动（42/48/56）
         tableView.rowHeight = FFListDensity.current.rowHeight(isSinglePane: isSinglePaneMode)
         // 设置页切换密度后广播刷新（重读档位 + 重算行高）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(listDensityDidChange),
-            name: .listDensityChanged, object: nil
-        )
+        noteTokens.append(ffObserveSelector(.listDensityChanged, selector: #selector(listDensityDidChange)))
         // 任务 F11-1: tableView 实体背景（v0.6.7）
         // 配合操作区容器实体背景，不再透明。实体背景上选中蓝色清晰可见（解决 v0.6.6 问题14 的最终方案）
         // 保留 selectionHighlightStyle = .regular（标准选中绘制，默认值，不显式赋值）
         // Wave4 Task 3：改读 FFDesign.operationAreaBackground 统一令牌（日间 #F5F5F5 / 夜间 #2D2D2D）
-        tableView.backgroundColor = FFDesign.operationAreaBackground
+        // Q00 P0-3：底色由 `applyCardSurfaceBackground()` 统一决定 —— 在卡片里就透明，
+        // 让卡片纸面承担底色（否则 #F5F5F5 与 #FFFFFF 在底坞背后形成灰白断层带）。
+        applyCardSurfaceBackground()
         tableView.enclosingScrollView?.drawsBackground = false
         scrollView.drawsBackground = false
         scrollView.backgroundColor = NSColor.clear
@@ -1130,21 +1365,12 @@ public class FileListView: NSView, FFRegionAware {
         rebuildColumns()
 
         // 标签缓存预热完成 → 刷新（标签色点此时才出现）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(tagCacheWarmed(_:)),
-            name: .ffTagCacheWarmed, object: nil
-        )
+        noteTokens.append(ffObserveSelector(.ffTagCacheWarmed, selector: #selector(tagCacheWarmed(_:))))
 
         // 列可见性变化 → 重建列
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(listColumnsDidChange),
-            name: FFListColumnsState.didChangeNotification, object: nil
-        )
+        noteTokens.append(ffObserveSelector(FFListColumnsState.didChangeNotification, selector: #selector(listColumnsDidChange)))
         // 列宽变化 → 记忆（下次重建列时还原）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(columnDidResize(_:)),
-            name: NSTableView.columnDidResizeNotification, object: tableView
-        )
+        noteTokens.append(ffObserveSelector(NSTableView.columnDidResizeNotification, selector: #selector(columnDidResize(_:)), object: tableView))
 
         // C12: 标签列已移除，改为在名称列内联显示标签药丸
 
@@ -1416,6 +1642,52 @@ public class FileListView: NSView, FFRegionAware {
     }
 
     /// 元信息列文字色：隐藏文件用 tertiary，与名称列语义一致
+    /// T09（Plan 07）· 目录大小列的取值入口。
+    ///
+    /// 开关关闭 → 恒 `--`，一次计算请求都不发（这是默认态，也是性能底线）。
+    /// 开关打开 → 先查缓存（目录 mtime 未变即命中），未命中发异步请求并先返回 `--`。
+    private func directorySizeText(for entry: FileEntry) -> String {
+        guard FFAppSettings.calculateFolderSize() else { return "--" }
+        let mtime = entry.modificationDate.timeIntervalSince1970
+        if let cached = FFFolderSizeCalculator.shared.cachedSize(for: entry.path, mtime: mtime) {
+            return FFFolderSizeCalculator.displayText(for: cached)
+        }
+        requestDirectorySize(for: entry, mtime: mtime)
+        return "--"
+    }
+
+    /// 发起一次目录大小计算，回调后按「路径仍在列表中」校验再局部刷新。
+    private func requestDirectorySize(for entry: FileEntry, mtime: TimeInterval?) {
+        let path = entry.path
+        guard !pendingFolderSizes.contains(path) else { return }
+        pendingFolderSizes.insert(path)
+        FFFolderSizeCalculator.shared.requestSize(for: path,
+                                                 mtime: mtime,
+                                                 paneToken: folderSizeToken) { [weak self] bytes in
+            guard let self else { return }
+            self.pendingFolderSizes.remove(path)
+            // displayRows 只存 (是否分组头, key, files 下标)；用下标回查 files 校验路径，
+            // 这是「这一行还显示着同一个文件」的唯一可靠判据。
+            guard let vm = self.viewModel,
+                  let row = self.displayRows.firstIndex(where: { displayRow in
+                      !displayRow.isHeader
+                          && vm.state.files.indices.contains(displayRow.fileIndex)
+                          && vm.state.files[displayRow.fileIndex].path == path
+                  }) else { return }
+            let column = self.tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("size"))
+            guard column >= 0 else { return }
+            self.tableView.reloadData(forRowIndexes: IndexSet(integer: row),
+                                      columnIndexes: IndexSet(integer: column))
+            _ = bytes
+        }
+    }
+
+    /// T09：切目录 / 关开关时取消本面板全部在途计算。
+    func cancelFolderSizeRequests() {
+        FFFolderSizeCalculator.shared.cancelAll(for: folderSizeToken)
+        pendingFolderSizes.removeAll()
+    }
+
     private func metaColor(_ entry: FileEntry) -> NSColor {
         entry.isHidden ? NSColor.tertiaryLabelColor : NSColor.secondaryLabelColor
     }
@@ -1478,6 +1750,17 @@ public class FileListView: NSView, FFRegionAware {
 
         beginDraggingSession(with: [draggingItem], event: NSApp.currentEvent!, source: self)
     }
+
+    // MARK: - 图标视觉尺寸（2026-11-26 归一化）
+
+    /// 列表行图标槽位边长（pt）。文件夹、标准位置、文档图标共用这一个槽位，
+    /// 保证同一列的视觉重心在同一垂线上。
+    static let listIconSide: CGFloat = 18
+
+    /// 文档类 SF Symbol 的「可见高度」（pt）。比槽位小 2pt，用来抵消 SF Symbol
+    /// 自身留白造成的视觉放大；实测 16pt 可见高与 18pt 槽位内的文件夹墨迹（13.75pt 高）
+    /// 在行内看起来齐平，而按 18pt pointSize 直接画会明显偏大。
+    static let listDocIconVisualHeight: CGFloat = 16
 
     // MARK: - Helpers
 
@@ -1628,7 +1911,7 @@ public class FileListView: NSView, FFRegionAware {
     private func configureInlineTagPills(in cellView: NSTableCellView, entry: FileEntry) {
         guard let textField = cellView.textField else { return }
         // v0.6.9: 根据 showFileTags 设置决定是否显示标签药丸
-        let showTags = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.showFileTags) as? Bool ?? true
+        let showTags = Defaults[.showFileTags]
         let containerID = "inlineTagPillContainer"
         // 复用已存在的容器（cell 复用时避免重复创建）
         var pillContainer: NSStackView? = nil
@@ -1702,7 +1985,7 @@ public class FileListView: NSView, FFRegionAware {
     /// 超出 4 个时右侧的 "+N"（11pt secondary，不占行高）
     private func makeCountPill(count: Int) -> NSView? {
         let label = NSTextField(labelWithString: "+\(count)")
-        label.font = NSFont.systemFont(ofSize: 10)
+        label.font = FFDesign.Text.xs
         label.textColor = NSColor.secondaryLabelColor
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
@@ -1729,8 +2012,16 @@ public class FileListView: NSView, FFRegionAware {
     public func reloadData() {
         let signpost = FFPerf.begin("Render.list")
         defer { FFPerf.end("Render.list", signpost) }
+        // T09（Plan 07）：切目录立刻取消本面板全部在途的目录大小计算。
+        // 不取消的话，旧目录的递归统计会继续吃磁盘 IO，而新目录的请求排在它们后面。
+        // 只读 path 与一个 Set，不碰任何布局，因此放在 reloadData 最前面是安全的。
+        let currentDir = viewModel?.currentPath ?? ""
+        if currentDir != lastFolderSizePath {
+            lastFolderSizePath = currentDir
+            cancelFolderSizeRequests()
+        }
         if actionsController.isRenaming {
-            FFDebug.log("[RENAME-DIAG] reloadData: ⚠️ 被调用但 isRenaming=true！调用栈：")
+            FFDebug.log("[RENAME-DIAG] reloadData: WARN 被调用但 isRenaming=true！调用栈：")
             FFDebug.log("[RENAME-DIAG] reloadData: \(Thread.callStackSymbols.prefix(5).joined(separator: "\n"))")
         }
         // Wave3 Task 1/2: reload 后行视图全部重建，Drop 高亮与驻留计时一并复位
@@ -1758,6 +2049,15 @@ public class FileListView: NSView, FFRegionAware {
             self?.isReloading = false
             // reload 后行视图坐标可能尚未更新，下一 runloop 再刷新一次粘性标题
             self?.updateStickyHeader()
+            // T00b（Plan 07）：下一次 runloop 再补报一次滚动度量 ——
+            // reload 后行数/内容变了，滚动空间随之变化（删文件、拉大窗口都会让滚动条消失），
+            // 卡头若停在上一个目录的 36pt 紧凑态就再也唤不回来。
+            // 为什么再嵌一层 async：本次 reload 的布局还没落定，同一轮里读 clipView 拿到的是旧几何；
+            // 也不能在这里调 layoutSubtreeIfNeeded（测试里无 window，会强制一次同步布局，
+            // 打断 appendDisplayRows 的既有时序）。
+            DispatchQueue.main.async { [weak self] in
+                self?.reportVerticalScrollOffset()
+            }
         }
     }
 
@@ -1903,16 +2203,47 @@ public class FileListView: NSView, FFRegionAware {
         }
     }
 
+    /// Q00 P0-3（2026-12-03 用户裁定·底部灰白断层带）：按「是否在卡片里」决定表格底色。
+    ///
+    /// 卡片流接管时整块列表被搬进卡片纸面，此时表格必须透明（纸面才是底色）；
+    /// 非接管态（旧分栏骨架）仍要铺 `operationAreaBackground`，否则选中蓝失去承载底。
+    private func applyCardSurfaceBackground() {
+        tableView.backgroundColor = FFCardSurfaceContext.isInsideCard(self)
+            ? .clear
+            : FFDesign.operationAreaBackground
+    }
+
+    /// 搬进/搬出卡片时立刻重算底色 —— 换绑不会触发表格自己的外观回调，
+    /// 不在这里补一刀，卡片正文会保留上一轮的 #F5F5F5 死值。
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        applyCardSurfaceBackground()
+        tableView.headerView?.needsDisplay = true
+    }
+
     /// 任务 F7: 供外部（MainWindowController 主题监听）显式刷新 appearance（v0.6.5）
     /// 任务 F11-1: 同时刷新 tableView 实体背景色（日间/夜间切换，v0.6.7）
     public func refreshAppearance() {
         tableView.appearance = NSApp.appearance
+        // 列头条的主题跟随在 FFPillHeaderView.draw 里做（见该类注释）。
+        // 这里不再改 headerView.appearance：反证实测它会把整块卡头也带成深色。
+        tableView.headerView?.needsDisplay = true
         // 任务 F11-1: 主题切换时同步刷新 tableView 实体背景色
-        // Wave4 Task 3：改读 FFDesign.operationAreaBackground 统一令牌（按 isDark 即时解析）
-        tableView.backgroundColor = FFDesign.operationAreaBackground
+        // T01（2026-11-26）：令牌已改为动态 NSColor provider，按**当前外观**解析，
+        // 这里显式按视图有效外观再解析一次，确保切主题后 layer 立即跟上。
+        // 动态 NSColor provider 会按控件当前外观自行解析，直接赋值即可（不要 .cgColor 拍快照）。
+        applyCardSurfaceBackground()
         // 任务 F11-5: 主题切换时刷新粘性标题重绘（语义色自动解析，需触发 needsDisplay）
         stickyHeader?.needsDisplay = true
         updateStickyHeader()
+    }
+
+    /// T01（2026-11-26）：外观变化时重刷实体底色与列头。
+    /// 此前**没有**这个覆写——动态色自己不会推动 NSTableView 重绘，
+    /// 冷启动浅色后切深色时，列表正文会停在 #F5F5F5 的旧像素上。
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
     }
 
     // MARK: - Double Click
@@ -1987,7 +2318,7 @@ extension FileListView: NSTableViewDelegate {
         // Ensure text field exists (NSTableCellView handles layout)
         if cellView.textField == nil {
             let tf = NSTextField(labelWithString: "")
-            tf.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            tf.font = FFDesign.Text.base
             tf.lineBreakMode = .byTruncatingTail
             // 任务 F5: 文件名截断不换行，不挤压药丸
             tf.cell?.truncatesLastVisibleLine = true
@@ -2005,7 +2336,7 @@ extension FileListView: NSTableViewDelegate {
         switch tableColumn?.identifier.rawValue {
         case "name":
             // v0.6.9: 根据 showFileExtensions 设置决定是否显示文件后缀
-            let showExtensions = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.showFileExtensions) as? Bool ?? true
+            let showExtensions = Defaults[.showFileExtensions]
             let displayName = showExtensions ? entry.name : entry.displayName
             cellView.textField?.stringValue = displayName
             cellView.textField?.toolTip = entry.name
@@ -2040,8 +2371,8 @@ extension FileListView: NSTableViewDelegate {
                     // 2026-10-20 #10：图标与文字共用行中线（不再是顶部对齐）。
                     // 顶部对齐只在 26pt 行高下恰好等于居中，换密度档位就偏了。
                     iv.centerYAnchor.constraint(equalTo: cellView.centerYAnchor),
-                    iv.widthAnchor.constraint(equalToConstant: 18),
-                    iv.heightAnchor.constraint(equalToConstant: 18),
+                    iv.widthAnchor.constraint(equalToConstant: FileListView.listIconSide),
+                    iv.heightAnchor.constraint(equalToConstant: FileListView.listIconSide),
                 ])
                 cellView.nameLeadingConstraint = leadingC
                 // 更新 textField 的 leading 和垂直约束
@@ -2071,24 +2402,39 @@ extension FileListView: NSTableViewDelegate {
             // 2) 未命中先显示通用占位图标（folder/doc），再后台异步获取真实图标
             // 3) 回调主线程更新 imageView，校验 cell 仍显示同一文件（复用安全）
             // 目录用 folder 占位，文件用 doc 占位（与 FileGridView 一致）
-            let iconPointSize: CGFloat = 18
+            // 2026-11-26：图标统一到 18pt 槽位，但"可见高度"分两档——
+            // 文件夹/标准位置图标按墨迹盒铺满 18pt，文档类 SF Symbol 按 16pt 可见高居中，
+            // 保证同一列里文件与文件夹的视觉重心一致（原先两者 pointSize 相同、
+            // 实际墨迹高差 1.4pt，且宽高比不同，看起来文件偏小）。
+            let iconPointSize: CGFloat = FileListView.listIconSide
             let path = entry.path
             // 先更新 iconPath 标记并复位缩略图标志（cell 重新绑定文件）
             cellView.iconPath = path
             cellView.didReceiveThumbnail = false
             // 需求 #11b：标准位置目录（桌面/下载/文稿/…）按语义色合成图标，
             // 其余目录与文件仍走 NSWorkspace 真实图标 + 缩略图。
-            if entry.isDirectory, let standardIcon = FFStandardLocationIcon.icon(forPath: path) {
+            if entry.isDirectory,
+               let standardIcon = FFStandardLocationIcon.icon(forPath: path,
+                                                               side: FileListView.listIconSide) {
                 cellView.imageView?.image = standardIcon
+            } else if let symbol = FFIcon.DocSymbol.symbol(forPath: path) {
+                // P5：纯文本 / 代码文档改用清晰的 SF Symbol 线框图标。
+                // NSWorkspace 给的 .txt/.md/.json 图标在 18pt 下会糊成一块纯白方块
+                // （真机截图实锤），而这类文件的语义本来就靠「文件类型」表达。
+                cellView.imageView?.image = FFIcon.listImage(symbol,
+                                                            side: iconPointSize,
+                                                            visualHeight: FileListView.listDocIconVisualHeight,
+                                                            color: FFIcon.DocSymbol.tint(forPath: path))
             } else if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: iconPointSize) {
                 cellView.imageView?.image = cached
             } else {
                 // 占位图标：目录用 folder，文件用 doc（缩略图返回前先显示）
                 // 占位图标走 Lucide（真实图标由 NSWorkspace 异步补上）
                 let placeholderName: FFIconName = entry.isDirectory ? .folder : .file
-                let placeholder = FFIcon.image(placeholderName,
-                                               size: iconPointSize,
-                                               color: .secondaryLabelColor)
+                let placeholder = FFIcon.listImage(placeholderName,
+                                                  side: iconPointSize,
+                                                  visualHeight: FileListView.listDocIconVisualHeight,
+                                                  color: .secondaryLabelColor)
                 cellView.imageView?.image = placeholder
 
                 // 后台异步获取真实工作区图标
@@ -2108,7 +2454,12 @@ extension FileListView: NSTableViewDelegate {
             // 3) 先显示文件类型图标作为占位，缩略图返回后再替换
             // 注意：路径校验用 cellView.currentFilePath 而非 cellView.identifier，
             // 因为 identifier 被 NSTableView 的复用机制依赖（见 makeView(withIdentifier:)）。
-            if !entry.isDirectory {
+            // 2026-11-26 真缺陷：.txt/.md/.json 这类文本文件上面刚设好清晰的 SF Symbol 图标，
+            // 紧接着又被 QuickLook 缩略图覆盖成一张「几乎空白的浅灰方块」——正是 P5 当初要消灭的观感。
+            // 缩略图对文本没有信息量（正文在 18pt 下无法辨认），却把图标变成了看不出类型的灰块。
+            // 所以：已经用 DocSymbol 表达类型的文件，跳过缩略图。
+            let hasDocSymbolIcon = FFIcon.DocSymbol.symbol(forPath: entry.path) != nil
+            if !entry.isDirectory, !hasDocSymbolIcon {
                 let path = entry.path
                 // 取消旧请求（用 cell 的 currentFilePath 记录上一次路径）
                 if let oldPath = cellView.currentFilePath, oldPath != path {
@@ -2143,13 +2494,24 @@ extension FileListView: NSTableViewDelegate {
                               color: metaColor(entry))
 
         case "size":
-            configureTextCell(cellView, text: entry.formattedSize, alignment: .right,
-                              color: metaColor(entry))
+            // T09（Plan 07）· 目录大小默认显示 `--`，开关打开后才后台异步算。
+            //
+            // 为什么必须默认关：递归统计十万级文件的目录会让列表翻页直接卡死。
+            // 打开后先查缓存（命中即显示真值），未命中先显示 `--` 并异步请求，
+            // 回调回来时**先校验列表里仍含该路径**再局部刷新该行 —— 否则切目录的瞬间
+            // 迟到的回调会把新目录的行刷成旧目录的大小。
+            if entry.isDirectory {
+                configureTextCell(cellView, text: directorySizeText(for: entry),
+                                  alignment: .right, color: metaColor(entry))
+            } else {
+                configureTextCell(cellView, text: entry.formattedSize, alignment: .right,
+                                  color: metaColor(entry))
+            }
 
         case "modified":
             let text = combinesSizeAndDate
-                ? "\(entry.formattedSize) · \(entry.formattedModificationDate)"
-                : entry.formattedModificationDate
+                ? "\(entry.formattedSize) · \(entry.formattedListModificationDate)"
+                : entry.formattedListModificationDate
             configureTextCell(cellView, text: text, alignment: .left,
                               color: metaColor(entry))
 
@@ -2159,7 +2521,8 @@ extension FileListView: NSTableViewDelegate {
 
         case "tags":
             // 标签列：色点用「●」+ 名称，多个标签以「、」分隔；无标签显示空
-            let tags = TagBridge.shared.getTags(path: entry.path)
+            // P9：标签列同样只读缓存。
+            let tags = TagBridge.shared.cachedTags(path: entry.path)
             configureTextCell(cellView,
                               text: tags.map { $0.name }.joined(separator: "、"),
                               alignment: .left,
@@ -2228,6 +2591,10 @@ extension FileListView: NSTableViewDelegate {
             hv.sectionTitle = displayRows[row].key
             // 任务 F11-5: 传入分组内文件数量，用于绘制计数徽章
             hv.sectionCount = viewModel?.groupedFiles.first(where: { $0.key == displayRows[row].key })?.entries.count ?? 0
+            // M4（Plan 09）：单击分组头 → 折叠 / 展开（访达语义）。
+            let key = displayRows[row].key
+            hv.isCollapsed = collapsedGroupKeys.contains(key)
+            hv.onToggle = { [weak self] in self?.toggleGroupCollapse(key: key) }
             return hv
         }
         // 修复 Issue 3：改用 .none——系统不画满宽选中高亮，完全由 draw(_:) 内
@@ -2237,6 +2604,10 @@ extension FileListView: NSTableViewDelegate {
         // 已绘制过，效果叠加无副作用。
         let rowView = FFTableRowView()
         rowView.selectionHighlightStyle = .none
+        // M4（Plan 09）· 访达斑马纹：按「分组内的文件序号」而不是表格行号判奇偶。
+        // 用行号会让每个分组头之后的奇偶重新对不齐（分组头占一行，下一组首行的
+        // 底色就反了）。这里读 displayRows[row] 里的文件在组内的序号。
+        rowView.isAlternateRow = displayRows[row].alternateShade
         return rowView
     }
 
@@ -2700,6 +3071,21 @@ extension FileListView: FFAXRowDataSource {
         window?.makeFirstResponder(tableView)
         return true
     }
+
+    /// J03：按路径选中某一行（胶片条 / ←→ 切换图片后反向同步源列表）。
+    /// 不抢 firstResponder —— 焦点可能还在预览卡片上，抢走会让下一次 ←→ 落到列表。
+    @discardableResult
+    func selectPath(_ path: String) -> Bool {
+        guard let viewModel,
+              let row = displayRows.firstIndex(where: {
+                  !$0.isHeader && $0.fileIndex < viewModel.files.count
+                      && viewModel.files[$0.fileIndex].path == path
+              }) else { return false }
+        guard tableView.selectedRowIndexes != IndexSet(integer: row) else { return true }
+        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        tableView.scrollRowToVisible(row)
+        return true
+    }
 }
 
 // MARK: - Keyboard Events
@@ -2804,24 +3190,11 @@ extension FileListView {
                                                sameVolume: sameVolume)
     }
 
-    /// 检查两个路径是否在同一卷（通过 statfs）
+    /// 检查两个路径是否在同一卷。
+    /// K02②：改走 `FFVolumeIdentity`（volumeIdentifier + 缓存），不再在主线程连打两次
+    /// `statfs`——`f_fsid` 在同一 APFS 容器的不同挂载点上取值不同，会把同盘拖放误判成跨盘。
     private func isSameVolume(srcPath: String, destPath: String) -> Bool {
-        var srcStat = statfs()
-        var dstStat = statfs()
-
-        let srcResult = srcPath.withCString { statfs($0, &srcStat) }
-        let dstResult = destPath.withCString { statfs($0, &dstStat) }
-
-        guard srcResult == 0 && dstResult == 0 else { return false }
-
-        // 比较设备 ID (使用 memcmp 比较 fsid_t 原始字节)
-        var srcFsid = srcStat.f_fsid
-        var dstFsid = dstStat.f_fsid
-        return withUnsafeBytes(of: &srcFsid) { srcBytes in
-            withUnsafeBytes(of: &dstFsid) { dstBytes in
-                srcBytes.elementsEqual(dstBytes)
-            }
-        }
+        FFVolumeIdentity.isSameVolume(srcPath, destPath)
     }
 }
 
@@ -2909,10 +3282,14 @@ extension FileListView: FFPaneViewHost {
         scrollView?.contentInsets.bottom ?? 0
     }
 
-    func setBottomOverlayInset(_ height: CGFloat) {
+    /// v0.8.1 Task 2.2：唯一避让入口——高度走 `FFDockLayoutContract` 契约真源，
+    /// 不再在列表内写「+8」硬编码（那样终端抽屉维度永远接不上）。
+    func applyDockBottomAvoidance(barHeight: CGFloat, terminalOpen: Bool) {
+        dockBarHeight = barHeight
+        dockTerminalOpen = terminalOpen
+        let inset = FFDockLayoutContract.bottomOverlayInset(barHeight: barHeight,
+                                                            terminalOpen: terminalOpen)
         guard let sv = scrollView else { return }
-        // 浮层底部距容器 8pt，留白需一并覆盖
-        let inset = max(0, height + 8)
         // 修复 D-01 C：滚动条轨道也在详情栏上缘结束，不再被浮层压住
         sv.scrollerInsets = NSEdgeInsets(top: sv.scrollerInsets.top,
                                          left: sv.scrollerInsets.left,
@@ -2927,7 +3304,17 @@ extension FileListView: FFPaneViewHost {
             bottom: inset,
             right: sv.contentInsets.right
         )
-        FFDebug.log("FileListView.setBottomOverlayInset side=\(getSide()) barHeight=\(height) inset=\(inset)")
+        FFDebug.log("FileListView.applyDockBottomAvoidance side=\(getSide()) barHeight=\(barHeight) terminal=\(terminalOpen) inset=\(inset)")
+    }
+
+    /// 终端抽屉开合：沿用当前栏高重算避让（184 / 312 两档由此进入）。
+    func setDockTerminalOpen(_ open: Bool) {
+        applyDockBottomAvoidance(barHeight: dockBarHeight, terminalOpen: open)
+    }
+
+    /// 兼容入口：只给栏高，终端状态沿用当前值。
+    func setBottomOverlayInset(_ height: CGFloat) {
+        applyDockBottomAvoidance(barHeight: height, terminalOpen: dockTerminalOpen)
     }
     /// 测试访问：滚动条轨道底部让开量
     var scrollerBottomInsetForTesting: CGFloat { scrollView?.scrollerInsets.bottom ?? 0 }
@@ -2960,20 +3347,3 @@ final class FFCreateTagColorHolder: NSObject {
 }
 
 // MARK: - Notification Names
-
-extension Notification.Name {
-    static let fileListDidCopy = Notification.Name("fileListDidCopy")
-    static let fileListDidCut = Notification.Name("fileListDidCut")
-    static let fileListDidPaste = Notification.Name("fileListDidPaste")
-    static let fileListDidCopyToOther = Notification.Name("fileListDidCopyToOther")
-    static let fileListDidMoveToOther = Notification.Name("fileListDidMoveToOther")
-    static let fileListDidOpenInOther = Notification.Name("fileListDidOpenInOther")
-    static let fileListRequestQuickLook = Notification.Name("fileListRequestQuickLook")
-    static let fileListDidAddFavorite = Notification.Name("fileListDidAddFavorite")
-    /// C13: 标签变更通知（新建/切换标签后通知侧边栏刷新）
-    static let fileListTagsChanged = Notification.Name("FileListTagsChanged")
-    /// F9-C: 请求显示"显示简介"独立窗口（仿访达 Get Info）
-    static let fileListShowInfo = Notification.Name("FileListShowInfo")
-    /// J3-10: 请求弹出「批量整理」预览 Sheet
-    static let fileListBatchOrganize = Notification.Name("fileListBatchOrganize")
-}

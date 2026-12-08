@@ -1,21 +1,10 @@
 import Foundation
 import Combine
 import AppKit  // v0.7.4 项 6: createFolderFromSelection 使用 NSWindow 弹冲突框
+import Defaults
 
 // MARK: - 任务 T10 通知
 
-extension Notification.Name {
-    /// 任务 T10: 删除/撤销/重做文件系统操作状态变更通知。
-    /// 后台 I/O 完成回主线程更新 state 后发出，供 Wave4 T12 的 UI 订阅
-    /// （展示删除进度/失败详情）。本任务只保证状态机与通知正确，不改 UI 外观。
-    ///
-    /// userInfo 键（均可选，按操作类型填充）:
-    /// - "path": String，操作发生的目录路径
-    /// - "deletedCount": Int，成功移入废纸篓/删除的条目数
-    /// - "restoredCount": Int，成功恢复的条目数
-    /// - "failedPaths": [String]，失败的路径列表（typed）
-    static let paneFileOperationChanged = Notification.Name("PaneFileOperationChanged")
-}
 
 // MARK: - SortField
 
@@ -100,6 +89,9 @@ struct PaneState: Equatable {
     /// 任务 T10: 最近一次删除/恢复失败的路径列表（typed 结构化失败文件名列表）。
     /// 空数组表示无失败。供 Wave4 T12 UI 统一展示失败详情。
     var deleteFailedPaths: [String] = []
+    /// C12（§5.37 冻结）：断开的网络卷名。非 nil 时该面板呈现「网络卷已断开」全屏态，
+    /// 由 MainWindowController+DockOverlays 的 SMB 通知 handler 写入，重连成功后清空。
+    var networkVolumeDisconnected: String?
 
     /// B3 SF-4：智能文件夹结果页是只读虚拟目录（不允许向其中写入）。
     var isSmartFolder: Bool { smartFolder != nil }
@@ -189,10 +181,14 @@ public class PaneViewModel: ObservableObject {
     /// 代次守卫仍是第二道防线——取消只保证结果不回传，阻塞中的那次枚举仍会占住
     /// 一个队列窗口直到 syscall 返回。
     private var loadTask: Task<Void, Never>?
-    /// Task 4 review I1: UI 层目录读取超时（秒）。
-    /// 30s 起步——10s 曾在「AI 生图」（57 项）大目录上误报超时；超时后取消枚举
-    /// 并落「目录读取超时」，不再无限 loading。internal 可写，便于测试调低。
-    var directoryTimeout: TimeInterval = 30
+    /// Task 4 review I1: UI 层目录读取超时（秒）的唯一默认值。
+    ///
+    /// 30s 起步——10s 曾在「AI 生图」（57 项）大目录上误报超时。**唯一真源**：
+    /// 实例属性与超时文案（`FFErrorText`）都读这里，避免改了超时值而用户看到的
+    /// 仍是「10 秒内没读完」（历史真实漂移：常量早已是 30s，文案还写 10s）。
+    static let defaultDirectoryTimeout: TimeInterval = 30
+    /// 超时后取消枚举并落「目录读取超时」，不再无限 loading。internal 可写，便于测试调低。
+    var directoryTimeout: TimeInterval = PaneViewModel.defaultDirectoryTimeout
     /// 搜索双击定位：加载完成后自动选中的目标路径。
     private var pendingSelectionPath: String?
     /// 一次性钩子：本轮加载完成（选中项已落地、视图已 reload）后执行一次（R4-18 新建文件夹）。
@@ -432,12 +428,12 @@ public class PaneViewModel: ObservableObject {
                 self.state.smartFolderStatusNote = note.isEmpty ? nil : note
                 let warmPaths = Array(sorted.prefix(500).map(\.path))
                 TagBridge.shared.warmCache(paths: warmPaths) {
-                    NotificationCenter.default.post(name: .ffTagCacheWarmed, object: nil,
+                    ffNotify(name: .ffTagCacheWarmed, object: nil,
                                                     userInfo: ["paths": warmPaths])
                 }
                 // Minor：智能文件夹结果是 Spotlight 虚拟源，不是真实目录；
                 // `isSmartFolder` 让 TagRuleService 不对其自动运行规则。
-                NotificationCenter.default.post(name: .paneDidFinishLoading, object: nil,
+                ffNotify(name: .paneDidFinishLoading, object: nil,
                                                 userInfo: ["path": folder.url.path,
                                                            "entries": sorted,
                                                            "isSmartFolder": true])
@@ -595,6 +591,7 @@ public class PaneViewModel: ObservableObject {
         case "kind": return groupByKind()
         case "date": return groupByDate()
         case "size": return groupBySize()
+        case "tag": return groupByTag()
         default: return [(key: "全部", entries: state.files)]
         }
     }
@@ -691,6 +688,31 @@ public class PaneViewModel: ObservableObject {
             buckets[key].map { (key, $0) }
         }
     }
+
+    /// 按标签分组（G03B「分组依据 · 标签」）。
+    ///
+    /// 一个文件可能同时带多个标签：仿访达「按标签分组」，同一文件**在每组各出现一次**，
+    /// 无标签的归入「无标签」。组序按文件出现顺序首次见到标签的次序（稳定、可断言）。
+    private func groupByTag() -> [(key: String, entries: [FileEntry])] {
+        var order: [String] = []
+        var buckets: [String: [FileEntry]] = [:]
+        for entry in state.files {
+            let names = entry.tags.map(\.name)
+            guard !names.isEmpty else {
+                if buckets[Self.untaggedGroupKey] == nil { order.append(Self.untaggedGroupKey) }
+                buckets[Self.untaggedGroupKey, default: []].append(entry)
+                continue
+            }
+            for name in names {
+                if buckets[name] == nil { order.append(name) }
+                buckets[name, default: []].append(entry)
+            }
+        }
+        return order.compactMap { key in buckets[key].map { (key, $0) } }
+    }
+
+    /// 无标签分组的键名（菜单与测试共用同一常量，避免两处各写一份中文）。
+    static let untaggedGroupKey = "无标签"
 
     func setSearchQuery(_ query: String) {
         state.searchQuery = query
@@ -848,7 +870,7 @@ public class PaneViewModel: ObservableObject {
         }
 
         // 任务 T10: 状态变更通知（供 Wave4 T12 UI 订阅）
-        NotificationCenter.default.post(
+        ffNotify(
             name: .paneFileOperationChanged,
             object: nil,
             userInfo: [
@@ -908,7 +930,7 @@ public class PaneViewModel: ObservableObject {
                 if self.state.path == originalDir {
                     self.loadDirectory()
                 }
-                NotificationCenter.default.post(
+                ffNotify(
                     name: .paneFileOperationChanged,
                     object: nil,
                     userInfo: [
@@ -961,7 +983,7 @@ public class PaneViewModel: ObservableObject {
                     self.state.error = "\(failedPaths.count) 个项目无法重新删除"
                 }
                 self.loadDirectory()
-                NotificationCenter.default.post(
+                ffNotify(
                     name: .paneFileOperationChanged,
                     object: nil,
                     userInfo: [
@@ -1036,7 +1058,7 @@ public class PaneViewModel: ObservableObject {
         if state.path == directory {
             loadDirectory()
         }
-        NotificationCenter.default.post(
+        ffNotify(
             name: .paneFileOperationChanged,
             object: nil,
             userInfo: [
@@ -1095,7 +1117,7 @@ public class PaneViewModel: ObservableObject {
                 if self.state.path == directory {
                     self.loadDirectory()
                 }
-                NotificationCenter.default.post(
+                ffNotify(
                     name: .paneFileOperationChanged,
                     object: nil,
                     userInfo: [
@@ -1146,7 +1168,7 @@ public class PaneViewModel: ObservableObject {
                 if self.state.path == directory {
                     self.loadDirectory()
                 }
-                NotificationCenter.default.post(
+                ffNotify(
                     name: .paneFileOperationChanged,
                     object: nil,
                     userInfo: [
@@ -1588,10 +1610,31 @@ public class PaneViewModel: ObservableObject {
         // 信号量热路径；排序回 MainActor（B0 决策：sortEntries 可读 self.state，
         // 大目录主线程排序代价留待 B6 测量）。
         loadTask = Task { [weak self] in
+            // K02①：预探被 TCC 挂住（.unknown）时，随后的超时几乎必然是「授权对话框在等应答」，
+            // 而不是真的读不完。这个标记带进 catch，用来把中性超时文案换成权限文案，
+            // 否则用户看到的只有「重新加载」，而唯一能自救的「打开系统设置」被藏起来。
+            var permissionSuspect = false
             do {
+                // K02①：枚举前先做一次有界权限预探。TCC 管辖目录（Desktop / Documents …）
+                // 在未授权时会让枚举 syscall 一直挂着，用户得等满 30s 才看到「目录读取超时」。
+                // 实测 open(2) 拒绝只需 0.1–0.4ms，所以先探一次：
+                //   denied  → 直接抛权限错误，落 os error 13 文案（含「打开系统设置」按钮）
+                //   unknown → 探针自己被挂住 = TCC 对话框正在等应答，把超时压到 3s
+                //   readable→ 正常枚举，保留完整 30s 兜底
+                var effectiveTimeout = timeout
+                switch await FFDirectoryPermissionPreflight.verdict(path: path) {
+                case .denied:
+                    throw FFDirectoryAccessError.permissionDenied(path)
+                case .unknown:
+                    permissionSuspect = true
+                    effectiveTimeout = min(timeout, FFDirectoryPermissionPreflight.tccSuspectTimeout)
+                case .readable:
+                    break
+                }
+                try Task.checkCancellation()
                 // I1: 30s（可调）超时兜底。挂起的 syscall 不会因超时被终止，
                 // 但 UI 不再无限 loading；迟到的成功仍由代次守卫丢弃。
-                let entries = try await FFDirectoryTimeout.race(seconds: timeout) {
+                let entries = try await FFDirectoryTimeout.race(seconds: effectiveTimeout) {
                     try await FFDirectoryService.shared.list(path: path)
                 }
                 // 取消不保证阻塞中的枚举立刻返回；回主线程前再校验一次
@@ -1608,7 +1651,7 @@ public class PaneViewModel: ObservableObject {
                     // 2026-10-20 #4：预热完成后广播，列表据此刷新标签（渲染不再等标签）
                     let warmPaths = Array(sortedEntries.prefix(500).map { $0.path })
                     TagBridge.shared.warmCache(paths: warmPaths) {
-                        NotificationCenter.default.post(
+                        ffNotify(
                             name: .ffTagCacheWarmed,
                             object: nil,
                             userInfo: ["paths": warmPaths])
@@ -1656,7 +1699,7 @@ public class PaneViewModel: ObservableObject {
                     // 避免右面板仍渲染旧名字（底层审查 FINDING 2）。
                     if self.pendingContentChangeNotification {
                         self.pendingContentChangeNotification = false
-                        NotificationCenter.default.post(name: .fileListContentChanged, object: nil,
+                        ffNotify(name: .fileListContentChanged, object: nil,
                                                         userInfo: ["path": path])
                     }
                     // 若当前有非空搜索查询，触发子目录递归搜索（追加深层匹配项）
@@ -1666,22 +1709,18 @@ public class PaneViewModel: ObservableObject {
                     self.state.isLoading = false
                     // B3 Task 8：目录加载完成（代次校验通过、allFiles 已就绪）后广播，
                     // 规则自动运行据此触发；携带原始文件列表，规则不依赖已过滤的 state.files。
-                    NotificationCenter.default.post(name: .paneDidFinishLoading, object: nil,
+                    ffNotify(name: .paneDidFinishLoading, object: nil,
                                                     userInfo: ["path": path, "entries": self.allFiles])
                 }
             } catch is CancellationError {
                 // 新一轮加载已接管 isLoading；这里不落任何状态
                 return
             } catch {
-                // I1: 超时落回 FFErrorText 认识的旧中文串（含「重试」与三种常见原因）；
-                // I2: 其余错误按 CocoaError 生成带 errno 的中文，保住权限路径与下一步。
-                let message: String
-                if let bridge = error as? CoreBridgeError,
-                   case .directoryListTimeout(let text) = bridge {
-                    message = text
-                } else {
-                    message = FFDirectoryErrorText.message(for: error, path: path)
-                }
+                // I1/I2 + 第一百一十九轮：所有「枚举失败 → 上屏文案」的判定收敛到
+                // FFDirectoryFailureText 一处。此前分支写在这里，反证实测表明把
+                // 它退回旧行为时单测仍全绿（分支没有被任何测试覆盖），所以搬出去。
+                let message = FFDirectoryFailureText.message(
+                    for: error, path: path, permissionSuspect: permissionSuspect)
                 await MainActor.run { [weak self] in
                     // 任务 F11-11: 代次校验 - 错误回退也需丢弃过时结果（C5）
                     guard let self, self.loadGeneration == generation else { return }
@@ -1696,10 +1735,9 @@ public class PaneViewModel: ObservableObject {
     /// 排序字段与方向通过参数传入（快照），避免读取 `state` 造成数据竞争。
     private func sortEntries(_ entries: [FileEntry], field: SortField, ascending: Bool) -> [FileEntry] {
         let folderFirst = FFAppSettings.folderFirstSort()
-        return entries.sorted {
-            FFSortPolicy.isOrderedBefore($0, $1, field: field,
-                                         ascending: ascending, folderFirst: folderFirst)
-        }
+        // 走批量入口：比较键只算一次，5,000 项从 65ms 降到 25ms（见 FFSortPolicy.sorted 注释）。
+        return FFSortPolicy.sorted(entries, field: field,
+                                   ascending: ascending, folderFirst: folderFirst)
     }
 
     private func applySort() {
@@ -1719,8 +1757,8 @@ public class PaneViewModel: ObservableObject {
     /// - showHiddenFiles == false → 过滤掉 isHidden 的文件
     /// - showSystemFiles == false → 过滤掉 isSystemProtected 的文件
     private func applyDisplayFilter(_ entries: [FileEntry]) -> [FileEntry] {
-        let showHidden = UserDefaults.standard.bool(forKey: FFUserDefaultsKeys.showHiddenFiles)
-        let showSystem = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.showSystemFiles) as? Bool ?? false
+        let showHidden = Defaults[.showHiddenFiles]
+        let showSystem = Defaults[.showSystemFiles]
         return entries.filter { entry in
             if !showHidden && entry.isHidden { return false }
             if !showSystem && entry.isSystemProtected { return false }

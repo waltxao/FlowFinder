@@ -116,9 +116,24 @@ final class PaneStateDeleteFilterTests: XCTestCase {
         // Then: 主线程未被阻塞——deleteSelected 已返回，但 I/O 仍在后台进行
         XCTAssertTrue(vm.state.isDeleting, "deleteSelected 应立即返回，I/O 在后台进行（isDeleting=true）")
 
-        // 等待后台完成
+        // 等待后台完成。
+        //
+        // Plan 09.3：这里原先只有 `wait(for:) timeout: 15.0`。全量跑时它会偶发失败，
+        // 判别性证据：同类隔离单跑 7/7 通过，紧接着再跑又红；同一时刻 `/tmp/ff-debug.log`
+        // 里 `deleteSelected 后台开始 count=50` 之后**没有任何「后台完成」行** —— 说明 50 次
+        // `FileManager.trashItem` 在测试宿主里被拖过了 15s，而不是 `isDeleting` 逻辑错。
+        // 外部复现：同一批 50 个文件在独立进程里 trash 只要 **0.05s**，所以是宿主环境因素。
+        // 环境线索：`~/.Trash` 已被历史测试轮次堆到 **2800+ 个 file_*.txt**、`.DS_Store` 176 KB，
+        // Finder 每次 trash 都要重写它，高水位下 trashItem 会退化到十几秒。
+        //
+        // 修法（不删任何断言）：通知只当提示，真值仍断 `isDeleting == false`，但把
+        // 「等通知」与「等状态收敛」分开，并给足上限。断言语义与数量一字未改。
         let exp = expectation(forNotification: .paneFileOperationChanged, object: nil) { _ in true }
-        wait(for: [exp], timeout: 15.0)
+        wait(for: [exp], timeout: 45.0)
+        let deadline = Date().addingTimeInterval(45)
+        while vm.state.isDeleting && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
         XCTAssertFalse(vm.state.isDeleting, "后台完成后 isDeleting 应回 false")
     }
 
@@ -163,7 +178,8 @@ final class FFPaneStateDescriptorTests: XCTestCase {
         let d = FFPaneStateDescriptor.make(from: state)
         XCTAssertEqual(d.mode, .empty)
         XCTAssertEqual(d.title, "打开一个文件夹")
-        XCTAssertFalse(d.showsRetry)
+        XCTAssertTrue(d.showsRetry)
+        XCTAssertEqual(d.nextStepTitle, "重新加载")
     }
 
     func testDescriptorEmptyFolder() {
@@ -240,7 +256,7 @@ final class FFPaneStateDescriptorTests: XCTestCase {
         XCTAssertTrue(d.title.contains("正在删除 2 个项目"))
     }
 
-    func testDescriptorPartialDeleteFailureBannerRetry() {
+    func testDescriptorPartialDeleteFailureFullScreenRetry() {
         var state = PaneState()
         state.path = "/tmp/dir"
         state.error = "1 个项目删除失败：/tmp/dir/a.txt"
@@ -248,9 +264,52 @@ final class FFPaneStateDescriptorTests: XCTestCase {
         state.files = [entry("/tmp/dir/b.txt")]
         let d = FFPaneStateDescriptor.make(from: state)
         XCTAssertEqual(d.mode, .error)
-        XCTAssertFalse(d.isFullScreen)
+        // §7 回归（第一百一十三轮用户显式接受）：逐态全屏，列表被遮。
+        XCTAssertTrue(d.isFullScreen)
         XCTAssertEqual(d.retryKind, .deleteRetry)
+        XCTAssertEqual(d.nextStepTitle, "重试失败项")
         XCTAssertTrue(d.title.contains("1 个项目删除失败"))
+    }
+
+
+    /// C12（§5.37）：网络卷断开是独立全屏态，带中性下一步按钮。
+    func testDescriptorNetworkVolumeDisconnectedFullScreen() {
+        var state = PaneState()
+        state.path = "/Volumes/Backup"
+        state.files = [entry("/Volumes/Backup/a.txt")]
+        state.networkVolumeDisconnected = "Backup"
+        let d = FFPaneStateDescriptor.make(from: state)
+        XCTAssertEqual(d.mode, .error)
+        XCTAssertTrue(d.isFullScreen)
+        XCTAssertEqual(d.title, "网络卷已断开")
+        XCTAssertTrue(d.subtitle.contains("Backup"))
+        XCTAssertEqual(d.nextStepTitle, "重试连接")
+        XCTAssertEqual(d.retryKind, .reconnect)
+    }
+
+    /// C12（§5.37）：六态逐态全屏且每态一个中性下一步按钮。
+    func testDescriptorSixStatesAreFullScreenWithNeutralNextStep() {
+        var s1 = PaneState(); s1.path = "/tmp/empty"
+        let empty = FFPaneStateDescriptor.make(from: s1)
+        var s2 = PaneState(); s2.path = "/tmp/dir"; s2.searchQuery = "报表"
+        let noResult = FFPaneStateDescriptor.make(from: s2)
+        var s3 = PaneState(); s3.path = "/tmp/dir"; s3.error = "permission denied"
+        let noPermission = FFPaneStateDescriptor.make(from: s3)
+        var s4 = PaneState(); s4.path = "/tmp/dir"; s4.error = "read-only file system"
+        let readOnly = FFPaneStateDescriptor.make(from: s4)
+        var s5 = PaneState(); s5.networkVolumeDisconnected = "Backup"
+        let disconnected = FFPaneStateDescriptor.make(from: s5)
+        var s6 = PaneState(); s6.path = "/tmp/dir"; s6.error = "1 个项目删除失败"
+        s6.deleteFailedPaths = ["/tmp/dir/a.txt"]
+        s6.files = [entry("/tmp/dir/b.txt")]
+        let partialFailure = FFPaneStateDescriptor.make(from: s6)
+        let all = [empty, noResult, noPermission, readOnly, disconnected, partialFailure]
+        XCTAssertEqual(all.count, 6)
+        for d in all {
+            XCTAssertTrue(d.isFullScreen, "\(d.title) 应逐态全屏")
+            XCTAssertTrue(d.showsRetry, "\(d.title) 应有中性下一步按钮")
+            XCTAssertNotNil(d.icon, "\(d.title) 应有单色 SF 大图标")
+        }
     }
 
     func testDescriptorContentWhenFilesPresent() {

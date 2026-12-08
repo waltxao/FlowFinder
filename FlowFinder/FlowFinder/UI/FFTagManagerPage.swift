@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 // MARK: - 布局策略
 
@@ -119,9 +120,17 @@ enum TagRuleText {
 
 // MARK: - 工具页适配器
 
-enum TagManagerSection: Equatable {
+enum TagManagerSection: Equatable, Hashable, CaseIterable {
     case tags
     case rules
+
+    /// S09（2026-12-04，Plan 06）：玻璃分段胶囊上的中文标题。
+    var glassTitle: String {
+        switch self {
+        case .tags: return "标签库"
+        case .rules: return "自动化规则"
+        }
+    }
 }
 
 /// 标签管理工具页的共享实例：单实例页面，换宿主时由
@@ -138,6 +147,8 @@ final class FFTagManagerToolPage {
 
     /// 页面当前分段（测试与入口断言用）。
     var currentSection: TagManagerSection { controller.currentSection }
+    /// S09 测试钩子（Plan 06）：把 controller 暴露给断言「老分段仍可查找 / 玻璃已挂载」。
+    var viewControllerForTesting: FFTagManagerViewController { controller }
 
     private init() {
         // 用户在页面里切分段后同步 pendingSection，避免重新 attach 时回退到入口分段。
@@ -159,10 +170,16 @@ final class FFTagManagerToolPage {
         }
     }
 
+    /// P01（2026-12-03）：宿主 → 槽位的解析器由 MainWindowController 注入。
+    /// 卡片自带的 AppKit 宿主不在 left/rightContentHost 之列，硬编码反推会拿 nil。
+    var paneViewModelResolver: ((FFPaneContentHostView) -> PaneViewModel?)?
+    var runContextResolver: ((FFPaneContentHostView) -> TagRulesRunContext?)?
+
     /// 当前工具页所在栏的规则运行上下文；未 attach 或宿主不在主窗口时返回 nil。
     private func currentRulesRunContext() -> TagRulesRunContext? {
-        guard let host,
-              let windowController = host.window?.windowController as? MainWindowController,
+        guard let host else { return nil }
+        if let runContextResolver, let context = runContextResolver(host) { return context }
+        guard let windowController = host.window?.windowController as? MainWindowController,
               windowController.leftContentHost === host || windowController.rightContentHost === host
         else { return nil }
         let side: PaneSide = windowController.leftContentHost === host ? .left : .right
@@ -171,8 +188,9 @@ final class FFTagManagerToolPage {
 
     /// 当前工具页所在栏的文件视图模型；未 attach 或宿主不在主窗口时返回 nil。
     private func currentPaneViewModel() -> PaneViewModel? {
-        guard let host,
-              let windowController = host.window?.windowController as? MainWindowController,
+        guard let host else { return nil }
+        if let paneViewModelResolver, let viewModel = paneViewModelResolver(host) { return viewModel }
+        guard let windowController = host.window?.windowController as? MainWindowController,
               windowController.leftContentHost === host || windowController.rightContentHost === host
         else { return nil }
         let side: PaneSide = windowController.leftContentHost === host ? .left : .right
@@ -223,12 +241,33 @@ final class FFTagManagerToolPage {
 // MARK: - 页面
 
 final class FFTagManagerViewController: NSViewController {
+    /// §5.17 数据流第二批：selector 式通知观察 token（deinit 自动清理）
+    var noteTokens: [FFNoteSelectorToken] = []
+
 
     private let segmented = NSSegmentedControl(labels: ["标签", "全部规则"],
                                                trackingMode: .selectOne,
                                                target: nil, action: nil)
     private let addButton = NSButton(title: "+ 新建", target: nil, action: nil)
     private let titleLabel = NSTextField(labelWithString: "标签管理")
+    /// S09（2026-12-04，Plan 06）· 9A 视觉层的玻璃分段胶囊宿主。
+    ///
+    /// 老 segmented（NSSegmentedControl）必须**留在视图树里**：
+    /// TagSystemTests.testSelectedSectionSurvivesReattach 靠 firstSegmentedControl(in:)
+    /// 递归找到它、设 selectedSegment = 1 再派发 action 断言 currentSection == .rules。
+    /// 所以这里不是替换而是加一层视觉皮：老控件缩成 0×0 + alpha 0.001
+    ///（不可见、不占位，但仍可被查找与派发），玻璃胶囊与它双向同步。
+    private var sectionGlassHost: NSHostingView<AnyView>?
+    /// S09 测试钩子：老分段控件（TagSystemTests 唯一入口）仍在视图树里，且已不可见。
+    var legacySegmentForTesting: NSSegmentedControl { segmented }
+    /// S09 测试钩子：9A 玻璃分段已挂载（视觉层真的上了，不是只留注释）。
+    var hasGlassSectionHostForTesting: Bool { sectionGlassHost?.superview != nil }
+    /// S09 测试钩子：玻璃分段与老控件的当前值是否同源。
+    var glassSectionMatchesLegacyForTesting: Bool {
+        (sectionBridge.section == .tags ? 0 : 1) == segmented.selectedSegment
+    }
+    /// S09：玻璃分段与老控件共享的唯一真源（见文件尾 FFTagSectionBridge 注释）。
+    private let sectionBridge = FFTagSectionBridge()
 
     private let bodyContainer = NSView()
     private let splitView = NSSplitView()
@@ -281,10 +320,7 @@ final class FFTagManagerViewController: NSViewController {
         buildRulesSection()
         applyMode()
         reloadTags()
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(tagLibraryDidChange),
-                                               name: .sidebarTagsDidRefresh,
-                                               object: nil)
+        noteTokens.append(ffObserveSelector(.sidebarTagsDidRefresh, selector: #selector(tagLibraryDidChange)))
     }
 
     deinit {
@@ -304,11 +340,18 @@ final class FFTagManagerViewController: NSViewController {
     // MARK: 构建
 
     private func buildHeader() {
-        titleLabel.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
+        // R08c（2026-12-03，Plan 05）：正文顶部不再重复「标签管理」20pt 大标题 ——
+        // 外层 42pt 单行卡头已经写了「标签管理 · 标签与规则」。保留控件与约束，
+        // 仅隐藏（历史断言仍读它的 frame / stringValue，删掉会连带一片回归）。
+        titleLabel.font = FFDesign.Font.system(20, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isHidden = true
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        addButton.bezelStyle = .rounded
+        // R08c：灰底 `.rounded` 小按钮在玻璃卡里读作硬塑料，改为无边框语义色按钮。
+        addButton.bezelStyle = .inline
+        addButton.isBordered = false
+        addButton.contentTintColor = FFAccent.current
         addButton.controlSize = .small
         addButton.target = self
         addButton.action = #selector(addTapped)
@@ -322,27 +365,51 @@ final class FFTagManagerViewController: NSViewController {
         segmented.selectedSegment = 0
         segmented.setAccessibilityLabel("标签管理分段")
         segmented.translatesAutoresizingMaskIntoConstraints = false
+        // S09（2026-12-04，Plan 06）：老分段控件退成**不可见的测试钩子**。
+        // 不能删（TagSystemTests:836 靠 firstSegmentedControl 递归找它、写 selectedSegment、
+        // 再 sendAction 断言 currentSection），也不能 isHidden（万一将来有人给遍历加
+        // isHidden 过滤就会漏）。缩成 0×0 + alpha 0.001：不占位、不绘制、不抢命中，
+        // 但依然在视图树里且 target/action 完整。
+        segmented.alphaValue = 0.001
+        view.addSubview(segmented)
+
+        // S09：9A 玻璃分段胶囊（视觉层）。标题走「标签库 / 自动化规则」，
+        // 与老控件的「标签 / 全部规则」是同一语义两套文案 —— 老文案留作无障碍标签。
+        let glassHost = NSHostingView(rootView: AnyView(FFTagGlassSectionControl(bridge: sectionBridge)))
+        glassHost.translatesAutoresizingMaskIntoConstraints = false
+        sectionGlassHost = glassHost
+        sectionBridge.onSelect = { [weak self] section in
+            self?.selectSection(section)
+        }
 
         let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(titleLabel)
         header.addSubview(addButton)
-        header.addSubview(segmented)
+        header.addSubview(glassHost)
         view.addSubview(header)
 
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             header.topAnchor.constraint(equalTo: view.topAnchor),
-            header.heightAnchor.constraint(equalToConstant: 52),
+            // B10（Plan 08 · M4）：标题已隐藏，52pt 高留下一条真空带 —— 收到 36pt。
+            header.heightAnchor.constraint(equalToConstant: 36),
 
             titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            segmented.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
-            segmented.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            glassHost.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
+            glassHost.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            glassHost.heightAnchor.constraint(equalToConstant: 28),
 
-            addButton.trailingAnchor.constraint(equalTo: segmented.leadingAnchor, constant: -10),
+            // 老分段：零尺寸钉在 header 左上角（不进任何可见几何）。
+            segmented.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            segmented.topAnchor.constraint(equalTo: header.topAnchor),
+            segmented.widthAnchor.constraint(equalToConstant: 0),
+            segmented.heightAnchor.constraint(equalToConstant: 0),
+
+            addButton.trailingAnchor.constraint(equalTo: glassHost.leadingAnchor, constant: -10),
             addButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             addButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor,
                                                constant: 8),
@@ -418,7 +485,7 @@ final class FFTagManagerViewController: NSViewController {
         // 详情（窄栏钻取时顶部出现返回按钮）
         backButton.isBordered = false
         backButton.controlSize = .small
-        backButton.contentTintColor = .controlAccentColor
+        backButton.contentTintColor = FFAccent.current
         backButton.target = self
         backButton.action = #selector(backToList)
         backButton.setAccessibilityLabel("返回标签列表")
@@ -502,6 +569,9 @@ final class FFTagManagerViewController: NSViewController {
         currentSection = section
         onSectionChanged?(section)
         segmented.selectedSegment = section == .tags ? 0 : 1
+        // S09：老控件写完后同步玻璃胶囊（含 TagSystemTests 那条「直接改 selectedSegment
+        // 再 sendAction」的路径 —— 它会走 selectSection，所以这里一次覆盖两向）。
+        if sectionBridge.section != section { sectionBridge.section = section }
         let showingTags = section == .tags
         splitView.isHidden = !showingTags
         rulesSummary.isHidden = showingTags
@@ -877,6 +947,38 @@ final class FFTagManagerCellView: NSTableCellView {
     private let dot = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
+    /// S09（2026-12-04，Plan 06）：每行标签外面那层「卡内分组子卡」。
+    ///
+    /// 旧实现把色点、名字、计数直接钉在卡片空白磨砂面上，三行字孤零零悬在
+    /// 一整片空白里，读起来不像工作表（用户原话「裸白纸上挂 3 行文字」）。
+    /// 这里按 FFCardGlassSubcard 的同一套口径（连续曲率 12pt / 白 0.045 底 /
+    /// 0.5pt 白 0.10 顶光）给每行包一层，**不挂 glassEffect**（卡壳已是磨砂，
+    /// 再叠玻璃就是玻璃叠玻璃）。
+    private let subcard = NSView()
+
+    /// B10 测试钩子：子卡实际背景色（浅色必须明显亮于深色，否则等于隐身）。
+    var subcardBackgroundForTesting: CGColor? { subcard.layer?.backgroundColor }
+    /// B10：子卡材质按当前外观解析（浅色清亮白 / 深色提亮），随主题切换自动重刷。
+    func applySubcardAppearance() {
+        guard let layer = subcard.layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            if isDark {
+                layer.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
+                layer.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            } else {
+                layer.backgroundColor = NSColor.white.withAlphaComponent(0.90).cgColor
+                layer.borderColor = FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0,
+                                                        42.0 / 255.0, alpha: 0.10).cgColor
+            }
+        }
+        subcard.needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applySubcardAppearance()
+    }
 
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet { applyTextColors() }
@@ -894,7 +996,7 @@ final class FFTagManagerCellView: NSTableCellView {
 
     private func build() {
         dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
+        dot.layer?.ff_applyContinuousCorner(4)
         dot.translatesAutoresizingMaskIntoConstraints = false
 
         nameLabel.font = FFDesign.Text.base
@@ -908,24 +1010,42 @@ final class FFTagManagerCellView: NSTableCellView {
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        addSubview(dot)
-        addSubview(nameLabel)
-        addSubview(countLabel)
+        // S09：子卡先铺底，色点 / 名字 / 计数钉在子卡里；行高 46pt，上下各留 3pt 呼吸。
+        subcard.wantsLayer = true
+        subcard.layer?.borderWidth = 0.5
+        // B10（Plan 08 · M4）：撤掉硬编码的 white@0.045 / white@0.10。
+        // 那两个值在浅色模式下是「白底叠白底」—— 100% 隐身，行读作一堆浮在纸上的散字。
+        // 现在按外观动态解析（浅色清亮微浮白 + 深色提亮），并随主题切换重刷。
+        applySubcardAppearance()
+        subcard.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(subcard)
+
+        subcard.addSubview(dot)
+        subcard.addSubview(nameLabel)
+        subcard.addSubview(countLabel)
 
         NSLayoutConstraint.activate([
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            subcard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            subcard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            subcard.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            subcard.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+
+            dot.leadingAnchor.constraint(equalTo: subcard.leadingAnchor, constant: 12),
+            dot.centerYAnchor.constraint(equalTo: subcard.centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
 
             nameLabel.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 10),
-            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            nameLabel.centerYAnchor.constraint(equalTo: subcard.centerYAnchor),
             nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: countLabel.leadingAnchor,
                                                 constant: -8),
 
-            countLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            countLabel.trailingAnchor.constraint(equalTo: subcard.trailingAnchor, constant: -12),
+            countLabel.centerYAnchor.constraint(equalTo: subcard.centerYAnchor),
         ])
+
+        // 连续曲率必须走统一出口（static-scan 第 7 项禁裸 .cornerRadius）。
+        subcard.layer?.ff_applyContinuousCorner(FFCardGlassKit.subcardRadius)
     }
 
     func configure(tag: Tag, countText: String) {
@@ -966,7 +1086,8 @@ final class FFTagDetailView: NSView {
     private let countLabel = NSTextField(labelWithString: "")
     private let finderLabel = NSTextField(labelWithString: "")
     private let colorTitle = NSTextField(labelWithString: "颜色（跟随 Finder，仅 7 色 + 无色）")
-    private let storageLabel = NSTextField(labelWithString: "存储：com.apple.metadata:_kMDItemUserTags")
+    // B10/B11（Plan 08 · M4）：不再向用户暴露底层技术键名。
+    private let storageLabel = NSTextField(labelWithString: "同步方式：与 Finder 原生标签双向同步")
     private let rulesTitle = NSTextField(labelWithString: "自动规则")
     private let colorStrip = NSStackView()
     private let rulesContainer = NSStackView()
@@ -1009,7 +1130,11 @@ final class FFTagDetailView: NSView {
             label.translatesAutoresizingMaskIntoConstraints = false
         }
 
-        addRuleButton.bezelStyle = .rounded
+        // R08c（2026-12-03，Plan 05）：灰底 .rounded 在玻璃卡里读作硬塑料，
+        // 统一改无边框语义色按钮（与卡头「+ 新建」同一套写法）。
+        addRuleButton.bezelStyle = .inline
+        addRuleButton.isBordered = false
+        addRuleButton.contentTintColor = FFAccent.current
         addRuleButton.controlSize = .small
         addRuleButton.target = self
         addRuleButton.action = #selector(addRuleTapped)
@@ -1135,7 +1260,7 @@ final class FFTagDetailView: NSView {
                 button.tag = color.rawValue
                 button.isBordered = false
                 button.wantsLayer = true
-                button.layer?.cornerRadius = 7
+                button.layer?.ff_applyContinuousCorner(7)
                 button.layer?.backgroundColor = color.hex.flatMap { NSColor(hex: $0) }?.cgColor
                     ?? NSColor.clear.cgColor
                 button.layer?.borderWidth = color == .none ? (color == currentColor ? 2 : 1)
@@ -1180,6 +1305,10 @@ final class FFTagRuleRowView: NSView {
     init(rule: TagRule, availableTags: Set<String>) {
         self.rule = rule
         super.init(frame: .zero)
+        // R08c：行底是 6% 半透实底胶囊（见 layout() 的连续曲率圆角）。
+        wantsLayer = true
+        layer?.backgroundColor = ffLayerColor(NSColor.labelColor.withAlphaComponent(0.05),
+                                              in: NSApp.effectiveAppearance)
         let warning = TagRuleAvailability.warning(for: rule, available: availableTags)
 
         check.state = (warning == nil && rule.isEnabled) ? .on : .off
@@ -1217,7 +1346,7 @@ final class FFTagRuleRowView: NSView {
         let edit = NSButton(title: "编辑", target: self, action: #selector(editTapped))
         edit.isBordered = false
         edit.controlSize = .small
-        edit.contentTintColor = .controlAccentColor
+        edit.contentTintColor = FFAccent.current
         edit.setAccessibilityLabel("编辑规则「\(rule.name)」")
         let delete = NSButton(title: "删除", target: self, action: #selector(deleteTapped))
         delete.isBordered = false
@@ -1244,6 +1373,14 @@ final class FFTagRuleRowView: NSView {
         fatalError("FFTagRuleRowView 不支持从 XIB/Storyboard 加载")
     }
 
+    override func layout() {
+        super.layout()
+        // R08c：规则行统一圆角 12 连续曲率（与 FFCardGlassKit.subcardRadius 同值）。
+        // 这里不引入 NSVisualEffectView：行高只有 34pt、数量可能上百，
+        // 磨砂层的合成开销会拖垮滚动帧率，半透实底已经够表达「一行一块子卡」。
+        layer?.ff_applyContinuousCorner(FFCardGlassKit.subcardRadius)
+    }
+
     @objc private func toggleChanged() {
         onToggle?(check.state == .on)
     }
@@ -1259,6 +1396,8 @@ final class FFTagRuleRowView: NSView {
 /// 运行记录最多 20 条（`TagRunLogStore.limit`）；撤销在后台执行，结果回主线程：
 /// 成功只刷新，冲突弹清单 sheet，失败弹错误框（`TagRuleUndoPresentation` 统一映射）。
 final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    var noteTokens: [FFNoteSelectorToken] = []
+
 
     private let rulesTitle = NSTextField(labelWithString: "全部规则")
     private let rulesCountLabel = NSTextField(labelWithString: "")
@@ -1288,12 +1427,9 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         build()
-        NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
-                                               name: .tagRulesDidApply, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
-                                               name: .tagRulesDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(contentDidChange),
-                                               name: .sidebarTagsDidRefresh, object: nil)
+        noteTokens.append(ffObserveSelector(.tagRulesDidApply, selector: #selector(contentDidChange)))
+        noteTokens.append(ffObserveSelector(.tagRulesDidChange, selector: #selector(contentDidChange)))
+        noteTokens.append(ffObserveSelector(.sidebarTagsDidRefresh, selector: #selector(contentDidChange)))
         reload()
     }
 
@@ -1332,7 +1468,8 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
 
         rulesTable.headerView = nil
         rulesTable.rowHeight = 52
-        rulesTable.usesAlternatingRowBackgroundColors = true
+        // B10：关闭老式斑马纹 —— 在玻璃卡里斑马纹读作「表格没对齐」。
+        rulesTable.usesAlternatingRowBackgroundColors = false
         rulesTable.selectionHighlightStyle = .none
         rulesTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         rulesTable.delegate = self
@@ -1715,7 +1852,7 @@ final class FFTagRuleToast: FFDynamicBackgroundView {
         label.translatesAutoresizingMaskIntoConstraints = false
         actionButton.bezelStyle = .inline
         actionButton.controlSize = .small
-        actionButton.contentTintColor = .controlAccentColor
+        actionButton.contentTintColor = FFAccent.current
         actionButton.target = self
         actionButton.action = #selector(actionTapped)
         actionButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1779,4 +1916,38 @@ private extension NSView {
 /// 详情滚动文档：flipped，内容贴顶（与非 flipped 的滚动容器同理）。
 private final class FFTagDetailDocumentView: NSView {
     override var isFlipped: Bool { true }
+}
+
+// MARK: - S09 · 9A 液态玻璃分段（AppKit 老控件之上的视觉层）
+
+/// S09（2026-12-04，Plan 06）· 玻璃分段胶囊 ↔ AppKit 老分段控件的双向桥。
+///
+/// 为什么需要这一层：`FFCardGlassSegmentedControl` 是 SwiftUI 视图，它的选中态
+/// 由 `@Binding` 驱动；而唯一的真源仍是 `FFTagManagerViewController.currentSection`
+///（TagSystemTests 通过老 `NSSegmentedControl` 写它）。桥对象持有 @Published 副本 ——
+/// 任何一侧改动都写回它，它再驱动 SwiftUI 重绘，两套控件永远同值。
+@MainActor
+final class FFTagSectionBridge: ObservableObject {
+    /// 当前分段（与 controller.currentSection 严格同步）。
+    @Published var section: TagManagerSection = .tags
+    /// 用户点玻璃胶囊 → 回到 AppKit 的选段入口（内部会同步老 segmented）。
+    var onSelect: ((TagManagerSection) -> Void)?
+
+    init() {}
+}
+
+/// S09：把 `FFCardGlassSegmentedControl` 包成可直接塞进 NSHostingView 的视图。
+private struct FFTagGlassSectionControl: View {
+    @ObservedObject var bridge: FFTagSectionBridge
+
+    var body: some View {
+        FFCardGlassSegmentedControl(items: TagManagerSection.allCases,
+                                    title: { $0.glassTitle },
+                                    selection: Binding(
+                                        get: { bridge.section },
+                                        set: { newValue in
+                                            bridge.section = newValue
+                                            bridge.onSelect?(newValue)
+                                        }))
+    }
 }

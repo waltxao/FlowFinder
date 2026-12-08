@@ -1,8 +1,10 @@
 import AppKit
 
-// Lucide 图标层。所有小图标从这里取，不再直接用 SF Symbol。
-// 资源：Resources/Icons/<name>.svg（Lucide 0.544，ISC，见同目录 LICENSE-lucide.txt）
-// 本文件由 scripts/gen-icon-names.py 生成，改图标请改资源后重跑脚本。
+// L3 A（CURRENT.md:534，2026-11-09 冻结）：全部图标一律单色 SF Symbol，
+// 颜色跟随文字色；0 自绘 / 0 混排（不再 SF / Lucide / Phosphor 并用）。
+// 本文件是「语义名 → SF Symbol 名」的单一真源，不再读取任何 SVG 资源。
+// 旧文件头「Lucide 图标层…不再直接用 SF Symbol」口径作废（§5.32）。
+// 2026-11-11 第一百零九轮：FFChromeIcon 的 38 条映射已收敛进本表（PLAN §4 :86）。
 
 struct FFIconName: RawRepresentable, Hashable {
     let rawValue: String
@@ -16,9 +18,13 @@ extension FFIconName {
     static let arrowDownAZ = FFIconName("arrow-down-a-z")
     static let arrowLeft = FFIconName("arrow-left")
     static let arrowRight = FFIconName("arrow-right")
+    static let arrowRightToLine = FFIconName("arrow-right-to-line")
     static let arrowUp = FFIconName("arrow-up")
     static let arrowUpAZ = FFIconName("arrow-up-a-z")
     static let arrowUpDown = FFIconName("arrow-up-down")
+    /// R00b（2026-12-03）：底坞「移动到…」与右键「移动到 ▸」统一用右上箭头，不再用带 + 的文件夹。
+    static let arrowUpRight = FFIconName("arrow-up-right")
+    static let boltFill = FFIconName("bolt-fill")
     static let box = FFIconName("box")
     static let check = FFIconName("check")
     static let chevronDown = FFIconName("chevron-down")
@@ -39,12 +45,19 @@ extension FFIconName {
     static let columns3 = FFIconName("columns-3")
     static let compass = FFIconName("compass")
     static let copy = FFIconName("copy")
+    static let curlybraces = FFIconName("curlybraces")
     static let database = FFIconName("database")
     static let download = FFIconName("download")
+    static let eject = FFIconName("eject")
     static let ellipsis = FFIconName("ellipsis")
     static let ellipsisVertical = FFIconName("ellipsis-vertical")
     static let externalLink = FFIconName("external-link")
     static let eye = FFIconName("eye")
+    static let displaySettings = FFIconName("display-settings")
+    /// G03B：卡头第二枚按钮的语义从「显示设置」改为「分组依据」。
+    static let groupBy = FFIconName("group-by")
+    static let viewGrid = FFIconName("view-grid")
+    static let overflowDots = FFIconName("overflow-dots")
     static let eyeOff = FFIconName("eye-off")
     static let file = FFIconName("file")
     static let fileArchive = FFIconName("file-archive")
@@ -71,6 +84,7 @@ extension FFIconName {
     static let list = FFIconName("list")
     static let listChecks = FFIconName("list-checks")
     static let loaderCircle = FFIconName("loader-circle")
+    static let lockFill = FFIconName("lock-fill")
     static let maximize = FFIconName("maximize")
     static let minimize = FFIconName("minimize")
     static let minus = FFIconName("minus")
@@ -86,8 +100,11 @@ extension FFIconName {
     static let panelTop = FFIconName("panel-top")
     static let penLine = FFIconName("pen-line")
     static let pencil = FFIconName("pencil")
+    static let pencilAndListClipboard = FFIconName("pencil-and-list-clipboard")
     static let plus = FFIconName("plus")
+    static let plusRectangleOnRectangle = FFIconName("plus-rectangle-on-rectangle")
     static let presentation = FFIconName("presentation")
+    static let puzzlepieceExtension = FFIconName("puzzlepiece-extension")
     static let redo2 = FFIconName("redo-2")
     static let refreshCw = FFIconName("refresh-cw")
     static let replace = FFIconName("replace")
@@ -101,6 +118,13 @@ extension FFIconName {
     static let settings = FFIconName("settings")
     static let sparkles = FFIconName("sparkles")
     static let square = FFIconName("square")
+    /// R06（2026-12-04）：预览页右上快捷胶囊「在默认应用中打开」的语义名。
+    /// 旧写法直接传 `FFIconName("arrow.up.forward.app")`（原始 SF 名当语义名），
+    /// 映射表里没有这个键 → 落到 `questionmark.square.dashed` 虚线问号占位。
+    static let arrowUpForwardApp = FFIconName("arrow-up-forward-app")
+    /// R06（2026-12-04）：预览页「共享此文件」的语义名。同上一处，
+    /// 旧写法 `FFIconName("square.and.arrow.up")` 未登记 → 虚线问号占位。
+    static let squareAndArrowUp = FFIconName("square-and-arrow-up")
     static let squareSplitHorizontal = FFIconName("square-split-horizontal")
     static let star = FFIconName("star")
     static let sun = FFIconName("sun")
@@ -108,6 +132,7 @@ extension FFIconName {
     static let tags = FFIconName("tags")
     static let terminal = FFIconName("terminal")
     static let trash2 = FFIconName("trash-2")
+    static let trayAndArrowDown = FFIconName("tray-and-arrow-down")
     static let triangleAlert = FFIconName("triangle-alert")
     static let type = FFIconName("type")
     static let undo2 = FFIconName("undo-2")
@@ -118,135 +143,156 @@ extension FFIconName {
     static let x = FFIconName("x")
 }
 
+/// 历史形参兼容：既有多处调用仍传 style: .line。
+/// L3 A 单色口径下 line / duotone 渲染一致（不再有 18% 填色变体）。
 enum FFIconStyle {
-    /// 纯描边，最常用
     case line
-    /// 18% 填色 + 描边，用于文件类型与文件夹
     case duotone
 }
 
-/// 图标来源（2026-10-21 用户确认混合方案）：
-/// 系统 chrome 用 SF Symbols，文件类型/文件夹/标签用 Phosphor（MIT）。
+/// 图标后端（L3 A）：只剩 SF Symbols 一种。
 enum FFIconBackend: Equatable {
     case sfSymbol(String)
-    case phosphor(String)
 }
 
+/// 语义名 → SF Symbol 名的单一真源（PLAN §4 :84-86 收敛）。
 enum FFIconResolver {
-    static let backends: [FFIconName: FFIconBackend] = [
-        .archive: .phosphor("archive"),
-        .arrowDown: .sfSymbol("arrow.down"),
-        .arrowDownAZ: .sfSymbol("arrow.down.to.line"),
-        .arrowLeft: .sfSymbol("arrow.left"),
-        .arrowRight: .sfSymbol("arrow.right"),
-        .arrowUp: .sfSymbol("arrow.up"),
-        .arrowUpAZ: .sfSymbol("arrow.up.to.line"),
-        .arrowUpDown: .sfSymbol("arrow.up.arrow.down"),
-        .box: .sfSymbol("shippingbox"),
-        .check: .sfSymbol("checkmark"),
-        .chevronDown: .sfSymbol("chevron.down"),
-        .chevronLeft: .sfSymbol("chevron.left"),
-        .chevronRight: .sfSymbol("chevron.right"),
-        .chevronUp: .sfSymbol("chevron.up"),
-        .chevronsUpDown: .sfSymbol("chevron.up.chevron.down"),
-        .circleAlert: .sfSymbol("exclamationmark.circle"),
-        .circleCheck: .sfSymbol("checkmark.circle"),
-        .circleDot: .sfSymbol("circle.inset.filled"),
-        .circleHelp: .sfSymbol("questionmark.circle"),
-        .circleX: .sfSymbol("xmark.circle"),
-        .clipboard: .sfSymbol("doc.on.clipboard"),
-        .clipboardPaste: .sfSymbol("doc.on.clipboard"),
-        .cloud: .sfSymbol("cloud"),
-        .code: .sfSymbol("chevron.left.forwardslash.chevron.right"),
-        .columns2: .sfSymbol("rectangle.split.2x1"),
-        .columns3: .sfSymbol("rectangle.split.3x1"),
-        .compass: .sfSymbol("location.north.circle"),
-        .copy: .sfSymbol("doc.on.doc"),
-        .database: .sfSymbol("cylinder.split.1x2"),
-        .download: .sfSymbol("arrow.down.circle"),
-        .ellipsis: .sfSymbol("ellipsis"),
-        .ellipsisVertical: .sfSymbol("ellipsis"),
-        .externalLink: .sfSymbol("arrow.up.right.square"),
-        .eye: .sfSymbol("eye"),
-        .eyeOff: .sfSymbol("eye.slash"),
-        .file: .phosphor("file"),
-        .fileArchive: .phosphor("file-zip"),
-        .fileAudio: .phosphor("file-audio"),
-        .fileCode: .phosphor("file-code"),
-        .fileImage: .phosphor("file-image"),
-        .fileSpreadsheet: .phosphor("file-xls"),
-        .fileText: .phosphor("file-text"),
-        .fileType: .phosphor("file"),
-        .fileVideo: .phosphor("file-video"),
-        .film: .sfSymbol("film"),
-        .folder: .phosphor("folder"),
-        .folderOpen: .phosphor("folder-open"),
-        .folderPlus: .phosphor("folder-plus"),
-        .folderTree: .sfSymbol("list.bullet.indent"),
-        .grid2x2: .sfSymbol("square.grid.2x2"),
-        .hardDrive: .sfSymbol("internaldrive"),
-        .image: .sfSymbol("photo"),
-        .info: .sfSymbol("info.circle"),
-        .layers: .sfSymbol("square.3.layers.3d"),
-        .layoutGrid: .sfSymbol("square.grid.2x2"),
-        .link: .sfSymbol("link"),
-        .link2: .sfSymbol("link"),
-        .list: .sfSymbol("list.bullet"),
-        .listChecks: .sfSymbol("checklist"),
-        .loaderCircle: .sfSymbol("arrow.triangle.2.circlepath"),
-        .maximize: .sfSymbol("arrow.up.left.and.arrow.down.right"),
-        .minimize: .sfSymbol("arrow.down.right.and.arrow.up.left"),
-        .minus: .sfSymbol("minus"),
-        .monitor: .sfSymbol("display"),
-        .moon: .sfSymbol("moon"),
-        .music: .sfSymbol("music.note"),
-        .network: .sfSymbol("network"),
-        .palette: .sfSymbol("paintpalette"),
-        .panelLeft: .sfSymbol("sidebar.left"),
-        .panelLeftClose: .sfSymbol("sidebar.leading"),
-        .panelLeftOpen: .sfSymbol("sidebar.leading"),
-        .panelRight: .sfSymbol("sidebar.right"),
-        .panelTop: .sfSymbol("menubar.rectangle"),
-        .penLine: .sfSymbol("pencil"),
-        .pencil: .sfSymbol("pencil"),
-        .plus: .sfSymbol("plus"),
-        .presentation: .sfSymbol("rectangle.on.rectangle"),
-        .redo2: .sfSymbol("arrow.uturn.forward"),
-        .refreshCw: .sfSymbol("arrow.clockwise"),
-        .replace: .sfSymbol("arrow.left.arrow.right"),
-        .rotateCcw: .sfSymbol("arrow.counterclockwise"),
-        .rotateCw: .sfSymbol("arrow.clockwise"),
-        .rows3: .sfSymbol("rectangle.grid.1x2"),
-        .scanSearch: .sfSymbol("doc.text.magnifyingglass"),
-        .scissors: .sfSymbol("scissors"),
-        .search: .sfSymbol("magnifyingglass"),
-        .server: .sfSymbol("server.rack"),
-        .settings: .sfSymbol("gearshape"),
-        .sparkles: .sfSymbol("sparkles"),
-        .square: .sfSymbol("square"),
-        .squareSplitHorizontal: .sfSymbol("rectangle.split.1x2"),
-        .star: .sfSymbol("star"),
-        .sun: .sfSymbol("sun.max"),
-        .tag: .sfSymbol("tag"),
-        .tags: .sfSymbol("tag.fill"),
-        .terminal: .sfSymbol("terminal"),
-        .trash2: .sfSymbol("trash"),
-        .triangleAlert: .sfSymbol("exclamationmark.triangle"),
-        .type: .sfSymbol("textformat"),
-        .undo2: .sfSymbol("arrow.uturn.backward"),
-        .upload: .sfSymbol("arrow.up.circle"),
-        .wandSparkles: .sfSymbol("wand.and.stars"),
-        .wifiOff: .sfSymbol("wifi.slash"),
-        .wrench: .sfSymbol("wrench.and.screwdriver"),
-        .x: .sfSymbol("xmark"),
+    static let symbols: [FFIconName: String] = [
+        .archive: "archivebox",
+        .arrowDown: "arrow.down",
+        .arrowDownAZ: "arrow.down.to.line",
+        .arrowLeft: "arrow.left",
+        .arrowRight: "arrow.right",
+        .arrowRightToLine: "arrow.right.to.line",
+        .arrowUp: "arrow.up",
+        .arrowUpAZ: "arrow.up.to.line",
+        .arrowUpDown: "arrow.up.arrow.down",
+        .arrowUpRight: "arrow.up.right",
+        .boltFill: "bolt.fill",
+        .box: "shippingbox",
+        .check: "checkmark",
+        .chevronDown: "chevron.down",
+        .chevronLeft: "chevron.left",
+        .chevronRight: "chevron.right",
+        .chevronUp: "chevron.up",
+        .chevronsUpDown: "chevron.up.chevron.down",
+        .circleAlert: "exclamationmark.circle",
+        .circleCheck: "checkmark.circle",
+        .circleDot: "circle.lefthalf.filled",
+        .circleHelp: "questionmark.circle",
+        .circleX: "xmark.circle",
+        .clipboard: "doc.on.clipboard",
+        .clipboardPaste: "doc.on.clipboard",
+        .cloud: "cloud",
+        .code: "chevron.left.forwardslash.chevron.right",
+        .columns2: "rectangle.split.2x1",
+        .columns3: "rectangle.split.3x1",
+        .compass: "location.north.circle",
+        .copy: "doc.on.doc",
+        .curlybraces: "curlybraces",
+        .database: "cylinder.split.1x2",
+        .download: "arrow.down.circle",
+        .eject: "eject",
+        .ellipsis: "ellipsis",
+        .ellipsisVertical: "ellipsis",
+        .externalLink: "arrow.up.right.square",
+        .arrowUpForwardApp: "arrow.up.forward.app",
+        .squareAndArrowUp: "square.and.arrow.up",
+        .eye: "eye",
+        .displaySettings: "slider.horizontal.3",
+        .groupBy: "rectangle.3.group",
+        .viewGrid: "square.grid.2x2",
+        .overflowDots: "ellipsis",
+        .eyeOff: "eye.slash",
+        .file: "doc",
+        .fileArchive: "doc.zipper",
+        .fileAudio: "music.note",
+        .fileCode: "chevron.left.forwardslash.chevron.right",
+        .fileImage: "photo",
+        .fileSpreadsheet: "tablecells",
+        .fileText: "doc.text",
+        .fileType: "doc",
+        .fileVideo: "video",
+        .film: "film",
+        .folder: "folder",
+        .folderOpen: "folder.fill",
+        .folderPlus: "folder.badge.plus",
+        .folderTree: "list.bullet.indent",
+        .grid2x2: "square.grid.2x2",
+        .hardDrive: "internaldrive",
+        .image: "photo",
+        .info: "info.circle",
+        .layers: "square.3.layers.3d",
+        .layoutGrid: "square.grid.2x2",
+        .link: "link",
+        .link2: "link",
+        .list: "list.bullet",
+        .listChecks: "checklist",
+        .loaderCircle: "arrow.triangle.2.circlepath",
+        .lockFill: "lock.fill",
+        .maximize: "arrow.up.left.and.arrow.down.right",
+        .minimize: "arrow.down.right.and.arrow.up.left",
+        .minus: "minus",
+        .monitor: "display",
+        .moon: "moon",
+        .music: "music.note",
+        .network: "network",
+        .palette: "paintpalette",
+        .panelLeft: "sidebar.left",
+        .panelLeftClose: "sidebar.left",
+        .panelLeftOpen: "sidebar.left",
+        .panelRight: "sidebar.right",
+        .panelTop: "menubar.rectangle",
+        .penLine: "pencil.line",
+        .pencil: "pencil",
+        .pencilAndListClipboard: "pencil.and.list.clipboard",
+        .plus: "plus",
+        .plusRectangleOnRectangle: "plus.rectangle.on.rectangle",
+        .presentation: "rectangle.on.rectangle",
+        .puzzlepieceExtension: "puzzlepiece.extension",
+        .redo2: "arrow.uturn.forward",
+        .refreshCw: "arrow.clockwise",
+        .replace: "arrow.left.arrow.right",
+        .rotateCcw: "arrow.counterclockwise",
+        .rotateCw: "arrow.clockwise",
+        .rows3: "rectangle.grid.1x2",
+        .scanSearch: "doc.text.magnifyingglass",
+        .scissors: "scissors",
+        .search: "magnifyingglass",
+        .server: "server.rack",
+        .settings: "gearshape",
+        .sparkles: "sparkles",
+        .square: "rectangle",
+        .squareSplitHorizontal: "rectangle.split.1x2",
+        .star: "star",
+        .sun: "sun.max",
+        .tag: "tag",
+        .tags: "tag.fill",
+        .terminal: "terminal",
+        .trash2: "trash",
+        .trayAndArrowDown: "tray.and.arrow.down",
+        .triangleAlert: "exclamationmark.triangle",
+        .type: "textformat",
+        .undo2: "arrow.uturn.backward",
+        .upload: "arrow.up.circle",
+        .wandSparkles: "wand.and.stars",
+        .wifiOff: "wifi.slash",
+        .wrench: "wrench.and.screwdriver",
+        .x: "xmark",
+        FFIconName("externaldrive"): "externaldrive",
     ]
 
+    static func symbol(for name: FFIconName) -> String {
+        symbols[name] ?? "questionmark.square.dashed"
+    }
+
+    /// 兼容形状：旧测试可读 backend(for:)；L3 A 下只有一种后端。
     static func backend(for name: FFIconName) -> FFIconBackend {
-        backends[name] ?? .sfSymbol("questionmark.square.dashed")
+        .sfSymbol(symbol(for: name))
     }
 
     static var unmappedNames: [FFIconName] {
-        FFIconName.allCases.filter { backends[$0] == nil }
+        FFIconName.allCases.filter { symbols[$0] == nil }
     }
 }
 
@@ -260,74 +306,115 @@ enum FFIcon {
 
     private static let lock = NSLock()
     private static var imageCache: [String: NSImage] = [:]
-    private static var svgCache: [String: String] = [:]
 
     /// 模板图（跟随控件 tint / 深浅色自动反色）。按钮、菜单项优先用这个。
     static func template(_ name: FFIconName, size: CGFloat = Metrics.toolbar) -> NSImage {
-        switch FFIconResolver.backend(for: name) {
-        case .sfSymbol(let symbol):
-            return symbolImage(symbol, size: size, color: nil, duotone: false, isTemplate: true)
-        case .phosphor(let phosphor):
-            return phosphorImage(phosphor, size: size, hex: "000000", duotone: false, isTemplate: true)
-        }
+        symbolImage(FFIconResolver.symbol(for: name), size: size, color: nil, isTemplate: true)
     }
 
-    /// 指定颜色的实色图，用于文件类型、文件夹、彩色标签等需要固定色的场景。
+    /// 指定颜色的单色实色图。style 保留为兼容形参，L3 A 下不再产生视觉差异。
     static func image(_ name: FFIconName,
                       size: CGFloat = Metrics.toolbar,
                       color: NSColor = .labelColor,
                       style: FFIconStyle = .line) -> NSImage {
-        switch FFIconResolver.backend(for: name) {
-        case .sfSymbol(let symbol):
-            return symbolImage(symbol,
-                               size: size,
-                               color: color,
-                               duotone: style == .duotone,
-                               isTemplate: false)
-        case .phosphor(let phosphor):
-            return phosphorImage(phosphor,
-                                 size: size,
-                                 hex: color.ffHexString,
-                                 duotone: style == .duotone,
-                                 isTemplate: false)
-        }
+        symbolImage(FFIconResolver.symbol(for: name), size: size, color: color, isTemplate: false)
     }
 
-    /// 资源自检：返回 Phosphor SVG 缺失的图标名
+    /// 列表/网格里按「可见高度」绘制的图标（ink 归一化）。
+    ///
+    /// 为什么需要：SF Symbol 的 pointSize 不是可见尺寸。18pt 画布下实测墨迹：
+    /// 普通文件夹 17.00 × 13.75，而 `doc.text` 是 13.25 × 15.12——同一列里
+    /// 文件图标比文件夹「瘦高」，视觉重心对不齐。这个方法按墨迹盒等比缩放，
+    /// 保证最终可见高度正好等于 `visualHeight`（宽度按原始比例，不拉伸）。
+    /// - Parameters:
+    ///   - name: 语义图标名
+    ///   - side: 画布边长（pt），必须 ≥ visualHeight，否则会被裁切
+    ///   - visualHeight: 期望的可见高度（pt）
+    ///   - color: 实色（非模板）
+    static func listImage(_ name: FFIconName,
+                          side: CGFloat,
+                          visualHeight: CGFloat,
+                          color: NSColor = .labelColor) -> NSImage {
+        if let fitted = FFIconInk.fittedImage(symbolName: FFIconResolver.symbol(for: name),
+                                              side: side,
+                                              inkHeight: visualHeight,
+                                              color: color) {
+            return fitted
+        }
+        return image(name, size: visualHeight, color: color)
+    }
+
+    /// 资源自检：L3 A 目标态下包内不应残留任何 Phosphor SVG；返回残留文件名（应为 []）。
     static func missingAssets() -> [String] {
-        FFIconName.allCases.compactMap { name in
-            guard case .phosphor(let phosphor) = FFIconResolver.backend(for: name) else { return nil }
-            let hasRegular = rawPhosphor(phosphor, duotone: false) != nil
-            let hasDuotone = rawPhosphor(phosphor, duotone: true) != nil
-            return hasRegular && hasDuotone ? nil : name.rawValue
+        guard let root = Bundle.main.resourceURL?
+            .appendingPathComponent("Icons/Phosphor", isDirectory: true) else { return [] }
+        var out: [String] = []
+        let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+        while let url = en?.nextObject() as? URL, url.pathExtension == "svg" {
+            out.append(url.lastPathComponent)
+        }
+        return out
+    }
+
+    /// P5：文本 / 代码文档的语义图标（替代 18pt 下糊成白方块的 NSWorkspace 文档图标）。
+    ///
+    /// 为什么必须换：`NSWorkspace.shared.icon(forFile:)` 对 .txt/.md/.json/.swift 这类
+    /// 纯文本返回的是一张带大量留白的纸页图，缩到 18pt 只剩一块纯白方块
+    /// （真机截图实锤）——既不可辨认也不符合本产品「单色线框图标」的语言。
+    /// 这里按扩展名给一枚清晰的 SF Symbol，并配语义色（深浅色都能读）。
+    enum DocSymbol {
+
+        /// 扩展名 → 图标。未命中返回 nil（调用方继续走 NSWorkspace 真图标 / 缩略图）。
+        static func symbol(forPath path: String) -> FFIconName? {
+            switch (path as NSString).pathExtension.lowercased() {
+            case "swift", "rs", "py", "js", "ts", "tsx", "jsx", "go", "java", "kt", "c", "h", "cpp", "m", "mm":
+                return .fileCode
+            case "json", "yaml", "yml", "toml", "xml", "plist":
+                return .curlybraces
+            case "html", "htm", "css", "scss":
+                return .code
+            case "txt", "md", "markdown", "rtf", "log", "csv":
+                return .fileText
+            default:
+                return nil
+            }
+        }
+
+        /// 语义色：代码偏蓝、结构化配置偏紫、纯文本偏中性。
+        /// 全部用动态系统色，深浅外观自动适配（不写死 CGColor）。
+        static func tint(forPath path: String) -> NSColor {
+            switch (path as NSString).pathExtension.lowercased() {
+            case "swift", "rs", "py", "js", "ts", "tsx", "jsx", "go", "java", "kt", "c", "h", "cpp", "m", "mm",
+                 "html", "htm", "css", "scss":
+                return .systemBlue
+            case "json", "yaml", "yml", "toml", "xml", "plist":
+                return .systemPurple
+            default:
+                return .secondaryLabelColor
+            }
         }
     }
 
-    /// SF Symbols 自检：返回当前系统不存在的符号名
+    /// SF Symbols 自检：返回当前系统不存在的符号名。
     static func missingSymbols() -> [String] {
         FFIconName.allCases.compactMap { name in
-            guard case .sfSymbol(let symbol) = FFIconResolver.backend(for: name) else { return nil }
-            return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil ? symbol : nil
+            let s = FFIconResolver.symbol(for: name)
+            return NSImage(systemSymbolName: s, accessibilityDescription: nil) == nil ? s : nil
         }
     }
 
     private static func symbolImage(_ name: String,
                                     size: CGFloat,
                                     color: NSColor?,
-                                    duotone: Bool,
                                     isTemplate: Bool) -> NSImage {
-        let key = "sf|\(name)|\(size)|\(color?.ffHexString ?? "t")|\(duotone)|\(isTemplate)"
+        let key = "sf|\(name)|\(size)|\(color?.ffHexString ?? "t")|\(isTemplate)"
         lock.lock()
-        if let hit = imageCache[key] {
-            lock.unlock()
-            return hit
-        }
+        if let hit = imageCache[key] { lock.unlock(); return hit }
         lock.unlock()
 
         var config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
         if !isTemplate, let color {
-            let colors = duotone ? [color, color.withAlphaComponent(0.2)] : [color]
-            config = config.applying(NSImage.SymbolConfiguration(paletteColors: colors))
+            config = config.applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         }
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else {
@@ -339,63 +426,6 @@ enum FFIcon {
         imageCache[key] = image
         lock.unlock()
         return image
-    }
-
-    private static func phosphorImage(_ name: String,
-                                      size: CGFloat,
-                                      hex: String,
-                                      duotone: Bool,
-                                      isTemplate: Bool) -> NSImage {
-        let key = "p|\(name)|\(size)|\(hex)|\(duotone)|\(isTemplate)"
-        lock.lock()
-        if let hit = imageCache[key] {
-            lock.unlock()
-            return hit
-        }
-        lock.unlock()
-
-        guard var svg = rawPhosphor(name, duotone: duotone) else {
-            NSLog("[FFIcon] 缺少 Phosphor 图标: %@ (%@)", name, duotone ? "duotone" : "regular")
-            return symbolImage("questionmark.square.dashed",
-                               size: size,
-                               color: isTemplate ? nil : NSColor.labelColor,
-                               duotone: false,
-                               isTemplate: isTemplate)
-        }
-        svg = svg.replacingOccurrences(of: "currentColor", with: "#\(hex)")
-        guard let data = svg.data(using: .utf8), let image = NSImage(data: data) else {
-            NSLog("[FFIcon] Phosphor 图标解析失败: %@", name)
-            return NSImage(size: NSSize(width: size, height: size))
-        }
-        image.size = NSSize(width: size, height: size)
-        image.isTemplate = isTemplate
-        lock.lock()
-        imageCache[key] = image
-        lock.unlock()
-        return image
-    }
-
-    private static func rawPhosphor(_ name: String, duotone: Bool) -> String? {
-        let variant = duotone ? "duotone" : "regular"
-        let resourceName = duotone ? "\(name)-duotone" : name
-        let key = "phosphor/\(variant)/\(name)"
-        lock.lock()
-        if let hit = svgCache[key] {
-            lock.unlock()
-            return hit
-        }
-        lock.unlock()
-
-        guard let url = Bundle.main.url(forResource: resourceName,
-                                        withExtension: "svg",
-                                        subdirectory: "Icons/Phosphor/\(variant)"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return nil
-        }
-        lock.lock()
-        svgCache[key] = text
-        lock.unlock()
-        return text
     }
 }
 
@@ -411,7 +441,7 @@ extension NSColor {
 }
 
 extension FFIconName {
-    static let allCases: [FFIconName] = [.archive, .arrowDown, .arrowDownAZ, .arrowLeft, .arrowRight, .arrowUp, .arrowUpAZ, .arrowUpDown, .box, .check, .chevronDown, .chevronLeft, .chevronRight, .chevronUp, .chevronsUpDown, .circleAlert, .circleCheck, .circleDot, .circleHelp, .circleX, .clipboard, .clipboardPaste, .cloud, .code, .columns2, .columns3, .compass, .copy, .database, .download, .ellipsis, .ellipsisVertical, .externalLink, .eye, .eyeOff, .file, .fileArchive, .fileAudio, .fileCode, .fileImage, .fileSpreadsheet, .fileText, .fileType, .fileVideo, .film, .folder, .folderOpen, .folderPlus, .folderTree, .grid2x2, .hardDrive, .image, .info, .layers, .layoutGrid, .link, .link2, .list, .listChecks, .loaderCircle, .maximize, .minimize, .minus, .monitor, .moon, .music, .network, .palette, .panelLeft, .panelLeftClose, .panelLeftOpen, .panelRight, .panelTop, .penLine, .pencil, .plus, .presentation, .redo2, .refreshCw, .replace, .rotateCcw, .rotateCw, .rows3, .scanSearch, .scissors, .search, .server, .settings, .sparkles, .square, .squareSplitHorizontal, .star, .sun, .tag, .tags, .terminal, .trash2, .triangleAlert, .type, .undo2, .upload, .wandSparkles, .wifiOff, .wrench, .x]
+    static let allCases: [FFIconName] = [.archive, .arrowDown, .arrowDownAZ, .arrowLeft, .arrowRight, .arrowRightToLine, .arrowUp, .arrowUpAZ, .arrowUpDown, .arrowUpRight, .boltFill, .box, .check, .chevronDown, .chevronLeft, .chevronRight, .chevronUp, .chevronsUpDown, .circleAlert, .circleCheck, .circleDot, .circleHelp, .circleX, .clipboard, .clipboardPaste, .cloud, .code, .columns2, .columns3, .compass, .copy, .curlybraces, .database, .download, .eject, .ellipsis, .ellipsisVertical, .externalLink, .eye, .eyeOff, .file, .fileArchive, .fileAudio, .fileCode, .fileImage, .fileSpreadsheet, .fileText, .fileType, .fileVideo, .film, .folder, .folderOpen, .folderPlus, .folderTree, .grid2x2, .hardDrive, .image, .info, .layers, .layoutGrid, .link, .link2, .list, .listChecks, .loaderCircle, .lockFill, .maximize, .minimize, .minus, .monitor, .moon, .music, .network, .palette, .panelLeft, .panelLeftClose, .panelLeftOpen, .panelRight, .panelTop, .penLine, .pencil, .pencilAndListClipboard, .plus, .plusRectangleOnRectangle, .presentation, .puzzlepieceExtension, .redo2, .refreshCw, .replace, .rotateCcw, .rotateCw, .rows3, .scanSearch, .scissors, .search, .server, .settings, .sparkles, .square, .arrowUpForwardApp, .squareAndArrowUp, .squareSplitHorizontal, .star, .sun, .tag, .tags, .terminal, .trash2, .trayAndArrowDown, .triangleAlert, .type, .undo2, .upload, .wandSparkles, .wifiOff, .wrench, .x]
 }
 
 extension NSButton {

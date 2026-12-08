@@ -4,22 +4,25 @@ import XCTest
 
 final class FFMainWindowMetricsTests: XCTestCase {
     func testSpecConstants() {
-        XCTAssertEqual(FFMainWindowMetrics.sidebarWidth, 220)
-        XCTAssertEqual(FFMainWindowMetrics.sidebarRowHeight, 30)
-        XCTAssertEqual(FFMainWindowMetrics.sidebarIconSize, 18)
+        // v0.8.1 Task 3.1：侧栏默认宽 220 → 192，行高 30 → 28。
+        XCTAssertEqual(FFMainWindowMetrics.sidebarWidth, 192)
+        XCTAssertEqual(FFMainWindowMetrics.sidebarRowHeight, 28)
+        // R1/T7：侧栏图标 18 -> 14；2026-11-26 再对齐访达 16（两处真源必须同值）。
+        XCTAssertEqual(FFMainWindowMetrics.sidebarIconSize, 16)
         XCTAssertEqual(FFMainWindowMetrics.focusRingWidth, 1.5)
 
         XCTAssertEqual(FFMainWindowMetrics.titleLargeFontSize, 22)
         XCTAssertEqual(FFMainWindowMetrics.titleScrolledFontSize, 32)
-        XCTAssertEqual(FFMainWindowMetrics.titleCompactHeight, 32)
-        XCTAssertEqual(FFMainWindowMetrics.titleCollapseThreshold, 24)
-        XCTAssertEqual(FFMainWindowMetrics.searchCapsuleHeight, 56)
+        // R1/T4：目录头 46（展开）/ 34（收起）/ 16（收起阈值）。
+        XCTAssertEqual(FFMainWindowMetrics.titleHeroHeight, 46)
+        XCTAssertEqual(FFMainWindowMetrics.titleCompactHeight, 34)
+        XCTAssertEqual(FFMainWindowMetrics.titleCollapseThreshold, 16)
 
         XCTAssertEqual(FFMainWindowMetrics.Dock.singlePillWidth, 340)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singlePillHeight, 54)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singleCardWidth, 568)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singleLargeCardWidth, 552)
-        XCTAssertEqual(FFMainWindowMetrics.Dock.singlePreview, 60)
+        XCTAssertEqual(FFMainWindowMetrics.Dock.singlePreview, 96)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singlePreviewLarge, 110)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singleAction, 36)
         XCTAssertEqual(FFMainWindowMetrics.Dock.singleHandle, 54)

@@ -58,6 +58,61 @@ final class FFAppSettingsTests: XCTestCase {
         XCTAssertFalse(FFAppSettings.folderFirstSort(defaults: defaults))
     }
 
+    /// 批量入口 `FFSortPolicy.sorted` 必须与逐条 `isOrderedBefore` 的结果逐位相同。
+    /// 批量入口只是把比较键预计算一次（5,000 项 65ms → 25ms），排序语义不能有任何偏移。
+    func testBatchSortedMatchesSingleComparisonForEveryField() {
+        let entries = [
+            FileEntry(path: "/tmp/b", name: "b", isDirectory: false, size: 30, modificationDate: Date(timeIntervalSince1970: 300)),
+            FileEntry(path: "/tmp/A", name: "A", isDirectory: false, size: 10, modificationDate: Date(timeIntervalSince1970: 100)),
+            FileEntry(path: "/tmp/dir", name: "dir", isDirectory: true, size: 0, modificationDate: Date(timeIntervalSince1970: 200)),
+            FileEntry(path: "/tmp/c.txt", name: "c.txt", isDirectory: false, size: 20, modificationDate: Date(timeIntervalSince1970: 400)),
+            FileEntry(path: "/tmp/a.md", name: "a.md", isDirectory: false, size: 10, modificationDate: Date(timeIntervalSince1970: 50)),
+        ]
+        for field in [SortField.name, .modifiedAt, .type, .size] {
+            for ascending in [true, false] {
+                for folderFirst in [true, false] {
+                    let legacy = entries.sorted {
+                        FFSortPolicy.isOrderedBefore($0, $1, field: field,
+                                                     ascending: ascending, folderFirst: folderFirst)
+                    }
+                    let batched = FFSortPolicy.sorted(entries, field: field,
+                                                      ascending: ascending, folderFirst: folderFirst)
+                    XCTAssertEqual(batched.map { $0.path }, legacy.map { $0.path },
+                                   "field=\(field) ascending=\(ascending) folderFirst=\(folderFirst) 批量入口必须与逐条比较等价")
+                }
+            }
+        }
+    }
+
+    /// 批量入口在小样本上不得改变元素个数（空数组 / 单元素直通）。
+    func testBatchSortedHandlesDegenerateInput() {
+        XCTAssertTrue(FFSortPolicy.sorted([], field: .name, ascending: true, folderFirst: true).isEmpty)
+        let one = [FileEntry(path: "/tmp/only", name: "only", isDirectory: false)]
+        XCTAssertEqual(FFSortPolicy.sorted(one, field: .name, ascending: false, folderFirst: true).map { $0.path },
+                       ["/tmp/only"])
+    }
+
+    /// 批量排序入口在 5,000 项量级不得出现「每次比较都重新分配键」的退化。
+    /// 阈值取 1,500ms 是刻意放宽的（实测 ~23ms，逐条比较 ~65ms）：本断言只拦
+    /// 数量级回退（例如有人把预计算键改回闭包里现算），不做微秒级计时比对。
+    func testBatchSortedHandlesFiveThousandEntriesInLinearishTime() {
+        let entries = (0..<5000).map { index in
+            FileEntry(path: "/tmp/item_\(index).txt",
+                      name: String(format: "item_%05d.txt", index),
+                      isDirectory: index % 7 == 0,
+                      size: UInt64(index),
+                      modificationDate: Date(timeIntervalSince1970: TimeInterval(index)))
+        }
+        let started = Date()
+        let sorted = FFSortPolicy.sorted(entries, field: .name, ascending: true, folderFirst: true)
+        let elapsedMs = Date().timeIntervalSince(started) * 1000
+        XCTAssertEqual(sorted.count, entries.count)
+        XCTAssertLessThan(elapsedMs, 1500, "5,000 项批量排序实测约 23ms，出现数量级回退必须拦下（实测 \(elapsedMs)ms）")
+        // 文件夹优先：前 715 项（5000/7 向上取整）必须是目录。
+        XCTAssertTrue(sorted.prefix(715).allSatisfy { $0.isDirectory })
+        XCTAssertFalse(sorted.dropFirst(715).contains { $0.isDirectory })
+    }
+
     func testSortPolicyRespectsFolderFirstToggle() {
         let folder = FileEntry(path: "/tmp/z", name: "z", isDirectory: true)
         let file = FileEntry(path: "/tmp/a", name: "a", isDirectory: false)

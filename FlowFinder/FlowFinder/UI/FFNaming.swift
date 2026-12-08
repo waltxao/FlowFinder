@@ -12,10 +12,21 @@ enum FFNaming {
     static let batchRenameBase = "批量重命名"
     static let batchOrganizeBase = "批量整理"
     static let moveToTrashBase = "移动到废纸篓"
+    /// T02（Plan 07）：⌘D 与右键菜单统一文案 —— 与「复制（到剪贴板）」明确区分。
+    static let makeDuplicateTitle = "制作副本"
+    /// T07（Plan 07）：按住 ⌥ 时原地替换「移动到废纸篓」的红字高危项。
+    /// 排版省略号表示后面还有一次确认。
+    static let deleteImmediatelyTitle = "立即删除…"
+    /// T10（Plan 07）：侧栏废纸篓行的清倒入口。
+    static let emptyTrashTitle = "清倒废纸篓…"
+    /// T10（Plan 07）：侧栏废纸篓行的显示名。
+    static let trashDisplayName = "废纸篓"
     static let connectServerBase = "连接服务器"
     static let editTagsBase = "编辑标签"
     /// ⇧⌘N 新建文件夹的默认名（重名时由 PaneViewModel.untitledFolderName 追加序号）
     static let untitledFolderBase = "未命名文件夹"
+    /// T06（Plan 07）：新建空白文件的默认名（重名时由 FFDuplicateNaming 递增）。
+    static let untitledFileBase = "未命名"
     static let detailsBarTitle = "显示/隐藏详情栏"
 
     /// 需要后续输入的菜单项统一以排版省略号结尾（R4-09：不再混用 ASCII `...`）。

@@ -27,16 +27,43 @@ enum ConnectServerProtocol: Int, CaseIterable {
         }
     }
 
-    /// 当前是否已支持（仅 SMB 已接入 SMBBridge）
+    /// N07（2026-12-02）：SMB / FTP / WebDAV 走系统 NetFS 处理器，SFTP 走 sshfs。
+    /// 可用性判定统一收在 `FFRemoteProtocol`，这里只做转发。
+    var remote: FFRemoteProtocol {
+        switch self {
+        case .smb: return .smb
+        case .ftp: return .ftp
+        case .sftp: return .sftp
+        case .webdav: return .webdav
+        }
+    }
+
+    /// 后端是否就绪（SFTP 需要 sshfs，其余系统自带）。
     var isSupported: Bool {
-        return self == .smb
+        return remote.isSupported
     }
 
     /// R4-05：不可用协议必须自己把话说破。此前只把输入框变灰、
     /// 把「（FTP 暂不支持）」塞进占位符，用户看不出这个协议根本连不上。
+    /// N07 起只剩「后端未安装」一种不可用，说明由 `FFRemoteProtocol` 给出具体安装命令。
     var unsupportedNotice: String? {
-        guard !isSupported else { return nil }
-        return "\(title) 暂未支持，目前只能连接 SMB 共享。"
+        return remote.unsupportedNotice
+    }
+
+    /// 「共享名 / 远端路径」这一栏随协议改名。
+    var pathFieldTitle: String { remote.pathFieldTitle }
+
+    var pathFieldPlaceholder: String { remote.pathFieldPlaceholder }
+
+    /// 挂载 URL（SMB 带域，其余走通用 scheme）。
+    func mountURL(server: String,
+                  port: String,
+                  share: String,
+                  user: String,
+                  password: String,
+                  domain: String) -> URL? {
+        remote.mountURL(server: server, port: port, share: share,
+                        user: user, password: password, domain: domain)
     }
 }
 
@@ -57,6 +84,10 @@ class ConnectServerDialog: FFModalSheet {
     private var autoConnectToggle: NSButton!
     /// R4-05：不可用协议的显式说明（选中 SMB 时隐藏）
     private var protocolNoticeLabel: NSTextField!
+    /// N07：这一栏在 SMB 叫「共享名」，FTP/SFTP/WebDAV 叫「远端路径」，切协议时改写。
+    private var shareLabel: NSTextField!
+    /// 域只有 SMB 有意义，切到其他协议时连同标签一起变灰。
+    private var domainLabel: NSTextField!
 
     /// 连接回调
     private let connectAction: (ConnectServerResult) -> Void
@@ -127,7 +158,7 @@ class ConnectServerDialog: FFModalSheet {
         portField.stringValue = "445"
         portField.translatesAutoresizingMaskIntoConstraints = false
 
-        let shareLabel = makeFieldLabel("共享名")
+        shareLabel = makeFieldLabel(ConnectServerProtocol.smb.pathFieldTitle)
         shareField = NSTextField()
         shareField.placeholderString = "可选"
         shareField.translatesAutoresizingMaskIntoConstraints = false
@@ -177,7 +208,7 @@ class ConnectServerDialog: FFModalSheet {
         bodyView.addSubview(serverLabel)
         bodyView.addSubview(serverField)
         bodyView.addSubview(portShareLabels)
-        let domainLabel = makeFieldLabel("域（可选）")
+        domainLabel = makeFieldLabel("域（可选）")
         domainField = NSTextField()
         domainField.placeholderString = "WORKGROUP"
         domainField.stringValue = FFAppSettings.smbDomain()
@@ -287,9 +318,14 @@ class ConnectServerDialog: FFModalSheet {
     @objc private func protocolChanged() {
         let proto = ConnectServerProtocol(rawValue: protocolSegmented.selectedSegment) ?? .smb
         portField.stringValue = proto.defaultPort
-        // 非支持协议禁用连接（F2: 同时禁用「连接」按钮，避免点击后静默无效果）
+        // N07：这一栏的称呼随协议变（共享名 / 远端路径 / 路径）。
+        shareLabel.stringValue = proto.pathFieldTitle
+        shareField.placeholderString = proto.pathFieldPlaceholder
+        // 域只有 SMB 有意义，其余协议留着只会误导。
+        domainField.isEnabled = proto == .smb
+        domainLabel.isEnabled = proto == .smb
+        // 后端未安装时禁用连接（F2: 同时禁用「连接」按钮，避免点击后静默无效果）
         if let notice = proto.unsupportedNotice {
-            // 仅 SMB 已支持，其他协议禁用用户名/密码输入
             userField.isEnabled = false
             passwordField.isEnabled = false
             shareField.isEnabled = false
@@ -306,7 +342,7 @@ class ConnectServerDialog: FFModalSheet {
             protocolNoticeLabel.isHidden = true
             noticeHeightConstraint.constant = 0
         }
-        userField.placeholderString = "可选（匿名访问留空）"
+        userField.placeholderString = proto == .smb ? "可选（匿名访问留空）" : "可选"
     }
 }
 
@@ -324,11 +360,25 @@ struct ConnectServerResult {
     let rememberPassword: Bool
     let autoConnect: Bool
 
-    /// 生成 SMB URL（仅 SMB 协议有效）
+    /// 生成挂载 URL（SMB / FTP / WebDAV / SFTP 全协议有效）
     /// F2: user/password 需 URL 编码（含 @、:、/ 等字符时否则 URL 解析错误）
-    func smbURL() -> URL? {
-        guard `protocol` == .smb else { return nil }
-        return FFSMBURL.build(server: server, port: port, share: share,
-                              user: user, password: password, domain: domain)
+    func mountURL() -> URL? {
+        `protocol`.mountURL(server: server, port: port, share: share,
+                           user: user, password: password, domain: domain)
     }
+
+    /// N07：交给统一挂载服务的请求（SFTP 走 sshfs，其余走 NetFS）。
+    func mountRequest() -> FFNetworkMountService.Request {
+        FFNetworkMountService.Request(protocol: `protocol`.remote,
+                                      server: server,
+                                      port: port,
+                                      share: share,
+                                      user: user,
+                                      password: password,
+                                      domain: domain,
+                                      rememberPassword: rememberPassword)
+    }
+
+    /// 兼容旧调用名（SMB 专用时期的方法名，保留避免断链）。
+    func smbURL() -> URL? { mountURL() }
 }

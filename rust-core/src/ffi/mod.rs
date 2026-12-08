@@ -256,6 +256,19 @@ fn ffi_catch_u64<F: FnOnce() -> u64>(f: F) -> u64 {
     }
 }
 
+/// Wrap an FFI body returning `*const c_char` (borrowed pointers).
+/// On panic, returns a null pointer — callers already treat null as
+/// "not initialized", so a panic degrades exactly like an empty value.
+fn ffi_catch_const_ptr<F: FnOnce() -> *const c_char>(f: F) -> *const c_char {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => v,
+        Err(_) => {
+            set_last_error("FFI function panicked".to_string());
+            ptr::null()
+        }
+    }
+}
+
 // ── Exported functions ──────────────────────────────────────────────
 
 /// List all entries in a directory, calling `callback` for each entry.
@@ -820,9 +833,12 @@ impl OpGuard {
         let id = NEXT_OP_ID.fetch_add(1, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
         let pause = Arc::new(AtomicBool::new(false));
+        // Poison recovery: the registry only holds cancel/pause flags, so a
+        // panicked writer cannot leave it inconsistent — taking the inner
+        // guard is strictly better than unwinding across the FFI boundary.
         ACTIVE_OPS
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(id, ActiveOp {
                 kind,
                 cancel: Arc::clone(&cancel),
@@ -834,7 +850,10 @@ impl OpGuard {
 
 impl Drop for OpGuard {
     fn drop(&mut self) {
-        ACTIVE_OPS.lock().unwrap().remove(&self.id);
+        ACTIVE_OPS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.id);
     }
 }
 
@@ -842,7 +861,7 @@ impl Drop for OpGuard {
 /// Returns `FF_OK` when found, `FF_ERR_NOT_FOUND` when no such operation is
 /// registered (it already finished, or never existed).
 fn cancel_op(id: u64, kind: OpKind) -> c_int {
-    let ops = ACTIVE_OPS.lock().unwrap();
+    let ops = ACTIVE_OPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match ops.get(&id) {
         Some(op) if op.kind == kind => {
             op.cancel.store(true, Ordering::Relaxed);
@@ -856,7 +875,7 @@ fn cancel_op(id: u64, kind: OpKind) -> c_int {
 }
 
 fn pause_op(id: u64, kind: OpKind) -> c_int {
-    let ops = ACTIVE_OPS.lock().unwrap();
+    let ops = ACTIVE_OPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match ops.get(&id) {
         Some(op) if op.kind == kind => {
             op.pause.store(true, Ordering::Relaxed);
@@ -870,7 +889,7 @@ fn pause_op(id: u64, kind: OpKind) -> c_int {
 }
 
 fn resume_op(id: u64, kind: OpKind) -> c_int {
-    let ops = ACTIVE_OPS.lock().unwrap();
+    let ops = ACTIVE_OPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match ops.get(&id) {
         Some(op) if op.kind == kind => {
             op.pause.store(false, Ordering::Relaxed);
@@ -1067,14 +1086,18 @@ fn scan_duplicates_impl(
 #[no_mangle]
 pub extern "C" fn ff_cancel_scan() {
     ffi_catch_void(|| {
-        let ops = ACTIVE_OPS.lock().unwrap();
+        let ops = ACTIVE_OPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let oldest = ops
             .iter()
             .filter(|(_, op)| op.kind == OpKind::Scan)
             .map(|(id, _)| *id)
             .min();
         if let Some(id) = oldest {
-            ops.get(&id).unwrap().cancel.store(true, Ordering::Relaxed);
+            // 句柄在同一把锁内刚查到，理论上必存在；仍按「不存在就静默返回」处理，
+            // 因为 FFI 边界上宁可少取消一次，也绝不 panic。
+            if let Some(op) = ops.get(&id) {
+                op.cancel.store(true, Ordering::Relaxed);
+            }
         }
     })
 }
@@ -2158,6 +2181,129 @@ pub extern "C" fn ff_content_index_stats() -> *mut c_char {
     ffi_catch_ptr(|| rust_string_to_c(crate::core::content_index::stats_json()))
 }
 
+/// Return the DB path the content index was initialized with, or NULL when
+/// it has not been initialized yet. Borrowed pointer valid for the process
+/// lifetime; do not free.
+#[no_mangle]
+pub extern "C" fn ff_content_index_db_path() -> *const c_char {
+    ffi_catch_const_ptr(|| match CONTENT_INDEX_DB_PATH.get() {
+        Some(p) => CString::new(p.as_bytes())
+            .map(|c| c.into_raw() as *const c_char)
+            .unwrap_or(ptr::null()),
+        None => ptr::null(),
+    })
+}
+
+/// Frees a string produced by `ff_content_index_db_path` (it allocates).
+#[no_mangle]
+pub extern "C" fn ff_content_index_db_path_free(p: *mut c_char) {
+    ffi_catch_void(|| {
+        if !p.is_null() {
+            // SAFETY: the pointer must come from `ff_content_index_db_path`,
+            // which is the only producer of this allocation.
+            unsafe { drop(CString::from_raw(p)) };
+        }
+    })
+}
+
+// ── Hybrid content retrieval (schema v2) ───────────────────────────
+
+/// C-compatible hybrid-search hit. Strings are borrowed for the duration of
+/// the callback: the Rust side drops them as soon as it returns.
+#[repr(C)]
+pub struct FFHybridHit {
+    pub path: *mut c_char,
+    pub name: *mut c_char,
+    pub size: u64,
+    pub modified: i64,
+    /// Fused RRF score (higher is better).
+    pub score: f32,
+    /// Best cosine similarity over the document chunks (0.0 when absent).
+    pub vector_score: f32,
+    /// 0-based FTS5 rank, or -1 when only the vector arm matched.
+    pub lexical_rank: i64,
+    /// Leading text of the best-matching chunk.
+    pub snippet: *mut c_char,
+}
+
+/// Callback for hybrid-search hits.
+pub type FFHybridHitCallback = extern "C" fn(hit: *const FFHybridHit, user_data: *mut c_void);
+
+/// Run a hybrid (lexical + local vector, RRF-fused) content query.
+///
+/// Fully offline: the vector arm is a deterministic hashed embedding computed
+/// in-process, so no model file or network access is involved. Non-ready
+/// state returns `FF_ERR_NOT_FOUND` exactly like `ff_content_index_query`.
+#[no_mangle]
+pub extern "C" fn ff_content_index_hybrid_query(
+    query: *const c_char,
+    max_results: usize,
+    callback: FFHybridHitCallback,
+    user_data: *mut c_void,
+) -> c_int {
+    ffi_catch_int(|| {
+        if query.is_null() {
+            set_last_error("query is null".to_string());
+            return FF_ERR_INVALID_PATH;
+        }
+        if crate::core::content_index::status() != crate::core::content_index::Status::Ready {
+            set_last_error("content index not ready".to_string());
+            return FF_ERR_NOT_FOUND;
+        }
+        let query_str = unsafe {
+            match CStr::from_ptr(query).to_str() {
+                Ok(s) => s,
+                Err(_) => {
+                    set_last_error("query is not valid UTF-8".to_string());
+                    return FF_ERR_INVALID_PATH;
+                }
+            }
+        };
+        let db_path = match CONTENT_INDEX_DB_PATH.get() {
+            Some(p) => p.clone(),
+            None => {
+                set_last_error("content index not initialized".to_string());
+                return FF_ERR_NOT_FOUND;
+            }
+        };
+        let cap = if max_results == 0 { 500 } else { max_results };
+
+        let mut cb = |hit: crate::core::content_index::HybridHit| {
+            let path_c = CString::new(hit.path.as_bytes()).ok();
+            let name_c = CString::new(hit.name.as_bytes()).ok();
+            let snippet_c = CString::new(hit.snippet.as_bytes()).ok();
+            let raw = FFHybridHit {
+                path: path_c.as_ref().map(|c| c.as_ptr() as *mut c_char).unwrap_or(ptr::null_mut()),
+                name: name_c.as_ref().map(|c| c.as_ptr() as *mut c_char).unwrap_or(ptr::null_mut()),
+                size: hit.size,
+                modified: hit.modified,
+                score: hit.score,
+                vector_score: hit.vector_score,
+                lexical_rank: hit.lexical_rank.map(|r| r as i64).unwrap_or(-1),
+                snippet: snippet_c.as_ref().map(|c| c.as_ptr() as *mut c_char).unwrap_or(ptr::null_mut()),
+            };
+            callback(&raw, user_data);
+        };
+
+        match crate::core::content_index::hybrid_query(&db_path, query_str, cap, &mut cb) {
+            Ok(()) => {
+                clear_last_error();
+                FF_OK
+            }
+            Err(e) => {
+                set_last_error(format!("hybrid query failed: {}", e));
+                FF_ERR_GENERIC
+            }
+        }
+    })
+}
+
+/// Dimensionality of the local embedding vector (for buffer sizing).
+#[no_mangle]
+pub extern "C" fn ff_content_index_embedding_dim() -> c_int {
+    ffi_catch_int(|| crate::core::content_index::EMBED_DIM as c_int)
+}
+
 // ── Batch Rename & Organize ────────────────────────────────────────
 
 /// C-compatible batch rename item.
@@ -3115,6 +3261,185 @@ pub extern "C" fn ff_generate_tags(path: *const c_char) -> *mut c_char {
 
         let json = crate::core::tags::tags_to_json(&tags);
         rust_string_to_c(json)
+    })
+}
+
+
+// ── v0.8.1 Task 4.2 · folder_sync / archive_ops ─────────────────────
+
+/// 比对两个目录树，返回 JSON（`Vec<SyncDiffEntry>` + 摘要）。
+///
+/// 返回的 C 字符串必须用 `ff_free_string()` 释放。失败时返回 NULL，
+/// 具体原因在 `ff_last_error()`。
+///
+/// JSON 形状：
+/// `{"entries":[{"relative_path":"a.txt","status":"left_only","left_size":3,"right_size":null,
+///   "is_directory":false}],"summary":{"left_only":1,...},"actionable":1}`
+#[no_mangle]
+pub extern "C" fn ff_folder_sync_diff(left: *const c_char, right: *const c_char) -> *mut c_char {
+    ffi_catch_ptr(|| {
+        if left.is_null() || right.is_null() {
+            set_last_error("left/right path is null".to_string());
+            return ptr::null_mut();
+        }
+        let left_str = match unsafe { CStr::from_ptr(left) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("left path is not valid UTF-8".to_string());
+                return ptr::null_mut();
+            }
+        };
+        let right_str = match unsafe { CStr::from_ptr(right) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("right path is not valid UTF-8".to_string());
+                return ptr::null_mut();
+            }
+        };
+
+        let entries = match crate::core::folder_sync::compare(
+            std::path::Path::new(left_str),
+            std::path::Path::new(right_str),
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                set_last_error(e);
+                return ptr::null_mut();
+            }
+        };
+        let summary = crate::core::folder_sync::SyncSummary::from(&entries);
+
+        let payload = serde_json::json!({
+            "entries": entries.iter().map(|e| serde_json::json!({
+                "relative_path": e.relative_path,
+                "status": e.status.as_str(),
+                "left_size": e.left_size,
+                "right_size": e.right_size,
+                "is_directory": e.is_directory,
+            })).collect::<Vec<_>>(),
+            "summary": {
+                "left_only": summary.left_only,
+                "right_only": summary.right_only,
+                "left_newer": summary.left_newer,
+                "right_newer": summary.right_newer,
+                "mismatch": summary.mismatch,
+                "identical": summary.identical,
+            },
+            "actionable": summary.actionable_count(),
+        });
+        rust_string_to_c(payload.to_string())
+    })
+}
+
+/// 零解压列出 zip 内容，返回 JSON 数组。必须用 `ff_free_string()` 释放。
+#[no_mangle]
+pub extern "C" fn ff_archive_list(zip_path: *const c_char) -> *mut c_char {
+    ffi_catch_ptr(|| {
+        if zip_path.is_null() {
+            set_last_error("zip path is null".to_string());
+            return ptr::null_mut();
+        }
+        let path = match unsafe { CStr::from_ptr(zip_path) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("zip path is not valid UTF-8".to_string());
+                return ptr::null_mut();
+            }
+        };
+        match crate::core::archive_ops::list_zip(std::path::Path::new(path)) {
+            Ok(entries) => {
+                let json = serde_json::json!(entries.iter().map(|e| serde_json::json!({
+                    "name": e.name,
+                    "size": e.size,
+                    "is_directory": e.is_directory,
+                })).collect::<Vec<_>>());
+                rust_string_to_c(json.to_string())
+            }
+            Err(e) => {
+                set_last_error(e);
+                ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// 把若干路径打包成 zip。`sources_json` 是 JSON 字符串数组，`destination` 是输出 zip 路径。
+///
+/// - Returns: 成功打包的文件条目数（负数表示失败，原因见 `ff_last_error()`）。
+#[no_mangle]
+pub extern "C" fn ff_archive_create(sources_json: *const c_char, destination: *const c_char) -> c_int {
+    ffi_catch_int(|| {
+        if sources_json.is_null() || destination.is_null() {
+            set_last_error("sources/destination is null".to_string());
+            return FF_ERR_INVALID_PATH;
+        }
+        let sources_str = match unsafe { CStr::from_ptr(sources_json) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("sources JSON is not valid UTF-8".to_string());
+                return FF_ERR_INVALID_PATH;
+            }
+        };
+        let dest_str = match unsafe { CStr::from_ptr(destination) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("destination is not valid UTF-8".to_string());
+                return FF_ERR_INVALID_PATH;
+            }
+        };
+        let paths: Vec<String> = match serde_json::from_str(sources_str) {
+            Ok(v) => v,
+            Err(e) => {
+                set_last_error(format!("sources JSON 解析失败: {}", e));
+                return FF_ERR_INVALID_PATH;
+            }
+        };
+        let sources: Vec<std::path::PathBuf> = paths.iter().map(std::path::PathBuf::from).collect();
+        match crate::core::archive_ops::create_zip(&sources, std::path::Path::new(dest_str)) {
+            Ok(n) => n as c_int,
+            Err(e) => {
+                set_last_error(e);
+                FF_ERR_GENERIC
+            }
+        }
+    })
+}
+/// T04（Plan 07）· 整包解压 FFI：返回解出的文件数，失败返回 -1 并写 last_error。
+///
+/// 为什么单独一个 FFI 而不是复用 ff_archive_list + 逐条 extract：
+/// 逐条解需要 N 次 FFI 跨越 + N 次开包（中央目录重读），大包会慢一个量级；
+/// 而且「某条失败要不要继续」的策略必须留在 Rust 侧统一（见 extract_zip_all 注释）。
+#[no_mangle]
+pub extern "C" fn ff_archive_extract(zip_path: *const c_char, dest_dir: *const c_char) -> c_int {
+    ffi_catch_int(|| {
+        if zip_path.is_null() || dest_dir.is_null() {
+            set_last_error("zip_path/dest_dir is null".to_string());
+            return FF_ERR_INVALID_PATH;
+        }
+        let zip_str = match unsafe { CStr::from_ptr(zip_path) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("zip_path is not valid UTF-8".to_string());
+                return FF_ERR_INVALID_PATH;
+            }
+        };
+        let dest_str = match unsafe { CStr::from_ptr(dest_dir) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("dest_dir is not valid UTF-8".to_string());
+                return FF_ERR_INVALID_PATH;
+            }
+        };
+        match crate::core::archive_ops::extract_zip_all(
+            std::path::Path::new(zip_str),
+            std::path::Path::new(dest_str),
+        ) {
+            Ok(n) => n as c_int,
+            Err(e) => {
+                set_last_error(e);
+                FF_ERR_GENERIC
+            }
+        }
     })
 }
 

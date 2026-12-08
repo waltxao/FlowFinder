@@ -116,6 +116,14 @@ else
     DERIVED_DATA_ARGS=(SYMROOT="$BUILD_DIR/DerivedData/Build/Products" OBJROOT="$BUILD_DIR/DerivedData/Build/Intermediates")
 fi
 
+# M00（2026-12-02）：SwiftPM 克隆包与下载缓存统一外置，打包过程不再往内置盘写 .build。
+# FF_CACHE_ROOT 由 Makefile 导出；单独调用本脚本时也有默认值。
+FF_CACHE_ROOT="${FF_CACHE_ROOT:-/Volumes/Iris-Data/FF-Cache}"
+SPM_ARGS=(
+    -clonedSourcePackagesDirPath "${SPM_SOURCE_PACKAGES:-$FF_CACHE_ROOT/SourcePackages}"
+    -packageCachePath "${SPM_CACHE:-$FF_CACHE_ROOT/SPMCache}"
+)
+
 # --- [1/5] 编译 Rust core（Debug）------------------------------------------
 echo ""
 echo "=== [1/5] 编译 Rust core（Debug）==="
@@ -133,6 +141,7 @@ xcodebuild \
     "${XCODEBUILD_SELECTOR[@]}" \
     -configuration "$CONFIGURATION" \
     "${DERIVED_DATA_ARGS[@]}" \
+    "${SPM_ARGS[@]}" \
     MARKETING_VERSION="$VERSION" \
     CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
     ARCHS=arm64 \

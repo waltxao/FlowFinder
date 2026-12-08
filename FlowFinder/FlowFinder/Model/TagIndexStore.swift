@@ -2,14 +2,6 @@ import Foundation
 
 // MARK: - 通知名
 
-extension Notification.Name {
-    /// 侧栏标签列表变化（新增/改名/删除后广播，供侧栏与详情栏重建）
-    static let sidebarTagsDidRefresh = Notification.Name("SidebarTagsDidRefresh")
-    /// 某个标签被删除（携带 name），用于解除正在生效的标签筛选
-    static let sidebarTagsDidRemoveTag = Notification.Name("SidebarTagsDidRemoveTag")
-    /// 文件标签变化（取消/打上标签后广播）
-    static let fileTagsDidChange = Notification.Name("FileTagsDidChange")
-}
 
 /// 标签 → 路径 的本地索引。
 ///
@@ -176,10 +168,19 @@ final class TagIndexStore {
             "version": Self.schemaVersion,
             "tags": tagsObject
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload,
-                                                     options: [.sortedKeys]) else { return }
+        let data: Data
+        do {
+            data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        } catch {
+            FFLog.error("TagIndexStore 序列化失败: \(error)", log: FFLog.bridge)
+            return
+        }
         // 原子写：避免中途崩溃留下半截 JSON
-        try? data.write(to: fileURL, options: .atomic)
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            FFLog.error("TagIndexStore 写盘失败 \(fileURL.path): \(error)", log: FFLog.bridge)
+        }
     }
 
     private func load() {
@@ -325,7 +326,7 @@ extension TagIndexStore {
         shared.collectPaths(forTagNamed: tagName, includeSpotlight: true) { paths in
             guard !paths.isEmpty else {
                 DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .fileTagsDidChange, object: nil)
+                    ffNotify(name: .fileTagsDidChange, object: nil)
                     completion?()
                 }
                 return
@@ -342,7 +343,7 @@ extension TagIndexStore {
                     _ = TagBridge.shared.setTags(tags, path: path)
                 }
                 DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .fileTagsDidChange, object: nil)
+                    ffNotify(name: .fileTagsDidChange, object: nil)
                     completion?()
                 }
             }
@@ -421,7 +422,7 @@ final class TagCatalog {
         store.delete(named: current.name)
         TagIndexStore.mutateTag(oldName: current.name, newName: nil,
                                 newColor: nil, includeSpotlight: includeSpotlight)
-        NotificationCenter.default.post(name: .sidebarTagsDidRemoveTag, object: nil,
+        ffNotify(name: .sidebarTagsDidRemoveTag, object: nil,
                                         userInfo: ["name": current.name])
     }
 
@@ -445,7 +446,7 @@ final class TagCatalog {
                 _ = TagBridge.shared.addTag(tag, path: path)
             }
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .fileTagsDidChange, object: nil)
+                ffNotify(name: .fileTagsDidChange, object: nil)
                 completion?()
             }
         }
@@ -458,7 +459,7 @@ final class TagCatalog {
                 _ = TagBridge.shared.removeTagByName(name, path: path)
             }
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .fileTagsDidChange, object: nil)
+                ffNotify(name: .fileTagsDidChange, object: nil)
                 completion?()
             }
         }
@@ -471,7 +472,7 @@ final class TagCatalog {
                 _ = TagBridge.shared.setTags([], path: path)
             }
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .fileTagsDidChange, object: nil)
+                ffNotify(name: .fileTagsDidChange, object: nil)
                 completion?()
             }
         }
@@ -505,7 +506,7 @@ extension TagIndexStore {
                     if TagBridge.shared.setTags(mutated, path: path) { changed += 1 }
                 }
                 DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .fileTagsDidChange, object: nil)
+                    ffNotify(name: .fileTagsDidChange, object: nil)
                     completion?(TagMutationSummary(changed: changed, skippedPaths: skipped.sorted()))
                 }
             }

@@ -26,12 +26,27 @@ final class FeatureCoordinatorRegistry {
     var registeredToolIDs: Set<FFToolTabID> { Set(features.keys) }
 }
 
-/// 设置页（B1 唯一接入的工具页）。
+/// 设置页（B1 首个接入的工具页）。
 final class SettingsFeatureCoordinator: FeatureCoordinating {
     let toolID: FFToolTabID = .settings
 
     @discardableResult
     func open(in window: WindowCoordinator) -> Bool {
         window.openToolTab(.settings)
+    }
+}
+
+/// 通用工具页路由协调器：按 toolID 把打开动作转给指定窗口。
+/// L1 第三轴（§5.21）用同一协议把标签/查重/任务/预览/欢迎逐批接入注册表。
+final class ToolRoutingFeatureCoordinator: FeatureCoordinating {
+    let toolID: FFToolTabID
+
+    init(toolID: FFToolTabID) {
+        self.toolID = toolID
+    }
+
+    @discardableResult
+    func open(in window: WindowCoordinator) -> Bool {
+        window.openToolTab(toolID)
     }
 }

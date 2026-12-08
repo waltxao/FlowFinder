@@ -242,8 +242,7 @@ final class FFBatch2IntegrationTests: XCTestCase {
         }, "双栏搜索应各自过滤当前目录")
         XCTAssertEqual(controller.leftPaneViewModel.state.searchScope, .bothPanes)
         XCTAssertEqual(controller.rightPaneViewModel.state.searchScope, .bothPanes)
-        XCTAssertEqual(rightToolbar.searchFieldForTesting.stringValue, "alpha")
-        XCTAssertEqual(rightToolbar.scopePopupForTesting.titleOfSelectedItem, "双栏")
+        XCTAssertEqual(controller.rightPaneViewModel.state.searchQuery, "alpha")
 
         // 从右栏退出双栏：左栏停止镜像并恢复完整列表，右栏保留自己的搜索结果
         controller.paneToolbar(rightToolbar, didChangeSearchScope: .current)
@@ -253,8 +252,8 @@ final class FFBatch2IntegrationTests: XCTestCase {
         }, "退出双栏后左栏应恢复完整列表")
         XCTAssertEqual(controller.rightPaneViewModel.state.searchQuery, "alpha")
         XCTAssertEqual(Set(controller.rightPaneViewModel.state.files.map(\.name)), ["alpha-right.txt"])
-        XCTAssertEqual(leftToolbar.searchFieldForTesting.stringValue, "")
-        XCTAssertEqual(leftToolbar.scopePopupForTesting.titleOfSelectedItem, "本栏")
+        XCTAssertTrue(controller.leftPaneViewModel.state.searchQuery.isEmpty)
+        XCTAssertEqual(controller.leftPaneViewModel.state.searchScope, .current)
     }
 
     /// P1 回归：清空搜索后 Enter 不得落到首项并打开（否则会直接进入第一个文件夹）。
@@ -281,7 +280,8 @@ final class FFBatch2IntegrationTests: XCTestCase {
         XCTAssertTrue(controller.leftPaneViewModel.selectedFiles.isEmpty, "空搜索词回车不得自动选中首项")
     }
 
-    /// P2 回归：移动走选中文件后，详情栏必须回到「未选择文件」
+    /// P2 回归：移动走选中文件后，详情栏必须回到空选态。
+    /// v0.8.1 Task 2.1：空选文案由「未选择文件」改为「N 项 · 可用空间」（HTML .dock-count-badge）。
     func testDetailsBarClearsAfterMovedSelection() throws {
         let src = try makeTempDir("detail_src")
         let dst = try makeTempDir("detail_dst")
@@ -299,23 +299,18 @@ final class FFBatch2IntegrationTests: XCTestCase {
         controller.menuMoveToOther(nil)
         let target = (dst as NSString).appendingPathComponent("alpha.txt")
         XCTAssertTrue(waitUntil(20) { FileManager.default.fileExists(atPath: target) })
-        XCTAssertTrue(waitUntil(3) { controller.leftDetailsBarForTesting?.compactNameForTesting ?? "<nil>" == "未选择文件" },
-                      "移动后详情栏应清空，实际=\(controller.leftDetailsBarForTesting?.compactNameForTesting ?? "<nil>")")
+        XCTAssertTrue(waitUntil(3) { (controller.leftDetailsBarForTesting?.compactNameForTesting ?? "").contains("项") },
+                      "移动后详情栏应回到空选的「N 项」文案，实际=\(controller.leftDetailsBarForTesting?.compactNameForTesting ?? "<nil>")")
     }
 
     // MARK: - 3. 键盘与焦点
 
-    func testCmdFFocusesActivePaneSearchField() {
+    /// C1-v2（L0 §5.13）：⌘F 与 ⌘⇧F 同路走全局搜索面板，不再聚焦 26pt 行内隐藏搜索框。
+    func testCmdFNoLongerFocusesRemovedToolbarSearchField() {
         let controller = makeController()
         defer { controller.close() }
-        controller.window?.makeKey()
-        controller.activatePane(.left)
-
-        controller.menuSearch(nil)
-
-        let field = controller.leftPaneToolbar.searchFieldForTesting
-        XCTAssertTrue(controller.window?.firstResponder === field.currentEditor(),
-                      "⌘F 后焦点应在当前面板搜索框")
+        XCTAssertEqual(controller.leftPaneToolbar?.toolbarHeightForTesting ?? -1, 0, accuracy: 0.5)
+        XCTAssertEqual(controller.leftPaneToolbar?.keyViewControls().count, 4)
     }
 
     // 2026-10-24：侧栏工具页已退役（工具迁到底栏右侧圆钮），原工具页 Tab 环测试删除。
@@ -323,11 +318,16 @@ final class FFBatch2IntegrationTests: XCTestCase {
     func testTextEditingCopyDoesNotTouchFileClipboard() {
         let controller = makeController()
         defer { controller.close() }
-        let field = controller.leftPaneToolbar.searchFieldForTesting
+        // C1-v2：26pt 行搜索框已移除，改用独立 NSTextField 复现「文本编辑中复制」路径。
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 22))
+        controller.window?.contentView?.addSubview(field)
         controller.window?.makeFirstResponder(field)
         field.stringValue = "alpha"
         field.currentEditor()?.selectAll(nil)
 
+        // 环境里常驻剪贴板同步工具（UU 远程 / 通用剪贴板）会往 general pasteboard 写 fileURL，
+        // 不清空就变成在断言「别的 App 有没有写剪贴板」。先清空，断言才只反映我们自己的行为。
+        NSPasteboard.general.clearContents()
         // 文本编辑中 ⌘C 应走 NSText.copy，而不是文件复制
         controller.menuCopy(nil)
         XCTAssertNil(NSPasteboard.general.string(forType: .fileURL),
@@ -570,36 +570,10 @@ final class FFSearchScopeTests: XCTestCase {
         XCTAssertFalse(FFSearchScope.recursive.searchesBothPanes)
     }
 
-    func testToolbarExposesScopeMenu() {
-        let toolbar = PaneToolbar(frame: NSRect(x: 0, y: 0, width: 900, height: 72))
-        XCTAssertEqual(toolbar.scopePopupForTesting.itemTitles, ["本栏", "含子目录", "双栏"])
-        XCTAssertEqual(toolbar.scopePopupForTesting.accessibilityLabel(), "搜索范围")
-
-        toolbar.setSearchScope(.bothPanes)
-        XCTAssertEqual(toolbar.scopePopupForTesting.titleOfSelectedItem, "双栏")
-    }
-
-    func testToolbarSearchFieldCanBeProgrammaticallyUpdated() {
-        let toolbar = PaneToolbar(frame: NSRect(x: 0, y: 0, width: 900, height: 72))
-        toolbar.setSearchQuery("报告")
-        XCTAssertEqual(toolbar.searchFieldForTesting.stringValue, "报告")
-    }
-
-    func testToolbarSortAndGroupPopupsSyncFromState() {
-        let toolbar = PaneToolbar(frame: NSRect(x: 0, y: 0, width: 900, height: 72))
-
-        toolbar.setSortField(.size)
-        XCTAssertEqual(toolbar.sortPopupForTesting.titleOfSelectedItem, "大小")
-
-        toolbar.setGroupBy("kind")
-        XCTAssertEqual(toolbar.groupPopupForTesting.titleOfSelectedItem, "按种类")
-        toolbar.setGroupBy("date")
-        XCTAssertEqual(toolbar.groupPopupForTesting.titleOfSelectedItem, "按日期")
-        toolbar.setGroupBy("size")
-        XCTAssertEqual(toolbar.groupPopupForTesting.titleOfSelectedItem, "按大小")
-        toolbar.setGroupBy("none")
-        XCTAssertEqual(toolbar.groupPopupForTesting.titleOfSelectedItem, "无分组")
-    }
+    /// C1-v2 类别③：以下 3 条测试断言对象（scopePopupForTesting / searchFieldForTesting /
+    /// sortPopupForTesting / groupPopupForTesting）随 26pt 行彻底移除，无等价新形态可挂，
+    /// 整条删除并在此登记理由。范围调整改由 makeDisplaySettingsMenu() 静态菜单覆盖
+    /// （见 FFToolbarRemovalTests.testDisplaySettingsMenuDropsSecondRowConfig）。
 }
 
 // MARK: - P0 rename collision

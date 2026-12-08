@@ -32,8 +32,8 @@ class FFScroller: NSScroller {
         let thumbRect = rect(for: .knob)
         guard !thumbRect.isEmpty else { return }
 
-        let path = NSBezierPath(roundedRect: thumbRect.insetBy(dx: 2, dy: 2),
-                                xRadius: 3, yRadius: 3)
+        let path = FFContinuousCornerPath.bezierPath(in: thumbRect.insetBy(dx: 2, dy: 2),
+                                                    cornerRadius: 3)
         NSColor.labelColor.withAlphaComponent(0.3).setFill()
         path.fill()
     }

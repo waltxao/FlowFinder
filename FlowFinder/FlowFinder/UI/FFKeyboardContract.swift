@@ -6,6 +6,10 @@ enum FFShortcutAction: String, CaseIterable, Hashable {
     case back, forward, up, focusLeft, focusRight
     case nextTab, previousTab, search, globalSearch, duplicateScan
     case copyToOther, moveToOther, settings
+    /// v0.8.1 Task 2.3：40pt 全宽 AI 语义检索 / 命令输入条（架构文档 §7.5）。
+    case aiCommand
+    /// v0.8.1 Task 4.3：内置终端抽屉（架构文档 §2.4，⌘'）。
+    case terminalDrawer
 }
 
 struct FFShortcut: Equatable {
@@ -63,6 +67,12 @@ enum FFKeyboardContract {
             return .init(key: "x", modifiers: [.command, .shift], display: "⌘⇧X")
         case .settings:
             return .init(key: ",", modifiers: [.command], display: "⌘,")
+        case .aiCommand:
+            // v0.8.1 Task 2.3：⌘K 从「连接服务器…」让位给 AI 输入条（见 MainMenu 同轮改绑）。
+            return .init(key: "k", modifiers: [.command], display: "⌘K")
+        case .terminalDrawer:
+            // v0.8.1 Task 4.3：⌘' 开合内置终端抽屉（架构 §2.4）。
+            return .init(key: "'", modifiers: [.command], display: "⌘'")
         }
     }
 

@@ -4,12 +4,14 @@ import XCTest
 
 final class FFAccessibilityTests: XCTestCase {
 
-    func testToolbarConfigButtonHasAccessibilityLabel() {
-        UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey)
-        let toolbar = PaneToolbar(frame: NSRect(x: 0, y: 0, width: 600, height: 72))
-        XCTAssertEqual(toolbar.displaySettingsButton.accessibilityLabel(), "显示设置")
-        XCTAssertFalse(toolbar.displaySettingsButton.toolTip?.isEmpty ?? true)
-        XCTAssertFalse(toolbar.displaySettingsButton.isHidden)
+    /// C1-v2：26pt 行按钮整体移除，配置入口改到静态菜单；断言菜单不再含「第二行显示」。
+    func testDisplaySettingsMenuDropsRow2Config() {
+        let toolbar = PaneToolbar(frame: NSRect(x: 0, y: 0, width: 600, height: 26))
+        let titles = toolbar.makeDisplaySettingsMenu().items.map(\.title)
+        XCTAssertFalse(titles.contains("第二行显示"))
+        XCTAssertTrue(titles.contains("显示隐藏文件"))
+        XCTAssertTrue(titles.contains("搜索范围"))
+        XCTAssertTrue(titles.contains("显示列"))
     }
 
     func testDetailsCardDarkPaletteMeetsContrast() {
@@ -30,14 +32,11 @@ final class FFAccessibilityTests: XCTestCase {
         XCTAssertGreaterThan(light.inputBorder.alphaComponent, 0.3)
         XCTAssertGreaterThan(light.hairline.alphaComponent, 0.3)
 
-        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: 240))
-        bar.appearance = NSAppearance(named: .darkAqua)
-        bar.update(with: [FileEntry(path: "/tmp/a.txt", name: "a.txt", isDirectory: false)])
-        bar.setTierForTesting(.large)
-        bar.refreshThemeColors()
-
-        XCTAssertEqual(bar.largeHandleHairlineAlphaForTesting, 0.12, accuracy: 0.02)
-        XCTAssertEqual(bar.largeDescBorderAlphaForTesting, 0.14, accuracy: 0.02)
+        // E06 第二段（2026-11-28）：旧 AppKit 展开卡（拉手发丝线 / 说明框描边）已退场，
+        // 245pt 卡的这两处描边由 SwiftUI 详情大卡绘制，绝对 alpha 不再由 AppKit 决定；
+        // 本用例继续守住「同一套 palette 的深浅两条阈值」这一真值。
+        XCTAssertLessThanOrEqual(dark.hairline.alphaComponent, 0.13)
+        XCTAssertLessThanOrEqual(dark.inputBorder.alphaComponent, 0.15)
     }
 
     func testHitTargetsMeetDesktopMinimum() {

@@ -1,0 +1,239 @@
+import SwiftUI
+import AppKit
+
+/// Q03（2026-12-03 用户裁定·搜索重构）：顶栏原地搜索的**轻量下拉**。
+///
+/// 为什么不做居中模态浮层：用户按 ⌘⇧F 时视线在顶栏，弹一个盖住整个窗口的
+/// 搜索面板会把「我现在在哪个目录、旁边有哪些卡」全部抹掉。这里只垂落一张
+/// 360pt 宽的玻璃卡：两组结果（已打开卡片优先 + 全盘快速匹配），点一条就跳过去，
+/// 回车或点底部才升格成独立搜索卡片（那时才需要完整的结果列表与筛选器）。
+
+/// 下拉里的一行。
+struct FFTopBarSearchHit: Identifiable, Equatable {
+    enum Kind: Equatable {
+        /// 当前窗口已打开的卡片（按标题命中）。
+        case openCard
+        /// 全盘快速匹配的文件 / 目录。
+        case diskItem
+    }
+
+    let id: String
+    let kind: Kind
+    let title: String
+    let subtitle: String
+    let symbolName: String
+    /// 磁盘命中项的完整路径（卡片命中项为 nil）。
+    let path: String?
+    /// 卡片命中项对应的卡 id。
+    let cardID: UUID?
+
+    init(id: String,
+         kind: Kind,
+         title: String,
+         subtitle: String,
+         symbolName: String,
+         path: String? = nil,
+         cardID: UUID? = nil) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.symbolName = symbolName
+        self.path = path
+        self.cardID = cardID
+    }
+}
+
+/// 下拉的数据模型：两组结果 + 检索中标记。
+@MainActor
+final class FFTopBarSearchDropdownModel: ObservableObject {
+    /// 全盘快速匹配最多显示几条（再多就该升格了）。
+    static let maxDiskHits = 6
+
+    @Published var query: String = ""
+    @Published var cardHits: [FFTopBarSearchHit] = []
+    @Published var diskHits: [FFTopBarSearchHit] = []
+    @Published var isSearching = false
+
+    /// 有没有任何可点的结果（决定底部「升格」是否高亮）。
+    var hasHits: Bool { !cardHits.isEmpty || !diskHits.isEmpty }
+
+    func reset() {
+        query = ""
+        cardHits = []
+        diskHits = []
+        isSearching = false
+    }
+}
+
+/// 顶栏搜索下拉的视觉层。
+struct FFTopBarSearchDropdownSwiftUIView: View {
+    @ObservedObject var model: FFTopBarSearchDropdownModel
+    var onPick: (FFTopBarSearchHit) -> Void = { _ in }
+    var onPromote: () -> Void = {}
+    /// P0-4（Plan 09 · M1）：把**卡片的真实内容高度**回传给控制器。
+    /// 控制器据此异步设 NSPanel 高度（上限 480pt），彻底消灭 120pt 裁切。
+    var onContentHeightChange: (CGFloat) -> Void = { _ in }
+
+    /// P0-4（Plan 09 · M1）：面板几何真源 —— 卡片宽、透明阴影画布、内容高度上限。
+    ///
+    /// 三处 P0 的第三处（黑色硬方框）根因就在这里：旧实现卡片 `.shadow(radius: 18)`
+    /// 画在**等宽 360pt 的 NSPanel** 里，panel 内容视图铺满且不透明，投影一溢出就被
+    /// 窗口边界裁成四条黑边。现在卡片四周留 `shadowCanvas` 的纯透明画布，
+    /// NSPanel 尺寸 = 卡片 + 两侧画布，投影有地方落，边缘不再是方的。
+    static let cardWidth: CGFloat = 360
+    static let shadowCanvas: CGFloat = 28
+    /// P0-4 第二处（120pt 裁切）：内容高度上限，超出走内部滚动而不是被窗口切掉。
+    static let maxCardHeight: CGFloat = 480
+
+    private var labelColor: Color { Color(nsColor: .labelColor) }
+    private var secondaryColor: Color { Color(nsColor: .secondaryLabelColor) }
+
+    var body: some View {
+        // P0-4（Plan 09 · M1）：三层结构 —— 透明阴影画布 → 玻璃圆角卡 → 可滚动内容。
+        //
+        // 旧实现把 `.shadow(radius: 18)` 直接挂在「铺满 NSPanel 的卡片」上：panel 是
+        // 等宽 360pt 且不透明，投影一溢出就被窗口边界裁成四条黑边（真机读作「黑色方框」）。
+        // 现在外层 `.padding(shadowCanvas)` 留出纯透明画布，阴影落在画布上、不被窗口切；
+        // 卡片本体仍是清透液态玻璃 16pt 圆角。
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.query.isEmpty {
+                        hintRow
+                    } else if !model.hasHits {
+                        emptyRow
+                    } else {
+                        if !model.cardHits.isEmpty {
+                            groupHeader("当前窗口已打开卡片")
+                            ForEach(model.cardHits) { hit in row(hit) }
+                        }
+                        if !model.diskHits.isEmpty {
+                            groupHeader("全盘快速匹配")
+                            ForEach(model.diskHits) { hit in row(hit) }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // 内容超过 maxCardHeight 时走上面的 ScrollView，绝不被窗口高度切掉
+            // （旧实现 panel 高度停在 120pt，第二组结果整块看不见）。
+            .frame(maxHeight: Self.maxCardHeight)
+            // 滚动条交给系统 overlay 样式，不额外画粗条。
+            .scrollIndicators(.never)
+            Divider().opacity(0.5)
+            promoteRow
+        }
+        .padding(.vertical, 8)
+        .frame(width: Self.cardWidth)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+        )
+        .shadow(color: Color.black.opacity(0.18), radius: 18, y: 8)
+        // P0-4：把卡片内容高度回传给控制器（异步，只报不含画布的内容高度）。
+        // 用 GeometryReader 的后置 overlay 形式而不是改布局：卡片量出来多高就报多高，
+        // 不参与尺寸求解，避免「报告高度 → 改窗口高度 → 再布局」的自激循环。
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { onContentHeightChange(proxy.size.height) }
+                    .onChange(of: proxy.size.height) { _, newValue in
+                        onContentHeightChange(newValue)
+                    }
+            }
+        )
+        // 透明画布：卡片四周各留 shadowCanvas，投影有地方落，NSPanel 边缘不再是硬方框。
+        .padding(Self.shadowCanvas)
+    }
+
+    private var hintRow: some View {
+        Text("输入关键词，先在本窗口已打开的卡片里找，再到整台 Mac 上找。")
+            .font(.system(size: 11.5))
+            .foregroundStyle(secondaryColor)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var emptyRow: some View {
+        HStack(spacing: 8) {
+            if model.isSearching {
+                ProgressView().controlSize(.small)
+                Text("正在搜索…")
+            } else {
+                Image(systemName: "magnifyingglass")
+                Text("没有匹配项，按回车在独立搜索卡片里看全部")
+            }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(secondaryColor)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func groupHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(secondaryColor)
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+    }
+
+    private func row(_ hit: FFTopBarSearchHit) -> some View {
+        Button {
+            onPick(hit)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: hit.symbolName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(secondaryColor)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(hit.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(labelColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(hit.subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(secondaryColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var promoteRow: some View {
+        Button(action: onPromote) {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 11.5))
+                Text("在搜索卡片中打开（查看全部与筛选）")
+                    .font(.system(size: 11.5, weight: .medium))
+                Spacer(minLength: 0)
+                Text("↵")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(secondaryColor)
+            }
+            // Plan 09.4 · P2-1：底部链接改用**应用强调色**（FFAccent.current），
+            // 不再走系统 Color.accentColor —— 用户把强调色改成红/绿后，
+            // 这里是全仓唯一还留着一处系统蓝的地方，与其它高亮色打架。
+            .foregroundStyle(Color(nsColor: FFAccent.current))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("topBar.searchPromote")
+    }
+}

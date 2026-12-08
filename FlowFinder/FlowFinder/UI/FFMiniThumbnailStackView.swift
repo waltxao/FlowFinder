@@ -111,16 +111,16 @@ final class FFMiniThumbnailStackView: NSView {
                 img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
                 NSGraphicsContext.restoreGraphicsState()
                 // 圆角边框
-                let border = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+                let border = FFContinuousCornerPath.bezierPath(in: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
                 NSColor.separatorColor.setStroke()
                 border.lineWidth = 0.5
                 border.stroke()
             } else {
                 // 缩略图未就绪：画浅色占位
-                let placeholder = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+                let placeholder = FFContinuousCornerPath.bezierPath(in: rect, cornerRadius: 4)
                 NSColor.quaternaryLabelColor.withAlphaComponent(0.15).setFill()
                 placeholder.fill()
-                let border = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+                let border = FFContinuousCornerPath.bezierPath(in: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
                 NSColor.separatorColor.setStroke()
                 border.lineWidth = 0.5
                 border.stroke()

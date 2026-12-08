@@ -140,7 +140,7 @@ public class DuplicateScanWindowController: NSWindowController {
         resultsPane.layer?.backgroundColor = NSColor.clear.cgColor
 
         sectionHeader = NSTextField(labelWithString: "就绪")
-        sectionHeader.font = NSFont.systemFont(ofSize: 11)
+        sectionHeader.font = FFDesign.Text.sm
         sectionHeader.textColor = NSColor.secondaryLabelColor
         sectionHeader.translatesAutoresizingMaskIntoConstraints = false
 
@@ -316,7 +316,7 @@ public class DuplicateScanWindowController: NSWindowController {
         emptyStateTitleLabel = title
 
         let subtitle = NSTextField(wrappingLabelWithString: "选择扫描路径和条件，然后开始查找重复文件。")
-        subtitle.font = NSFont.systemFont(ofSize: 12)
+        subtitle.font = FFDesign.Text.caption
         subtitle.textColor = .secondaryLabelColor
         subtitle.alignment = .center
         subtitle.maximumNumberOfLines = 2
@@ -366,7 +366,7 @@ public class DuplicateScanWindowController: NSWindowController {
     /// 与系统 NSBox/工具栏视觉一致）；卡片式预览面板同理。
     private func makeSolidContainer(cornerRadius: CGFloat = 0) -> NSView {
         let view = FFSolidSurfaceView(color: .controlBackgroundColor)
-        view.layer?.cornerRadius = cornerRadius
+        view.layer?.ff_applyContinuousCorner(cornerRadius)
         view.layer?.cornerCurve = .continuous
         // 不设置 masksToBounds：避免裁剪容器内内容
         return view
@@ -379,7 +379,7 @@ public class DuplicateScanWindowController: NSWindowController {
         let toolbar = makeSolidContainer()
 
         let pathLabel = NSTextField(labelWithString: "扫描路径:")
-        pathLabel.font = NSFont.systemFont(ofSize: 12)
+        pathLabel.font = FFDesign.Text.caption
         pathLabel.textColor = NSColor.secondaryLabelColor
         pathLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -437,7 +437,7 @@ public class DuplicateScanWindowController: NSWindowController {
         let strip = makeSolidContainer()
 
         let modeLabel = NSTextField(labelWithString: "扫描方式:")
-        modeLabel.font = NSFont.systemFont(ofSize: 12)
+        modeLabel.font = FFDesign.Text.caption
         modeLabel.textColor = NSColor.labelColor
         modeLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -447,7 +447,7 @@ public class DuplicateScanWindowController: NSWindowController {
         scanModeSegmented.translatesAutoresizingMaskIntoConstraints = false
 
         let typeLabel = NSTextField(labelWithString: "文件类型:")
-        typeLabel.font = NSFont.systemFont(ofSize: 12)
+        typeLabel.font = FFDesign.Text.caption
         typeLabel.textColor = NSColor.labelColor
         typeLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -457,7 +457,7 @@ public class DuplicateScanWindowController: NSWindowController {
         fileTypePopup.translatesAutoresizingMaskIntoConstraints = false
 
         let minSizeLabel = NSTextField(labelWithString: "最小大小:")
-        minSizeLabel.font = NSFont.systemFont(ofSize: 12)
+        minSizeLabel.font = FFDesign.Text.caption
         minSizeLabel.textColor = NSColor.labelColor
         minSizeLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -488,17 +488,17 @@ public class DuplicateScanWindowController: NSWindowController {
         let bar = makeSolidContainer()
 
         summaryLabel = NSTextField(labelWithString: "0 组 · 0 个文件")
-        summaryLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        summaryLabel.font = FFDesign.Font.system(12, weight: .medium)
         summaryLabel.textColor = NSColor.labelColor
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
 
         selectionCountLabel = NSTextField(labelWithString: "已选择 0 个文件待删除")
-        selectionCountLabel.font = NSFont.systemFont(ofSize: 12)
+        selectionCountLabel.font = FFDesign.Text.caption
         selectionCountLabel.textColor = NSColor.secondaryLabelColor
         selectionCountLabel.translatesAutoresizingMaskIntoConstraints = false
 
         spaceLabel = NSTextField(labelWithString: "可释放 0 KB")
-        spaceLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        spaceLabel.font = FFDesign.Text.baseSemibold
         spaceLabel.textColor = NSColor.systemGreen
         spaceLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -553,7 +553,7 @@ public class DuplicateScanWindowController: NSWindowController {
         progressIndicator.translatesAutoresizingMaskIntoConstraints = false
 
         statusLabel = NSTextField(labelWithString: "就绪")
-        statusLabel.font = NSFont.systemFont(ofSize: 11)
+        statusLabel.font = FFDesign.Text.sm
         statusLabel.textColor = NSColor.secondaryLabelColor
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -583,12 +583,21 @@ public class DuplicateScanWindowController: NSWindowController {
     // MARK: - Public API
 
     public func showWindow() {
+        // L1 第三轴批 1：内容视图可能已被工具标签借走，先归还再弹独立窗。
+        FFDuplicateScanToolPage.shared.detach()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
 
+    /// L1 第三轴批 1：工具标签页复用内容视图时预填扫描路径（不弹独立窗）。
+    func prepareScanPath(_ path: String) {
+        guard !path.isEmpty, pathField != nil else { return }
+        setScanPath(URL(fileURLWithPath: path))
+    }
+
     /// 打开扫描窗口并预填当前目录（来自活动面板）。
     public func showWindow(scanPath: String) {
+        FFDuplicateScanToolPage.shared.detach()
         // 先加载窗口，pathField 在 windowDidLoad 后才存在。
         showWindow(nil)
         if !isScanning {
@@ -877,7 +886,7 @@ public class DuplicateScanWindowController: NSWindowController {
         spaceLabel.stringValue = "可释放 \(FFByteText.format(Int64(totalReleasableSpace)))"
         confirmDeleteButton.isEnabled = !allDeleteFilePaths.isEmpty
         confirmDeleteButton.toolTip = allDeleteFilePaths.isEmpty
-            ? "先勾选要删除的重复文件：点右侧的 ✕ 把该文件标为删除"
+            ? "先勾选要删除的重复文件：点右侧的关闭钮把该文件标为删除"
             : "永久删除已标记的 \(allDeleteFilePaths.count) 个文件（不可撤销）"
         clearSelectionButton.isEnabled = !allDeleteFilePaths.isEmpty
         selectDuplicatesButton?.isEnabled = !duplicateGroups.isEmpty

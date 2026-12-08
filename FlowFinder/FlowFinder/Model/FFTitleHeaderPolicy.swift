@@ -8,10 +8,12 @@ enum FFTitleHeaderMode: Equatable {
 }
 
 enum FFTitleHeaderPolicy {
-    /// 单栏文件标签：滚动 ≤ 24pt 显示完整大标题，超过后收成 32pt 紧凑标题；
-    /// 双栏/工具标签：标题区隐藏，路径由 26pt 工具栏的面包屑承担。
+    /// 文件标签（L0 §5.11 第四轴 D）：单栏与双栏完全同构——
+    /// 滚动 ≤ 24pt 显示完整大标题，超过后收成 32pt 紧凑标题；每栏按自身滚动量独立计算。
+    /// 工具标签：标题区隐藏。
+    /// `isSinglePane` 保留为每栏上下文参数，不再影响显示模式（双栏 hidden 分支已废除）。
     static func mode(content: FFTabContent, isSinglePane: Bool, scrollOffset: CGFloat) -> FFTitleHeaderMode {
-        guard content.isFiles, isSinglePane else { return .hidden }
+        guard content.isFiles else { return .hidden }
         return max(0, scrollOffset) > FFMainWindowMetrics.titleCollapseThreshold ? .collapsed : .hero
     }
 

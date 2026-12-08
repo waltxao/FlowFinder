@@ -11,11 +11,11 @@ final class FFTagChipView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 9
+        layer?.ff_applyContinuousCorner(9)
         layer?.borderWidth = 1
 
         dot.wantsLayer = true
-        dot.layer?.cornerRadius = 3
+        dot.layer?.ff_applyContinuousCorner(3)
         dot.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dot)
 

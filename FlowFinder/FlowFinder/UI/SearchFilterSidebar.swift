@@ -78,18 +78,26 @@ class SearchFilterSidebar: NSView {
         mainStack.detachesHiddenViews = false
         mainStack.translatesAutoresizingMaskIntoConstraints = false
         mainStack.edgeInsets = NSEdgeInsets(top: 12, left: 0, bottom: 12, right: 0)
-        scrollView.documentView = mainStack
+        // P6：翻转容器——过滤条件不足一屏时会沉到侧栏底部。
+        let flippedHost = FFFlippedDocumentView()
+        flippedHost.translatesAutoresizingMaskIntoConstraints = false
+        flippedHost.addSubview(mainStack)
+        scrollView.documentView = flippedHost
 
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            // mainStack 宽度跟随 clipView
-            mainStack.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            mainStack.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
-            mainStack.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            mainStack.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+            // 翻转容器跟随 clipView，mainStack 再钉满容器。
+            flippedHost.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+            flippedHost.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
+            flippedHost.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            flippedHost.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+            mainStack.leadingAnchor.constraint(equalTo: flippedHost.leadingAnchor),
+            mainStack.trailingAnchor.constraint(equalTo: flippedHost.trailingAnchor),
+            mainStack.topAnchor.constraint(equalTo: flippedHost.topAnchor),
+            mainStack.bottomAnchor.constraint(equalTo: flippedHost.bottomAnchor),
         ])
 
         rebuildConditionsSection()
@@ -219,7 +227,7 @@ class SearchFilterSidebar: NSView {
             let dot = NSView()
             dot.wantsLayer = true
             dot.layer?.backgroundColor = color.cgColor
-            dot.layer?.cornerRadius = 4
+            dot.layer?.ff_applyContinuousCorner(4)
             dot.translatesAutoresizingMaskIntoConstraints = false
             dot.widthAnchor.constraint(equalToConstant: 8).isActive = true
             dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
@@ -229,7 +237,7 @@ class SearchFilterSidebar: NSView {
         // 复选框（NSSwitch 紧凑型，14x14 视觉）
         let toggle = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         toggle.state = state ? .on : .off
-        toggle.font = NSFont.systemFont(ofSize: 12)
+        toggle.font = FFDesign.Text.caption
         toggle.translatesAutoresizingMaskIntoConstraints = false
         toggle.target = SearchFilterActionTarget.shared
         toggle.action = #selector(SearchFilterActionTarget.toggleChanged(_:))
@@ -238,12 +246,13 @@ class SearchFilterSidebar: NSView {
         // 计数药丸（可选）
         if let count = count {
             let pill = NSTextField(labelWithString: "\(count)")
-            pill.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+            pill.font = FFDesign.Font.system(10, weight: .medium)
             pill.textColor = NSColor.secondaryLabelColor
             pill.alignment = .center
             pill.wantsLayer = true
-            pill.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
-            pill.applySquircleCornerRadius(7)
+            pill.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor.withAlphaComponent(0.6),
+                                                       in: effectiveAppearance)
+            pill.applyContinuousCorner(7)
             pill.translatesAutoresizingMaskIntoConstraints = false
             pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 18).isActive = true
             pill.heightAnchor.constraint(equalToConstant: 14).isActive = true

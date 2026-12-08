@@ -34,7 +34,7 @@ final class FFPanelView: NSView {
         self.cornerRadius = cornerRadius
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = cornerRadius
+        layer?.ff_applyContinuousCorner(cornerRadius)
         layer?.borderWidth = 1
         layer?.masksToBounds = true
     }
@@ -64,7 +64,7 @@ final class FFPanelView: NSView {
         layer.backgroundColor = bgColor
         layer.borderWidth = showsBorder ? 1 : 0
         layer.borderColor = borderColor
-        layer.cornerRadius = cornerRadius
+        layer.ff_applyContinuousCorner(cornerRadius)
     }
 
     /// 主题/外观变化时刷新（NSView 默认会在 appearance 变化时重新 updateLayer，
@@ -117,47 +117,49 @@ enum FFTabSilhouette {
               tab.minX - seam > panel.minX + panelCorner,
               tab.maxX + seam < panel.maxX - panelCorner
         else {
-            return NSBezierPath(roundedRect: panel, xRadius: panelCorner, yRadius: panelCorner)
+            return FFContinuousCornerPath.bezierPath(in: panel, cornerRadius: panelCorner)
         }
 
         let r = panelCorner
         let rc = tabCorner
         let path = NSBezierPath()
 
+        // K01：六个外凸圆角全部走连续曲率拼接，与卡片/面板自身的羊角螺线同一条曲线；
+        // 两处内凹接缝（seam fillet）是向内收的过渡弧，保持原有二次退化贝塞尔不动。
+        func corner(_ apex: NSPoint, _ arrival: NSPoint, _ departure: NSPoint, _ radius: CGFloat) {
+            path.line(to: FFContinuousCornerPath.cornerStart(apex: apex, arrival: arrival, radius: radius))
+            FFContinuousCornerPath.appendContinuousCorner(to: path, apex: apex,
+                                                          arrival: arrival, departure: departure,
+                                                          radius: radius)
+        }
+        let right: NSPoint = NSPoint(x: 1, y: 0)
+        let left: NSPoint = NSPoint(x: -1, y: 0)
+        let up: NSPoint = NSPoint(x: 0, y: 1)
+        let down: NSPoint = NSPoint(x: 0, y: -1)
+
         // 面板顶边左段 → 左内凹
-        path.move(to: NSPoint(x: panel.minX + r, y: panel.maxY))
+        path.move(to: FFContinuousCornerPath.cornerEnd(apex: NSPoint(x: panel.minX, y: panel.maxY),
+                                                       departure: right, radius: r))
         path.line(to: NSPoint(x: tab.minX - seam, y: panel.maxY))
         path.curve(to: NSPoint(x: tab.minX, y: panel.maxY + seam),
                    controlPoint1: NSPoint(x: tab.minX, y: panel.maxY),
                    controlPoint2: NSPoint(x: tab.minX, y: panel.maxY))
 
         // 标签左边 → 左上圆角 → 顶边 → 右上圆角 → 右边
-        path.line(to: NSPoint(x: tab.minX, y: tab.maxY - rc))
-        path.appendArc(withCenter: NSPoint(x: tab.minX + rc, y: tab.maxY - rc),
-                       radius: rc, startAngle: 180, endAngle: 90, clockwise: true)
-        path.line(to: NSPoint(x: tab.maxX - rc, y: tab.maxY))
-        path.appendArc(withCenter: NSPoint(x: tab.maxX - rc, y: tab.maxY - rc),
-                       radius: rc, startAngle: 90, endAngle: 0, clockwise: true)
+        corner(NSPoint(x: tab.minX, y: tab.maxY), down, right, rc)
+        corner(NSPoint(x: tab.maxX, y: tab.maxY), left, down, rc)
         path.line(to: NSPoint(x: tab.maxX, y: panel.maxY + seam))
 
         // 右内凹 → 面板顶边右段 → 右上圆角
         path.curve(to: NSPoint(x: tab.maxX + seam, y: panel.maxY),
                    controlPoint1: NSPoint(x: tab.maxX, y: panel.maxY),
                    controlPoint2: NSPoint(x: tab.maxX, y: panel.maxY))
-        path.line(to: NSPoint(x: panel.maxX - r, y: panel.maxY))
-        path.appendArc(withCenter: NSPoint(x: panel.maxX - r, y: panel.maxY - r),
-                       radius: r, startAngle: 90, endAngle: 0, clockwise: true)
+        corner(NSPoint(x: panel.maxX, y: panel.maxY), left, down, r)
 
         // 右边 → 右下圆角 → 底边 → 左下圆角 → 左边 → 左上圆角
-        path.line(to: NSPoint(x: panel.maxX, y: panel.minY + r))
-        path.appendArc(withCenter: NSPoint(x: panel.maxX - r, y: panel.minY + r),
-                       radius: r, startAngle: 0, endAngle: -90, clockwise: true)
-        path.line(to: NSPoint(x: panel.minX + r, y: panel.minY))
-        path.appendArc(withCenter: NSPoint(x: panel.minX + r, y: panel.minY + r),
-                       radius: r, startAngle: -90, endAngle: -180, clockwise: true)
-        path.line(to: NSPoint(x: panel.minX, y: panel.maxY - r))
-        path.appendArc(withCenter: NSPoint(x: panel.minX + r, y: panel.maxY - r),
-                       radius: r, startAngle: 180, endAngle: 90, clockwise: true)
+        corner(NSPoint(x: panel.maxX, y: panel.minY), up, left, r)
+        corner(NSPoint(x: panel.minX, y: panel.minY), right, up, r)
+        corner(NSPoint(x: panel.minX, y: panel.maxY), down, right, r)
         path.close()
         return path
     }
@@ -175,12 +177,21 @@ enum FFTabSilhouette {
         path.curve(to: NSPoint(x: tab.minX, y: baseline + seam),
                    controlPoint1: NSPoint(x: tab.minX, y: baseline),
                    controlPoint2: NSPoint(x: tab.minX, y: baseline))
-        path.line(to: NSPoint(x: tab.minX, y: tab.maxY - rc))
-        path.appendArc(withCenter: NSPoint(x: tab.minX + rc, y: tab.maxY - rc),
-                       radius: rc, startAngle: 180, endAngle: 90, clockwise: true)
-        path.line(to: NSPoint(x: tab.maxX - rc, y: tab.maxY))
-        path.appendArc(withCenter: NSPoint(x: tab.maxX - rc, y: tab.maxY - rc),
-                       radius: rc, startAngle: 90, endAngle: 0, clockwise: true)
+        // K01：标签两个上角同 composite，走连续曲率拼接。
+        path.line(to: FFContinuousCornerPath.cornerStart(apex: NSPoint(x: tab.minX, y: tab.maxY),
+                                                        arrival: NSPoint(x: 0, y: -1), radius: rc))
+        FFContinuousCornerPath.appendContinuousCorner(to: path,
+                                                      apex: NSPoint(x: tab.minX, y: tab.maxY),
+                                                      arrival: NSPoint(x: 0, y: -1),
+                                                      departure: NSPoint(x: 1, y: 0),
+                                                      radius: rc)
+        path.line(to: FFContinuousCornerPath.cornerStart(apex: NSPoint(x: tab.maxX, y: tab.maxY),
+                                                        arrival: NSPoint(x: -1, y: 0), radius: rc))
+        FFContinuousCornerPath.appendContinuousCorner(to: path,
+                                                      apex: NSPoint(x: tab.maxX, y: tab.maxY),
+                                                      arrival: NSPoint(x: -1, y: 0),
+                                                      departure: NSPoint(x: 0, y: -1),
+                                                      radius: rc)
         path.line(to: NSPoint(x: tab.maxX, y: baseline + seam))
         path.curve(to: NSPoint(x: tab.maxX + seam, y: baseline),
                    controlPoint1: NSPoint(x: tab.maxX, y: baseline),
@@ -232,40 +243,65 @@ final class FFActivePaneBorderView: NSView {
     /// 点击穿透：只做视觉提示，不参与事件分发
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// 是否仍在本视图画描边。
+    ///
+    /// 2026-12-01 H07 真机取证：本视图的描边矩形 = `bounds.insetBy(8)`，
+    /// 与卡片自身 frame 完全重合，而 `FFWorkspaceCardView.applyAppearance()`
+    /// 已按焦点态在**同一条矩形**上画 1pt 强调描边。两条描边叠画，
+    /// 在 2x 屏上合成一条 2px、alpha 0.65×0.50 的高饱和紫线（实测 (215,174,244)），
+    /// 明显重于设计稿的 `--card-focus-border: rgba(0,102,204,0.40)`。
+    /// 焦点描边自此只由卡片自身承担（H03「纯净纸面 + 1pt 强调描边 + 外投影」），
+    /// 本视图保留 API 与常量（`edgeOutset` / `cornerRadius` / `edgeHeight` 仍被
+    /// 布局与契约测试引用），但不再落笔。
+    static let drawsStroke = false
+
     override func draw(_ dirtyRect: NSRect) {
-        // B2 §3.5：活动面板 1.5pt 强调色描边（外扩 8pt 留白内），与微光叠加。
+        guard Self.drawsStroke else { return }
         let card = bounds.insetBy(dx: Self.edgeOutset, dy: Self.edgeOutset)
         guard card.width > 4, card.height > 4 else { return }
-        let path = NSBezierPath(roundedRect: card,
-                                xRadius: Self.cornerRadius,
-                                yRadius: Self.cornerRadius)
-        FFAccent.current.withAlphaComponent(0.65).setStroke()
+        let path = FFContinuousCornerPath.bezierPath(in: card,
+                                                    cornerRadius: Self.cornerRadius)
+        FFAccent.current.withAlphaComponent(Self.strokeAlpha(isDark: isDarkAppearance)).setStroke()
         path.lineWidth = FFMainWindowMetrics.focusRingWidth
         path.stroke()
     }
+
+    /// 描边透明度（对齐设计稿 `--card-focus-border`）。当前 `drawsStroke == false`
+    /// 不参与绘制，保留为契约常量与后续复用的真源。
+    static func strokeAlpha(isDark: Bool) -> CGFloat { isDark ? 0.48 : 0.40 }
+
+    /// 当前外观是否为深色（用于选描边透明度）。
+    private var isDarkAppearance: Bool {
+        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
 }
 
-/// 活动面板的柔和边缘光：原生 layer 阴影，不画描边。
-/// 阴影向下偏移，让底部/左右更明显、顶部尽量弱；颜色统一取应用强调色。
+/// 活动面板的边缘提示：**已退役填充式光晕**（H07 真机缺陷）。
+///
+/// 2026-12-01 真机取证（lldb 活进程二分）：面板 container 挂上本阴影后，
+/// `shadowPath` 的 inset 8pt 圆角矩形被 CoreAnimation 当成 alpha 蒙版，
+/// 强调色**整块填满**卡片矩形；而卡片纸面是 0.90–0.96 alpha 的半透明白，
+/// 于是浅色态整条卡头浮出一层紫带（实测 (240,224,251)），深色态整片发蓝。
+/// 把全窗 `layer.shadowOpacity` 清零后同一批像素立刻回到纯白，根因确凿。
+///
+/// 活动面板的提示现在只由两处承担，与计划 H03「焦点区分回归纯净纸面 +
+/// 1pt 强调描边 + 外投影」一致：
+/// 1. `FFActivePaneBorderView.draw` 的 1.5pt 强调色描边（alpha 0.40 浅 / 0.48 深，见 `strokeAlpha(isDark:)`）；
+/// 2. `FFWorkspaceCardView` 自身按焦点态给的 1.0pt 描边与外投影。
+/// 本 API 保留（调用点与旧断言仍引用），但不再产生任何可见像素。
 enum FFPaneGlow {
     static func apply(to view: NSView, active: Bool, color: NSColor = FFAccent.current) {
         guard let layer = view.layer else { return }
-        let spec = FFGlowSpec.standard
-        layer.masksToBounds = false
-        layer.shadowColor = color.cgColor
-        layer.shadowOpacity = active ? Float(spec.opacity * 0.62) : 0
-        layer.shadowRadius = spec.blurRadius + 4
-        // 负 y = 向下偏移，顶部光更少；底部/左右形成柔和光晕。
-        layer.shadowOffset = CGSize(width: 0, height: -5)
-        updateShadowPath(for: view)
+        _ = active
+        _ = color
+        layer.shadowOpacity = 0
+        layer.shadowPath = nil
     }
 
     static func updateShadowPath(for view: NSView) {
         guard let layer = view.layer, layer.shadowOpacity > 0 else { return }
-        layer.shadowPath = CGPath(roundedRect: view.bounds.insetBy(dx: 8, dy: 8),
-                                  cornerWidth: FFVisualTokens.Radius.panel,
-                                  cornerHeight: FFVisualTokens.Radius.panel,
-                                  transform: nil)
+        layer.shadowPath = FFContinuousCornerPath.cgPath(in: view.bounds.insetBy(dx: 8, dy: 8),
+                                                         cornerRadius: FFVisualTokens.Radius.panel)
     }
 }
 
@@ -449,6 +485,10 @@ final class FFGradientLabelView: NSView {
                 let attrs = CTRunGetAttributes(run) as NSDictionary
                 // CTRun 一定带字体属性（上面的 attributed 已设 .font），CF 桥接用强制转换
                 guard let fontRef = attrs[kCTFontAttributeName] else { continue }
+                // N01：CTRun 理论上必带字体属性，但 CF 桥接失败不该让整条绘制链崩溃。
+                // CTFont 是 CF 类型，`as?` 会被编译器判为「恒成功」而拒绝；先按 CFTypeID
+                // 校验真实类型再取值，是 Core Foundation 唯一无歧义的安全路径。
+                guard CFGetTypeID(fontRef as CFTypeRef) == CTFontGetTypeID() else { continue }
                 let runFont = fontRef as! CTFont
                 var glyphs = [CGGlyph](repeating: 0, count: count)
                 var positions = [CGPoint](repeating: .zero, count: count)

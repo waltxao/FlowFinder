@@ -2001,7 +2001,11 @@ final class SmartFolderTests: XCTestCase {
         XCTAssertEqual(SmartFolderDisplay.paneTitle(path: folder.url.path, smartFolder: folder),
                        "报表 · 智能")
         XCTAssertEqual(SmartFolderDisplay.paneTitle(path: "/Users/me/文档", smartFolder: nil), "文档")
-        XCTAssertEqual(SmartFolderDisplay.paneTitle(path: "/", smartFolder: nil), "Macintosh HD")
+        // N00（2026-12-02）：根目录标题统一走 `FileManager.displayName(atPath: "/")`，
+        // 不再硬编码 "Macintosh HD"（本机卷名是 Iris，硬编码会让侧栏与卡片头不同源）。
+        XCTAssertEqual(SmartFolderDisplay.paneTitle(path: "/", smartFolder: nil),
+                       FFVolumeDisplayName.root)
+        XCTAssertFalse(FFVolumeDisplayName.root.isEmpty, "根卷显示名不得为空")
 
         // 详情栏只接受目录安全路径：智能文件夹给 `.savedSearch` 所在目录。
         XCTAssertEqual(SmartFolderDisplay.detailsDirectoryPath(path: folder.url.path,

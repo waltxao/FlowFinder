@@ -31,64 +31,53 @@ enum FFArchiveInfo {
         return count > 0 ? count : nil
     }
 }
-
-/// 详情栏三档高度（2026-10-23 重做）。
-enum FFDetailsTier: Double, Equatable {
-    case collapsed = 54
-    case standard = 132
-    case large = 240
+/// 详情栏两档高度（v0.8.1 Task 2.1：三档 54 / 156 / 240 → 两档 44 / 245）。
+/// 44pt 药丸 r=22；245pt 详情卡 r=18。真源数值来自 `FFDockLayoutContract`，此处只做枚举封装。
+enum FFDetailsTier: Double, Equatable, CaseIterable {
+    case collapsed = 44
+    case expanded = 245
 
     var height: CGFloat { CGFloat(rawValue) }
 }
 
-/// 三档状态机：点击在「折叠 ↔ 上次展开档」之间切换；拖动松手按中点吸附。
+/// 两档状态机：点击在「折叠 ↔ 展开」之间切换；拖动松手按中点吸附。
 struct FFDetailsBarTierState {
     private(set) var tier: FFDetailsTier
-    private(set) var lastExpanded: FFDetailsTier
 
-    init(tier: FFDetailsTier = .collapsed, lastExpanded: FFDetailsTier = .standard) {
+    init(tier: FFDetailsTier = .collapsed) {
         self.tier = tier
-        self.lastExpanded = lastExpanded == .collapsed ? .standard : lastExpanded
     }
 
-    /// 点击小白条：折叠 → 上次展开档；已展开 → 记住当前档并折叠。
+    /// 点击小白条：折叠 → 展开；已展开 → 折叠。
     @discardableResult
     mutating func click() -> FFDetailsTier {
-        if tier == .collapsed {
-            tier = lastExpanded
-        } else {
-            lastExpanded = tier
-            tier = .collapsed
-        }
+        tier = (tier == .collapsed) ? .expanded : .collapsed
         return tier
     }
 
-    /// 拖动松手：按中点吸附，并更新上次展开档。
+    /// 拖动松手：按中点吸附到最近一档。
     @discardableResult
     mutating func snap(to height: CGFloat, paneHeight: CGFloat) -> FFDetailsTier {
         let next = FFDetailsLayoutPolicy.snapTier(forHeight: height, paneHeight: paneHeight)
         tier = next
-        if next != .collapsed { lastExpanded = next }
         return next
     }
 }
 
 enum FFDetailsLayoutPolicy {
-    static let defaultIconSize: CGFloat = 64
+    static let defaultIconSize: CGFloat = 96
     static let minimumIconSize: CGFloat = 48
     /// 2026-10-23 重做：图标上限 96 → 200（D-04a）。
     static let maximumIconSize: CGFloat = 200
-    /// 2026-10-21 Phase 4：展开高度 132–300，默认 132。
+    /// 2026-10-21 Phase 4：展开高度上限（保留给滚动/单列判定使用）。
     static let defaultExpandedHeight: CGFloat = 132
     static let minimumExpandedHeight: CGFloat = 132
     static let maximumExpandedHeight: CGFloat = 300
-    /// 三档高度（2026-10-23 D-02）。
-    static let standardExpandedHeight: CGFloat = 132
-    static let largeExpandedHeight: CGFloat = 240
-    /// 中点吸附阈值（D-08）：<93 收起；93–186 标准；≥186 大档。
-    static let collapseSnapThreshold: CGFloat = 93
-    static let largeSnapThreshold: CGFloat = 186
-    /// 上次展开档记忆 key（跨会话）。
+    /// 两档吸附阈值：44 + (245 − 44) / 2 = 144.5（L0 §5.10 G5③ 的中点吸附口径）。
+    static let snapThreshold: CGFloat = 144.5
+    /// 展开卡预览框边长 82pt（HTML .dock-preview-box 82×82，v0.8.1 Task 2.1）。
+    static let expandedPreviewEdge: CGFloat = 82
+    /// 历史档位记忆 key（v0.8.1 起两档，仅保留 key 以免旧偏好读取报错）。
     static let lastExpandedTierKey = "FFDetailsBarLastExpandedTier"
     /// 左侧预览列宽 96–232，默认 132（上限 200 → 232，D-04a）。
     static let defaultPreviewColumnWidth: CGFloat = 132
@@ -121,19 +110,17 @@ enum FFDetailsLayoutPolicy {
         min(maximumExpandedHeight, max(minimumExpandedHeight, height * 0.45))
     }
 
-    /// 大档实际高度：240，但不超过面板高 45%，且不低于标准档。
-    static func largeTierHeight(forPaneHeight height: CGFloat) -> CGFloat {
-        min(largeExpandedHeight, max(standardExpandedHeight, height * 0.45))
+    /// 展开档实际高度：固定 168pt（`FFDockLayoutContract.expandedHeight`），
+    /// 只在面板本身矮于 200pt 时按「面板高 − 32」收缩，避免卡片顶到窗口外。
+    static func expandedHeight(forPaneHeight height: CGFloat) -> CGFloat {
+        let fixed = FFDockLayoutContract.expandedHeight
+        guard height > 0 else { return fixed }
+        return max(FFDockLayoutContract.collapsedHeight, min(fixed, height - 32))
     }
 
-    /// 三档中点吸附（D-08 A）。
+    /// 两档中点吸附（v0.8.1 Task 2.1）。
     static func snapTier(forHeight height: CGFloat, paneHeight: CGFloat) -> FFDetailsTier {
-        if height < collapseSnapThreshold { return .collapsed }
-        let large = largeTierHeight(forPaneHeight: paneHeight)
-        if height >= largeSnapThreshold, large > standardExpandedHeight + 0.5 {
-            return .large
-        }
-        return .standard
+        height < snapThreshold ? .collapsed : .expanded
     }
 
     /// 图标实际边长：设定值 / 列宽上限 / 当前内容高上限三者取小（D-04a）。
@@ -147,7 +134,6 @@ enum FFDetailsLayoutPolicy {
     }
 
     /// 图标区宽度 = max(默认 132, 图标边长 + 32)，上限 232。
-    /// 保留默认 132 的呼吸感；图标变大时自动加宽，不会反过来卡住图标。
     static func iconColumnWidth(forEdge edge: CGFloat) -> CGFloat {
         min(maximumPreviewColumnWidth,
             max(defaultPreviewColumnWidth, edge + iconColumnPadding))
@@ -169,10 +155,5 @@ enum FFDetailsLayoutPolicy {
         let raw = defaults.object(forKey: FFUserDefaultsKeys.detailsPreviewSize) as? Double
         let value = raw.map { CGFloat($0) } ?? defaultIconSize
         return clampedIconSize(value)
-    }
-
-    /// 跨会话读取「上次展开档」：≥ 200 视为大档，否则标准档。
-    static func storedLastExpandedTier(defaults: UserDefaults = .standard) -> FFDetailsTier {
-        defaults.double(forKey: lastExpandedTierKey) >= 200 ? .large : .standard
     }
 }

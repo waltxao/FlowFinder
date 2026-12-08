@@ -169,6 +169,27 @@ final class FFAreaResolverControlTests: XCTestCase {
         XCTAssertEqual(FFAreaResolver.region(of: button), .panel,
                        "自绘药丸按钮必须自己声明区域，不能落进侧栏的拖窗口区")
     }
+
+    /// 真机缺陷（2026-11-25）：顶栏卡片药丸点上去毫无反应。
+    ///
+    /// FFPillHitView（旧 FFPillItemView 已随 M04 退役）早先没有声明区域时，向上第一个 FFRegionAware 是
+    /// FFGlobalTopBar.title → 决策表翻成 .dragWindow → 拖窗口的模态循环吞掉
+    /// mouseDown/mouseUp，药丸的 onSelect 永远不触发。
+    /// 这里钉住两件事：药丸自己声明 .panel；命中它得到的意图不是拖窗口。
+    func testCardPillDeclaresPanelRegionSoClickReachesOnSelect() {
+        let spec = FFPillSpec(id: "pill-1", title: "文档", isFocused: true, icon: .folder)
+        let pill = FFPillHitView(spec: spec, compact: false)
+        let topBar = FFRegionContainerView(region: .title)
+        topBar.addSubview(pill)
+
+        XCTAssertEqual(FFAreaResolver.region(of: pill), .panel,
+                       "顶栏药丸必须自己声明 .panel，否则会被顶栏的 .title 兜走")
+        XCTAssertNotEqual(FFAreaResolver.intent(for: pill, state: FFInteractionState()),
+                          .dragWindow,
+                          "点药丸不能翻成拖窗口，否则 mouseUp 被吞、onSelect 不触发")
+        XCTAssertEqual(FFAreaResolver.intent(for: pill, state: FFInteractionState()),
+                       .pressFeedback)
+    }
 }
 
 // MARK: - 标签重排的插入位置
@@ -241,10 +262,10 @@ final class FFTabReorderTests: XCTestCase {
 final class FFTopBarLayoutTests: XCTestCase {
 
     func testTitleBandAndTabMetrics() {
-        XCTAssertEqual(FFInteractionPolicy.titleBandHeight, 36)
+        XCTAssertEqual(FFInteractionPolicy.titleBandHeight, 42)
         XCTAssertEqual(FFInteractionPolicy.activeTabHeight, 30)
         XCTAssertEqual(FFInteractionPolicy.inactiveTabHeight, 26)
-        XCTAssertEqual(FFInteractionPolicy.tabTopGap, 6)
+        XCTAssertEqual(FFInteractionPolicy.tabTopGap, 12)
         XCTAssertEqual(FFInteractionPolicy.tabSeamFillet, 10)
         XCTAssertEqual(FFInteractionPolicy.tabInsetFromPanel, 26)
         XCTAssertEqual(FFInteractionPolicy.iconHitSize, 24)
@@ -255,22 +276,23 @@ final class FFTopBarLayoutTests: XCTestCase {
     }
 
     func testTopBarContentSharesEighteenPointCenterline() {
-        XCTAssertEqual(FFTopBarMetrics.centerline, 18, accuracy: 0.001)
-        // 标签框高 30、底边焊在栏底 → 框中心距顶部 21；内容上移 3pt 落到 18。
+        XCTAssertEqual(FFTopBarMetrics.centerline, 21, accuracy: 0.001)
+        // v0.8.1 Task 1.1：栏高 42，标签框高 30、底边焊在栏底 → 框中心距顶部 27；
+        // 内容再上移 6pt 落到 21（= 42 / 2，全栏共用中线）。
         let tabCenter = FFTabStripLayout.centerFromTop(
             bandHeight: FFTopBarMetrics.height,
             itemHeight: FFTopBarMetrics.tabHeight,
             bottomInset: 0
         )
-        XCTAssertEqual(tabCenter, 21, accuracy: 0.001)
-        XCTAssertEqual(tabCenter - FFTopBarMetrics.tabContentOffset, 18, accuracy: 0.001)
+        XCTAssertEqual(tabCenter, 27, accuracy: 0.001)
+        XCTAssertEqual(tabCenter - FFTopBarMetrics.tabContentOffset, 21, accuracy: 0.001)
 
         let plus = FFTabStripLayout.centerFromTop(
             bandHeight: FFTopBarMetrics.height,
             itemHeight: FFInteractionPolicy.topBarHitSize,
             bottomInset: FFInteractionPolicy.addButtonBottomInset
         )
-        XCTAssertEqual(plus, 18, accuracy: 0.001)
+        XCTAssertEqual(plus, 24, accuracy: 0.001)
     }
 
     func testTopBarSinglePaneTabGroupStartsAfterControls() {
@@ -323,6 +345,35 @@ final class FFTagPhase5Tests: XCTestCase {
         let url = dir.appendingPathComponent(name)
         FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
         return url.path
+    }
+
+    /// 有界轮询：等**文件上的真实 xattr** 收敛到期望颜色。
+    ///
+    /// 为什么需要（Plan 09.3 全量跑暴露的 flake 根因）：
+    /// `TagIndexStore.mutateTag` 是「后台队列逐文件写 xattr → 写完再 `ffNotify(.fileTagsDidChange)`」，
+    /// 而 `.fileTagsDidChange` 全仓有 **10 个产生点**（`TagSystem.postTagsDidChange`、
+    /// `TagIndexStore` 五处、侧栏、按钮动作层…），且 `TagCountService` 在后台浏览计数时
+    /// 也会顺手 `record` + 广播。全量跑时这些后台活动密集，`wait(for:)` 完全可能被
+    /// **别的来源**那次同名通知提前满足 —— 于是断言在本次 mutate 尚未落盘时就读了旧色。
+    /// 单独跑该类时后台安静，所以两次都是 8/8 全绿：这是「通知早于落盘」型的假绿。
+    ///
+    /// 修法：通知只当「可能有变化」的提示，真值一律回 xattr 读；在原有断言前加一次
+    /// 有界轮询。断言原文与语义不变，只是把「等」与「断」分开，代价是有上限的 5s。
+    private func waitForFileTags(path: String,
+                                 timeout: TimeInterval = 5,
+                                 _ predicate: ([Tag]) -> Bool,
+                                 file: StaticString = #filePath,
+                                 line: UInt = #line) -> [Tag] {
+        let deadline = Date().addingTimeInterval(timeout)
+        var latest = TagBridge.shared.getTags(path: path)
+        while !predicate(latest) && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            // 每一步都失效缓存：`TagService` 对 xattr 读结果做了 `NSCache`，
+            // 不失效会一直读到同一份旧快照（轮询等于空转）。
+            TagBridge.shared.invalidateCache(path: path)
+            latest = TagBridge.shared.getTags(path: path)
+        }
+        return latest
     }
 
     func testMultipleTagFiltersUseAndSemantics() {
@@ -413,7 +464,10 @@ final class FFTagPhase5Tests: XCTestCase {
         _ = TagCatalog.shared.rename(id: alpha.id, to: beta.name, includeSpotlight: false)
         wait(for: [fileChanged], timeout: 5)
 
-        let tags = TagBridge.shared.getTags(path: path)
+        // 通知只当提示，真值回 xattr 读（见 `waitForFileTags` 的 flake 说明）。
+        let tags = waitForFileTags(path: path) { tags in
+            tags.map(\.name) == [beta.name] && tags.first.map { TagColor.fromHex($0.color) } == .blue
+        }
         XCTAssertEqual(tags.map(\.name), [beta.name])
         XCTAssertEqual(tags.first.map { TagColor.fromHex($0.color) }, .blue,
                        "合并后文件标签必须采用目标标签颜色，实际 hex: \(tags.first?.color ?? "nil")")
@@ -432,7 +486,7 @@ final class FFTagPhase5Tests: XCTestCase {
         _ = TagCatalog.shared.rename(id: alpha.id, to: beta.name, includeSpotlight: false)
         wait(for: [fileChanged], timeout: 5)
 
-        let tags = TagBridge.shared.getTags(path: path)
+        let tags = waitForFileTags(path: path) { $0.first?.color == "" }
         XCTAssertEqual(tags.map(\.name), [beta.name])
         XCTAssertEqual(tags.first?.color, "", "合并进无色标签后，文件标签颜色必须为空（Finder 索引 0）")
 
@@ -455,7 +509,9 @@ final class FFTagPhase5Tests: XCTestCase {
         wait(for: [fileChanged], timeout: 5)
 
         XCTAssertEqual(TagCatalog.shared.tags.first?.color, "", "标签定义应改为无色")
-        XCTAssertEqual(TagBridge.shared.getTags(path: path).first?.color, "",
+        // 同上：定义改色与文件 xattr 落盘是两段异步，必须分别收敛。
+        let tags = waitForFileTags(path: path) { $0.first?.color == "" }
+        XCTAssertEqual(tags.first?.color, "",
                        "文件标签颜色必须为空（Finder 索引 0）")
     }
 }
@@ -594,6 +650,14 @@ final class FFBuildInfoTests: XCTestCase {
     func testDisplayVersionFollowsDateStampedRule() {
         XCTAssertEqual(FFBuildInfo.displayVersion(marketing: "0.8.0", build: "26102101", channel: "Beta"),
                        "0.8.0-26102101 Beta")
+    }
+
+    /// Task 0.1（v0.8.1 执行计划）：宿主 App 的营销版本必须是 0.8.1。
+    /// 测试 bundle 以 FlowFinder.app 为 TEST_HOST，Bundle.main 读到的就是
+    /// project.pbxproj 的 MARKETING_VERSION 注入 Info.plist 的 CFBundleShortVersionString。
+    func testHostAppMarketingVersionIs081() {
+        XCTAssertEqual(FFBuildInfo.marketingVersion, "0.8.1",
+                       "v0.8.1 执行计划 Task 0.1：MARKETING_VERSION 必须是 0.8.1")
     }
 
     /// R4-16 修订：关于页只显示构建时间，bundle 路径退出可见文案。

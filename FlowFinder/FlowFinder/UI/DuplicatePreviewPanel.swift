@@ -39,7 +39,7 @@ class DuplicatePreviewPanel: NSView {
         previewBox.translatesAutoresizingMaskIntoConstraints = false
 
         // 文件名
-        fileNameLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        fileNameLabel.font = FFDesign.Text.baseSemibold
         fileNameLabel.textColor = NSColor.labelColor
         fileNameLabel.lineBreakMode = .byTruncatingMiddle
         fileNameLabel.cell?.truncatesLastVisibleLine = true
@@ -80,7 +80,7 @@ class DuplicatePreviewPanel: NSView {
         contentStack.edgeInsets = NSEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
         addSubview(contentStack)
 
-        emptyLabel.font = NSFont.systemFont(ofSize: 12)
+        emptyLabel.font = FFDesign.Text.caption
         emptyLabel.textColor = FFVisualTokens.hint
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 2
@@ -157,12 +157,12 @@ class DuplicatePreviewPanel: NSView {
     /// 创建元数据行
     private func makeMetaRow(label: String, value: String) -> NSView {
         let labelField = NSTextField(labelWithString: label)
-        labelField.font = NSFont.systemFont(ofSize: 10)
+        labelField.font = FFDesign.Text.xs
         labelField.textColor = NSColor.tertiaryLabelColor
         labelField.translatesAutoresizingMaskIntoConstraints = false
 
         let valueField = NSTextField(labelWithString: value)
-        valueField.font = NSFont.systemFont(ofSize: 11)
+        valueField.font = FFDesign.Text.sm
         valueField.textColor = NSColor.labelColor
         valueField.translatesAutoresizingMaskIntoConstraints = false
 
@@ -180,27 +180,27 @@ class DuplicatePreviewPanel: NSView {
         return row
     }
 
-    /// 创建对比列表项（卡片样式，FFGlassView .component 背景）
+    /// 创建对比列表项（卡片样式，G05：原生玻璃卡片底）
     private func makeCompareItem(file: FFDuplicateFile, isFirst: Bool) -> NSView {
-        let card = FFGlassView(level: .component, cornerRadius: 4, decoration: .strokeOnly)
+        let card = FFGlassCardView(cornerRadius: 4)
         card.translatesAutoresizingMaskIntoConstraints = false
 
-        // 色块缩略图（16x16，按文件类型着色），使用超椭圆
-        let thumb = SquircleMaskedView()
+        // 色块缩略图（16x16，按文件类型着色），使用连续曲率
+        let thumb = FFContinuousCornerView()
         thumb.wantsLayer = true
         thumb.layer?.backgroundColor = colorForFile(file.name).cgColor
-        thumb.squircleRadius = 3
+        thumb.continuousCornerRadius = 3
         thumb.translatesAutoresizingMaskIntoConstraints = false
 
         let pathLabel = NSTextField(labelWithString: file.path)
-        pathLabel.font = NSFont.systemFont(ofSize: 10)
+        pathLabel.font = FFDesign.Text.xs
         pathLabel.textColor = NSColor.labelColor
         pathLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.cell?.truncatesLastVisibleLine = true
         pathLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let badge = NSTextField(labelWithString: isFirst ? "保留" : "删除")
-        badge.font = NSFont.systemFont(ofSize: 9, weight: .medium)
+        badge.font = FFDesign.Font.system(9, weight: .medium)
         badge.textColor = isFirst ? NSColor.systemGreen : NSColor.systemRed
         badge.translatesAutoresizingMaskIntoConstraints = false
 

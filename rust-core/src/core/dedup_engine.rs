@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::path::Path as StdPath;
 use std::sync::atomic::{AtomicBool, Ordering};
-use walkdir::WalkDir;
+use jwalk::WalkDir;
 
 /// 抽象事件发射器，解耦 core 层与上层 IPC。
 ///
@@ -181,7 +181,10 @@ pub fn run_scan(
     // ------------------------------------------------------------------
     let mut files: Vec<(String, u64)> = Vec::new();
     'collect: for root in &paths {
-        for entry in WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+        // jwalk：目录读取走 rayon 并行（查重最耗时的一步是海量 readdir + stat）。
+        // skip_hidden(false) 保持与旧 walkdir 一致——旧实现也没跳过隐藏文件。
+        let walker = WalkDir::new(root).skip_hidden(false);
+        for entry in walker.into_iter().filter_map(|e| e.ok()) {
             if is_cancelled() {
                 break 'collect;
             }

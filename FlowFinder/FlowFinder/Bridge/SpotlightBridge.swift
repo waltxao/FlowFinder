@@ -30,9 +30,7 @@ public final class SpotlightBridge {
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(queryDidUpdate(_:)),
-            name: .NSMetadataQueryDidFinishGathering,
-            object: metadataQuery
-        )
+            name: .NSMetadataQueryDidFinishGathering, object: metadataQuery)
 
         self.query = metadataQuery
         metadataQuery.start()

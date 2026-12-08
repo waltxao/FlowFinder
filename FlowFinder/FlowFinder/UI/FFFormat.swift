@@ -70,6 +70,41 @@ public enum FFFormat {
         return f
     }()
 
+    // MARK: - Finder 相对日期（H05）
+
+    /// 今天 / 昨天用中文相对词 + 24 小时制时分；其余按 `yyyy/M/d HH:mm`。
+    ///
+    /// 为什么不用 `dateCompact`：`10月18日 14:32` 在双栏 1400pt 下会与「大小」列挤在一起，
+    /// 而用户扫列表时 90% 只关心「今天改的 / 昨天改的」——把这两类压成两个词，
+    /// 剩下的日期用 Finder 同款斜杠格式，整列宽度直接省下 3~4 个字符。
+    private static let relativeTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    /// 绝对格式：2026/11/28 22:27（Finder 列表同款）。
+    private static let absoluteSlashFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy/M/d HH:mm"
+        return f
+    }()
+
+    /// 格式化日期（Finder 相对：`今天 21:17` / `昨天 22:27` / `2026/11/28 22:27`）。
+    public static func dateFinderRelative(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "今天 " + relativeTimeFormatter.string(from: date)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return "昨天 " + relativeTimeFormatter.string(from: date)
+        }
+        return absoluteSlashFormatter.string(from: date)
+    }
+
     /// 格式化日期（紧凑：当年省略年份并保留时间，跨年保留年份省略时间）
     ///
     /// 用途：列表「大小 · 修改时间」元信息列（`docs/PLAN-2026-10-19.md` §3.7）。

@@ -1,6 +1,6 @@
 import Foundation
 import AppKit
-import Combine
+import Defaults
 import os.log
 
 /// 外观模式枚举（任务 F11-3: 恢复三态 light/dark/system，修正 v0.6.5 T2 错误移除）
@@ -13,7 +13,7 @@ public enum AppearanceMode: Int, CaseIterable {
         switch self {
         case .light: return "浅色"
         case .dark: return "深色"
-        case .system: return "自动跟随系统"
+        case .system: return "跟随系统"
         }
     }
 
@@ -49,7 +49,11 @@ public final class ThemeManager: ObservableObject {
     /// 设置键名
     private let settingsKey = "appearance_mode"
 
-    public private(set) var currentMode: AppearanceMode = .light
+    /// T06（2026-11-26）：默认强制跟随系统。
+    ///
+    /// 此前默认 .light，冷启动必然先闪一次白再被用户偏好纠正；而「没有存过偏好」的
+    /// 兜底分支本来就是 .system，两处口径不一致。统一到 .system，与设计系统一致。
+    public private(set) var currentMode: AppearanceMode = .system
 
     /// 主题变更订阅者列表（多订阅者模式，避免单闭包互相覆盖）
     private var modeChangedHandlers: [(AppearanceMode) -> Void] = []
@@ -127,11 +131,23 @@ public final class ThemeManager: ObservableObject {
             let explicitAppearance = (mode == .system) ? nil : NSApp.appearance
             if #available(macOS 26.0, *), hasGlassEffect(in: window) {
                 window.appearance = explicitAppearance
-                let effectiveApp = explicitAppearance ?? NSApp.effectiveAppearance
+                // Q00 P0-2（2026-12-03 用户裁定·深浅外观分裂）：
+                // .system 下必须把 mainContainer 的外观一起解除锁定（nil），不能钉成
+                // `NSApp.effectiveAppearance` —— 钉死后系统随后切深浅色，mainContainer
+                // 及其子树仍按旧外观解析，于是「窗口跟着系统变、卡片正文不变」。
+                // 显式浅/深色时仍要钉，否则侧栏/顶栏/标签会按旧外观画（白底白字）。
                 if let mainContainer = findMainContainer(in: window) {
-                    mainContainer.appearance = effectiveApp
+                    mainContainer.appearance = explicitAppearance
                 }
-                window.contentView?.needsDisplay = true
+                // 玻璃底板自己在创建时被钉过 NSApp.appearance，不会跟随 applyMode；
+                // 不重钉就会出现「窗口深色、顶栏玻璃仍浅色」的分裂（真机 2026-11-25）。
+                if let root = window.contentView {
+                    repinGlassAppearances(in: root, to: explicitAppearance)
+                }
+                // 必须整树标脏：needsDisplay 只作用于接收者自己，子视图（侧栏行文字、
+                // 顶栏自绘圆钮图标）会继续显示上一次外观画出的像素（真机 2026-11-25：
+                // 切深色后侧栏文字对比度掉到约 1.1:1，肉眼等同消失）。
+                window.contentView?.ffRefreshAppearanceRecursively()
                 window.invalidateShadow()
                 continue
             }
@@ -140,12 +156,15 @@ public final class ThemeManager: ObservableObject {
             if let mainContainer = findMainContainer(in: window) {
                 mainContainer.appearance = explicitAppearance
             }
-            window.contentView?.needsDisplay = true
+            if let root = window.contentView {
+                repinGlassAppearances(in: root, to: explicitAppearance)
+            }
+            window.contentView?.ffRefreshAppearanceRecursively()
             window.invalidateShadow()
         }
 
-        // 刷新所有 FFGlassView 实例的玻璃令牌（噪声/高光/内阴影/tint）
-        FFGlassView.refreshAllInstances()
+        // G05：旧 FFGlassView 容器已无生产实例（卡片底改走 FFGlassCardView），
+        // 它自身的 appearance 由 viewDidChangeEffectiveAppearance 自动跟随，无需集中刷新。
 
         FFDebug.log("ThemeManager.applyMode: 即将发送 appearanceChanged 通知")
         notifyModeChanged(mode)
@@ -167,10 +186,29 @@ public final class ThemeManager: ObservableObject {
         )
     }
 
+    /// 真正的「内容宿主」contentView。
+    ///
+    /// 根因（真机 2026-11-25 缺陷 E）：FFWindowShape.install 会在最外面再套一层
+    /// FFWindowRootView（窗口圆角宿主），于是 window.contentView 既不是
+    /// NSGlassEffectView 也不是 containerView，下面 hasGlassEffect / findMainContainer
+    /// 的判断全部落空 —— 主题切换时 mainContainer 的 appearance 从来没被重设，
+    /// 一直停在冷启动那一刻的 aqua。窗口是 darkAqua、容器是 aqua，侧栏每行的
+    /// labelColor 按 aqua 解析成深色字，压在深色底上 = 文字消失（实测 1.09:1）。
+    /// 这里先把这层纯装饰的根容器剥掉，再按原有玻璃架构判断。
+    private func hostContentView(of window: NSWindow) -> NSView? {
+        var current = window.contentView
+        var guardCount = 0
+        while let view = current, view is FFWindowRootView, guardCount < 4 {
+            current = view.subviews.first
+            guardCount += 1
+        }
+        return current
+    }
+
     /// 检查窗口是否使用了 NSGlassEffectView（兼容新旧两种架构）
     private func hasGlassEffect(in window: NSWindow) -> Bool {
         guard #available(macOS 26.0, *) else { return false }
-        guard let contentView = window.contentView else { return false }
+        guard let contentView = hostContentView(of: window) else { return false }
         // 新架构：containerView 包含 NSGlassEffectView 子视图
         if contentView.subviews.contains(where: { $0 is NSGlassEffectView }) {
             return true
@@ -181,11 +219,13 @@ public final class ThemeManager: ObservableObject {
 
     /// 查找窗口中的 mainContainer（兼容新旧两种玻璃架构）
     private func findMainContainer(in window: NSWindow) -> NSView? {
-        guard let contentView = window.contentView else { return nil }
+        guard let contentView = hostContentView(of: window) else { return nil }
         if #available(macOS 26.0, *) {
-            // 新架构：containerView → [glassView, mainContainer]
+            // 新架构：containerView → [glassView, canvas, mainContainer]
+            // 不能只看「第一个不是玻璃的」，中间还夹着一层画布渐变视图。
             if contentView.subviews.contains(where: { $0 is NSGlassEffectView }) {
-                return contentView.subviews.first(where: { !($0 is NSGlassEffectView) })
+                return contentView.subviews.first(where: { $0 is FFOpaqueContainerView })
+                    ?? contentView.subviews.first(where: { !($0 is NSGlassEffectView) })
             }
             // 旧架构：glassView 是 contentView，mainContainer 是其子视图
             if contentView is NSGlassEffectView {
@@ -199,14 +239,26 @@ public final class ThemeManager: ObservableObject {
         return nil
     }
 
+    /// 把窗口内所有玻璃底板（NSGlassEffectView / NSVisualEffectView）的 appearance
+    /// 重新钉到本次目标外观。
+    ///
+    /// 这些视图在创建时被显式赋过一次 NSApp.appearance（当时是启动时的外观），
+    /// 之后 applyMode 只改 NSApp / window，底板自己不会跟随 —— 结果窗口与内容都切到深色，
+    /// 顶栏和图层玻璃还按浅色绘制，自绘图标（按 labelColor 解析）压在浅色玻璃上同样看不清。
+    private func repinGlassAppearances(in view: NSView, to appearance: NSAppearance?) {
+        if view is NSGlassEffectView || view is NSVisualEffectView {
+            view.appearance = appearance
+        }
+        for sub in view.subviews {
+            repinGlassAppearances(in: sub, to: appearance)
+        }
+    }
+
     /// 开始监听系统主题变更（任务 F11-3: .system 模式下系统切换时实际刷新窗口外观）
     public func startObservingSystemChanges() {
-        DistributedNotificationCenter.default.addObserver(
-            self,
-            selector: #selector(systemAppearanceChanged),
-            name: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil
-        )
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(systemAppearanceChanged),
+                                               name: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
     }
 
     /// 停止监听
@@ -228,8 +280,10 @@ public final class ThemeManager: ObservableObject {
         if currentMode == .system {
             for window in NSApp.windows {
                 window.appearance = nil  // 跟随系统
+                // Q00 P0-2：同上，.system 下 mainContainer 必须一并解除锁定，
+                // 否则系统切换深浅色后容器子树仍按上一次解析出的外观绘制。
                 if let mainContainer = findMainContainer(in: window) {
-                    mainContainer.appearance = NSApp.effectiveAppearance
+                    mainContainer.appearance = nil
                 }
             }
         } else {
@@ -240,7 +294,6 @@ public final class ThemeManager: ObservableObject {
                 }
             }
         }
-        FFGlassView.refreshAllInstances()
         notifyModeChanged(currentMode)
     }
 
@@ -250,8 +303,8 @@ public final class ThemeManager: ObservableObject {
 
         if !rustValue.isEmpty, let intValue = Int(rustValue), let mode = AppearanceMode(rawValue: intValue) {
             currentMode = mode
-        } else if let savedValue = UserDefaults.standard.object(forKey: settingsKey) as? Int,
-                  let mode = AppearanceMode(rawValue: savedValue) {
+        } else if let mode = AppearanceMode(rawValue: Defaults[.appearanceMode]) {
+            // M03：走强类型 Defaults（键名 appearance_mode 与旧 UserDefaults 逐字相同）
             currentMode = mode
         } else {
             // 任务 F11-3: 首次启动默认 .system（自动跟随系统）
@@ -261,7 +314,7 @@ public final class ThemeManager: ObservableObject {
 
     private func saveMode(_ mode: AppearanceMode) {
         // 保存到两处：CoreBridge（Rust 端）和 UserDefaults（快速读取）
-        UserDefaults.standard.set(mode.rawValue, forKey: settingsKey)
+        Defaults[.appearanceMode] = mode.rawValue
 
         do {
             try CoreBridge.shared.setSetting(key: settingsKey, value: String(mode.rawValue))

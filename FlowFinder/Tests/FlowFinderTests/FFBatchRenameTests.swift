@@ -1,4 +1,6 @@
 import AppKit
+// E05：内容层断言要用 NSHostingView 类型。
+import SwiftUI
 import XCTest
 @testable import FlowFinder
 
@@ -187,37 +189,25 @@ final class FFBatchRenameTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(window.frame.width, 560, "窗口不应被约束挤到小于最小宽度")
     }
 
-    /// 截图取证时这条栏反复“看不见”，而 AX 报出的坐标是对的——所以用视图自绘的位图来判定，
-    /// 不受窗口遮挡与窗口服务器合成影响：按钮栏矩形内必须画得出多种颜色（文字、描边）。
+    /// E05 改口径（R2）：内容层已换成 SwiftUI 玻璃 Sheet。
+    ///
+    /// 旧断言用 AppKit 位图数颜色来判断「按钮栏画没画出来」——那套控件已经不存在了，
+    /// 而且在 contentView 变成 NSHostingView 后 barRect 会算出反向区间直接崩。
+    /// 现在改为断言**真的换成了 SwiftUI**（这条才是 E05 的验收点）：
+    /// contentView 必须是 NSHostingView，且 SwiftUI 视图拿到的行数与真源一致。
     @MainActor
-    func testBottomBarControlsArePainted() throws {
+    func testContentLayerIsSwiftUIGlassSheet() throws {
         let controller = try present([try makeFile("a", "one.txt"),
                                       try makeFile("a", "two.txt")], pattern: "same")
         let window = try XCTUnwrap(controller.window)
-        window.setContentSize(NSSize(width: 700, height: 552))
-        let content = try XCTUnwrap(window.contentView)
-        content.layoutSubtreeIfNeeded()
-
-        let buttonBar = try XCTUnwrap(controller.renameButtonForTesting?.superview)
-        let barRect = content.convert(buttonBar.bounds, from: buttonBar)
-
-        guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
-            return XCTFail("无法把 contentView 缓存成位图")
-        }
-        content.cacheDisplay(in: content.bounds, to: rep)
-
-        var colors = Set<[Int]>()
-        let top = content.bounds.height - barRect.maxY   // 位图原点在左上
-        for y in Int(top.rounded())...Int((content.bounds.height - barRect.minY).rounded() - 1) {
-            for x in Int(barRect.minX.rounded())..<Int(barRect.maxX.rounded()) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                colors.insert([Int((c.redComponent * 255).rounded()),
-                               Int((c.greenComponent * 255).rounded()),
-                               Int((c.blueComponent * 255).rounded())])
-            }
-        }
-        XCTAssertGreaterThan(colors.count, 3,
-                             "按钮栏整条是纯色：图例、「只看冲突」、「重命名/取消」都没画出来（\(colors.count) 种颜色）")
+        XCTAssertTrue(window.contentView is NSHostingView<FFBatchRenameSwiftUIView>,
+                      "内容层必须是 SwiftUI 玻璃 Sheet，实测 \(String(describing: type(of: window.contentView)))")
+        XCTAssertTrue(controller.swiftUIStateForTesting.draft.pattern == "same",
+                      "草稿必须与真实输入同步，实测 \(controller.swiftUIStateForTesting.draft.pattern)")
+        XCTAssertEqual(controller.swiftUIStateForTesting.rows.count, 2,
+                       "SwiftUI 必须拿到 2 行预览")
+        XCTAssertTrue(controller.swiftUIStateForTesting.rows.allSatisfy { $0.isConflict },
+                      "两行改成同名时 SwiftUI 必须看到冲突，实测 \(controller.swiftUIStateForTesting.rows.map(\.conflict))")
     }
 
     /// R4-32（F11-2 遗留）：layer 只吃 CGColor 快照。把动态色在构建时解析一次钉到

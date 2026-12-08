@@ -100,7 +100,7 @@ public class TaskPanelWindowController: NSWindowController {
         clearButton.translatesAutoresizingMaskIntoConstraints = false
 
         statusLabel = NSTextField(labelWithString: "")
-        statusLabel.font = NSFont.systemFont(ofSize: 11)
+        statusLabel.font = FFDesign.Text.sm
         statusLabel.textColor = NSColor.secondaryLabelColor
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -220,6 +220,8 @@ public class TaskPanelWindowController: NSWindowController {
     // MARK: - Public API
 
     public func showWindow() {
+        // L1 第三轴批 2：内容视图可能已被工具标签借走，先归还再弹独立窗。
+        FFTaskCenterToolPage.shared.detach()
         TaskSchedulerManager.shared.refreshTasks()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -332,7 +334,7 @@ extension TaskPanelWindowController: NSTableViewDelegate {
 
         if cellView.textField == nil {
             let tf = NSTextField(labelWithString: "")
-            tf.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            tf.font = FFDesign.Text.base
             tf.lineBreakMode = .byTruncatingTail
             cellView.addSubview(tf)
             cellView.textField = tf

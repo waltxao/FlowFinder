@@ -658,7 +658,7 @@ final class FFDetailsBarLayoutTests: XCTestCase {
         bar.layoutSubtreeIfNeeded()
 
         // 期望值由栏自身实际高度推导（顶部拉手区 14 + 状态栏 18）
-        XCTAssertEqual(bar.currentHeight, FFDetailsLayoutPolicy.minimumExpandedHeight, accuracy: 1.0)
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 1.0)
         let expected = bar.currentHeight - 14 - 18
         XCTAssertEqual(bar.dividerIconToCol1.bounds.height, expected, accuracy: 1.0)
         // D-05 起信息区内部不再有分界线（列宽等分、列数按高度推导），
@@ -690,27 +690,13 @@ final class FFDetailsBarTypeRowsFlowTests: XCTestCase {
     private var barDefaultsSnapshot: Any?
 
 
-    /// 审查修复回归：rearrangeFlow 多次执行后，类型专属行仍持有于注册表并被列摆放。
-    /// 此前 setColumn 的注销副作用会在测量步骤清空 appendedTypeInfoRows，导致
-    /// 分界线拖拽/窗口尺寸变化后的下一次重排把专属信息（分辨率/EXIF 等）整段摘除。
+    /// M04 阶段 A 之后的契约：类型专属信息行（分辨率 / EXIF / 时长 / 编码…）已整体退场，
+    /// 由 SwiftUI 详情大卡（FFBottomDockInspectorContent 的 image / media / archive 分支）承载；
+    /// 旧 AppKit 信息列的流动顺序恒为常规行，多次重排后行数与身份都不漂移。
+    /// 回归点：任何一次 setColumn 测量把行摘掉、或把专属行重新塞回流动顺序，都会让本用例变红。
     @MainActor
-    func testTypeSpecificRowsSurviveRepeatedRearrange() throws {
-        // 写一个真实 PNG 到临时目录（CGImageSource 可读出像素宽高），使
-        // gatherImageInfo 产出 ≥1 条专属信息行（分辨率/尺寸/文件大小…）
-        let ctx = CGContext(
-            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        let cgImage = try XCTUnwrap(ctx?.makeImage(), "应能生成 8×8 位图")
-        let pngData = try XCTUnwrap(
-            NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]),
-            "应能编码为 PNG")
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("flowfinder-type-rows-\(UUID().uuidString).png")
-        try pngData.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        let entry = FileEntry(path: url.path, name: url.lastPathComponent, isDirectory: false)
+    func testFlowRowsStayStableAfterRepeatedRearrange() throws {
+        let entry = FileEntry(path: "/tmp/ff-flow-stable.png", name: "ff-flow-stable.png", isDirectory: false)
 
         // 测试不依赖用户机器上的记忆值，保持布局日志干净
         barDefaultsSnapshot = UserDefaults.standard.object(forKey: "FFDetailsBarExpandedHeight")
@@ -729,30 +715,29 @@ final class FFDetailsBarTypeRowsFlowTests: XCTestCase {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         container.addSubview(bar)
         bar.isExpanded = true
-        bar.metadataProvider = ImmediateMetadataProvider(
-            FFFileMetadata(path: entry.path, kind: "PNG 图像", size: 1,
-                           imagePixelWidth: 8, imagePixelHeight: 8)
-        )
-
         bar.update(with: [entry])
         container.layoutSubtreeIfNeeded()
+
+        let baseline = bar.flowOrderedRows
+        XCTAssertEqual(baseline.count, bar.infoRows.count,
+                       "流动顺序只由常规行构成，不得混入类型专属行")
 
         // 多次重排，等价于分界线拖拽/高度拖拽/窗口尺寸变化的触发路径
         bar.rearrangeFlow()
         bar.rearrangeFlow()
 
-        // 6 常规行 + ≥1 专属行 + 2 常规行：专属行必须仍在流动顺序中
-        let flow = bar.flowOrderedRows
-        XCTAssertTrue(flow.count > 8,
-                      "专属信息行应保留在流动顺序中（6 常规 + ≥1 专属 + 2 常规），实际 \(flow.count)")
+        let after = bar.flowOrderedRows
+        XCTAssertEqual(after.count, baseline.count, "重排不得改变流动行数")
+        for (lhs, rhs) in zip(after, baseline) {
+            XCTAssertTrue(lhs === rhs, "重排后同一位置必须是同一行实例")
+        }
 
-        // 且至少一个类型专属行仍被某一列持有（不在 infoRows/multiRows 中的行）
+        // 列里只允许常规行与多选行，不得再出现第三方（专属）行
         let attached = bar.infoColumns.flatMap { $0.arrangedSubviews }
         XCTAssertTrue(
-            attached.contains { !bar.infoRows.contains($0) && !bar.multiRows.contains($0) },
-            "至少一个类型专属行应被列持有")
+            attached.allSatisfy { bar.infoRows.contains($0) || bar.multiRows.contains($0) },
+            "信息列不得再持有类型专属行（M04 已迁到 SwiftUI 详情大卡）")
     }
-
     /// 紧凑检查器回归：高度变化不再摘除信息行；所有行留在列中，超出可视高度时
     /// 由 1–4 列流动布局重新分配（F-02 起不再有内部滚动条），行不丢失。
     ///
@@ -830,11 +815,13 @@ final class FFDetailsBarTypeRowsFlowTests: XCTestCase {
                              0,
                               "文档视图应承载全部信息行")
 
-        // 栏变矮到下限 132：行不摘除，由滚动承载
+        // v0.8.1 Task 2.1：展开高度固定 245pt，不再随 FFDetailsBarExpandedHeight 记忆变化；
+        // 该记忆键在生产代码已无读写方，这里只验证行不摘除、由滚动承载。
         UserDefaults.standard.set(CGFloat(120), forKey: "FFDetailsBarExpandedHeight")
         NotificationCenter.default.post(name: .FFDetailsBarLayoutChanged, object: nil)
         container.layoutSubtreeIfNeeded()
-        XCTAssertEqual(bar.currentHeight, 132, accuracy: 1.0, "展开高度下限应为 132")
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight, accuracy: 1.0,
+                       "展开高度恒为 245pt")
         XCTAssertEqual(attachedCount(), count1, "栏变矮后行不得丢失（滚动承载）")
 
         // 栏变高回 216：仍是同一批行
@@ -985,6 +972,30 @@ final class FFErrorTextTests: XCTestCase {
         let m = FFErrorText.humanize("目标文件夹已存在")
         XCTAssertEqual(m.title, "目标文件夹已存在")
         XCTAssertFalse(m.isPermission)
+    }
+
+    /// 第一百四十九轮 · 真机缺陷（0.8.1-26112432 右栏 Desktop）：
+    /// 目录服务产出的中文串混进了 macOS 原文（「无法读取「Desktop」：未能打开文件
+    /// "桌面"。点「重试」再试一次。」），被原样当成**标题**上屏 ——
+    /// 标题一行挤满整句、副标题再重复一遍下一步，且正文点名的「重试」按钮
+    /// 在界面上根本不存在（错误态唯一按钮是「重新加载」）。
+    ///
+    /// 断言：标题必须是短中性句；原始串只能落在 detail 的诊断行里。
+    func testRawSystemTextIsNeverPromotedToTitle() {
+        let raw = "无法读取「Desktop」：未能打开文件“桌面”。点下面的按钮再试一次。"
+        let m = FFErrorText.humanize(raw)
+        XCTAssertEqual(m.title, "这个文件夹打不开", "标题必须是中性短句，不能把系统原文整段当标题：\(m.title)")
+        XCTAssertFalse(m.title.contains("Desktop"), "标题不得含路径/系统原文")
+        XCTAssertTrue(m.detail.contains("点下面的按钮"), "detail 必须给出下一步：\(m.detail)")
+        XCTAssertTrue(m.detail.contains(raw), "原始串降级到诊断行供截图反馈：\(m.detail)")
+    }
+
+    /// 超时文案不得点名界面上不存在的按钮（同轮同源缺陷）。
+    func testTimeoutDetailDoesNotNameAVanishedButton() {
+        let m = FFErrorText.humanize("目录读取超时")
+        XCTAssertFalse(m.detail.contains("「重试」"),
+                       "错误态按钮叫「重新加载」/「打开系统设置」，文案不能点名「重试」：\(m.detail)")
+        XCTAssertTrue(m.detail.contains("点下面的按钮"), m.detail)
     }
 }
 

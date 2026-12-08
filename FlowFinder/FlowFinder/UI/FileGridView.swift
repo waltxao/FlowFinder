@@ -1,5 +1,38 @@
 import Cocoa
 import Combine
+import Defaults
+
+// MARK: - Plan 09.4 · P1-2 · 浅色文档缩略图的纸张边界
+
+/// 浅色模式下，文档类**真实缩略图**（.txt / .md / .rtf / 无预览的纯文本文档）
+/// 在纯白卡片纸上会「隐身」——Finder 图标视图靠纸张边缘与轻投影把它托起来，
+/// 我们此前直接 `.scaleProportionallyDown` 铺图，白色 PNG 与白卡彻底融为一体。
+///
+/// 现在给缩略图层加一层**沿图片外框的极细纸张描边 + 极轻投影**：
+/// 0.5pt `rgba(15,23,42,0.10)` 描边（与 dockBackingEdge / expandedEdge 同一个墨色），
+/// 阴影 `radius 2 / y 1 / alpha 0.10`。深色模式不施加（深底上白纸本来就有对比）。
+enum FFGridThumbnailPaperEdge {
+    /// 描边墨色（浅色）：rgba(15,23,42,0.10)。
+    static let strokeAlpha: CGFloat = 0.10
+    /// 描边线宽。
+    static let lineWidth: CGFloat = 0.5
+    /// 极轻投影参数。
+    static let shadowRadius: CGFloat = 2
+    static let shadowY: CGFloat = 1
+    static let shadowAlpha: CGFloat = 0.10
+
+    /// 是否该给这张图加纸张边界：浅色 + 图片确实存在。
+    static func shouldApply(isDark: Bool, hasImage: Bool) -> Bool {
+        !isDark && hasImage
+    }
+
+    /// 描边色（浅色 rgba(15,23,42,0.10)）。
+    static var strokeColor: NSColor {
+        // 走设计系统色工厂（静态扫描禁止手搓 sRGB 字面量，
+        // 保证浅色墨色与 dockBackingEdge / expandedEdge 同源同值）。
+        FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: strokeAlpha)
+    }
+}
 
 // MARK: - FFDropHighlightBorderView
 
@@ -25,7 +58,7 @@ private final class FFDropHighlightBorderView: NSView {
         guard isHighlighted else { return }
         // 线宽 1.5pt，内缩半个线宽保证描边完整落在视图内
         let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        let path = FFContinuousCornerPath.bezierPath(in: rect, cornerRadius: 6)
         FFAccent.current.setStroke()
         path.lineWidth = 1.5
         path.stroke()
@@ -86,7 +119,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
             isDropTarget = false
             guard let entry = entry else { return }
             // v0.6.9: 根据 showFileExtensions 设置决定是否显示文件后缀
-            let showExtensions = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.showFileExtensions) as? Bool ?? true
+            let showExtensions = Defaults[.showFileExtensions]
             nameLabel.stringValue = showExtensions ? entry.name : entry.displayName
             nameLabel.toolTip = entry.name
             pathLabel.stringValue = entry.path
@@ -194,16 +227,39 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         // 2026-10-19 #11：两块选中色块同步复位
         iconBackdropView?.layer?.backgroundColor = NSColor.clear.cgColor
         nameCapsuleView?.layer?.backgroundColor = NSColor.clear.cgColor
-        // squircle 圆角：0 时自动移除 mask（SquircleMaskedView）
-        (view as? SquircleMaskedView)?.squircleRadius = 0
+        // squircle 圆角：0 时自动移除 mask（FFContinuousCornerView）
+        (view as? FFContinuousCornerView)?.continuousCornerRadius = 0
         // 清除旧标签药丸
         tagPillContainer?.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    }
+
+    /// Plan 09.4 · P1-2：浅色下给真实缩略图一层极细纸张边界（消灭 .txt/.md 纯白隐身）。
+    ///
+    /// 挂在缩略图**层**上（layer.border + layer.shadow），不额外加视图：
+    /// 图片按原图比例改宽高时边界自动跟随，也不会吃掉命中（NSImageView 仍在最上层）。
+    private func applyPaperEdge(hasImage: Bool) {
+        thumbnailImageView.wantsLayer = true
+        guard let layer = thumbnailImageView.layer else { return }
+        let isDark = FFCardSurface.isDark(view.effectiveAppearance)
+        guard FFGridThumbnailPaperEdge.shouldApply(isDark: isDark, hasImage: hasImage) else {
+            layer.borderWidth = 0
+            layer.shadowOpacity = 0
+            return
+        }
+        layer.borderWidth = FFGridThumbnailPaperEdge.lineWidth
+        layer.borderColor = FFGridThumbnailPaperEdge.strokeColor.cgColor
+        layer.shadowColor = FFGridThumbnailPaperEdge.strokeColor.cgColor
+        layer.shadowOpacity = Float(FFGridThumbnailPaperEdge.shadowAlpha)
+        layer.shadowRadius = FFGridThumbnailPaperEdge.shadowRadius
+        layer.shadowOffset = CGSize(width: 0, height: -FFGridThumbnailPaperEdge.shadowY)
+        layer.masksToBounds = false
     }
 
     /// 设置缩略图/图标并同步宽高比（Finder 风格：最长边随 thumbnailMaxEdge，保持原始比例）。
     /// 所有 image 赋值统一走此方法，替代直接改 thumbnailImageView.image。
     private func setThumbnail(_ image: NSImage?) {
         thumbnailImageView.image = image
+        applyPaperEdge(hasImage: image != nil)
         // 移除旧尺寸约束
         thumbWidthConstraint?.isActive = false
         thumbHeightConstraint?.isActive = false
@@ -248,20 +304,20 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
 
     override func loadView() {
         // 高度从 120 增至 140，为标签药丸行预留空间
-        let view = SquircleMaskedView(frame: NSRect(x: 0, y: 0, width: 120, height: 140))
+        let view = FFContinuousCornerView(frame: NSRect(x: 0, y: 0, width: 120, height: 140))
         view.wantsLayer = true
 
         // 2026-10-19 #11：两块装饰色块，必须在各自内容之下，且命中穿透
         iconBackdropView = FFPassthroughView()
         iconBackdropView.wantsLayer = true
         iconBackdropView.layer?.backgroundColor = NSColor.clear.cgColor
-        iconBackdropView.layer?.cornerRadius = 8
+        iconBackdropView.layer?.ff_applyContinuousCorner(8)
         iconBackdropView.translatesAutoresizingMaskIntoConstraints = false
 
         nameCapsuleView = FFPassthroughView()
         nameCapsuleView.wantsLayer = true
         nameCapsuleView.layer?.backgroundColor = NSColor.clear.cgColor
-        nameCapsuleView.layer?.cornerRadius = 5
+        nameCapsuleView.layer?.ff_applyContinuousCorner(5)
         nameCapsuleView.translatesAutoresizingMaskIntoConstraints = false
 
         thumbnailImageView = NSImageView()
@@ -371,7 +427,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         guard let label = nameLabel, let capsuleWidthConstraint = capsuleWidthConstraint else { return }
         let text = label.stringValue
         guard !text.isEmpty else { return }
-        let font = label.font ?? NSFont.systemFont(ofSize: 11)
+        let font = label.font ?? FFDesign.Text.sm
         let measured = ceil((text as NSString).size(withAttributes: [.font: font]).width) + 8
         let maxWidth = max(label.bounds.width, 24)
         let target = min(max(measured, 24), maxWidth)
@@ -405,7 +461,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         view.layer?.backgroundColor = isDropTarget
             ? FFAccent.current.withAlphaComponent(0.08).cgColor
             : NSColor.clear.cgColor
-        (view as? SquircleMaskedView)?.squircleRadius = isDropTarget ? 8 : 0
+        (view as? FFContinuousCornerView)?.continuousCornerRadius = isDropTarget ? 8 : 0
 
         // 选中态的两块色：图标背板 + 文件名胶囊
         let selectionFill = isSelected ? FFAccent.current.cgColor : NSColor.clear.cgColor
@@ -441,7 +497,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
     private func configureTagPills() {
         guard let entry = entry else { return }
         // v0.6.9: 根据 showFileTags 设置决定是否显示标签药丸
-        let showTags = UserDefaults.standard.object(forKey: FFUserDefaultsKeys.showFileTags) as? Bool ?? true
+        let showTags = Defaults[.showFileTags]
         if !showTags {
             tagPillContainer.isHidden = true
             return
@@ -449,7 +505,11 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         // 清除旧药丸
         tagPillContainer.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        let tags = TagBridge.shared.getTags(path: entry.path)
+        // P9 真缺陷修复：渲染路径只能读缓存，绝不能同步打 xattr。
+        // 原实现 getTags → NativeTagIO.read → getxattr：外置卷 / TCC 未授权时是阻塞系统调用，
+        // 集合视图逐格布局时逐个文件调用，直接把主线程钉死（sample 实测）。
+        // 预热由 TagBridge.warmCache 在后台完成后经 .ffTagCacheWarmed 通知刷新。
+        let tags = TagBridge.shared.cachedTags(path: entry.path)
         if tags.isEmpty {
             tagPillContainer.isHidden = true
             return
@@ -488,18 +548,18 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
 
     /// 创建 "+N" 计数药丸（无圆点，仅文字）
     private func makeCountPill(count: Int) -> NSView? {
-        let pill = SquircleMaskedView()
+        let pill = FFContinuousCornerView()
         pill.wantsLayer = true
         if #available(macOS 14.0, *) {
-            pill.layer?.backgroundColor = NSColor.secondarySystemFill.cgColor
+            pill.layer?.backgroundColor = ffLayerColor(NSColor.secondarySystemFill, in: view.effectiveAppearance)
         } else {
-            pill.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+            pill.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor, in: view.effectiveAppearance)
         }
-        pill.squircleRadius = 9
+        pill.continuousCornerRadius = 9
         pill.translatesAutoresizingMaskIntoConstraints = false
 
         let label = NSTextField(labelWithString: "+\(count)")
-        label.font = NSFont.systemFont(ofSize: 11)
+        label.font = FFDesign.Text.sm
         label.translatesAutoresizingMaskIntoConstraints = false
         pill.addSubview(label)
 
@@ -536,7 +596,7 @@ private final class FFGridSectionHeaderView: NSView {
         addSubview(titleLabel)
 
         // 任务 F11-5: 计数徽章（与列表视图样式一致：次级字号 + 提示色，无括号）
-        countLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        countLabel.font = FFDesign.Text.sm
         countLabel.textColor = FFVisualTokens.hint
         countLabel.backgroundColor = .clear
         countLabel.isBezeled = false
@@ -604,9 +664,14 @@ class DraggingCollectionView: NSCollectionView {
 
     /// 点击网格项时显式转移 firstResponder 到本视图（acceptsFirstResponder 只允许，
     /// NSCollectionView 点击默认不自动抢焦点——不转移则空格/Enter 事件沿旧链分发无效）
+    /// F06 真缺陷修复：旧实现在 `super.mouseDown` **之后**才抢 firstResponder，
+    /// 首次点击的选中/拖拽会话已按旧焦点处理。改为先抢焦点（编辑中的 NSTextView 例外），
+    /// 再交给 super —— 单次点击即完成焦点转移与选中，且不打断拖拽会话。
     override func mouseDown(with event: NSEvent) {
+        if !(window?.firstResponder is NSTextView) {
+            window?.makeFirstResponder(self)
+        }
         super.mouseDown(with: event)
-        window?.makeFirstResponder(self)
     }
 
     override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -622,7 +687,8 @@ class DraggingCollectionView: NSCollectionView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutQuicklook, event: event) {
             let fr = window?.firstResponder as? NSObject
-            let isMyResponder = (fr === self) || (fr is NSView && (fr as! NSView).isDescendant(of: self))
+            // N01：条件里已判 `fr is NSView`，用 as? 去掉强制转换。
+            let isMyResponder = (fr === self) || ((fr as? NSView)?.isDescendant(of: self) == true)
             if isMyResponder {
                 FFDebug.log("DraggingCollectionView.performKeyEquivalent: quicklook key intercepted")
                 onSpaceKey?()
@@ -681,6 +747,9 @@ class DraggingCollectionView: NSCollectionView {
 
 /// NSCollectionView-based grid view with thumbnails
 public class FileGridView: NSView, FFRegionAware {
+    /// §5.17 数据流第二批：selector 式通知观察 token（deinit 自动清理）
+    var noteTokens: [FFNoteSelectorToken] = []
+
 
     /// 网格属于面板区：按下不产生任何拖动
     var ffRegion: FFRegion { .panel }
@@ -691,16 +760,30 @@ public class FileGridView: NSView, FFRegionAware {
     private var scrollView: NSScrollView!
     /// B2：滚动偏移回调（驱动单栏大标题收起/恢复）。
     var onVerticalScrollOffset: ((CGFloat) -> Void)?
+    /// E00：见 FileListView 同名属性的说明（最大偏移用于区分橡皮筋）。
+    var onVerticalScrollMetrics: ((CGFloat, CGFloat) -> Void)?
 
+    /// F06 真缺陷修复：旧实现读 `scrollView.verticalScroller?.doubleValue`，
+    /// 而在 `.overlay` 悬浮滚动条下该值**恒为 0** —— 网格视图滚动永远不触发卡头紧凑/展开。
+    /// 改为与 `FileListView.verticalOffset` 完全同源：直接读 clipView 的 `bounds.origin.y`。
     private func reportVerticalScrollOffset() {
         guard let scrollView else { return }
+        let offset = abs(scrollView.contentView.bounds.origin.y + scrollView.contentInsets.top)
         let clipHeight = scrollView.contentView.bounds.height
         let docHeight = scrollView.documentView?.frame.height ?? 0
         let maxOffset = max(0, docHeight - clipHeight)
-        let value = scrollView.verticalScroller?.doubleValue ?? 0
-        onVerticalScrollOffset?(maxOffset * value)
+        onVerticalScrollOffset?(offset)
+        onVerticalScrollMetrics?(offset, maxOffset)
     }
     private var titleScrollObserver: NSObjectProtocol?
+    /// D06：供测试断言滚动条确实是悬浮 + 静止自动隐藏。
+    var scrollerConfigurationForTesting: (style: NSScroller.Style, autohides: Bool, vertical: Bool, horizontal: Bool) {
+        (scrollView.scrollerStyle, scrollView.autohidesScrollers,
+         scrollView.hasVerticalScroller, scrollView.hasHorizontalScroller)
+    }
+
+    /// H05：网格仍是普通 `NSScrollView`（本轮只把列表换成真悬浮子类）。
+    var scrollViewIsOverlayForTesting: Bool { scrollView is FFOverlayScrollView }
     private var cancellables = Set<AnyCancellable>()
 
     /// Wave2 P0-1：keyViewLoop 焦点落点（内部集合视图）。
@@ -718,11 +801,31 @@ public class FileGridView: NSView, FFRegionAware {
         window?.makeFirstResponder(collectionView)
     }
 
+    /// J03：按路径选中某个网格项（胶片条 / ←→ 切换图片后反向同步源列表）。
+    /// 不抢 firstResponder —— 焦点可能还在预览卡片上。
+    @discardableResult
+    func selectPath(_ path: String) -> Bool {
+        guard let index = displayEntries.firstIndex(where: { $0.path == path }) else { return false }
+        let indexPath = indexPath(forFlatIndex: index)
+        guard collectionView.selectionIndexPaths != [indexPath] else { return true }
+        collectionView.selectItems(at: [indexPath], scrollPosition: [])
+        collectionView.scrollToItems(at: [indexPath], scrollPosition: .nearestHorizontalEdge)
+        return true
+    }
+
     /// V0.8.0：详情栏浮层遮挡补偿（与 `FileListView.setBottomOverlayInset` 同语义）。
     /// 网格滚到底时最后一行图标不应被详情栏盖住，故在滚动内容底部预留浮层等高空白。
-    func setBottomOverlayInset(_ height: CGFloat) {
+    /// v0.8.1 Task 2.2：终端抽屉开合状态（与 FileListView 同一维度）。
+    private(set) var dockTerminalOpen = false
+    private(set) var dockBarHeight: CGFloat = 0
+
+    /// v0.8.1 Task 2.2：唯一避让入口——高度走 FFDockLayoutContract 契约真源。
+    func applyDockBottomAvoidance(barHeight: CGFloat, terminalOpen: Bool) {
+        dockBarHeight = barHeight
+        dockTerminalOpen = terminalOpen
+        let inset = FFDockLayoutContract.bottomOverlayInset(barHeight: barHeight,
+                                                            terminalOpen: terminalOpen)
         guard let sv = scrollView else { return }
-        let inset = max(0, height + 8)
         // 修复 D-01 C：滚动条轨道也在详情栏上缘结束
         sv.scrollerInsets = NSEdgeInsets(top: sv.scrollerInsets.top,
                                          left: sv.scrollerInsets.left,
@@ -737,7 +840,18 @@ public class FileGridView: NSView, FFRegionAware {
             right: sv.contentInsets.right
         )
     }
+    /// 终端抽屉开合：沿用当前栏高重算避让（184 / 312 两档由此进入）。
+    func setDockTerminalOpen(_ open: Bool) {
+        applyDockBottomAvoidance(barHeight: dockBarHeight, terminalOpen: open)
+    }
+
+    /// 兼容入口：只给栏高，终端状态沿用当前值。
+    func setBottomOverlayInset(_ height: CGFloat) {
+        applyDockBottomAvoidance(barHeight: height, terminalOpen: dockTerminalOpen)
+    }
     var scrollerBottomInsetForTesting: CGFloat { scrollView?.scrollerInsets.bottom ?? 0 }
+    /// v0.8.1 Task 2.2：内容避让测试钩子（与 FileListView 同名同语义）。
+    var bottomOverlayInsetForTesting: CGFloat { scrollView?.contentInsets.bottom ?? 0 }
 
     private var lastFilesCount: Int = -1
 
@@ -785,16 +899,16 @@ public class FileGridView: NSView, FFRegionAware {
     private lazy var swipeThrottler = FFSwipeThrottler()
 
     // Wave4 Task 4: 网格图标大小（状态驱动 itemSize）
-    // UserDefaults `grid_icon_size`，默认 120，范围 80–200；
+    // UserDefaults `grid_icon_size`，缺省回退 112，范围 80–200；
     // ⌘+滚轮 / 捏合手势实时调整 + invalidateLayout，设置页滑杆经通知同步，跨会话记忆。
     private static let gridIconSizeRange: ClosedRange<CGFloat> = 80...200
 
-    /// 当前网格图标大小（item 宽；item 高 = 宽 + 20，为标签药丸行预留，与旧 120×140 比例一致）
+    /// 当前网格图标大小（item 宽；item 高 = 宽 + 12 = 112×124，为标签药丸行预留）
     private var gridIconSize: CGFloat = FileGridView.currentGridIconSize()
 
-    /// 读取当前图标大小（设置页滑杆与手势缩放共用：未保存回退 120，夹紧 80–200）
+    /// 读取当前图标大小（设置页滑杆与手势缩放共用：未保存回退 112，夹紧 80–200）
     static func currentGridIconSize() -> CGFloat {
-        clampIconSize(CGFloat(UserDefaults.standard.double(forKey: FFUserDefaultsKeys.gridIconSize)))
+        clampIconSize(CGFloat(Defaults[.gridIconSize]))
     }
 
     /// 夹紧图标大小到合法范围；未保存过（0）时回退默认 112（2026-10-19 #8：112×124 / 缩略图 88）。
@@ -843,11 +957,7 @@ public class FileGridView: NSView, FFRegionAware {
             // v0.7.4 修复：先移除旧 observer 再注册——viewModel 被多次赋值时，
             // 不加 removeObserver 会累积重复监听，post 一次通知触发 N 次 forceReload
             // （实测日志出现 25 次重复 forceReload 风暴）。
-            NotificationCenter.default.removeObserver(self, name: .fileListContentChanged, object: nil)
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(forceReload(_:)),
-                name: .fileListContentChanged, object: nil
-            )
+            noteTokens.append(ffObserveSelector(.fileListContentChanged, selector: #selector(forceReload(_:))))
         }
     }
 
@@ -971,6 +1081,11 @@ public class FileGridView: NSView, FFRegionAware {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
+        // D06（2026-11-27）：网格区此前漏配 overlay —— 系统宽滚动条会占掉内容宽度，
+        // 静止时也不淡出；与列表区保持同一套悬浮样式。
+        scrollView.scrollerStyle = .overlay
+        scrollView.verticalScroller = FFScroller()
+        scrollView.horizontalScroller = FFScroller()
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.contentView.drawsBackground = false
@@ -989,8 +1104,8 @@ public class FileGridView: NSView, FFRegionAware {
         // NSCollectionViewGridLayout 不支持补充视图，无法渲染分组标题。
         // FlowLayout 横向排列填满一行后换行，与网格视觉效果一致，且支持 headerReferenceSize。
         let layout = NSCollectionViewFlowLayout()
-        // Wave4 Task 4: itemSize 由图标大小状态驱动（2026-10-19 #8：默认 1112×132，范围 80–200）
-        // 修复 Bug 2：高度统一为 gridIconSize + 20（与 applyGridIconSize 一致）
+        // Wave4 Task 4: itemSize 由图标大小状态驱动（2026-10-19 #8：默认 112×124，范围 80–200）
+        // 修复 Bug 2：高度统一为 gridIconSize + 12（与 applyGridIconSize 一致）
         layout.itemSize = NSSize(width: gridIconSize, height: gridIconSize + 12)
         layout.minimumInteritemSpacing = FFMainWindowMetrics.Grid.spacing
         layout.minimumLineSpacing = FFMainWindowMetrics.Grid.spacing
@@ -1029,15 +1144,16 @@ public class FileGridView: NSView, FFRegionAware {
             self.applyGridIconSize(self.gridIconSize * (1 + magnification))
         }
         // 设置页滑杆改图标大小后广播同步（persist=false 避免写回风暴）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(gridIconSizeDidChange),
-            name: .gridIconSizeChanged, object: nil
-        )
+        noteTokens.append(ffObserveSelector(.gridIconSizeChanged, selector: #selector(gridIconSizeDidChange)))
+        // P9：标签缓存预热完成后必须重绘——渲染路径现在只读缓存，
+        // 没有这条通知，药丸会一直是空的（首次进目录 filenames 已出、标签迟迟不现）。
+        noteTokens.append(ffObserveSelector(.ffTagCacheWarmed, selector: #selector(tagCacheWarmed(_:))))
         collectionView.collectionViewLayout = layout
         // 任务 F11-1: collectionView 实体背景（v0.6.7）
         // 配合操作区容器实体背景，不再透明。实体背景上选中蓝色清晰可见（解决 v0.6.6 问题14 的最终方案）
         // Wave4 Task 3：改读 FFDesign.operationAreaBackground 统一令牌（日间 #F5F5F5 / 夜间 #2D2D2D）
-        collectionView.backgroundColors = [FFDesign.operationAreaBackground]
+        // Q00 P0-3：底色由 `applyCardSurfaceBackground()` 统一决定（卡片内透明）。
+        applyCardSurfaceBackground()
         collectionView.allowsMultipleSelection = true
         collectionView.allowsEmptySelection = true
         collectionView.isSelectable = true
@@ -1318,8 +1434,35 @@ public class FileGridView: NSView, FFRegionAware {
     public func refreshAppearance() {
         collectionView.appearance = NSApp.appearance
         // 任务 F11-1: 主题切换时同步刷新 collectionView 实体背景色
-        // Wave4 Task 3：改读 FFDesign.operationAreaBackground 统一令牌（按 isDark 即时解析）
-        collectionView.backgroundColors = [FFDesign.operationAreaBackground]
+        // T01（2026-11-26）：令牌已改为动态 NSColor provider，按当前外观解析。
+        applyCardSurfaceBackground()
+    }
+
+    /// Q00 P0-3：与 FileListView 同范式 —— 在卡片纸面里就透明，否则铺操作区令牌色。
+    private func applyCardSurfaceBackground() {
+        collectionView.backgroundColors = FFCardSurfaceContext.isInsideCard(self)
+            ? [.clear]
+            : [FFDesign.operationAreaBackground]
+    }
+
+    /// 搬进/搬出卡片时立刻重算底色（换绑不触发外观回调）。
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        applyCardSurfaceBackground()
+    }
+
+    /// T01（2026-11-26）：外观变化时重刷实体底色。
+    /// 与 FileListView 对称——此前缺这条覆写，冷启动浅色后切深色时网格正文停在旧像素。
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+
+    /// P9：标签缓存预热完成 → 重绘可见格子（渲染路径只读缓存，见 configureTagPills）。
+    @objc private func tagCacheWarmed(_ note: Notification) {
+        // 只需要让 NSTableView 类似的容器重新问一次数据；collectionView 全量 reload 代价高，
+        // 这里用 reloadData 是因为 item 的 configureTagPills 在 entry setter 里跑，没有增量入口。
+        collectionView?.reloadData()
     }
 
     public func reloadData() {
@@ -1333,6 +1476,13 @@ public class FileGridView: NSView, FFRegionAware {
         restoreSelectionFromViewModel()
         DispatchQueue.main.async { [weak self] in
             self?.isReloading = false
+            // T00b（Plan 07）：与 FileListView.reloadData 同理 —— 网格 reload 后滚动空间可能归零，
+            // 再下一 runloop 补报一次度量，让卡头在无滚动条时立刻展开。
+            // 刻意不调 layoutSubtreeIfNeeded：无 window 的测试环境里它会强制一次同步布局，
+            // 打乱 reload 相关的既有单测时序（实测会让 "初始 3 项应显示 3 行" 变红）。
+            DispatchQueue.main.async { [weak self] in
+                self?.reportVerticalScrollOffset()
+            }
         }
     }
 
@@ -1352,9 +1502,7 @@ public class FileGridView: NSView, FFRegionAware {
 
     deinit {
         // G3: 移除 selector 版通知观察者（selector 观察者不会随 dealloc 自动移除）
-        NotificationCenter.default.removeObserver(self, name: .fileListContentChanged, object: nil)
         // Wave4 Task 4: 移除图标大小变更观察者
-        NotificationCenter.default.removeObserver(self, name: .gridIconSizeChanged, object: nil)
         if let titleScrollObserver {
             NotificationCenter.default.removeObserver(titleScrollObserver)
         }
@@ -1370,7 +1518,7 @@ public class FileGridView: NSView, FFRegionAware {
         gridIconSize = clamped
         if persist {
             // 跨会话记忆
-            UserDefaults.standard.set(Double(clamped), forKey: FFUserDefaultsKeys.gridIconSize)
+            Defaults[.gridIconSize] = Double(clamped)
         }
         if let layout = collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout {
             layout.itemSize = NSSize(width: clamped, height: clamped + 12)
@@ -1585,9 +1733,18 @@ extension FileGridView {
     }
 
     /// Wave3 Task 1: 拖拽会话结束（无论是否落包）——清除全部 Drop 高亮状态
+    ///
+    /// P0-1（Plan 09 · M1）真机闪退根治：**绝对不能调 `super.draggingEnded(sender)`**。
+    /// `draggingEnded:` 属于 `NSDraggingDestination` 的 `@optional` 方法，AppKit 只在
+    /// `NSTableView` / `NSCollectionView` 等具体类上实现；这里继承的是 `NSView`，它没有该
+    /// 实现，于是 `super` 转发落到 `doesNotRecognizeSelector:` → `NSInvalidArgumentException`
+    /// → `std::terminate` → SIGABRT。崩溃报告 `FlowFinder-2026-12-06-173445.ips` 的
+    /// 主线程栈逐帧吻合：`FileGridView.draggingEnded(_:)` → `_CF_forwarding_prep_0` →
+    /// `doesNotRecognizeSelector:` → `abort`。任何一次把文件拖进网格（拖动结束必然回调）
+    /// 都会 100% 崩，与「切到网格就闪退」的观感一致（切换后第一下拖放即触发）。
+    /// `FileListView.swift` 早在 2026-10-20 就踩过同一个坑并留了注释，网格漏了。
     public override func draggingEnded(_ sender: NSDraggingInfo) {
         lastDragModifierFlags = []
-        super.draggingEnded(sender)
         clearDropFeedback()
         // Wave3 Task 2: 会话结束额外清防重入集合，允许下次拖拽重新驻留展开
         springFiredPaths.removeAll()
@@ -1941,23 +2098,9 @@ extension FileGridView {
         return commandPressed ? !sameVolume : sameVolume
     }
 
-    /// 检查两个路径是否在同一卷（通过 statfs）
+    /// 检查两个路径是否在同一卷。
+    /// K02②：与列表视图共用 `FFVolumeIdentity`（volumeIdentifier + 缓存），去掉主线程 statfs。
     private func isSameVolume(srcPath: String, destPath: String) -> Bool {
-        var srcStat = statfs()
-        var dstStat = statfs()
-
-        let srcResult = srcPath.withCString { statfs($0, &srcStat) }
-        let dstResult = destPath.withCString { statfs($0, &dstStat) }
-
-        guard srcResult == 0 && dstResult == 0 else { return false }
-
-        // 比较设备 ID (使用 memcmp 比较 fsid_t 原始字节)
-        var srcFsid = srcStat.f_fsid
-        var dstFsid = dstStat.f_fsid
-        return withUnsafeBytes(of: &srcFsid) { srcBytes in
-            withUnsafeBytes(of: &dstFsid) { dstBytes in
-                srcBytes.elementsEqual(dstBytes)
-            }
-        }
+        FFVolumeIdentity.isSameVolume(srcPath, destPath)
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 
 /// 设置 > 外观 > 界面尺寸（2026-10-21 用户确认三档）。
 enum FFSizeLevel: String, CaseIterable {
@@ -44,33 +45,32 @@ enum FFSizePreference {
 
     static var current: FFSizeLevel {
         get {
-            guard let raw = UserDefaults.standard.string(forKey: storageKey),
-                  let level = FFSizeLevel(rawValue: raw) else { return .comfortable }
-            return level
+            FFSizeLevel(rawValue: Defaults[.uiSizeLevel]) ?? .comfortable
         }
         set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: storageKey)
+            Defaults[.uiSizeLevel] = newValue.rawValue
             NotificationCenter.default.post(name: .ffSizePreferenceChanged, object: newValue)
         }
     }
 }
 
-extension Notification.Name {
-    static let ffSizePreferenceChanged = Notification.Name("ffSizePreferenceChanged")
-}
 
-/// 顶栏 C2（2026-10-21 用户确认）：44pt 栏 / 38pt 标签 / 6pt 空条 / 22pt 共用中线。
+/// 顶栏（v0.8.1 Task 1.1 定稿）：42pt 栏 / 30pt 标签 / 12pt 空条 / 21pt 共用中线；2026-10-21 的 36pt 与首轮 44pt 均已作废。
 enum FFTopBarMetrics {
-    static let height: CGFloat = 36
+    static let height: CGFloat = 42
     static let tabHeight: CGFloat = 30
-    static let topStrip: CGFloat = 6
-    static let centerline: CGFloat = 18
+    static let topStrip: CGFloat = 12
+    static let centerline: CGFloat = 21
     static let tabFontSize: CGFloat = 13
     static let iconSize: CGFloat = 16
     static let fillet: CGFloat = 10
     static let horizontalMargin: CGFloat = 16
-    /// 标签框中心距顶部 21，内容再上移 3pt 对齐 18pt 共用中线。
-    static let tabContentOffset: CGFloat = 3
+    /// 标签框中心距顶部 27，内容再上移 6pt 对齐 21pt 共用中线。
+    static let tabContentOffset: CGFloat = 6
+    /// M3（Plan 09）：药丸轨与右侧五颗圆钮之间**保底空白拖动区**。
+    /// 24pt 是「能稳定按住并拖动窗口」的最小视觉间隙；旧值 12pt 在五颗圆钮并排时
+    /// 会让最后一枚药丸紧贴「更多」钮，整条顶栏找不出一处可以拖窗的地方。
+    static let minDragGap: CGFloat = 24
 }
 
 enum FFVisualTokens {
@@ -102,7 +102,10 @@ enum FFVisualTokens {
         static let card: CGFloat = 8
         static let details: CGFloat = 12
         static let panel: CGFloat = 12
-        static let window: CGFloat = 12
+        /// P03（2026-12-03）：窗口圆角 12 → 20。
+        /// 12pt 在 1400pt 宽的大窗上读作「几乎方角」，与面板 14pt、卡片 14pt 挤在一起
+        /// 分不出层级；20pt 才让窗口与内部卡片形成两级半径（外大内小），符合 macOS 原生观感。
+        static let window: CGFloat = 20
     }
 
     static var rowHeight: CGFloat { FFSizePreference.current.rowHeight }
@@ -114,13 +117,13 @@ enum FFVisualTokens {
     static let activePaneEdge: CGFloat = 2
 
     enum Font {
-        static let caption = NSFont.systemFont(ofSize: 11)
-        static let captionMedium = NSFont.systemFont(ofSize: 11, weight: .medium)
+        static let caption = FFDesign.Text.sm
+        static let captionMedium = FFDesign.Font.system(11, weight: .medium)
         /// 图例、格式提示这类挤在一行里的小字说明；10pt 只有这一档，收在这里免得各窗口自己写死。
-        static let hint = NSFont.systemFont(ofSize: 10)
-        static var body: NSFont { NSFont.systemFont(ofSize: FFSizePreference.current.bodyFontSize) }
-        static let sectionTitle = NSFont.systemFont(ofSize: 15, weight: .medium)
-        static let emptyTitle = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        static let hint = FFDesign.Text.xs
+        static var body: NSFont { FFDesign.Font.system( FFSizePreference.current.bodyFontSize) }
+        static let sectionTitle = FFDesign.Font.system(15, weight: .medium)
+        static let emptyTitle = FFDesign.Text.xl
     }
 
     enum Motion {

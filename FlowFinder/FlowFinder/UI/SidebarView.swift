@@ -2,22 +2,6 @@ import Cocoa
 
 // MARK: - Sidebar Notifications
 
-extension Notification.Name {
-    static let sidebarDidSelectDirectory = Notification.Name("sidebarDidSelectDirectory")
-    static let paneDidActivate = Notification.Name("paneDidActivate")
-    /// 任务 F11-8: 侧边栏标签点击筛选通知（问题3）。
-    /// object 携带被点击的 Tag，MainWindowController 据此设置当前活动面板的 tagFilter
-    static let sidebarDidSelectTag = Notification.Name("sidebarDidSelectTag")
-    /// 任务 F11-8: 活动面板/标签筛选变化通知，侧边栏据此更新标签高亮
-    static let paneTagFilterChanged = Notification.Name("paneTagFilterChanged")
-    /// v0.8.0 P1: 收藏右键菜单三项窗口级动作（object 携带发起方 outlineView，userInfo["path"]）
-    /// 窗口的创建/持有归 MainWindowController，SidebarView 只发意图，不直接建窗
-    static let sidebarDidRequestOpenInNewTab = Notification.Name("sidebarDidRequestOpenInNewTab")
-    static let sidebarDidRequestOpenInNewWindow = Notification.Name("sidebarDidRequestOpenInNewWindow")
-    static let sidebarDidRequestShowFavoriteInfo = Notification.Name("sidebarDidRequestShowFavoriteInfo")
-    /// 2026-10-18 #3：侧栏顶部单/双窗口切换按钮
-    static let sidebarDidTogglePaneMode = Notification.Name("sidebarDidTogglePaneMode")
-}
 
 // MARK: - 侧边栏布局度量（v0.8.0 P1）
 
@@ -25,11 +9,14 @@ extension Notification.Name {
 enum SidebarMetrics {
 
     /// 2026-10-20 #6：侧栏行图标 18pt（原 20pt），与 13pt 文字的视觉重心更配
-    static let rowIconSize: CGFloat = 18
+    /// R1/T7：14pt（收紧视觉重量，但真机对比发现标准位置图标显得比文件夹小一圈）。
+    /// 2026-11-26：14 -> 16（与 macOS 访达侧栏一致）。配合 FFIconInk 的墨迹归一化，
+    /// 「桌面/文稿/下载/应用程序」与普通蓝色文件夹在同一槽位里视觉大小齐平。
+    static let rowIconSize: CGFloat = 16
     /// 分区标题行（访达 group row：11pt 灰色小字）
     static let sectionHeaderHeight: CGFloat = 22
-    /// 收藏项行高（B2 规格 §3.2：30）
-    static let rowHeight: CGFloat = 30
+    /// 收藏项行高（v0.8.1 Task 3.1：30 → 28，与访达侧栏密度对齐）
+    static let rowHeight: CGFloat = 28
     /// 位置行：名称 + 容量文字 + 2pt 容量条（确认稿侧栏）。
     static let deviceRowHeight: CGFloat = 44
     /// 空态引导行
@@ -201,7 +188,7 @@ private class FFSidebarRowView: NSTableRowView, FFRegionAware {
             height: bounds.height
         )
         let radius = FFMainWindowMetrics.sidebarCapsuleRadius(forRowHeight: bounds.height)
-        let path = NSBezierPath(roundedRect: highlightRect, xRadius: radius, yRadius: radius)
+        let path = FFContinuousCornerPath.bezierPath(in: highlightRect, cornerRadius: radius)
         let emphasized = isEmphasized
         let fill = emphasized
             ? FFAccent.current.withAlphaComponent(0.22)
@@ -223,6 +210,13 @@ private final class FFSmartFolderRowButton: NSButton {
 // MARK: - SidebarView
 
 class SidebarView: NSView, FFRegionAware {
+
+    /// §5.17 数据流第二批：selector 式通知观察 token（deinit 自动清理）
+    var noteTokens: [FFNoteSelectorToken] = []
+
+    /// NSWorkspace 的挂载/卸载通知注册在它自己的 notificationCenter 上，
+    /// 走 block 式观察，token 类型与上面的 selector 式不同（Issue #3 关联修复）。
+    private var workspaceNoteTokens: [FFNoteToken] = []
 
     /// 侧栏默认属于窗口区：空白处按住可拖动窗口。
     /// 侧栏内的行（收藏 / 位置 / 标签）另行声明为面板区，点击照常响应。
@@ -248,9 +242,8 @@ class SidebarView: NSView, FFRegionAware {
     private var toolPageView: SidebarToolPageView?
     private(set) var isToolPageShown = false
 
-    var toolPillForTesting: FFPillButton { toolPill }
     var toolPageForTesting: SidebarToolPageView? { toolPageView }
-    var sidebarContentVisibleForTesting: Bool { sidebarScrollView.isHidden == false }
+    var sidebarContentVisibleForTesting: Bool { sidebarHost?.isHidden == false }
     /// 批次 1 B1-10：工具页显示状态变化时重建窗口 keyViewLoop
     var onToolPageVisibilityChanged: (() -> Void)?
     var toolPillFocusView: NSView { toolPill }
@@ -263,10 +256,6 @@ class SidebarView: NSView, FFRegionAware {
     /// B3 SF-2：空态提示「暂无智能文件夹」，供测试断言
     var smartFolderEmptyStateForTesting: NSTextField? {
         smartFoldersStack.arrangedSubviews.compactMap { $0 as? NSTextField }.first
-    }
-    /// B3 I3：无法读取的 `.savedSearch` 行（禁用），供测试断言
-    var smartFolderUnreadableRowsForTesting: [NSButton] {
-        smartFolderRowsForTesting.filter { !$0.isEnabled }
     }
     /// B3 I2：某智能文件夹行的右键菜单（断言「编辑条件…」的可用性/提示）
     func smartFolderMenuForTesting(_ url: URL) -> NSMenu? {
@@ -284,6 +273,17 @@ class SidebarView: NSView, FFRegionAware {
     private var tagsHeaderView: NSView!
     /// B3 SF-2：智能文件夹分区（`~/Library/Saved Searches` 里的 `.savedSearch`）
     private var smartFoldersSectionView: NSStackView!
+    /// **T09（2026-11-27）**：SwiftUI 侧栏（悬浮玻璃卡）——绞杀者薄壳的「皮」。
+    /// 旧的 AppKit 视图全部保留在树里（数据源、拖排、右键菜单、失效校验都还靠它们），
+    /// 但不再显示；点击由宿主按 `FFSidebarLayout` 转成与旧实现完全相同的回调/通知。
+    private let sidebarModel = FFSidebarViewModel()
+    /// 标签计数快照（key = 标签名，与旧 `TagFlowView.updateCounts` 同口径）。
+    private var tagCounts: [String: Int] = [:]
+    /// 当前高亮的标签 id（来自活动面板 tagFilters）。
+    private var highlightedTagIds: Set<String> = []
+    private var sidebarHost: FFSidebarHostingView?
+    /// v0.8.1 Task 3.1：底部 Drop Stack 暂存篮（设计系统 .drop-stack-box）。
+    private(set) var dropStackView: FFDropStackView!
     /// 智能文件夹行容器（标题下方，随 `.smartFoldersDidChange` 重建）
     private let smartFoldersStack = NSStackView()
     /// B3 SF-2：智能文件夹服务。默认 `.shared`；测试经 `init(frame:smartFolderService:)`
@@ -336,11 +336,16 @@ class SidebarView: NSView, FFRegionAware {
         // 任务 R3: 侧边栏顶部应用名称 + 版本号（红绿灯下方）
         // 2026-10-18 #7：名称改蓝紫渐变（取色自应用图标），整体下移离开红绿灯，
         // 版本号缩小到 10pt，设置与工具按钮从底部工具行移到名称后方（同一行）。
+        // Step 5（P1）：侧栏改为悬浮卡片后，顶部那块紫色大号「FlowFinder」
+        // 与卡片圆角、红色交通灯一起挤在左上角，是整窗最重的视觉噪音。
+        // 产品名在窗口标题栏和「关于」页各有一份，侧栏这一份删除；
+        // 品牌视图保留为 12pt 的空呼吸带（滚动区仍以它为锚点，避免改约束）。
         brandView = NSView()
         brandView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(brandView)
 
         appNameView = FFGradientLabelView(text: "FlowFinder", font: FFDesign.Text.xl)
+        appNameView.isHidden = true
         brandView.addSubview(appNameView)
 
         // 2026-10-19 #7：设置入口不在名称旁——点击名称/版本直达设置里的「关于」分区。
@@ -358,7 +363,7 @@ class SidebarView: NSView, FFRegionAware {
             brandView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             brandView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             brandView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            brandView.heightAnchor.constraint(equalToConstant: 40),
+            brandView.heightAnchor.constraint(equalToConstant: 12),
 
             appNameView.leadingAnchor.constraint(equalTo: brandView.leadingAnchor),
             appNameView.topAnchor.constraint(equalTo: brandView.topAnchor, constant: 2),
@@ -373,6 +378,8 @@ class SidebarView: NSView, FFRegionAware {
         tagsAddButton.bezelStyle = .inline
         tagsAddButton.image = FFChromeIcon.image(.plus, size: 11)
         tagsAddButton.imagePosition = .imageOnly
+        tagsAddButton.toolTip = "新建标签"
+        tagsAddButton.setAccessibilityLabel("新建标签")
         tagsAddButton.isBordered = false
         tagsAddButton.contentTintColor = NSColor.secondaryLabelColor
         tagsAddButton.target = self
@@ -385,10 +392,10 @@ class SidebarView: NSView, FFRegionAware {
 
         // B3 SF-2：智能文件夹分区。`+` 只发 `.createSmartFolderRequested`（编辑器由 Task 3 接管），
         // 行点击只发 `.openSmartFolderRequested`（结果页由 Task 4 接管）。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleSmartFoldersDidChange(_:)),
-            name: .smartFoldersDidChange, object: nil
-        )
+        noteTokens.append(ffObserveSelector(.smartFoldersDidChange, selector: #selector(handleSmartFoldersDidChange(_:))))
+        // Q04：内置插件开关 —— 中转暂存篮停用后整块从侧栏消失，内容视口随之拉长。
+        noteTokens.append(ffObserveSelector(.ffPluginsDidChange, selector: #selector(handlePluginsDidChange(_:))))
+        sidebarModel.dropStackPluginEnabled = FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.dropStackID)
         smartFoldersSectionView = makeSmartFoldersSection()
 
         // 位置分区：标题 + 设备行（设备数据由 DeviceSidebarDataSource 后台加载）
@@ -452,10 +459,7 @@ class SidebarView: NSView, FFRegionAware {
         }
 
         // 任务 F11-8: 监听面板标签筛选变化，更新标签行高亮（当前筛选的标签高亮显示）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handlePaneTagFilterChanged(_:)),
-            name: .paneTagFilterChanged, object: nil
-        )
+        noteTokens.append(ffObserveSelector(.paneTagFilterChanged, selector: #selector(handlePaneTagFilterChanged(_:))))
 
         // 任务 F10-3: 设备区域相关视图（deviceHeaderView/deviceScrollView/deviceOutlineView）
         // 已迁移至 MainWindowController 的 createDevicePanel 浮层，此处不再创建
@@ -467,6 +471,21 @@ class SidebarView: NSView, FFRegionAware {
 
         // 初始化标签数据
         tagFlowView.updateTags(tagsDataSource.allTags())
+
+        // v0.8.1 Task 3.1：Drop Stack 暂存篮钉在侧栏底部（设计系统「margin-top:auto」同款位置），
+        // 不随滚动区走——拖入目标必须永远在同一处，滚走就找不到落点了。
+        dropStackView = FFDropStackView()
+        dropStackView.onRequestFlush = { [weak self] in
+            NotificationCenter.default.post(name: .dropStackRequestFlush, object: self?.dropStackView)
+        }
+        dropStackView.onRequestClear = { [weak self] in
+            self?.dropStackView.store.clear()
+            self?.dropStackView.refresh()
+        }
+        dropStackView.onRequestZip = { [weak self] in
+            NotificationCenter.default.post(name: .dropStackRequestZip, object: self?.dropStackView)
+        }
+        addSubview(dropStackView)
 
         // v0.8.0 P1: 品牌区与底部工具行固定，中间内容整体滚动
         sidebarScrollView = makeSidebarScrollView()
@@ -501,11 +520,16 @@ class SidebarView: NSView, FFRegionAware {
             scrollContentStack.bottomAnchor.constraint(equalTo: scrollContainer.bottomAnchor, constant: -12),
             scrollContainer.widthAnchor.constraint(equalTo: sidebarScrollView.contentView.widthAnchor),
 
-            // 滚动区：品牌区下方 → 侧栏底部（底部按钮行已撤销，2026-10-18 #7）
+            // 滚动区：品牌区下方 → Drop Stack 上沿（底部按钮行已撤销，2026-10-18 #7）
             sidebarScrollView.topAnchor.constraint(equalTo: brandView.bottomAnchor, constant: 4),
             sidebarScrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             sidebarScrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            sidebarScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            sidebarScrollView.bottomAnchor.constraint(equalTo: dropStackView.topAnchor, constant: -8),
+
+            // Drop Stack：贴底、左右各 0（内部自带 12pt 内缩），高度由内容撑开。
+            dropStackView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dropStackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dropStackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
         ])
 
         // 每个分区视图铺满滚动内容宽度。
@@ -537,19 +561,476 @@ class SidebarView: NSView, FFRegionAware {
         reloadFavorites()
         validateFavoritesAvailability()
         // 监听标签数据源刷新通知，更新标签显示
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshTagDisplay), name: NSNotification.Name("SidebarTagsDidRefresh"), object: nil)
+        noteTokens.append(ffObserveSelector(.sidebarTagsDidRefresh, selector: #selector(refreshTagDisplay)))
 
         // 2026-10-21：主题按钮已迁到全局顶栏，侧栏不再监听外观变更。
 
         // v0.8.0 P1: 卷挂载/卸载后重新校验收藏可用性（外置卷重插后失效项自动恢复）
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleVolumesChanged(_:)),
-            name: NSWorkspace.didMountNotification, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleVolumesChanged(_:)),
-            name: NSWorkspace.didUnmountNotification, object: nil
-        )
+        //
+        // 注意不能用 ffObserveSelector：它固定注册在 NotificationCenter.default，
+        // 而 NSWorkspace 的挂载/卸载通知只发在 NSWorkspace.shared.notificationCenter。
+        // 实测通知在 default 上一次都收不到（插上 U 盘后「位置」分区不刷新）。
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification,
+                     NSWorkspace.didRenameVolumeNotification] {
+            let observer = workspaceCenter.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in
+                // N00：卷名/挂载点变化后，根卷显示名缓存必须失效，否则卡片头会一直写旧名。
+                FFVolumeDisplayName.invalidate()
+                self?.handleVolumesChanged()
+            }
+            workspaceNoteTokens.append(FFNoteToken(center: workspaceCenter, observer: observer))
+        }
+
+        installSwiftUISidebar()
+    }
+
+    // MARK: - T09 SwiftUI 侧栏（绞杀者薄壳）
+
+    /// 装上 SwiftUI 悬浮玻璃卡，并隐藏旧 AppKit 侧栏的全部可见部件。
+    ///
+    /// 为什么旧视图不删：收藏拖排、失效校验、标签 xattr 写入、卷容量读取、
+    /// 右键菜单与四条测试钩子全挂在它们身上；这一轮只换「皮」，
+    /// 内脏仍由 AppKit 承担（与 T10 药丸轨、T08 底坞同一策略）。
+    private func installSwiftUISidebar() {
+        guard sidebarHost == nil else { return }
+        let host = FFSidebarHostingView(model: sidebarModel)
+        host.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.topAnchor.constraint(equalTo: topAnchor),
+            host.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        host.layer?.zPosition = 10
+        sidebarHost = host
+
+        // 旧内容让位（对象全部保留，逻辑与测试钩子不受影响）。
+        sidebarScrollView.isHidden = true
+        dropStackView.isHidden = true
+
+        // E04：选中高亮（点哪行亮哪行；按路径匹配，收藏与位置同目录会一起亮）。
+        host.onSelectFavorite = { [weak self, weak host] index in
+            guard let self else { return }
+            let items = self.favoritesStore.items
+            guard items.indices.contains(index) else { return }
+            let fav = items[index]
+            host?.setSelectedPath(fav.path)
+            // 失效收藏拦截（灰显项点击不作导航），与旧 outline 行为一致。
+            guard !self.favoritesStore.isMissing(id: fav.id) else { return }
+            let entry = FileEntry(path: fav.path, name: fav.name, isDirectory: true)
+            NotificationCenter.default.post(name: .sidebarDidSelectDirectory, object: host,
+                                            userInfo: ["entry": entry])
+        }
+
+        // E04：分区标题右侧 + 新建钮接到既有新建流程（不新开路径）。
+        // 直接复用侧栏「标签 +」与「智能文件夹 +」的既有实现（同一条新建流程）。
+        sidebarModel.onAddTag = { [weak self] in
+            self?.showCreateTagDialog()
+        }
+        sidebarModel.onAddSmartFolder = { [weak self] in
+            self?.addSmartFolderTapped()
+        }
+
+        host.onSelectPlace = { [weak self, weak host] index in
+            guard let self else { return }
+            let devices = self.placesDataSource.devices
+            // T10（Plan 07）：位置分组末尾多了一行「废纸篓」，它的 index 越过 devices 范围。
+            // 这里先按「是否落在 devices 内」分流，废纸篓行导航到 ~/.Trash（与卷行同一条通知出口）。
+            if index == devices.count {
+                let trash = FFAliasHelper.trashPath
+                host?.setSelectedPath(trash)
+                let entry = FileEntry(path: trash, name: FFNaming.trashDisplayName, isDirectory: true)
+                NotificationCenter.default.post(name: .sidebarDidSelectDirectory, object: host,
+                                                userInfo: ["entry": entry, "path": trash])
+                return
+            }
+            guard devices.indices.contains(index) else { return }
+            let dev = devices[index]
+            host?.setSelectedPath(dev.path)
+            let entry = FileEntry(path: dev.path, name: dev.name, isDirectory: true)
+            NotificationCenter.default.post(name: .sidebarDidSelectDirectory, object: host,
+                                            userInfo: ["entry": entry, "path": dev.path])
+        }
+        host.onSelectTag = { [weak self] index, additive in
+            guard let self else { return }
+            let tags = self.tagsDataSource.allTags()
+            guard tags.indices.contains(index) else { return }
+            NotificationCenter.default.post(name: .sidebarDidSelectTag,
+                                            object: host,
+                                            userInfo: ["tag": tags[index], "additive": additive])
+        }
+        host.onSelectSmartFolder = { [weak self, weak host] index in
+            guard let self else { return }
+            let readable = self.smartFolderService.folders
+            guard readable.indices.contains(index) else { return }
+            host?.setSelectedPath(readable[index].url.path)
+            self.requestOpenSmartFolder(readable[index])
+        }
+        host.onDropStackActivate = { [weak self] in
+            guard let self else { return }
+            NotificationCenter.default.post(name: .dropStackRequestFlush, object: self.dropStackView)
+        }
+        // F04 真缺陷修复：宿主此前只有点击，没有任何 NSDraggingDestination 业务出口 ——
+        // 往收藏 / 位置 / 标签 / Drop Stack 拖文件 100% 无反应。
+        // 这里按落点行分发到既有实现，不新开文件操作路径。
+        host.onDropFiles = { [weak self] urls, kind, index in
+            self?.handleSidebarDrop(urls: urls, kind: kind, index: index)
+        }
+        // H05：落在收藏区**行间**插入线上 = 在该位置插入收藏（不移动文件）。
+        host.onDropFavoritesAtInsertion = { [weak self] urls, insertionIndex in
+            self?.handleSidebarFavoritesInsertion(urls: urls, insertionIndex: insertionIndex)
+        }
+        host.menuProvider = { [weak self] kind, index in
+            self?.makeSwiftUISidebarMenu(kind: kind, index: index)
+        }
+        syncSidebarModel()
+    }
+
+    /// F04：侧栏落点分发（四条落点各自复用既有入口）。
+    ///
+    /// 口径（与旧 AppKit 侧栏一致）：
+    /// - 收藏行：拖入**文件夹** = 加收藏（不移动文件，防误操作）；
+    /// - 位置行：移动 / 复制到该卷根目录（同卷移动、跨卷复制，⌘ 反转）；
+    /// - 标签行：批量追加该标签（后台写 xattr）；
+    /// - Drop Stack：收入暂存篮。
+    func handleSidebarDrop(urls: [URL], kind: FFSidebarRowKind, index: Int) {
+        guard !urls.isEmpty else { return }
+        switch kind {
+        case .favorite:
+            // 拖入文件夹 = 加收藏（与旧 AppKit 侧栏一致：不移动文件，防误操作）。
+            var added = 0
+            for url in urls {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+                      isDir.boolValue else { continue }
+                let fav = favoritesStore.add(name: url.lastPathComponent, path: url.path)
+                favoritesStore.setAvailability(.available, for: fav.id)
+                added += 1
+            }
+            guard added > 0 else { return }
+            reloadFavorites()
+            syncSidebarModel()
+        case .place:
+            let devices = placesDataSource.devices
+            guard devices.indices.contains(index) else { return }
+            moveOrCopy(urls: urls, toDirectory: devices[index].path)
+        case .tag:
+            let tags = tagsDataSource.allTags()
+            guard tags.indices.contains(index) else { return }
+            applyDroppedFilesToTag(urls, tag: tags[index])
+        case .smartFolder:
+            let folders = smartFolderService.folders
+            guard folders.indices.contains(index) else { return }
+            moveOrCopy(urls: urls, toDirectory: folders[index].url.path)
+        case .dropStack:
+            guard let stack = dropStackView else { return }
+            let entries = urls.map { url -> FFDropStackItem in
+                var isDir: ObjCBool = false
+                FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+                return FFDropStackItem(url: url, isDirectory: isDir.boolValue)
+            }
+            stack.store.add(contentsOf: entries)
+            stack.refresh()
+            syncSidebarModel()
+        }
+    }
+
+    /// H05：拖到收藏区行间插入线 = 在该位置插入收藏（只收目录，不移动文件）。
+    ///
+    /// 与 `.favorite` 行命中同一业务口径（目录才收、只加收藏），差别只在**位置**：
+    /// 行上落点追加到末尾，行间落点插到指定下标。去重由 store 负责 ——
+    /// 已收藏过的目录在这里只做「挪到该位置」，不会长成两条。
+    func handleSidebarFavoritesInsertion(urls: [URL], insertionIndex: Int) {
+        guard !urls.isEmpty else { return }
+        var added = 0
+        var cursor = insertionIndex
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+                  isDir.boolValue else { continue }
+            let fav = favoritesStore.insert(name: url.lastPathComponent,
+                                            path: url.path,
+                                            insertionIndex: cursor)
+            favoritesStore.setAvailability(.available, for: fav.id)
+            added += 1
+            cursor += 1
+        }
+        guard added > 0 else { return }
+        reloadFavorites()
+        syncSidebarModel()
+    }
+
+    /// F04：拖文件到标签行 = 给这些路径追加该标签（后台写 xattr，完成后广播刷新）。
+    /// 与 `TagRowView.applyDroppedFiles` 同一口径，只是宿主换成侧栏（旧实现是 private）。
+    private func applyDroppedFilesToTag(_ urls: [URL], tag: Tag) {
+        let paths = urls.map(\.path)
+        guard !paths.isEmpty else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var changed: [String] = []
+            for path in paths where TagBridge.shared.addTag(tag, path: path) {
+                changed.append(path)
+            }
+            guard !changed.isEmpty else { return }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .ffTagCacheWarmed, object: nil,
+                                                userInfo: ["paths": changed])
+                NotificationCenter.default.post(name: .fileTagsDidChange, object: nil,
+                                                userInfo: ["tags": [tag]])
+            }
+        }
+    }
+
+    /// F04：拖到位置 / 智能文件夹 = 搬文件（同卷移动、跨卷复制；⌘ 反转）。
+    /// 走 `CoreBridge` 的既有 FFI，不新造 IO 路径；完成后广播文件系统变更让面板刷新。
+    private func moveOrCopy(urls: [URL], toDirectory destination: String) {
+        let forceCopy = NSEvent.modifierFlags.contains(.command)
+        var moved = 0
+        // volumeIdentifier 是 Any 类型（NSUUID / NSString 都可能），不能直接 ==；
+        // 取 description 比字符串，同卷判定足够（只用于「移动还是复制」的选择）。
+        func volumeKey(_ path: String) -> String {
+            let value = (try? URL(fileURLWithPath: path)
+                .resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier).flatMap { $0 }
+            return value.map { String(describing: $0) } ?? ""
+        }
+        let destinationVolume = volumeKey(destination)
+        for url in urls {
+            let target = (destination as NSString).appendingPathComponent(url.lastPathComponent)
+            guard target != url.path else { continue }
+            let sameVolume = !destinationVolume.isEmpty && volumeKey(url.path) == destinationVolume
+            let shouldMove = sameVolume && !forceCopy
+            do {
+                if shouldMove {
+                    try CoreBridge.shared.moveFile(src: url.path, dst: target)
+                } else {
+                    try CoreBridge.shared.copyFile(src: url.path, dst: target)
+                }
+                moved += 1
+            } catch {
+                FFLog.debug("[F04] sidebar drop failed \(url.path) -> \(target): \(error)", log: FFLog.ui)
+            }
+        }
+        guard moved > 0 else { return }
+        NotificationCenter.default.post(name: .fileSystemDidChange, object: self,
+                                        userInfo: ["paths": urls.map(\.path)])
+    }
+
+    /// T10（Plan 07）· 侧栏「位置」分组末尾的废纸篓固定行。
+    ///
+    /// 为什么挂在 places 而不是另起一个分组：废纸篓在 Finder 里就是「位置」
+    /// （它是本机的一个固定位置，不是书签、不是标签）。多开一个只有一行的分组
+    /// 会在侧栏里凭空多一条分隔与标题，视觉上比功能更抢眼。
+    /// 容量文案留空：废纸篓的「占用」随选中文件变化，写在行上会天天跳。
+    private static func trashPlaceRow() -> FFSidebarPlaceRow {
+        FFSidebarPlaceRow(id: FFAliasHelper.trashPath,
+                          name: FFNaming.trashDisplayName,
+                          path: FFAliasHelper.trashPath)
+    }
+
+    /// 把 AppKit 侧的真实数据拷贝成值快照喂给 SwiftUI（唯一真源仍在 AppKit）。
+    func syncSidebarModel() {
+        guard sidebarHost != nil else { return }
+        let favorites = favoritesStore.items.map { item in
+            FFSidebarFavoriteRow(id: item.id,
+                                 name: item.name,
+                                 path: item.path,
+                                 isMissing: favoritesStore.isMissing(id: item.id))
+        }
+        let places = placesDataSource.devices.map { dev -> FFSidebarPlaceRow in
+            let used: Double = dev.totalSize > 0
+                ? Double(dev.totalSize - dev.freeSize) / Double(dev.totalSize) : 0
+            return FFSidebarPlaceRow(id: dev.path,
+                                     name: dev.name,
+                                     path: dev.path,
+                                     isRemovable: dev.isRemovable,
+                                     isNetwork: dev.isNetwork,
+                                     capacityText: Self.capacityText(for: dev),
+                                     usedFraction: min(max(used, 0), 1))
+        } + [Self.trashPlaceRow()]
+        let tags = tagsDataSource.allTags().map { tag in
+            FFSidebarTagRow(id: tag.id,
+                            name: tag.name,
+                            colorHex: tag.color,
+                            count: tagCounts[tag.name] ?? 0,
+                            isFiltered: highlightedTagIds.contains(tag.id))
+        }
+        var smart: [FFSidebarSmartFolderRow] = smartFolderService.folders.map { folder in
+            FFSidebarSmartFolderRow(id: folder.url.path,
+                                    name: folder.name,
+                                    url: folder.url,
+                                    isLossless: folder.isLossless,
+                                    isReadable: true)
+        }
+        smart += smartFolderService.unreadableFolders.map { url in
+            FFSidebarSmartFolderRow(id: url.path,
+                                    name: url.deletingPathExtension().lastPathComponent,
+                                    url: url,
+                                    isLossless: false,
+                                    isReadable: false)
+        }
+        let stackItems = dropStackView?.store.items ?? []
+        sidebarModel.apply(favorites: favorites,
+                           places: places,
+                           tags: tags,
+                           smartFolders: smart,
+                           dropStackCount: stackItems.count,
+                           dropStackNames: stackItems.prefix(3).map { $0.name },
+                           showsToolPage: isToolPageShown)
+        sidebarHost?.refresh()
+    }
+
+    /// 「可用 24.3 GB / 245 GB」——H05 精简口径。
+    ///
+    /// 旧格式「33.16 GB 可用，共 245.0 GB」在 220pt 侧栏里必然被截（`minimumScaleFactor(0.8)` 也救不回），
+    /// 且「共」字后面的总量几乎没人看：用户真正要的是「还剩多少」。现在把剩余量放前面、
+    /// 总量压成整数（`245 GB` / `1 TB`），整句 20 个字符以内，10pt 下不再缩字。
+    static func capacityText(for dev: DeviceItem) -> String {
+        guard dev.totalSize > 0 else { return "" }
+        let free = compactByteText(Int64(dev.freeSize), precise: true)
+        let total = compactByteText(Int64(dev.totalSize), precise: false)
+        return "可用 \(free) / \(total)"
+    }
+
+    /// 精简字节文本：`precise` 时保留一位小数（`24.3 GB`），否则取整（`245 GB` / `1 TB`）。
+    /// 小于 1 GB 仍给 MB，避免出现「可用 0 GB」。
+    static func compactByteText(_ bytes: Int64, precise: Bool) -> String {
+        guard bytes > 0 else { return "0 GB" }
+        let gb = Double(bytes) / 1_000_000_000.0
+        if gb >= 1000 {
+            let tb = gb / 1000.0
+            return precise ? String(format: "%.1f TB", tb) : String(format: "%.0f TB", tb)
+        }
+        if gb >= 1 {
+            return precise ? String(format: "%.1f GB", gb) : String(format: "%.0f GB", gb)
+        }
+        let mb = Double(bytes) / 1_000_000.0
+        return String(format: "%.0f MB", mb)
+    }
+
+    /// SwiftUI 行的右键菜单：复用旧实现的动作，只换触发源。
+    private func makeSwiftUISidebarMenu(kind: FFSidebarRowKind, index: Int) -> NSMenu? {
+        let menu = NSMenu()
+        switch kind {
+        case .favorite:
+            let items = favoritesStore.items
+            guard items.indices.contains(index) else { return nil }
+            let fav = items[index]
+            let reveal = NSMenuItem(title: "在 Finder 中显示", action: nil, keyEquivalent: "")
+            reveal.representedObject = fav.path
+            reveal.target = self
+            reveal.action = #selector(revealFavoritePath(_:))
+            menu.addItem(reveal)
+            menu.addItem(.separator())
+            let remove = NSMenuItem(title: "从侧栏移除", action: nil, keyEquivalent: "")
+            remove.representedObject = fav.id
+            remove.target = self
+            remove.action = #selector(removeFavorite(_:))
+            menu.addItem(remove)
+        case .place:
+            let devices = placesDataSource.devices
+            // T10（Plan 07）：废纸篓行的右键 —— 「打开」+「清倒废纸篓…」（强制 .critical 确认）。
+            if index == devices.count {
+                let open = NSMenuItem(title: "打开", action: nil, keyEquivalent: "")
+                open.target = self
+                open.action = #selector(openTrashPlace(_:))
+                menu.addItem(open)
+                menu.addItem(.separator())
+                let empty = NSMenuItem(title: FFNaming.emptyTrashTitle, action: nil, keyEquivalent: "")
+                empty.target = self
+                empty.action = #selector(emptyTrashPlace(_:))
+                menu.addItem(empty)
+                return menu
+            }
+            guard devices.indices.contains(index), FFSidebarDevicePolicy.canEject(devices[index]) else {
+                return nil
+            }
+            let eject = NSMenuItem(title: "推出", action: nil, keyEquivalent: "")
+            eject.representedObject = devices[index].path
+            eject.target = self
+            eject.action = #selector(ejectPlace(_:))
+            menu.addItem(eject)
+        case .smartFolder:
+            let readable = smartFolderService.folders
+            if readable.indices.contains(index) { return makeSmartFolderMenu(for: readable[index]) }
+            let unreadable = smartFolderService.unreadableFolders
+            guard unreadable.indices.contains(index) else { return nil }
+            let reveal = NSMenuItem(title: "在 Finder 中显示", action: nil, keyEquivalent: "")
+            reveal.representedObject = unreadable[index]
+            reveal.target = self
+            reveal.action = #selector(revealUnreadableSmartFolder(_:))
+            menu.addItem(reveal)
+        case .tag:
+            let tags = tagsDataSource.allTags()
+            guard tags.indices.contains(index) else { return nil }
+            let tag = tags[index]
+            let color = NSMenuItem(title: "编辑颜色…", action: nil, keyEquivalent: "")
+            color.representedObject = tag.id
+            color.target = self
+            color.action = #selector(editTagColorFromSwiftUISidebar(_:))
+            menu.addItem(color)
+            menu.addItem(.separator())
+            let del = NSMenuItem(title: "删除标签", action: nil, keyEquivalent: "")
+            del.representedObject = tag.id
+            del.target = self
+            del.action = #selector(deleteTagFromSwiftUISidebar(_:))
+            menu.addItem(del)
+        case .dropStack:
+            let flush = NSMenuItem(title: "全部迁入焦点卡", action: nil, keyEquivalent: "")
+            flush.target = self
+            flush.action = #selector(handleDropStackFlushMenu(_:))
+            menu.addItem(flush)
+            let zip = NSMenuItem(title: "打包为 ZIP…", action: nil, keyEquivalent: "")
+            zip.target = self
+            zip.action = #selector(handleDropStackZipMenu(_:))
+            menu.addItem(zip)
+            menu.addItem(.separator())
+            let clear = NSMenuItem(title: "清空暂存", action: nil, keyEquivalent: "")
+            clear.target = self
+            clear.action = #selector(handleDropStackClearMenu(_:))
+            menu.addItem(clear)
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    @objc private func revealFavoritePath(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    @objc private func revealUnreadableSmartFolder(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func handleDropStackFlushMenu(_ sender: NSMenuItem) {
+        NotificationCenter.default.post(name: .dropStackRequestFlush, object: dropStackView)
+    }
+
+    @objc private func handleDropStackZipMenu(_ sender: NSMenuItem) {
+        NotificationCenter.default.post(name: .dropStackRequestZip, object: dropStackView)
+    }
+
+    @objc private func editTagColorFromSwiftUISidebar(_ sender: NSMenuItem) {
+        guard let tagId = sender.representedObject as? String,
+              let tag = tagsDataSource.allTags().first(where: { $0.id == tagId }) else { return }
+        let anchor: NSView = sidebarHost ?? self
+        FFTagColorPalette.present(from: anchor, currentColor: tag.colorIndex) { [weak self] color in
+            guard let self else { return }
+            self.tagsDataSource.updateColor(id: tagId, hex: color.hex ?? "")
+            NotificationCenter.default.post(name: .sidebarTagsDidRefresh, object: nil)
+        }
+    }
+
+    @objc private func deleteTagFromSwiftUISidebar(_ sender: NSMenuItem) {
+        guard let tagId = sender.representedObject as? String else { return }
+        handleTagDeletion(tagId: tagId)
+    }
+
+    @objc private func handleDropStackClearMenu(_ sender: NSMenuItem) {
+        dropStackView.store.clear()
+        dropStackView.refresh()
+        syncSidebarModel()
     }
 
     // MARK: - Helpers
@@ -567,7 +1048,7 @@ class SidebarView: NSView, FFRegionAware {
     /// 创建外置标题 Label（灰色小字，访达风格）
     private func makeSectionTitleLabel(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        label.font = FFDesign.Font.system(11, weight: .medium)
         label.textColor = NSColor.secondaryLabelColor
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
@@ -699,12 +1180,13 @@ class SidebarView: NSView, FFRegionAware {
     }
 
     private func rebuildSmartFolders() {
+        defer { syncSidebarModel() }
         smartFoldersStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let folders = smartFolderService.folders
         let unreadable = smartFolderService.unreadableFolders
         guard !folders.isEmpty || !unreadable.isEmpty else {
             let empty = NSTextField(labelWithString: "暂无智能文件夹")
-            empty.font = NSFont.systemFont(ofSize: 11)
+            empty.font = FFDesign.Text.sm
             empty.textColor = .tertiaryLabelColor
             smartFoldersStack.addArrangedSubview(empty)
             return
@@ -729,10 +1211,9 @@ class SidebarView: NSView, FFRegionAware {
         button.bezelStyle = .inline
         button.isBordered = false
         button.alignment = .left
-        button.font = NSFont.systemFont(ofSize: 12)
-        // 智能文件夹行图标（SF Symbol，未登记在 FFChromeIcon 的导航图标表中）
-        button.image = NSImage(systemSymbolName: "sparkle.magnifyingglass",
-                               accessibilityDescription: nil)
+        button.font = FFDesign.Text.caption
+        // 智能文件夹行图标走 FFIcon（.scanSearch 已映射到 doc.text.magnifyingglass）。
+        button.image = FFIcon.template(.scanSearch, size: 13)
         button.imagePosition = .imageLeading
         button.toolTip = folder.url.path
         button.folderURL = folder.url
@@ -749,10 +1230,9 @@ class SidebarView: NSView, FFRegionAware {
         button.bezelStyle = .inline
         button.isBordered = false
         button.alignment = .left
-        button.font = NSFont.systemFont(ofSize: 12)
+        button.font = FFDesign.Text.caption
         button.contentTintColor = .tertiaryLabelColor
-        button.image = NSImage(systemSymbolName: "sparkle.magnifyingglass",
-                               accessibilityDescription: nil)
+        button.image = FFIcon.template(.scanSearch, size: 13)
         button.imagePosition = .imageLeading
         button.isEnabled = false
         button.toolTip = "无法读取此智能文件夹的条件；可在 Finder 中打开或修改"
@@ -766,24 +1246,26 @@ class SidebarView: NSView, FFRegionAware {
         return button
     }
 
+    /// 智能文件夹右键（v0.8.1 Task 3.2 · C-06 场景，骨架取自 `FFDynamicContextMenuBuilder`）。
     private func makeSmartFolderMenu(for folder: SmartFolder) -> NSMenu {
+        let titles = FFDynamicContextMenuBuilder.Titles.self
         let menu = NSMenu()
-        menu.addItem(smartFolderMenuItem("打开", action: #selector(openSmartFolderMenu(_:)),
+        menu.addItem(smartFolderMenuItem(titles.open, action: #selector(openSmartFolderMenu(_:)),
                                          url: folder.url))
         // I2：编辑器入口。非无损文件夹只能原样改名，不能改条件（置灰并说明原因）。
-        let edit = smartFolderMenuItem("编辑条件…", action: #selector(editSmartFolderMenu(_:)),
+        let edit = smartFolderMenuItem(titles.editCondition, action: #selector(editSmartFolderMenu(_:)),
                                        url: folder.url)
         edit.isEnabled = folder.isLossless
         edit.toolTip = folder.isLossless
             ? "编辑名称与搜索条件"
             : "该智能文件夹包含无法识别的条件，编辑会丢失这些条件"
         menu.addItem(edit)
-        menu.addItem(smartFolderMenuItem("重命名…", action: #selector(renameSmartFolderMenu(_:)),
+        menu.addItem(smartFolderMenuItem(titles.renameItem, action: #selector(renameSmartFolderMenu(_:)),
                                          url: folder.url))
-        menu.addItem(smartFolderMenuItem("删除…", action: #selector(deleteSmartFolderMenu(_:)),
+        menu.addItem(smartFolderMenuItem(titles.deleteItem, action: #selector(deleteSmartFolderMenu(_:)),
                                          url: folder.url))
         menu.addItem(.separator())
-        menu.addItem(smartFolderMenuItem("在 Finder 中显示",
+        menu.addItem(smartFolderMenuItem(titles.revealInFinderShort,
                                          action: #selector(revealSmartFolderMenu(_:)), url: folder.url))
         return menu
     }
@@ -1049,6 +1531,38 @@ class SidebarView: NSView, FFRegionAware {
         needsDisplay = true
     }
 
+    // MARK: - N00（2026-12-02）主窗焦点目录 → 侧栏高亮
+
+    /// 主窗当前焦点目录（由 MainWindowController 在切卡 / 换绑 / 导航后写入）。
+    private(set) var focusPathForTesting: String?
+
+    /// N00 测试钩子：当前侧栏高亮行对应的路径（未高亮为 nil）。
+    var sidebarSelectedPathForTesting: String? { sidebarModel.selectedPath }
+    /// N00 测试钩子：收藏条数（验证「拖入目录才加收藏、拖入文件不加」）。
+    var favoriteCountForTesting: Int { favoritesStore.items.count }
+    /// N00 测试钩子：收藏里是否含某路径。
+    func favoriteContainsForTesting(path: String) -> Bool {
+        favoritesStore.items.contains { $0.path == path }
+    }
+    /// N00 测试钩子：按路径移除收藏（测试自己加的收藏必须自己收干净）。
+    func removeFavoriteForTesting(path: String) {
+        for item in favoritesStore.items where item.path == path {
+            favoritesStore.remove(id: item.id)
+        }
+        reloadFavorites()
+    }
+
+    /// 把焦点卡片的目录同步到 SwiftUI 侧栏高亮。
+    ///
+    /// 真机缺陷：切焦点到右卡（桌面）后侧栏仍亮着上一张卡的目录。
+    /// 根因是 `setSelectedPath` 只有「点侧栏」三个调用点，主窗导航从不回写。
+    /// 这里做成唯一出口：任意目录进来都先经 view model 映射成侧栏真实行，
+    /// 不在侧栏（例如进了某个子目录）就整体清空高亮 —— 与访达一致。
+    func syncFocusSelection(path: String?) {
+        focusPathForTesting = path
+        sidebarHost?.syncFocusPath(path)
+    }
+
     private func reloadFavorites(selecting favoriteID: String? = nil) {
         favoritesOutlineView.reloadData()
         // 分区为 group item，需显式展开才会显示子行
@@ -1057,6 +1571,7 @@ class SidebarView: NSView, FFRegionAware {
         if let favoriteID = favoriteID {
             selectFavorite(id: favoriteID)
         }
+        syncSidebarModel()
     }
 
     /// 按收藏 id 定位并选中（抑制导航副作用）
@@ -1104,7 +1619,7 @@ class SidebarView: NSView, FFRegionAware {
     }
 
     /// 卷挂载/卸载后重新校验（外置卷重插后失效收藏自动恢复，不删除）
-    @objc private func handleVolumesChanged(_ notification: Notification) {
+    private func handleVolumesChanged() {
         validateFavoritesAvailability()
         // 2026-10-18 #4：位置分区随卷变化刷新
         refreshPlaces()
@@ -1120,6 +1635,7 @@ class SidebarView: NSView, FFRegionAware {
     }
 
     private func rebuildPlaceRows() {
+        defer { syncSidebarModel() }
         placesRowsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for dev in placesDataSource.devices {
             let row = makePlaceRow(dev)
@@ -1137,16 +1653,70 @@ class SidebarView: NSView, FFRegionAware {
         cell.configure(dev: dev, extInfo: placesDataSource.deviceExtendedInfo[dev.path])
         cell.identifier = NSUserInterfaceItemIdentifier(dev.path)
         cell.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(handlePlaceRowClick(_:))))
-        // B2 §3.2：可移除/网络卷提供右键「推出」
+        // B2 §3.2：可移除/网络卷提供右键「推出」（v0.8.1 Task 3.2 · C-06 骨架）
         if FFSidebarDevicePolicy.canEject(dev) {
             let menu = NSMenu()
-            let eject = NSMenuItem(title: "推出", action: #selector(ejectPlace(_:)), keyEquivalent: "")
+            let eject = NSMenuItem(title: FFDynamicContextMenuBuilder.Titles.eject,
+                                   action: #selector(ejectPlace(_:)), keyEquivalent: "")
             eject.target = self
             eject.representedObject = dev.path
             menu.addItem(eject)
             cell.menu = menu
         }
         return cell
+    }
+
+    /// T10（Plan 07）：右键废纸篓行「打开」——导航到 ~/.Trash。
+    @objc private func openTrashPlace(_ sender: Any?) {
+        let trash = FFAliasHelper.trashPath
+        let entry = FileEntry(path: trash, name: FFNaming.trashDisplayName, isDirectory: true)
+        NotificationCenter.default.post(name: .sidebarDidSelectDirectory, object: self,
+                                        userInfo: ["entry": entry, "path": trash])
+    }
+
+    /// T10（Plan 07）· 清倒废纸篓：强制 `.critical` 二次确认后逐项 removeItem。
+    ///
+    /// 三条安全约束：默认焦点在「取消」、破坏性按钮 `hasDestructiveAction`、
+    /// 无窗口时不执行（宁可不做也不在无确认下删数据）。
+    /// 后台逐项删，汇总失败项（SIP / 权限）后回主线程提示 —— 不静默吞掉。
+    @objc private func emptyTrashPlace(_ sender: Any?) {
+        let trash = FFAliasHelper.trashPath
+        guard let window else { NSSound.beep(); return }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "确定要永久清倒废纸篓中的所有项目吗？"
+        alert.informativeText = "此操作无法撤销。"
+        alert.addButton(withTitle: "取消")
+        let confirm = alert.addButton(withTitle: FFNaming.trashDisplayName == "废纸篓" ? "清倒废纸篓" : "清倒")
+        confirm.hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: trash)) ?? []
+            DispatchQueue.global(qos: .userInitiated).async {
+                var failures: [String] = []
+                for name in names {
+                    let path = (trash as NSString).appendingPathComponent(name)
+                    do {
+                        try FileManager.default.removeItem(atPath: path)
+                    } catch {
+                        failures.append(name)
+                    }
+                }
+                try? CoreBridge.shared.invalidateCache(path: trash)
+                NotificationCenter.default.post(name: .fileSystemDidChange, object: nil,
+                                                userInfo: ["paths": [trash]])
+                DispatchQueue.main.async {
+                    guard let self, !failures.isEmpty, let window = self.window else { return }
+                    let failureAlert = NSAlert()
+                    failureAlert.messageText = "部分项目未能清倒"
+                    failureAlert.informativeText = "以下项目因权限或系统保护无法删除：\n"
+                        + failures.prefix(10).joined(separator: "\n")
+                    failureAlert.alertStyle = .warning
+                    failureAlert.addButton(withTitle: "好")
+                    failureAlert.beginSheetModal(for: window) { _ in }
+                }
+            }
+        }
     }
 
     @objc private func ejectPlace(_ sender: NSMenuItem) {
@@ -1192,22 +1762,36 @@ class SidebarView: NSView, FFRegionAware {
     /// 标签数据源刷新后更新标签流视图显示
     @objc private func refreshTagDisplay() {
         tagFlowView.updateTags(tagsDataSource.allTags())
+        syncSidebarModel()
     }
 
     /// 更新标签计数（DESIGN-SPEC §5.2）。
     /// 由 MainWindowController 在活动面板目录/内容变化后推送，key 为标签名。
     /// 空字典表示「本目录不统计」（超上限或统计失败），侧栏不显示数字。
     func updateTagCounts(_ counts: [String: Int]) {
+        tagCounts = counts
         tagFlowView.updateCounts(counts)
+        syncSidebarModel()
     }
 
     /// 任务 F11-8: 处理面板标签筛选变化通知，更新标签行高亮。
     /// userInfo["tagFilter"] 为当前活动面板的 tagFilter（Tag 或 nil），用于高亮对应标签行。
+    /// Q04：内置插件开关广播。只改一个布尔并重灌快照，不重建侧栏视图树。
+    @objc private func handlePluginsDidChange(_ notification: Notification) {
+        let enabled = FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.dropStackID)
+        guard sidebarModel.dropStackPluginEnabled != enabled else { return }
+        sidebarModel.dropStackPluginEnabled = enabled
+        sidebarHost?.refresh()
+        syncSidebarModel()
+    }
+
     @objc private func handlePaneTagFilterChanged(_ notification: Notification) {
         // Wave2 P0-4（多窗口）：仅响应本窗口面板发出的筛选变化（object=所属窗口），
         // object 为 nil 时兼容旧 poster。避免 A 窗口的面板激活高亮到 B 窗口侧边栏。
         if let owner = notification.object as? NSWindow, !(owner === window) { return }
         if let tagFilters = notification.userInfo?["tagFilters"] as? [Tag] {
+            highlightedTagIds = Set(tagFilters.map(\.id))
+            syncSidebarModel()
             tagFlowView.setHighlightedTagIds(Set(tagFilters.map(\.id)))
         } else if let tagFilter = notification.userInfo?["tagFilter"] as? Tag {
             tagFlowView.setHighlightedTagIds([tagFilter.id])
@@ -1216,10 +1800,7 @@ class SidebarView: NSView, FFRegionAware {
         }
     }
 
-    /// 任务 F11-8: 清理通知观察者
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
+    /// 任务 F11-8: 清理通知观察者（§5.17 第二批：noteTokens deinit 自动清理）
 
     /// 添加收藏夹（供外部调用）
     func addFavorite(name: String, path: String) {
@@ -1229,11 +1810,6 @@ class SidebarView: NSView, FFRegionAware {
         reloadFavorites(selecting: favorite.id)
     }
 
-    /// A1: 添加收藏夹（供外部调用，如 FileListView 的右键菜单）
-    /// 与 addFavorite 功能相同，提供语义化的外部入口
-    func addFavoriteFromExternal(name: String, path: String) {
-        addFavorite(name: name, path: path)
-    }
 
     /// 返回侧边栏所有标签（供 TagSelectorDialog 使用，确保文件标签对话框显示用户自定义标签）
     func allSidebarTags() -> [Tag] {
@@ -1278,8 +1854,8 @@ extension SidebarView: NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // 「在新标签页中打开」：宿主窗口不支持标签页时置灰（设计稿 §4.2）
-        let newTabItem = menu.addItem(withTitle: "在新标签页中打开",
+        // v0.8.1 Task 3.2：文案统一为「在新卡片中打开」
+        let newTabItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.openInNewCard,
                                       action: #selector(openFavoriteInNewTab(_:)), keyEquivalent: "")
         newTabItem.target = self
         newTabItem.representedObject = favoritePath(for: favoriteID)
@@ -1425,7 +2001,7 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
         let textField = NSTextField(labelWithString: "")
         let itemRow = outlineView.row(forItem: item)
         let selected = itemRow >= 0 && outlineView.selectedRow == itemRow
-        textField.font = NSFont.systemFont(ofSize: NSFont.systemFontSize,
+        textField.font = FFDesign.Font.system( NSFont.systemFontSize,
                                          weight: selected ? .semibold : .regular)
         textField.textColor = NSColor.labelColor
         textField.lineBreakMode = .byTruncatingTail
@@ -1448,7 +2024,7 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
             imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
             imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             imageView.widthAnchor.constraint(equalToConstant: SidebarMetrics.rowIconSize),
-            imageView.heightAnchor.constraint(equalToConstant: 20),
+            imageView.heightAnchor.constraint(equalToConstant: SidebarMetrics.rowIconSize),
             textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 8),
             textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
@@ -1468,7 +2044,14 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
             // B-06（v0.8.0）：标准位置改用专属彩色图标——系统文件夹图标在 20pt 下
             // 内嵌符号几乎不可见，桌面/文稿/下载/应用程序看起来完全一样。
             // 非标准位置仍回退真实文件图标（B-05 不变）。
-            if let standard = FFStandardLocationIcon.icon(forPath: fav.path) {
+            // 2026-11-26：直接按槽位边长（16pt）画，不再先出 20pt 再被 imageView 缩小。
+            // 缩小会让字形边缘糊掉，且 SF Symbol 的 pointSize 与可见尺寸不成正比。
+            // G03：外观显式传入 —— 离屏绘制时 .labelColor 会按当时上下文解析，
+            // 深色侧栏里画出浅色墨迹就等于三枚图标隐身。
+            let isDarkSidebar = cell.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            if let standard = FFStandardLocationIcon.icon(forPath: fav.path,
+                                                         side: SidebarMetrics.rowIconSize,
+                                                         isDark: isDarkSidebar) {
                 imageView.image = standard
             } else if ProcessInfo.processInfo.environment["FF_SKIP_SIDEBAR_ICONS"] == "1" {
                 // 测试宿主：收藏夹可能指向慢卷/网络路径，NSWorkspace 同步查图标
@@ -1476,7 +2059,8 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
                 imageView.image = NSImage(named: NSImage.folderName)
             } else {
                 let workspaceIcon = NSWorkspace.shared.icon(forFile: fav.path)
-                workspaceIcon.size = NSSize(width: 20, height: 20)
+                let iconSide = SidebarMetrics.rowIconSize
+                workspaceIcon.size = NSSize(width: iconSide, height: iconSide)
                 imageView.image = workspaceIcon
             }
             imageView.contentTintColor = nil
@@ -1510,26 +2094,28 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
         cell.imageView = nil
 
         // 药丸容器（圆角背景）
-        let pillContainer = SquircleMaskedView()
+        let pillContainer = FFContinuousCornerView()
         pillContainer.wantsLayer = true
-        pillContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        pillContainer.squircleRadius = 12  // 胶囊圆角（超椭圆）
+        pillContainer.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor,
+                                                            in: cell.effectiveAppearance)
+        pillContainer.continuousCornerRadius = 12  // 胶囊圆角（连续曲率）
         pillContainer.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(pillContainer)
 
         // 圆点（8x8）：空 hex = 无色，用中性灰而不是回退成蓝色。
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = (NSColor(hex: tag.color)
-                                      ?? FFTagColorPalette.nsColor(for: tag.colorIndex)
-                                      ?? NSColor.secondaryLabelColor).cgColor
-        dot.layer?.cornerRadius = 4
+        dot.layer?.backgroundColor = ffLayerColor(NSColor(hex: tag.color)
+                                                  ?? FFTagColorPalette.nsColor(for: tag.colorIndex)
+                                                  ?? NSColor.secondaryLabelColor,
+                                                  in: cell.effectiveAppearance)
+        dot.layer?.ff_applyContinuousCorner(4)
         dot.translatesAutoresizingMaskIntoConstraints = false
         pillContainer.addSubview(dot)
 
         // 文字
         let label = NSTextField(labelWithString: tag.name)
-        label.font = NSFont.systemFont(ofSize: 12)
+        label.font = FFDesign.Text.caption
         label.textColor = NSColor.labelColor
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -1705,7 +2291,7 @@ private final class FavoritesSidebarDataSource: SidebarDataSourceBase {
         cell.subviews.forEach { $0.removeFromSuperview() }
 
         let label = NSTextField(labelWithString: title)
-        label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        label.font = FFDesign.Font.system(11, weight: .medium)
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -1734,7 +2320,7 @@ private final class FavoritesSidebarDataSource: SidebarDataSourceBase {
         cell.subviews.forEach { $0.removeFromSuperview() }
 
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 11)
+        label.font = FFDesign.Text.sm
         label.textColor = FFVisualTokens.hint
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -1818,12 +2404,11 @@ private final class FlippedSidebarContainer: NSView {
 // MARK: - TagsSidebarDataSource (标签)
 
 private class TagsSidebarDataSource: SidebarDataSourceBase {
+    var noteTokens: [FFNoteSelectorToken] = []
+
     override init() {
         super.init()
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(handleFileTagsChange(_:)),
-                                               name: NSNotification.Name("FileTagsDidChange"),
-                                               object: nil)
+        noteTokens.append(ffObserveSelector(.fileTagsDidChange, selector: #selector(handleFileTagsChange(_:))))
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }
@@ -1865,7 +2450,6 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
     /// 任务 F10-3: 改为 internal，供浮层读取扩展信息（v0.6.6）
     private(set) var deviceExtendedInfo: [String: DeviceExtendedInfo] = [:]
 
-    var deviceCount: Int { devices.count }
 
     // MARK: - 「位置」分区收录规则（R4-25）
 
@@ -1947,8 +2531,6 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
     ///   随后触发 completion 重建 UI（outlineView 数据源仅在主线程读写）。
     /// - Parameter completion: 主线程回调（数据已就绪，可安全重建 UI）；可为 nil
     func loadDevices(completion: (() -> Void)? = nil) {
-        // NSHost 文档未保证后台线程安全：主线程先取本机名快照，后台仅做字符串比较
-        let currentLocalizedName = Host.current().localizedName
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
@@ -1957,12 +2539,11 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
             var newInfo: [String: DeviceExtendedInfo] = [:]
 
             // 1. 始终添加主硬盘（根目录 /）
-            let rootURL = URL(fileURLWithPath: "/")
-            var rootName = "Macintosh HD"
-            if let name = try? rootURL.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName,
-               !name.isEmpty, name != currentLocalizedName {
-                rootName = name
-            }
+            // N00：卷名改走唯一出口 FFVolumeDisplayName（`FileManager.displayName`），
+            // 与卡片头 / 标签页 / 面包屑同源。原来这里有 `name != currentLocalizedName` 的
+            // 怪守卫：卷名恰好等于主机名时会被丢掉、退回硬编码「Macintosh HD」，
+            // 于是同一台机器上侧栏写卷名、卡片头写 Macintosh HD。
+            let rootName = FFVolumeDisplayName.root
             let rootSpace = self.getDiskSpace(at: "/")
             let rootFsType = self.getFileSystemType(at: "/") ?? "apfs"
             newDevices.append(DeviceItem(
@@ -2034,11 +2615,38 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
 
     // MARK: - B10: 汇总信息
 
-    /// B10: 汇总所有设备的可用空间和总容量
-    func totalSpaceSummary() -> (free: UInt64, total: UInt64) {
+
+    /// 物理卷身份（用于把同一块盘的多个挂载点折叠成一个）。
+    ///
+    /// GitHub Issue #3：`/` 与 `/Users/waltxao` 是同一块 APFS 盘的两个挂载点，
+    /// 直接把每行 freeSize 相加会把 443.74 GB 报成 887.48 GB。
+    /// 注意不能用 statfs 的 f_fsid——实测它在同一 APFS 容器的不同挂载点上取值不同
+    /// （/ 是 16777235，/Users 是 16777231），只有 URLResourceValues 的
+    /// volumeIdentifier 才真正标识「同一个卷」。
+    static func volumeIdentity(atPath path: String) -> String? {
+        let url = URL(fileURLWithPath: path)
+        guard let identifier = try? url.resourceValues(forKeys: [.volumeIdentifierKey])
+            .volumeIdentifier else {
+            return nil
+        }
+        return String(describing: identifier)
+    }
+
+    /// 按物理卷去重后汇总容量（Issue #3）。
+    ///
+    /// 无法判定身份的条目（路径不存在 / 身份读取失败）各自独立计入——
+    /// 宁可多算一个未知条目，也不要因为两个 nil 相等而误删一整块盘。
+    static func spaceSummary(
+        for devices: [DeviceItem],
+        volumeIdentity: (String) -> String? = DeviceSidebarDataSource.volumeIdentity(atPath:)
+    ) -> (free: UInt64, total: UInt64) {
+        var seen = Set<String>()
         var totalFree: UInt64 = 0
         var totalTotal: UInt64 = 0
         for dev in devices {
+            if let identity = volumeIdentity(dev.path) {
+                guard seen.insert(identity).inserted else { continue }
+            }
             totalFree += dev.freeSize
             totalTotal += dev.totalSize
         }
@@ -2047,9 +2655,6 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
 
     // MARK: - B9: 获取设备扩展信息（供 cell tooltip 使用）
 
-    func extendedInfo(for path: String) -> DeviceExtendedInfo? {
-        return deviceExtendedInfo[path]
-    }
 
     // MARK: - NSOutlineViewDataSource (B10: 无 section，直接返回设备列表)
 
@@ -2135,7 +2740,7 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iconView)
 
-        nameField.font = NSFont.systemFont(ofSize: 13)
+        nameField.font = FFDesign.Text.base
         nameField.textColor = NSColor.labelColor
         nameField.lineBreakMode = .byTruncatingTail
         nameField.cell?.truncatesLastVisibleLine = true
@@ -2156,13 +2761,14 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         addSubview(capacityLabel)
 
         capacityTrack.wantsLayer = true
-        capacityTrack.layer?.cornerRadius = 1
-        capacityTrack.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
+        capacityTrack.layer?.ff_applyContinuousCorner(1)
+        capacityTrack.layer?.backgroundColor = ffLayerColor(NSColor.labelColor.withAlphaComponent(0.10),
+                                                            in: effectiveAppearance)
         capacityTrack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(capacityTrack)
 
         capacityFill.wantsLayer = true
-        capacityFill.layer?.cornerRadius = 1
+        capacityFill.layer?.ff_applyContinuousCorner(1)
         capacityFill.translatesAutoresizingMaskIntoConstraints = false
         capacityTrack.addSubview(capacityFill)
         capacityFillWidth = capacityFill.widthAnchor.constraint(equalToConstant: 0)
@@ -2171,7 +2777,7 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: SidebarMetrics.rowIconSize),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
+            iconView.heightAnchor.constraint(equalToConstant: SidebarMetrics.rowIconSize),
 
             nameField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
             nameField.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
@@ -2205,7 +2811,10 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         nameField.stringValue = dev.name
 
         // 设备图标（B2：外置卷 externaldrive、网络卷 network 可区分）
-        iconView.image = FFChromeIcon.image(FFSidebarDevicePolicy.iconName(for: dev), size: 13)
+        // v0.8.1 Task 3.1：卷图标 13 → 14（R7 定稿 A 的唯一改动点）
+        // 2026-11-26：卷图标随行图标槽位一起到 16pt（原先硬编码 14，与 16pt 槽位不匹配）。
+        iconView.image = FFChromeIcon.image(FFSidebarDevicePolicy.iconName(for: dev),
+                                            size: SidebarMetrics.rowIconSize)
 
         if dev.totalSize > 0 {
             usageRatio = CGFloat(dev.totalSize - min(dev.freeSize, dev.totalSize)) / CGFloat(dev.totalSize)
@@ -2327,7 +2936,7 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         """
 
         let textView = NSTextField(wrappingLabelWithString: text)
-        textView.font = NSFont.systemFont(ofSize: 11)
+        textView.font = FFDesign.Text.sm
         textView.isSelectable = true
         textView.alignment = .left
         textView.translatesAutoresizingMaskIntoConstraints = false
@@ -2419,7 +3028,7 @@ private class TagRowView: NSView, FFRegionAware {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 9
+        layer?.ff_applyContinuousCorner(9)
         layer?.backgroundColor = NSColor.clear.cgColor
         registerForDraggedTypes([.fileURL])
     }
@@ -2427,7 +3036,7 @@ private class TagRowView: NSView, FFRegionAware {
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         wantsLayer = true
-        layer?.cornerRadius = 9
+        layer?.ff_applyContinuousCorner(9)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -2578,14 +3187,6 @@ private class TagFlowView: NSView {
     /// 胶囊间距 4pt
     private let rowSpacing: CGFloat = 4
     private let dotSize: CGFloat = 8
-    /// 行左内边距（色点距行左缘）
-    private let rowPaddingLeading: CGFloat = 6
-    /// 行右内边距（计数距行右缘）
-    private let rowPaddingTrailing: CGFloat = 6
-    /// 圆点与文字间距
-    private let dotLabelGap: CGFloat = 6
-    /// 行背景圆角
-    private let rowCornerRadius: CGFloat = 5
 
     // MARK: - Init
 
@@ -2706,7 +3307,7 @@ private class TagFlowView: NSView {
         let label = NSTextField(labelWithString: tag.name)
         label.font = isHighlighted
             ? NSFont.boldSystemFont(ofSize: 12)
-            : NSFont.systemFont(ofSize: 12)
+            : FFDesign.Text.caption
         label.textColor = Self.adaptiveTagTextColor(tagColor)
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false

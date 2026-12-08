@@ -75,6 +75,27 @@ public final class TaskSchedulerManager: ObservableObject {
         timer.schedule(deadline: .now() + desired, repeating: desired)
     }
 
+
+    // MARK: - v0.8.1 Task 4.1 · 任务提交
+
+    /// 提交后台任务并立刻把任务列表拉到最新（UI 上马上能看到「排队中」）。
+    ///
+    /// - Parameters:
+    ///   - type: Rust `TaskType` 认识的类型名：copy / move / delete / scan / index。
+    ///   - description: 写进任务 params 的人类可读描述。
+    ///   - priority: 0=Low / 1=Normal / 2=High。
+    /// - Returns: 任务 id；提交失败返回 nil（错误已写日志，不打断调用方）。
+    @discardableResult
+    public func submitTask(type: String, description: String? = nil, priority: Int32 = 1) -> String? {
+        do {
+            let id = try CoreBridge.shared.submitTask(name: type, description: description, priority: priority)
+            refreshTasks()
+            return id
+        } catch {
+            FFLog.error("TaskSchedulerManager: 提交任务失败(\(type)): \(error.localizedDescription)", log: FFLog.task)
+            return nil
+        }
+    }
     // MARK: - Task Operations
 
     /// 取消指定任务

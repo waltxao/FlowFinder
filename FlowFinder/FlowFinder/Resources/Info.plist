@@ -26,6 +26,16 @@
     <string>12.0</string>
     <key>NSMainStoryboardFile</key>
     <string></string>
+    <!--
+      Sparkle 2 自动更新的两个必需键。当前值是占位：FFUpdater.isConfigured() 会把它们
+      判定成「未配置」并整条静默，因此发版前必须替换成真实 appcast 与 EdDSA 公钥。
+      真实值来源：`Sparkle/bin/generate_keys` 生成密钥对，公钥填这里；
+      appcast.xml 与 Beta 通道标记（<sparkle:channel>beta</sparkle:channel>）由发版流程生成。
+    -->
+    <key>SUFeedURL</key>
+    <string>https://example.com/flowfinder/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>PLACEHOLDER_EDDSA_PUBLIC_KEY</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <!--

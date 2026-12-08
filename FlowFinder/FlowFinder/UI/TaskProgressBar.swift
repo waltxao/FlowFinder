@@ -13,8 +13,8 @@ public class TaskProgressBar: NSView {
     private var progressIndicator: NSProgressIndicator!
     private var taskLabel: NSTextField!
     private var percentLabel: NSTextField!
-    /// 玻璃容器（FFGlassView .component 提供亚克力质感）
-    private var containerView: FFGlassView!
+    /// 玻璃容器（G05：原生 NSGlassEffectView 卡片底，见 FFGlassCardView）
+    private var containerView: FFGlassCardView!
 
     private var cancellables = Set<AnyCancellable>()
     private var currentTaskId: String?
@@ -49,14 +49,14 @@ public class TaskProgressBar: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
-        // 设计稿 ff-taskbar：28px 高，FFGlassView(.component) 提供亚克力磨砂质感
-        containerView = FFGlassView(level: .component, cornerRadius: 0, decoration: .strokeOnly)
+        // 设计稿 ff-taskbar：28px 高，FFGlassCardView 提供原生玻璃磨砂质感
+        containerView = FFGlassCardView(cornerRadius: 0)
         containerView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(containerView)
 
         // 任务文字（左侧，11pt secondary）
         taskLabel = NSTextField(labelWithString: "就绪")
-        taskLabel.font = NSFont.systemFont(ofSize: 11)
+        taskLabel.font = FFDesign.Text.sm
         taskLabel.textColor = NSColor.secondaryLabelColor
         taskLabel.lineBreakMode = .byTruncatingTail
         taskLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -73,7 +73,7 @@ public class TaskProgressBar: NSView {
 
         // 百分比文字（右侧，11pt secondary）
         percentLabel = NSTextField(labelWithString: "")
-        percentLabel.font = NSFont.systemFont(ofSize: 11)
+        percentLabel.font = FFDesign.Text.sm
         percentLabel.textColor = NSColor.secondaryLabelColor
         percentLabel.alignment = .right
         percentLabel.translatesAutoresizingMaskIntoConstraints = false

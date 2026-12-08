@@ -49,6 +49,8 @@ final class OnboardingWindowController: NSWindowController {
     }
 
     func show(force: Bool = false) {
+        // L1 第三轴批 4：内容视图可能已被欢迎工具标签借走，先归还再弹引导窗。
+        FFWelcomeToolPage.shared.detach()
         if !force, defaults.bool(forKey: Self.completedKey) { return }
         refreshPermissions()
         showWindow(nil)
@@ -74,7 +76,7 @@ final class OnboardingWindowController: NSWindowController {
     private func label(_ text: String, size: CGFloat, color: NSColor = .labelColor,
                        weight: NSFont.Weight = .regular) -> NSTextField {
         let field = NSTextField(labelWithString: text)
-        field.font = NSFont.systemFont(ofSize: size, weight: weight)
+        field.font = FFDesign.Font.system( size, weight: weight)
         field.textColor = color
         field.translatesAutoresizingMaskIntoConstraints = false
         return field
@@ -84,7 +86,7 @@ final class OnboardingWindowController: NSWindowController {
         guard let content = window?.contentView else { return }
 
         let brand = FFGradientLabelView(text: "FlowFinder",
-                                        font: NSFont.systemFont(ofSize: 22, weight: .bold))
+                                        font: FFDesign.Font.system(22, weight: .bold))
         let version = label(FFBuildInfo.displayVersion, size: 11, color: .secondaryLabelColor)
         let lead = label("左右两栏各看一个位置，拖拽或按 ⌘⇧C / ⌘⇧X 把文件搬到另一栏。先确认下面三项权限，体验最完整。",
                          size: 13, color: .secondaryLabelColor)
@@ -127,10 +129,11 @@ final class OnboardingWindowController: NSWindowController {
             let keyLabel = label(key, size: 11, color: .labelColor)
             keyLabel.alignment = .center
             keyLabel.wantsLayer = true
-            keyLabel.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-            keyLabel.layer?.cornerRadius = 4
+            keyLabel.layer?.backgroundColor = ffLayerColor(NSColor.textBackgroundColor,
+                                                           in: keyLabel.effectiveAppearance)
+            keyLabel.layer?.ff_applyContinuousCorner(4)
             keyLabel.layer?.borderWidth = 1
-            keyLabel.layer?.borderColor = NSColor.separatorColor.cgColor
+            keyLabel.layer?.borderColor = ffLayerColor(NSColor.separatorColor, in: keyLabel.effectiveAppearance)
             keyLabel.widthAnchor.constraint(equalToConstant: 46).isActive = true
             let row = NSStackView(views: [keyLabel, label(text, size: 12)])
             row.orientation = .horizontal
@@ -142,7 +145,7 @@ final class OnboardingWindowController: NSWindowController {
                                   action: #selector(openPrivacySettings))
         settingsButton.bezelStyle = .inline
         settingsButton.controlSize = .small
-        settingsButton.font = NSFont.systemFont(ofSize: 11)
+        settingsButton.font = FFDesign.Text.sm
         settingsButton.isHidden = true
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -154,12 +157,12 @@ final class OnboardingWindowController: NSWindowController {
         let later = NSButton(title: "稍后再看", target: self, action: #selector(later))
         later.bezelStyle = .inline
         later.isBordered = false
-        later.font = NSFont.systemFont(ofSize: 12)
+        later.font = FFDesign.Text.caption
         later.contentTintColor = .secondaryLabelColor
         let start = NSButton(title: "开始使用", target: self, action: #selector(startUsing))
         start.bezelStyle = .rounded
         start.keyEquivalent = "\r"
-        start.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        start.font = FFDesign.Font.system(12.5, weight: .semibold)
         let footer = NSView()
         footer.translatesAutoresizingMaskIntoConstraints = false
         footer.addSubview(later)
@@ -202,10 +205,11 @@ final class OnboardingWindowController: NSWindowController {
     private func miniPane() -> NSView {
         let view = NSView()
         view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        view.layer?.cornerRadius = 8
+        view.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor,
+                                                   in: view.effectiveAppearance)
+        view.layer?.ff_applyContinuousCorner(8)
         view.layer?.borderWidth = 1
-        view.layer?.borderColor = NSColor.separatorColor.cgColor
+        view.layer?.borderColor = ffLayerColor(NSColor.separatorColor, in: view.effectiveAppearance)
         view.translatesAutoresizingMaskIntoConstraints = false
         view.heightAnchor.constraint(equalToConstant: 70).isActive = true
         return view

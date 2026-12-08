@@ -4,6 +4,20 @@ import XCTest
 
 final class FFShellLayoutTests: XCTestCase {
 
+    /// R1/T1 之后卡片流默认接管操作区：真内容被搬进卡片 contentView，
+    /// 原包裹视图（FFCardWrapperView）里就不再直接挂着面板容器。
+    /// 本类全部断言的是**经典双栏几何**（容器 → 裁切层 → 列表/详情栏这一条视图链），
+    /// 因此统一在本类内关掉卡片流，测完还原。
+    override func setUp() {
+        super.setUp()
+        UserDefaults.standard.set(false, forKey: FFDeckPresentationPolicy.preferenceKey)
+    }
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: FFDeckPresentationPolicy.preferenceKey)
+        super.tearDown()
+    }
+
     /// P1：窄面板下名称列不得被类型/日期挤到比它们更窄。
     func testNameColumnFloorIsFortyPercentWithMinimum() {
         XCTAssertEqual(FFColumnFitPolicy.nameFloor(available: 300), 160, accuracy: 0.1)
@@ -17,25 +31,6 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertEqual(border.edgeHeight, 2)
     }
 
-    func testToolbarRestoresTwoVisibleRows() {
-        UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey)
-        let toolbar = PaneToolbar(frame: .zero)
-        toolbar.side = .left
-        XCTAssertNotNil(toolbar.displaySettingsButton)
-        XCTAssertTrue(toolbar.showsSecondaryRow)
-        XCTAssertEqual(toolbar.visibleRow2ItemsForTesting,
-                       Set(FFToolbarRow2Item.allCases))
-    }
-
-    func testToolbarCanHideOneRow2ItemAndKeepsDisplaySettings() {
-        UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey)
-        let toolbar = PaneToolbar(frame: .zero)
-        toolbar.side = .left
-        defer { UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey) }
-        toolbar.setRow2Item(.search, visible: false)
-        XCTAssertFalse(toolbar.visibleRow2ItemsForTesting.contains(.search))
-        XCTAssertFalse(toolbar.displaySettingsButton.isHidden)
-    }
 
     func testSingleTabRemainsVisible() {
         let strip = PaneTabStripView(frame: NSRect(x: 0, y: 0, width: 400, height: 28))
@@ -44,9 +39,10 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertFalse(strip.isHidden)
     }
 
-    func testDetailsBarCollapsedHeightIs54() {
-        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: 54))
-        XCTAssertEqual(bar.currentHeight, 54)
+    func testDetailsBarCollapsedHeightIs40() {
+        let edge = FFDockLayoutContract.collapsedHeight
+        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: edge))
+        XCTAssertEqual(bar.currentHeight, edge)
         XCTAssertFalse(bar.isExpandedForTesting)
     }
 
@@ -64,14 +60,15 @@ final class FFShellLayoutTests: XCTestCase {
         guard let bar = controller.detailsBar(for: .left) else {
             return XCTFail("缺少详情栏")
         }
+        // N00：避让 = max(栏高 + 浮空量, 档位下限)；收起态 44 + 12 = 56 抬到 64。
         XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting,
-                       bar.currentHeight + 8, accuracy: 1,
-                       "收起态列表底部应按详情栏高度 + 8 留白")
+                       FFDockLayoutContract.bottomOverlayInset(barHeight: bar.currentHeight), accuracy: 1,
+                       "收起态列表底部应按契约避让（栏高 + 浮空量，且不低于档位下限）")
         bar.isExpanded = true
         bar.layoutSubtreeIfNeeded()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting,
-                       bar.currentHeight + 8, accuracy: 1,
+                       FFDockLayoutContract.bottomOverlayInset(barHeight: bar.currentHeight), accuracy: 1,
                        "展开后列表底部留白应同步")
     }
 
@@ -192,19 +189,20 @@ final class FFShellLayoutTests: XCTestCase {
         }
     }
 
-    func testDualPaneMinWidthFits1060Window() {
+    /// v0.8.1 Task 1.1：主窗最小宽度降到 540（架构文档红线 1，MIN_WIN_W=540）。
+    /// 旧口径「侧栏 180 + 两个 400 面板 + 32 边距 = 1012，取 1060」作废；
+    /// 540 下分栏最小宽度由 FFPaneWidthMath.effectiveMin 自动软降到 360。
+    func testDualPaneMinWidthFits540Window() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
                                               runsSelfTests: false)
         defer { controller.close() }
 
-        XCTAssertEqual(controller.window?.minSize.width, 1060)
-        XCTAssertLessThanOrEqual(FFDividerGlowMath.minPaneWidth, 400)
-        XCTAssertLessThanOrEqual(
-            MainWindowController.sidebarMinWidth + FFDividerGlowMath.minPaneWidth * 2 + 32,
-            1060,
-            "侧栏 + 两个面板 + 边距必须能放进 1060 窗口"
-        )
+        XCTAssertEqual(controller.window?.minSize.width, 540)
+        XCTAssertEqual(controller.window?.minSize.height, 420)
+        XCTAssertEqual(controller.window?.minSize.width, FFDeckLayoutMath.minWindowWidth)
+        XCTAssertLessThanOrEqual(FFPaneWidthMath.effectiveMin(total: 540), 360,
+                                 "540 窗口下分栏最小宽度必须软降到 360，否则放不下")
     }
 
     func testDualPaneSplitViewAllows400PaneAtAnyWidth() {
@@ -273,21 +271,26 @@ final class FFShellLayoutTests: XCTestCase {
             return XCTFail("缺少窗口级全局顶栏")
         }
         XCTAssertEqual(bar.frame.height, FFTopBarMetrics.height, accuracy: 1,
-                       "顶栏高度应为 44")
+                       "顶栏高度应为 42pt（v0.8.1 Task 1.1）")
+        // T06：右簇收敛成 3 枚（总览 / 工具菜单 / 设置）；日夜切换已撤下顶栏，
+        // 「单双栏」不在常驻位，标签组常隐、导航交给药丸轨道。
         let ordered: [NSView] = [bar.sidebarButton,
-                                 bar.leftTabStrip, bar.rightTabStrip,
-                                 bar.themeButton, bar.paneModeButton]
+                                 bar.pillRail,
+                                 bar.overviewButton,
+                                 bar.toolsMenuButton,
+                                 bar.settingsButton]
         let minXs = ordered.map { $0.convert($0.bounds, to: bar).minX }
         XCTAssertEqual(minXs, minXs.sorted(),
-                       "顶栏顺序必须是 侧栏→左标签→右标签→主题→单双栏，实际 \(minXs)")
-        for view in ordered {
+                       "顶栏顺序必须是 侧栏→药丸轨道→总览→工具菜单→深浅色→设置，实际 \(minXs)")
+        // 中线只校验左右两簇的常驻圆钮（药丸轨道是满高中线带，不参与）。
+        for view in [bar.sidebarButton, bar.overviewButton,
+                     bar.toolsMenuButton, bar.settingsButton] {
             let rect = view.convert(view.bounds, to: bar)
             XCTAssertEqual(bar.bounds.height - rect.midY, FFTopBarMetrics.centerline,
                            accuracy: 1,
-                           "\(type(of: view)) 未对齐 22pt 中线（\(rect)）")
+                           "\(type(of: view)) 未对齐 21pt 中线（\(rect)）")
         }
-        XCTAssertGreaterThan(bar.leftTabStrip.frame.width, 100)
-        XCTAssertGreaterThan(bar.rightTabStrip.frame.width, 100)
+        XCTAssertGreaterThan(bar.pillRail.frame.width, 100, "药丸轨道必须占住中部")
     }
 
     func testSinglePaneShowsOnlyActivePaneTabStrip() {
@@ -303,13 +306,15 @@ final class FFShellLayoutTests: XCTestCase {
         controller.updateGlobalTopBarLayout()
 
         let bar = controller.globalTopBar!
-        XCTAssertTrue(bar.leftTabStrip.isHidden, "单栏右侧时左标签组必须隐藏")
-        XCTAssertFalse(bar.rightTabStrip.isHidden, "单栏右侧时右标签组必须显示")
-        XCTAssertEqual(bar.rightTabStrip.allTabItems().count, 1)
-        XCTAssertGreaterThan(bar.rightTabStrip.frame.width, 100)
-        XCTAssertLessThanOrEqual(bar.rightTabStrip.frame.maxX,
-                                 bar.themeButton.frame.minX,
-                                 "右标签组不能压到主题/单双栏按钮")
+        // v0.8.1 Task 1.1：中部导航改为药丸轨道，标签组默认隐藏。
+        XCTAssertTrue(bar.leftTabStrip.isHidden, "Task 1.1 起标签组常隐，导航交给药丸轨道")
+        XCTAssertTrue(bar.rightTabStrip.isHidden, "Task 1.1 起标签组常隐，导航交给药丸轨道")
+        XCTAssertFalse(bar.pillRail.isHidden, "药丸轨道必须可见")
+        XCTAssertEqual(bar.currentPills.count, 1, "单栏右侧时药丸只映射右侧标签")
+        // R1/T6：右侧工具簇首钮现在是 overviewButton（searchButton 不再上屏）。
+        XCTAssertLessThanOrEqual(bar.pillRail.frame.maxX,
+                                 bar.overviewButton.frame.minX,
+                                 "药丸轨道不能压到右侧工具簇")
     }
 
     /// R4-19：切到单面板后，被收起那一栏的标签必须整组消失，
@@ -340,19 +345,29 @@ final class FFShellLayoutTests: XCTestCase {
         controller.updateGlobalTopBarLayout()
 
         XCTAssertTrue(bar.rightTabStrip.isHidden,
-                      "单栏左侧时右标签组必须整组隐藏，否则收起面板的标签留在标签条上（R4-19）")
-        XCTAssertFalse(bar.leftTabStrip.isHidden)
+                      "单栏左侧时右标签组必须整组隐藏（R4-19）")
+        // v0.8.1 Task 1.1：中部导航真源换成药丸轨道——单栏时轨道只映射活动侧标签，
+        // 被收起那一栏的药丸必须一枚都不出现（R4-19 在新导航上的等价断言）。
+        let singleTitles = bar.currentPills.map(\.title)
+        XCTAssertTrue(singleTitles.contains("ff-r419-left"),
+                      "单栏左侧时药丸必须映射左侧标签：\(singleTitles)")
+        XCTAssertFalse(singleTitles.contains("ff-r419-right"),
+                       "单栏左侧时药丸不得出现被收起面板的标签（R4-19）：\(singleTitles)")
         XCTAssertFalse(bar.leftTabStrip.allTabItems().map(\.titleText).contains("ff-r419-right"),
                        "可见标签组里不得出现被收起面板的标签（R4-19）")
 
-        // 隐藏只是收起：标签数据要保住，切回双栏时原样还原
+        // 隐藏只是收起：标签数据要保住，切回双栏时两侧药丸原样还原
         controller.isSinglePaneMode = false
         controller.applyPaneMode()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         controller.updateGlobalTopBarLayout()
-        XCTAssertFalse(bar.rightTabStrip.isHidden, "切回双栏后右标签组要回来")
+        let dualTitles = bar.currentPills.map(\.title)
+        XCTAssertTrue(dualTitles.contains("ff-r419-left"),
+                      "切回双栏后左侧药丸要回来：\(dualTitles)")
+        XCTAssertTrue(dualTitles.contains("ff-r419-right"),
+                      "切回双栏后被收起期间保住的标签必须还原：\(dualTitles)")
         XCTAssertTrue(bar.rightTabStrip.allTabItems().map(\.titleText).contains("ff-r419-right"),
-                      "切回双栏后被收起期间保住的标签必须还原")
+                      "切回双栏后右标签组数据仍在")
     }
 
     func testHiddenSidebarKeepsPaneToolbarAtEightAndTabsClearControls() {
@@ -392,10 +407,20 @@ final class FFShellLayoutTests: XCTestCase {
         controller.globalTopBar.layoutSubtreeIfNeeded()
 
         let bar = controller.globalTopBar!
+        // R1-B 任务 7：8 槽位顺序为「红绿灯 → ‹› → 侧栏折叠 → 左标签组 →
+        // 右标签组 → 搜索 → 日夜 → 单双」。全屏时红绿灯不占位，最左的真实控件
+        // 已是后退按钮；侧栏按钮紧随 ‹› 之后，不再是左缘。旧断言按新规格改写。
         XCTAssertEqual(bar.sidebarButton.frame.minX, 16, accuracy: 1,
-                       "全屏顶栏左缘应为 16")
-        XCTAssertEqual(bar.paneModeButton.frame.maxX, bar.bounds.width - 16, accuracy: 1,
-                       "全屏顶栏右缘应为 16")
+                       "全屏顶栏左缘应为 16（Plan 09.3 顺序 ◧ → ‹ → › → ↑）")
+        XCTAssertLessThan(bar.sidebarButton.frame.minX, bar.backButton.frame.minX,
+                          "侧栏折叠必须排在后退之前")
+        XCTAssertLessThan(bar.backButton.frame.minX, bar.forwardButton.frame.minX,
+                          "后退必须排在前进之前")
+        // Plan 09.3：撤销撤下顶栏，`↑ 上一级` 接在前进右侧。
+        XCTAssertLessThan(bar.forwardButton.frame.minX, bar.goUpButton.frame.minX,
+                          "前进必须排在「上一级」之前")
+        XCTAssertEqual(bar.settingsButton.frame.maxX, bar.bounds.width - 16, accuracy: 1,
+                       "全屏顶栏右缘应为 16（设置钉在最后）")
     }
 
     func testTrafficLightsAlignToTopBarCenterline() {
@@ -442,10 +467,16 @@ final class FFShellLayoutTests: XCTestCase {
         let oldHidden = defaults.object(forKey: "sidebar_hidden")
         defaults.removeObject(forKey: "sidebar_hidden")
         // 侧栏宽度同样来自共享偏好域（com.flowfinder.native，与真机同 bundle id）。
-        // 真机拖动侧栏会写入 sidebar_width（如走查后 183.5 → 首帧 1400-183.5=1216.5 ≥ 1200
-        // 使本测试失败，2026-11-01 全量）。移除后回落到代码默认 220（1400-220=1180 < 1200）。
+        // 真机拖动侧栏会写入 sidebar_width（如走查后 183.5 → 首帧 1400-183.5=1216.5
+        // 使本测试的上界失效，2026-11-01 全量）。移除后回落到代码默认值。
+        // v0.8.1 Task 3.1 后默认宽是 192（不是 220）：1400-192=1208，
+        // 所以上界不能写死 1200——改用「窗宽 − 侧栏最小宽」表达真实约束（= 1220）。
         let oldSidebarWidth = defaults.object(forKey: "sidebar_width")
         defaults.removeObject(forKey: "sidebar_width")
+        // 分栏宽度同样会落盘：真机拖动分栏把它写成 400 之后，「首帧左栏 > 400pt」
+        // 这条断言就恒假 —— 不是布局坏了，是用例读到了用户态。这里一并清掉再恢复。
+        let oldPaneLeftWidth = defaults.object(forKey: "pane_left_width")
+        defaults.removeObject(forKey: "pane_left_width")
         defer {
             if let oldHidden {
                 defaults.set(oldHidden, forKey: "sidebar_hidden")
@@ -456,6 +487,11 @@ final class FFShellLayoutTests: XCTestCase {
                 defaults.set(oldSidebarWidth, forKey: "sidebar_width")
             } else {
                 defaults.removeObject(forKey: "sidebar_width")
+            }
+            if let oldPaneLeftWidth {
+                defaults.set(oldPaneLeftWidth, forKey: "pane_left_width")
+            } else {
+                defaults.removeObject(forKey: "pane_left_width")
             }
         }
 
@@ -468,7 +504,9 @@ final class FFShellLayoutTests: XCTestCase {
         let width = controller.paneSplitView.bounds.width
         XCTAssertGreaterThan(width, 900,
                              "新窗口首帧不应停在 50/50 的 700pt（实际 \(width)）")
-        XCTAssertLessThan(width, 1200)
+        // 上界随侧栏宽度联动：窗宽 1400 减去侧栏最小宽 180 = 1220（容 1pt 分栏误差）。
+        XCTAssertLessThan(width, 1400 - MainWindowController.sidebarMinWidth + 1,
+                          "侧栏不能比最小宽还窄（实际 \(width)）")
         XCTAssertGreaterThan(controller.paneSplitView.arrangedSubviews[0].frame.width, 400)
     }
 
@@ -602,12 +640,18 @@ final class FFShellLayoutTests: XCTestCase {
                              "\(phase)：\(side) 内容裁切层高度塌陷 \(clip.frame)")
         XCTAssertGreaterThan(list.frame.height, 100,
                              "\(phase)：\(side) 文件列表高度塌陷 \(list.frame)")
-        XCTAssertGreaterThan(details.frame.height, 40,
-                             "\(phase)：\(side) 详情栏高度异常 \(details.frame)")
-        // AppKit 非翻转坐标：y=0 是卡片底部，详情栏贴底时 minY=8。
+        // 1127 D07：焦点侧 40pt、非焦点侧 28pt（态 1 小药丸），两侧不再同档。
+        let expectedDockHeight = (side == controller.activePane)
+            ? FFDockLayoutContract.collapsedHeight
+            : FFBottomDockMetrics.unfocusedHeight
+        XCTAssertEqual(details.frame.height, expectedDockHeight, accuracy: 0.5,
+                       "\(phase)：\(side) 详情栏高度异常 \(details.frame)")
+        // AppKit 非翻转坐标：y=0 是卡片底部，详情栏贴底时 minY = 底坞浮空量（H03 起 12）。
         XCTAssertLessThan(details.frame.minY, container.bounds.height / 2,
                           "\(phase)：\(side) 详情栏悬空到顶部 \(details.frame) / 卡片 \(container.bounds)")
-        XCTAssertEqual(details.frame.minY, 8, accuracy: 2,
+        // H03（2026-12-01）：底坞浮空量 8 → 12（outerInset 8 + dockFloatingGap 4）。
+        XCTAssertEqual(details.frame.minY,
+                       FFDockLayoutContract.dockBottomOffset(terminalOpen: false), accuracy: 2,
                        "\(phase)：\(side) 详情栏未贴卡片底部 \(details.frame) / 卡片 \(container.bounds)")
     }
 
@@ -625,95 +669,18 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertEqual(FileListView.verticalOffset(clipOriginY: -300), 300)
     }
 
-    // MARK: - R4-03：最小尺寸 1060×700 下的工具栏/面包屑/列分级
 
-    /// 行宽充足时什么都不收。
-    func testRow2FitKeepsEveryControlInlineWhenWide() {
-        let dropped = FFToolbarRow2Fit.overflowed(from: Set(FFToolbarRow2Fit.Slot.allCases),
-                                                  rowWidth: 700)
-        XCTAssertTrue(dropped.isEmpty)
+    // MARK: - C1-v2：26pt 行彻底移除后的反向断言
+
+    func testToolbarIsRemovedAndHidden() {
+        let toolbar = PaneToolbar(frame: NSRect(x: 0, y: 0, width: 600, height: 26))
+        XCTAssertEqual(toolbar.toolbarHeightForTesting, 0, accuracy: 0.5)
+        XCTAssertTrue(toolbar.isHidden)
+        XCTAssertEqual(toolbar.keyViewControls().count, 4, "Tab 链只含 Row1 导航四按钮")
+        XCTAssertFalse(toolbar.makeDisplaySettingsMenu().items.map(\.title).contains("第二行显示"))
     }
 
-    /// 26pt 单行：行宽不足时先收分组、再收排序；搜索框/视图切换/显示设置永不收起。
-    func testRow2FitDropsGroupThenSortAsTheRowNarrows() {
-        let all = Set(FFToolbarRow2Fit.Slot.allCases)
-        XCTAssertTrue(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 400).isEmpty)
-        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 320), [.group])
-        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: all, rowWidth: 250), [.group, .sort])
-    }
-
-    /// 用户已关闭的项不该被当成「收进更多」。
-    func testRow2FitOnlyReportsEnabledSlots() {
-        XCTAssertTrue(FFToolbarRow2Fit.overflowed(from: [], rowWidth: 100).isEmpty)
-        XCTAssertEqual(FFToolbarRow2Fit.overflowed(from: [.group], rowWidth: 100), [.group])
-        XCTAssertTrue(FFToolbarRow2Fit.overflowed(from: [.sort], rowWidth: 1000).isEmpty)
-    }
-
-    /// 预留宽度必须盖住每一项的最长标题，否则下拉会截成「…」（R4-03 实测症状）。
-    func testRow2FitWidthsCoverEveryPopupTitle() throws {
-        UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey)
-        let toolbar = PaneToolbar(frame: .zero)
-        toolbar.side = .left
-
-        let scope = toolbar.scopePopupForTesting
-        for value in FFSearchScope.allCases {
-            scope.selectItem(withTitle: value.title)
-            XCTAssertLessThanOrEqual(scope.intrinsicContentSize.width,
-                                     FFToolbarRow2Fit.width(for: .scope),
-                                     "范围「\(value.title)」超出预留宽度")
-        }
-        let sort = toolbar.sortPopupForTesting
-        for field in SortField.allCases {
-            sort.selectItem(withTitle: field.rawValue)
-            XCTAssertLessThanOrEqual(sort.intrinsicContentSize.width,
-                                     FFToolbarRow2Fit.width(for: .sort),
-                                     "排序「\(field.rawValue)」超出预留宽度")
-        }
-        let group = toolbar.groupPopupForTesting
-        for title in ["无分组", "按种类", "按日期", "按大小"] {
-            group.selectItem(withTitle: title)
-            XCTAssertLessThanOrEqual(group.intrinsicContentSize.width,
-                                     FFToolbarRow2Fit.width(for: .group),
-                                     "分组「\(title)」超出预留宽度")
-        }
-    }
-
-    /// 收进「更多」的项必须能在菜单里继续操作，否则等于功能丢失。
-    func testRow2OverflowMenuCarriesDroppedControls() throws {
-        UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey)
-        let toolbar = PaneToolbar(frame: .zero)
-        toolbar.side = .left
-        toolbar.applyRow2Fit(rowWidth: 250)
-
-        let menu = toolbar.makeRow2OverflowMenu()
-        let submenus = Set(menu.items.compactMap { $0.submenu?.title })
-        XCTAssertEqual(submenus, ["分组", "排序"],
-                       "窄行下分组与排序被收起，菜单里必须还在")
-        XCTAssertFalse(submenus.contains("搜索范围"), "范围已移到显示设置")
-
-        // 菜单项要真的能改状态：行内下拉此时是隐藏的，选完仍要写回同一份状态
-        let sortEntry = try XCTUnwrap(menu.items.first { $0.submenu?.title == "排序" })
-        XCTAssertEqual(sortEntry.title, "排序：名称")
-        let pick = try XCTUnwrap(sortEntry.submenu?.items.first { $0.title != "名称" })
-        XCTAssertNotNil(pick.target)
-        XCTAssertTrue(pick.target!.responds(to: pick.action!), "菜单项动作必须挂在工具栏自身")
-        pick.target!.perform(pick.action, with: pick)
-        XCTAssertEqual(toolbar.sortPopupForTesting.titleOfSelectedItem, pick.title)
-    }
-
-    /// 单行移除「本栏」下拉后，范围仍可从显示设置调整。
-    func testDisplaySettingsCarriesSearchScope() throws {
-        let toolbar = PaneToolbar(frame: .zero)
-        let menu = toolbar.makeDisplaySettingsMenu()
-        let scopeEntry = try XCTUnwrap(menu.items.first { $0.title == "搜索范围" })
-        let pick = try XCTUnwrap(scopeEntry.submenu?.items.first { $0.title == "含子目录" })
-        pick.target!.perform(pick.action, with: pick)
-        XCTAssertEqual(toolbar.scopePopupForTesting.titleOfSelectedItem, "含子目录")
-    }
-
-    /// 声明的最小尺寸下：图标按钮不得被压成 0 宽，行内不得有控件越界。
-    func testMinSizeWindowKeepsRow2ControlsVisible() throws {
-        UserDefaults.standard.removeObject(forKey: FFToolbarRow2Preferences.storageKey)
+    func testMinimumSizeWindowKeepsNavigationButtons() throws {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
                                               runsSelfTests: false)
@@ -725,53 +692,12 @@ final class FFShellLayoutTests: XCTestCase {
         frame.size = NSSize(width: 1060, height: 700)
         window.setFrame(frame, display: false)
         content.layoutSubtreeIfNeeded()
-
         guard let toolbar = controller.leftPaneToolbar else { return XCTFail("缺少工具栏") }
-        let row2 = try XCTUnwrap(toolbar.row2ForTesting)
-        let eyeButton: NSButton = toolbar.displaySettingsButton
-        for button in [toolbar.listViewButtonForTesting,
-                       toolbar.gridViewButtonForTesting,
-                       eyeButton] {
-            XCTAssertEqual(button.frame.width, 22, accuracy: 0.5,
-                           "主操作按钮被压成 \(button.frame.width)pt（R4-03：视图切换/显示设置消失）")
-            XCTAssertFalse(button.isHiddenOrHasHiddenAncestor, "\(button) 在最小尺寸下不可见")
+        XCTAssertEqual(toolbar.toolbarHeightForTesting, 0, accuracy: 0.5)
+        XCTAssertTrue(toolbar.isHidden)
+        for button in toolbar.navigationButtonsForTesting {
+            XCTAssertEqual(button.frame.width, 22, accuracy: 0.5)
         }
-        assertRow2Fallback(toolbar)
-        for view in row2.arrangedSubviews where !view.isHidden {
-            XCTAssertLessThanOrEqual(view.frame.maxX, row2.bounds.maxX + 0.5,
-                                     "\(type(of: view)) 越出行尾：\(view.frame) vs \(row2.bounds)")
-            XCTAssertGreaterThanOrEqual(view.frame.minX, row2.bounds.minX - 0.5,
-                                        "\(type(of: view)) 越出行首：\(view.frame)")
-        }
-
-        // 26pt 单行在 1060 双栏下必须把放不下的下拉收进「更多」，图标按钮不缩。
-        XCTAssertGreaterThan(row2.bounds.width, 0)
-        XCTAssertFalse(toolbar.row2OverflowedSlots.isEmpty,
-                       "1060 双栏单行放不下全部下拉，应有收起项")
-        XCTAssertTrue(toolbar.scopePopupForTesting.isHiddenOrHasHiddenAncestor)
-        XCTAssertFalse(toolbar.row2OverflowButtonForTesting.isHiddenOrHasHiddenAncestor,
-                       "下拉收进「更多」后必须留下入口")
-        XCTAssertEqual(eyeButton.frame.width, 22, accuracy: 0.5, "收起文字下拉不得挤压图标按钮")
-    }
-
-    /// 行宽不足时可以收起文字下拉，但被收起的项必须能在「更多」里继续用。
-    private func assertRow2Fallback(_ toolbar: PaneToolbar,
-                                    file: StaticString = #filePath,
-                                    line: UInt = #line) {
-        let dropped = toolbar.row2OverflowedSlots
-        let popups: [FFToolbarRow2Fit.Slot: NSPopUpButton] = [
-            .group: toolbar.groupPopupForTesting,
-            .sort: toolbar.sortPopupForTesting,
-        ]
-        for slot in [FFToolbarRow2Fit.Slot.group, .sort] {
-            XCTAssertEqual(popups[slot]!.isHiddenOrHasHiddenAncestor, dropped.contains(slot),
-                           "\(slot.rawValue) 的显隐应与收起状态一致", file: file, line: line)
-        }
-        XCTAssertTrue(toolbar.scopePopupForTesting.isHiddenOrHasHiddenAncestor,
-                      "范围选择器在 26pt 单行中始终隐藏", file: file, line: line)
-        XCTAssertEqual(toolbar.row2OverflowButtonForTesting.isHiddenOrHasHiddenAncestor,
-                       dropped.isEmpty, "「更多」按钮只应在确有收起项时出现",
-                       file: file, line: line)
     }
 
     /// 面包屑溢出时整段收起，不得把路径切一半压在省略号下（R4-03 实测「压住刷新按钮」）。
@@ -821,6 +747,147 @@ final class FFShellLayoutTests: XCTestCase {
 
         let name = try XCTUnwrap(menu.items.first { $0.representedObject as? String == "name" })
         XCTAssertEqual(name.title, "名称", "未被收起的列不得加后缀")
+    }
+
+    // MARK: - v0.8.1 Task 2.2 双避让（52 / 253 / 188 / 389）
+
+    /// 生产入口必须走契约：收起 52、展开 253，两栏列表 + 网格四条通道全部对齐。
+    func testDockAvoidanceMatchesContractWhenTerminalClosed() {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        controller.window?.setContentSize(NSSize(width: 1400, height: 900))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        guard let bar = controller.detailsBar(for: .left) else {
+            return XCTFail("缺少详情栏")
+        }
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.collapsedHeight)
+        // N00（2026-12-02）：避让按下限抬档 —— 焦点态 44 + 12 = 56 抬到 64；
+        // 非焦点态 28 + 12 = 40 抬到 48（否则末行被药丸玻璃边缘压住半个字）。
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5,
+                       "收起态内容避让 = max(44 + 12, 64)")
+        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 64, accuracy: 0.5,
+                       "滚动条轨道避让必须同步，否则滚到底仍被压住")
+        // 1127 D07：非焦点侧（右栏）是 28pt 态 1 小药丸。
+        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 48, accuracy: 0.5,
+                       "非焦点侧小药丸避让 = max(28 + 12, 48)")
+        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
+        XCTAssertEqual(controller.rightFileGridView.bottomOverlayInsetForTesting, 48, accuracy: 0.5)
+
+        // 两栏详情栏各自独立展开（栏级状态，不是窗口级），必须都展开才都到 253。
+        bar.isExpanded = true
+        controller.rightDetailsBarForTesting?.isExpanded = true
+        bar.layoutSubtreeIfNeeded()
+        controller.rightDetailsBarForTesting?.layoutSubtreeIfNeeded()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 257, accuracy: 0.5,
+                       "展开态内容避让 = 245 + 12")
+        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 257, accuracy: 0.5)
+        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 257, accuracy: 0.5,
+                       "展开后两侧都在 257（展开态不分焦点）")
+        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 257, accuracy: 0.5)
+    }
+
+    /// 终端抽屉打开：收起 192 / 展开 393，底坞整体上移到距底 148pt（H03 浮空量 8 → 12）。
+    func testDockAvoidanceWhenTerminalDrawerOpen() {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        controller.window?.setContentSize(NSSize(width: 1400, height: 900))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        guard let bar = controller.detailsBar(for: .left) else {
+            return XCTFail("缺少详情栏")
+        }
+        controller.setDockTerminalOpen(true)
+        XCTAssertTrue(controller.isDockTerminalOpen)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 192, accuracy: 0.5,
+                       "抽屉打开 + 收起药丸 = 44 + 12 + 136")
+        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 192, accuracy: 0.5)
+        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 176, accuracy: 0.5,
+                       "非焦点侧小药丸 + 抽屉 = 28 + 12 + 136")
+        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 192, accuracy: 0.5)
+        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -148, accuracy: 0.5,
+                       "底坞必须上移到 148pt，否则会被抽屉盖住")
+        XCTAssertEqual(controller.leftToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 148,
+                       "右侧圆钮簇与底坞同步上移")
+
+        bar.isExpanded = true
+        controller.rightDetailsBarForTesting?.isExpanded = true
+        bar.layoutSubtreeIfNeeded()
+        controller.rightDetailsBarForTesting?.layoutSubtreeIfNeeded()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 393, accuracy: 0.5,
+                       "抽屉打开 + 展开详情卡 = 245 + 12 + 136")
+        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 393, accuracy: 0.5)
+        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 393, accuracy: 0.5)
+    }
+
+    /// H04：右栏开终端绝不能把左栏底坞顶起来。
+    ///
+    /// 旧实现只有一份 `isDockTerminalOpen`，`setDockTerminalOpen` 对两侧无条件抬底坞 +
+    /// 加 136pt 避让 —— 右栏开抽屉，左栏底坞也被顶到距底 148pt 悬空，而左侧根本没有抽屉。
+    func testOpeningRightTerminalDoesNotLiftLeftBottomDock() {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        controller.window?.setContentSize(NSSize(width: 1400, height: 900))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
+
+        controller.setTerminalOpen(true, for: .right)
+        XCTAssertTrue(controller.isTerminalOpen(.right), "右栏终端必须真的开着")
+        XCTAssertFalse(controller.isTerminalOpen(.left), "左栏终端必须保持关着")
+
+        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5,
+                       "左栏底坞必须原地不动（距底 12pt），不得被右栏抽屉顶起来")
+        XCTAssertEqual(controller.rightDetailsBarBottomConstraint?.constant ?? 0, -148, accuracy: 0.5,
+                       "右栏底坞必须抬到 148pt")
+        XCTAssertEqual(controller.leftToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 12,
+                       "左栏圆钮簇不得上移")
+        XCTAssertEqual(controller.rightToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 148,
+                       "右栏圆钮簇必须上移")
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5,
+                       "左栏列表避让不得加 136pt")
+        // 右栏此刻是非焦点侧，底坞是 28pt 小药丸（不是 44pt 主药丸）。
+        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 176, accuracy: 0.5,
+                       "右栏列表避让 = 28 + 12 + 136")
+
+        // 关掉右栏 → 两侧都回到未打开态。
+        controller.setTerminalOpen(false, for: .right)
+        XCTAssertEqual(controller.rightDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5)
+        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5)
+    }
+
+    /// 开关可逆、且同值重复调用不产生额外位移。
+    func testDockTerminalToggleIsReversible() {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        controller.setDockTerminalOpen(true)
+        controller.setDockTerminalOpen(true)
+        controller.setDockTerminalOpen(false)
+        XCTAssertFalse(controller.isDockTerminalOpen)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
+        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5)
+        XCTAssertEqual(controller.leftToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 12)
+    }
+
+    /// 单栏窗口同样适用（终端抽屉是窗口级状态，不是面板级）。
+    func testDockAvoidanceAppliesToSinglePaneWindow() {
+        let controller = MainWindowController(startsWithSinglePane: true,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
+        controller.setDockTerminalOpen(true)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 192, accuracy: 0.5)
     }
 
     /// 单侧收起即标注，另一侧变宽后标注要能消失。

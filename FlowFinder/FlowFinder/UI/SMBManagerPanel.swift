@@ -4,7 +4,7 @@ import Combine
 // MARK: - SMBManagerPanel
 
 /// SMB 管理面板（重写版）：服务器列表行（状态圆点+名称+IP+状态标签+连接/断开按钮）+ 底部"添加服务器"按钮
-/// 每行用 FFGlassView(level: .component, cornerRadius: 6) 作为卡片背景
+/// 每行用 FFGlassCardView(cornerRadius: 6) 作为原生玻璃卡片背景
 public class SMBManagerPanel: NSView {
 
     private var serverStack: NSStackView!
@@ -127,7 +127,21 @@ public class SMBManagerPanel: NSView {
         serverStack.detachesHiddenViews = false
         serverStack.translatesAutoresizingMaskIntoConstraints = false
         serverStack.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
-        scrollView.documentView = serverStack
+        // P6：翻转容器——服务器列表不足一屏时会沉到面板底部。
+        let flippedHost = FFFlippedDocumentView()
+        flippedHost.translatesAutoresizingMaskIntoConstraints = false
+        flippedHost.addSubview(serverStack)
+        scrollView.documentView = flippedHost
+        NSLayoutConstraint.activate([
+            flippedHost.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+            flippedHost.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
+            flippedHost.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            flippedHost.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+            serverStack.topAnchor.constraint(equalTo: flippedHost.topAnchor),
+            serverStack.leadingAnchor.constraint(equalTo: flippedHost.leadingAnchor),
+            serverStack.trailingAnchor.constraint(equalTo: flippedHost.trailingAnchor),
+            serverStack.bottomAnchor.constraint(equalTo: flippedHost.bottomAnchor),
+        ])
 
         // 添加服务器按钮
         // R4-14：通栏等宽按钮看起来像一行被禁用的列表项，改回普通左对齐按钮。
@@ -209,8 +223,9 @@ public class SMBManagerPanel: NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.3).cgColor
-        container.layer?.cornerRadius = 8
+        container.layer?.backgroundColor = ffLayerColor(NSColor.controlBackgroundColor.withAlphaComponent(0.3),
+                                                        in: effectiveAppearance)
+        container.layer?.ff_applyContinuousCorner(8)
 
         let icon = NSImageView()
         icon.image = FFIcon.template(SMBManagerPanel.emptyStateIcon, size: 24)
@@ -242,16 +257,16 @@ public class SMBManagerPanel: NSView {
         return container
     }
 
-    /// 创建服务器卡片（FFGlassView .component 背景）
+    /// 创建服务器卡片（G05：原生玻璃卡片底）
     private func makeServerCard(volume: SMBVolume) -> NSView {
-        let card = FFGlassView(level: .component, cornerRadius: 6, decoration: .strokeOnly)
+        let card = FFGlassCardView(cornerRadius: 6)
         card.translatesAutoresizingMaskIntoConstraints = false
 
         // 状态圆点（8x8，绿=已连接）
         let statusDot = NSView()
         statusDot.wantsLayer = true
         statusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
-        statusDot.layer?.cornerRadius = 4
+        statusDot.layer?.ff_applyContinuousCorner(4)
         statusDot.translatesAutoresizingMaskIntoConstraints = false
 
         // 服务器图标
@@ -283,7 +298,7 @@ public class SMBManagerPanel: NSView {
         statusPill.alignment = .center
         statusPill.wantsLayer = true
         statusPill.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.15).cgColor
-        statusPill.applySquircleCornerRadius(7)
+        statusPill.applyContinuousCorner(7)
         statusPill.translatesAutoresizingMaskIntoConstraints = false
         statusPill.widthAnchor.constraint(equalToConstant: 48).isActive = true
         statusPill.heightAnchor.constraint(equalToConstant: 14).isActive = true
@@ -332,22 +347,22 @@ public class SMBManagerPanel: NSView {
         guard let parentWindow = self.window else { return }
         let dialog = ConnectServerDialog { [weak self] result in
             guard let self = self else { return }
-            guard let url = result.smbURL() else {
+            guard result.mountURL() != nil else {
                 self.statusLabel.stringValue = "无效的服务器地址"
                 return
             }
-            self.connectToServer(url: url, parentWindow: parentWindow)
+            self.connectToServer(request: result.mountRequest(), parentWindow: parentWindow)
         }
         dialog.beginSheetModal(for: parentWindow)
     }
 
-    /// 连接到服务器
-    private func connectToServer(url: URL, parentWindow: NSWindow) {
+    /// 连接到服务器（N07：四协议统一走 FFNetworkMountService）
+    private func connectToServer(request: FFNetworkMountService.Request, parentWindow: NSWindow) {
         progressIndicator.startAnimation(nil)
         statusLabel.stringValue = "正在连接…"
         addButton.isEnabled = false
 
-        SMBBridge.shared.mount(url: url.absoluteString) { [weak self] result in
+        FFNetworkMountService.shared.mount(request) { [weak self] result in
             DispatchQueue.main.async {
                 self?.progressIndicator.stopAnimation(nil)
                 self?.addButton.isEnabled = true

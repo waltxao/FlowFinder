@@ -1,4 +1,6 @@
 import Cocoa
+import Defaults
+import KeyboardShortcuts
 
 // MARK: - OpaqueContainerView（设置窗口专用）
 
@@ -21,6 +23,9 @@ private class SolidSidebarContainer: NSView {
 /// 设置侧边栏分区枚举
 enum SettingsSection: Int, CaseIterable {
     case general = 0      // 通用
+    /// R1/T5：AI 路由独立成分区，专门承载 FFSettingsCardView。
+    /// rawValue 取 7（不挤占既有序号），但声明位置紧跟「通用」，导航顺序即声明顺序。
+    case aiOrganize = 7   // AI 与整理
     case appearance = 1   // 外观
     case fileManage = 2   // 文件管理
     case tagManage = 3    // 标签管理
@@ -31,6 +36,7 @@ enum SettingsSection: Int, CaseIterable {
     var title: String {
         switch self {
         case .general:      return "通用"
+        case .aiOrganize:   return "AI 与整理"
         case .appearance:   return "外观"
         // R4-13：侧栏原名「文件管理」，页内却只有删除相关项——名实不符。
         case .fileManage:   return "安全与确认"
@@ -41,15 +47,23 @@ enum SettingsSection: Int, CaseIterable {
         }
     }
 
-    /// 该分区是否有可被顶部搜索框过滤的设置行（R4-16：关于页没有，搜索框是假入口）。
+    /// 该分区是否有可被顶部搜索框过滤的设置行。
+    ///
+    /// R4-16：关于页没有可过滤行，搜索框是假入口。
+    /// P6：AI 与整理分区整页就是一张表单，同样没有可过滤行 ——
+    /// 之前它显示搜索框却搜不到任何东西，还把表单整体往下挤。
     var isSearchable: Bool {
-        return self != .about
+        switch self {
+        case .about, .aiOrganize: return false
+        default: return true
+        }
     }
 
     /// 侧栏分区图标（Lucide）
     var icon: FFIconName {
         switch self {
         case .general:      return .settings
+        case .aiOrganize:   return .sparkles
         case .appearance:   return .palette
         case .fileManage:   return .trash2
         case .tagManage:    return .tag
@@ -62,10 +76,13 @@ enum SettingsSection: Int, CaseIterable {
 
 // MARK: - SettingsWindowController
 
-/// 设置窗口控制器：左侧边栏（180pt，6 分区）+ 右侧滚动内容区
+/// 设置窗口控制器：左侧边栏（180pt，7 分区：通用/外观/安全与确认/标签管理/网络存储/快捷键/关于）+ 右侧滚动内容区
 /// 任务 F11-2: 窗口实体背景（windowBackgroundColor），移除 FFGlassView 透明玻璃架构（v0.6.7）。
 /// 用户反馈"完全看不清里面什么内容，透明度太高了"——实体背景后内容清晰可读。
 public class SettingsWindowController: NSWindowController {
+    /// §5.17 数据流第二批：selector 式通知观察 token（deinit 自动清理）
+    var noteTokens: [FFNoteSelectorToken] = []
+
 
     public static let shared = SettingsWindowController()
 
@@ -87,6 +104,9 @@ public class SettingsWindowController: NSWindowController {
     private var currentContentView: NSView?
     /// 当前分区所有行视图（用于搜索过滤）
     private var currentRows: [(section: SettingsSectionView, rows: [SettingsRowView])] = []
+    /// G3/C11：工具标签真视图构建分区时，把 registerForSearch 重定向到独立 collector，
+    /// 隔离副作用（不写回本单例窗口的 currentRows）。
+    var externalSearchCollector: FFSettingsSearchCollector?
 
     // MARK: - 数据
 
@@ -131,10 +151,7 @@ public class SettingsWindowController: NSWindowController {
     private func registerAppearanceObserver() {
         guard !appearanceObserverRegistered else { return }
         appearanceObserverRegistered = true
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleAppearanceChanged),
-            name: .appearanceChanged, object: nil
-        )
+        noteTokens.append(ffObserveSelector(.appearanceChanged, selector: #selector(handleAppearanceChanged)))
         FFDebug.log("SettingsWindowController: 已注册 .appearanceChanged 监听")
     }
 
@@ -365,6 +382,13 @@ public class SettingsWindowController: NSWindowController {
         ])
         currentContentView = newView
 
+        // G3/C11：本方法开头的 SettingsActionTarget.shared.removeAll() 清空了全局
+        // action handler 表。若工具标签真视图当前附着，它的控件 handler 也被清掉了，
+        // 按同一分区重建以恢复交互（两棵视图树保持同步；in-face-only，不新建文件）。
+        if FFSettingsToolPage.shared.isAttached {
+            FFSettingsToolPage.shared.selectSection(section)
+        }
+
         // 诊断：内容视图布局完成后再记录各层 frame（异步到下一 runloop 确保布局已结算）
         DispatchQueue.main.async { [weak self] in
             self?.logSettingsLayoutOnce()
@@ -397,13 +421,19 @@ public class SettingsWindowController: NSWindowController {
 
     /// 注册分区和行到搜索过滤系统
     private func registerForSearch(_ section: SettingsSectionView, rows: [SettingsRowView]) {
-        currentRows.append((section: section, rows: rows))
+        if let collector = externalSearchCollector {
+            collector.entries.append((section: section, rows: rows))
+        } else {
+            currentRows.append((section: section, rows: rows))
+        }
     }
 
     /// 构建各分区的内容视图
-    private func buildSectionView(_ section: SettingsSection) -> NSView {
+    /// G3/C11：供工具标签真视图复用（in-face-only，不新建 .swift，pbxproj 0 改动）。
+    func buildSectionView(_ section: SettingsSection) -> NSView {
         switch section {
         case .general:      return buildGeneralSection()
+        case .aiOrganize:   return buildAIOrganizeSection()
         case .appearance:   return buildAppearanceSection()
         case .fileManage:   return buildFileManageSection()
         case .tagManage:    return buildTagManageSection()
@@ -411,6 +441,23 @@ public class SettingsWindowController: NSWindowController {
         case .shortcuts:    return buildShortcutsSection()
         case .about:        return buildAboutSection()
         }
+    }
+
+    // MARK: - 内容构建：AI 与整理（R1/T5 新增独立分区）
+
+    /// AI 引擎路由独立分区。此前它被硬叠在「通用」分区顶部，与 buildGeneralSection
+    /// 里的同名控件双套并存（「显示隐藏文件」出现两次）。现在各司其职：
+    /// 「外观」管外观、「通用」管启动与文件操作、本分区只管 AI 引擎与第三方 API。
+    private func buildAIOrganizeSection() -> NSView {
+        let scroll = makeScrollContainer()
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let card = FFSettingsCardView(config: FFAISettings.load())
+        stack.addArrangedSubview(card)
+        constrainStackInScroll(stack, in: scroll)
+        return scroll
     }
 
     // MARK: - 内容构建：通用
@@ -424,18 +471,18 @@ public class SettingsWindowController: NSWindowController {
             title: "启动时打开",
             desc: "应用启动时显示的初始位置",
             items: ["上次打开的位置", "主目录", "桌面"],
-            selectedIndex: UserDefaults.standard.integer(forKey: FFUserDefaultsKeys.startupLocation),
+            selectedIndex: Defaults[.startupLocation],
             action: { idx in
-                UserDefaults.standard.set(idx, forKey: FFUserDefaultsKeys.startupLocation)
+                Defaults[.startupLocation] = idx
             }
         )
         startupSection.addRow(startupRow)
         let checkUpdateRow = SettingsRowView.toggleRow(
             title: "启动时检查更新",
             desc: "自动检查应用新版本",
-            state: UserDefaults.standard.object(forKey: FFUserDefaultsKeys.checkUpdateOnStartup) as? Bool ?? true,
+            state: Defaults[.checkUpdateOnStartup],
             action: { state in
-                UserDefaults.standard.set(state, forKey: FFUserDefaultsKeys.checkUpdateOnStartup)
+                Defaults[.checkUpdateOnStartup] = state
             }
         )
         startupSection.addRow(checkUpdateRow)
@@ -447,18 +494,18 @@ public class SettingsWindowController: NSWindowController {
             title: "默认视图",
             desc: "新窗口的默认文件展示方式",
             labels: ["列表", "图标"],
-            selected: (UserDefaults.standard.string(forKey: FFUserDefaultsKeys.defaultViewMode) == "grid") ? 1 : 0
+            selected: (Defaults[.defaultViewMode] == "grid") ? 1 : 0
         ) { idx in
-            UserDefaults.standard.set(idx == 0 ? "list" : "grid", forKey: FFUserDefaultsKeys.defaultViewMode)
+            Defaults[.defaultViewMode] = idx == 0 ? "list" : "grid"
         }
         fileOpsSection.addRow(defaultViewRow)
 
         let showHiddenRow = SettingsRowView.toggleRow(
             title: "显示隐藏文件",
             desc: "显示以 . 开头的文件和系统隐藏文件",
-            state: UserDefaults.standard.bool(forKey: FFUserDefaultsKeys.showHiddenFiles)
+            state: Defaults[.showHiddenFiles]
         ) { state in
-            UserDefaults.standard.set(state, forKey: FFUserDefaultsKeys.showHiddenFiles)
+            Defaults[.showHiddenFiles] = state
             NotificationCenter.default.post(name: .refreshHiddenFiles, object: nil)
         }
         fileOpsSection.addRow(showHiddenRow)
@@ -478,11 +525,11 @@ public class SettingsWindowController: NSWindowController {
             title: "默认操作行为",
             desc: "拖拽时默认移动还是复制；按住 ⌘ 临时反转",
             labels: ["跟随访达", "总是复制", "总是移动"],
+            compactLabels: ["跟随", "复制", "移动"],
             selected: behaviors.firstIndex(of: currentBehavior) ?? 0
         ) { idx in
             guard behaviors.indices.contains(idx) else { return }
-            UserDefaults.standard.set(behaviors[idx].rawValue,
-                                      forKey: FFUserDefaultsKeys.defaultFileBehavior)
+            Defaults[.defaultFileBehavior] = behaviors[idx].rawValue
         }
         fileOpsSection.addRow(defaultBehaviorRow)
 
@@ -491,7 +538,7 @@ public class SettingsWindowController: NSWindowController {
             desc: "文件夹始终排在文件前；关闭后完全按字段排序",
             state: FFAppSettings.folderFirstSort(),
             action: { state in
-                UserDefaults.standard.set(state, forKey: FFUserDefaultsKeys.folderFirstSort)
+                Defaults[.folderFirstSort] = state
                 NotificationCenter.default.post(name: .sortPreferencesChanged, object: nil)
             }
         )
@@ -502,7 +549,7 @@ public class SettingsWindowController: NSWindowController {
             desc: "同目录刷新后保留仍存在的选中项",
             state: FFAppSettings.keepSelectionPosition(),
             action: { state in
-                UserDefaults.standard.set(state, forKey: FFUserDefaultsKeys.keepSelectionPosition)
+                Defaults[.keepSelectionPosition] = state
             }
         )
         fileOpsSection.addRow(keepSelectionRow)
@@ -546,7 +593,8 @@ public class SettingsWindowController: NSWindowController {
             title: "强调色",
             desc: "应用于按钮、选中状态等界面元素",
             colors: accentColors,
-            selectedHex: FFAccent.currentHex
+            selectedHex: FFAccent.currentHex,
+            allowsCustomColor: true
         ) { hex in
             // 接线 FFAccent.set：写 UserDefaults + 广播 .accentColorChanged，
             // 全应用所有 FFAccent.current 引用下次读取即生效。
@@ -563,10 +611,11 @@ public class SettingsWindowController: NSWindowController {
             title: "列表密度",
             desc: "列表视图行高：紧凑 / 标准 / 宽松",
             labels: FFListDensity.allCases.map { $0.title },
+            compactLabels: ["紧凑", "标准", "宽松"],
             selected: FFListDensity.allCases.firstIndex(of: FFListDensity.current) ?? 1
         ) { idx in
             guard FFListDensity.allCases.indices.contains(idx) else { return }
-            UserDefaults.standard.set(FFListDensity.allCases[idx].rawValue, forKey: FFUserDefaultsKeys.listDensity)
+            Defaults[.listDensity] = FFListDensity.allCases[idx].rawValue
             NotificationCenter.default.post(name: .listDensityChanged, object: nil)
         }
         densitySection.addRow(listDensityRow)
@@ -578,7 +627,7 @@ public class SettingsWindowController: NSWindowController {
             maxValue: 200,
             value: Double(FileGridView.currentGridIconSize())
         ) { value in
-            UserDefaults.standard.set(value, forKey: FFUserDefaultsKeys.gridIconSize)
+            Defaults[.gridIconSize] = value
             NotificationCenter.default.post(name: .gridIconSizeChanged, object: nil)
         }
         densitySection.addRow(iconSizeRow)
@@ -590,7 +639,7 @@ public class SettingsWindowController: NSWindowController {
             maxValue: 200,
             value: Double(FFDetailsLayoutPolicy.storedIconSize())
         ) { value in
-            UserDefaults.standard.set(value, forKey: FFUserDefaultsKeys.detailsPreviewSize)
+            Defaults[.detailsPreviewSize] = value
             NotificationCenter.default.post(name: .detailsPreviewSizeChanged, object: nil)
         }
         densitySection.addRow(detailsPreviewRow)
@@ -617,9 +666,9 @@ public class SettingsWindowController: NSWindowController {
         let confirmRow = SettingsRowView.toggleRow(
             title: "删除前确认",
             desc: "移到废纸篓前显示确认弹窗",
-            state: !UserDefaults.standard.bool(forKey: FFUserDefaultsKeys.deleteConfirmDisabled),
+            state: !Defaults[.deleteConfirmDisabled],
             action: { state in
-                UserDefaults.standard.set(!state, forKey: FFUserDefaultsKeys.deleteConfirmDisabled)
+                Defaults[.deleteConfirmDisabled] = !state
             }
         )
         confirmSection.addRow(confirmRow)
@@ -628,7 +677,7 @@ public class SettingsWindowController: NSWindowController {
             desc: "移动到另一目录前弹出确认对话框",
             state: FFAppSettings.confirmMove(),
             action: { state in
-                UserDefaults.standard.set(state, forKey: FFUserDefaultsKeys.confirmFileOperations)
+                Defaults[.confirmFileOperations] = state
             }
         )
         confirmSection.addRow(moveConfirmRow)
@@ -698,18 +747,18 @@ public class SettingsWindowController: NSWindowController {
             // R4-14：占位符写成 WORKGROUP 时，用户分不清那是提示还是已生效的默认值。
             desc: "SMB 连接时预填的域；留空表示不使用域",
             placeholder: "留空（不使用域）",
-            value: UserDefaults.standard.string(forKey: FFUserDefaultsKeys.smbDefaultDomain) ?? ""
+            value: Defaults[.smbDefaultDomain]
         ) { val in
-            UserDefaults.standard.set(val, forKey: FFUserDefaultsKeys.smbDefaultDomain)
+            Defaults[.smbDefaultDomain] = val
         }
         configSection.addRow(domainRow)
 
         let autoReconnectRow = SettingsRowView.toggleRow(
             title: "自动重连",
             desc: "启动时自动重新连接上次的服务器",
-            state: UserDefaults.standard.bool(forKey: FFUserDefaultsKeys.smbAutoReconnect),
+            state: Defaults[.smbAutoReconnect],
             action: { state in
-                UserDefaults.standard.set(state, forKey: FFUserDefaultsKeys.smbAutoReconnect)
+                Defaults[.smbAutoReconnect] = state
             }
         )
         configSection.addRow(autoReconnectRow)
@@ -738,24 +787,8 @@ public class SettingsWindowController: NSWindowController {
 
     // MARK: - 内容构建：快捷键
 
-    private func buildShortcutsSection() -> NSView {
-        let container = makeScrollContainer()
-
-        // R4-15：恢复默认按钮此前是一条浮在卡片外的裸 stack，看着像上一张卡掉出来的碎片。
-        let resetSection = SettingsSectionView(title: "自定义", icon: .rotateCcw)
-        let resetButton = NSButton(title: "恢复默认快捷键",
-                                   target: self,
-                                   action: #selector(resetShortcutsToDefaults(_:)))
-        resetButton.bezelStyle = .rounded
-        resetButton.controlSize = .small
-        resetButton.heightAnchor.constraint(equalToConstant: FFSettingsMetrics.controlHeight).isActive = true
-        let resetRow = SettingsRowView(title: "恢复默认快捷键",
-                                       desc: "清除全部自定义键位，回到系统默认",
-                                       control: resetButton)
-        resetSection.addRow(resetRow)
-        registerForSearch(resetSection, rows: [resetRow])
-
-        let shortcuts: [(String, String, String)] = [
+    /// 快捷键目录（设置页「快捷键」分区唯一真源；测试据此断言「可定制键位 == 设置页列表」）。
+    private static let shortcutCatalog: [(String, String, String)] = [
             ("新建文件夹", "⌘⇧N", FFUserDefaultsKeys.shortcutNewFolder),
             ("打开文件", "⌘O", FFUserDefaultsKeys.shortcutOpenFile),
             ("关闭窗口", "⌘⇧W", FFUserDefaultsKeys.shortcutCloseWindow),
@@ -773,10 +806,38 @@ public class SettingsWindowController: NSWindowController {
             ("重复文件扫描", "⌘⇧D", FFUserDefaultsKeys.shortcutDuplicateScan),
             ("任务中心", "⌘0", FFUserDefaultsKeys.shortcutTaskPanel),
             ("QuickLook 预览", "空格键", FFUserDefaultsKeys.shortcutQuicklook),
-            ("复制选中项", "⌘D", FFUserDefaultsKeys.shortcutDuplicate),
-            ("连接服务器", "⌘K", FFUserDefaultsKeys.shortcutConnectServer),
+            (FFNaming.makeDuplicateTitle, "⌘D", FFUserDefaultsKeys.shortcutDuplicate),
+            ("连接服务器", "⌘⇧K", FFUserDefaultsKeys.shortcutConnectServer),
             ("设置", "⌘,", FFUserDefaultsKeys.shortcutPreferences),
-        ]
+            // v0.8.1 Task 2.3 / 4.3：这两条键位早已在 FFUserDefaultsKeys 与 FFShortcutSettings 里注册，
+            // 但设置页的列表没收录 —— 用户在界面上既看不到、也改不了，只能靠 defaults write。
+            ("AI 输入条", "⌘K", FFUserDefaultsKeys.shortcutAICommand),
+            ("内置终端", "⌘'", FFUserDefaultsKeys.shortcutTerminalDrawer),
+    ]
+
+    /// 供测试断言：设置页「快捷键」分区实际渲染的存储键集合。
+    static var shortcutStorageKeysForTesting: [String] { shortcutCatalog.map { $0.2 } }
+    private func buildShortcutsSection() -> NSView {
+        let container = makeScrollContainer()
+        // 录制器读的是 KeyboardShortcuts 自己的存储，首次进设置页前必须先把
+        // 旧 shortcut_* 字符串迁过去，否则用户看到一片空白（像是键位丢了）。
+        FFShortcutBridge.migrateLegacyShortcutsIfNeeded()
+
+        // R4-15：恢复默认按钮此前是一条浮在卡片外的裸 stack，看着像上一张卡掉出来的碎片。
+        let resetSection = SettingsSectionView(title: "自定义", icon: .rotateCcw)
+        let resetButton = NSButton(title: "恢复默认快捷键",
+                                   target: self,
+                                   action: #selector(resetShortcutsToDefaults(_:)))
+        resetButton.bezelStyle = .rounded
+        resetButton.controlSize = .small
+        resetButton.heightAnchor.constraint(equalToConstant: FFSettingsMetrics.controlHeight).isActive = true
+        let resetRow = SettingsRowView(title: "恢复默认快捷键",
+                                       desc: "清除全部自定义键位，回到系统默认",
+                                       control: resetButton)
+        resetSection.addRow(resetRow)
+        registerForSearch(resetSection, rows: [resetRow])
+
+        let shortcuts = Self.shortcutCatalog
 
         // 文件操作快捷键 section
         let fileShortcutSection = SettingsSectionView(title: "文件操作", icon: .copy)
@@ -787,7 +848,7 @@ public class SettingsWindowController: NSWindowController {
         for (name, defaultKey, key) in fileShortcuts {
             let saved = UserDefaults.standard.string(forKey: key) ?? defaultKey
             let row = SettingsRowView(title: name, desc: Self.shortcutRowHint[name] ?? "")
-            let recorder = ShortcutRecorderView(storageKey: key, shortcut: saved)
+            let recorder = FFShortcutRecorderView(storageKey: key)
             row.setControl(recorder)
             fileShortcutSection.addRow(row)
             fileRows.append(row)
@@ -803,7 +864,7 @@ public class SettingsWindowController: NSWindowController {
         for (name, defaultKey, key) in viewShortcuts {
             let saved = UserDefaults.standard.string(forKey: key) ?? defaultKey
             let row = SettingsRowView(title: name, desc: Self.shortcutRowHint[name] ?? "")
-            let recorder = ShortcutRecorderView(storageKey: key, shortcut: saved)
+            let recorder = FFShortcutRecorderView(storageKey: key)
             row.setControl(recorder)
             viewShortcutSection.addRow(row)
             viewRows.append(row)
@@ -814,12 +875,12 @@ public class SettingsWindowController: NSWindowController {
         let otherShortcutSection = SettingsSectionView(title: "其他", icon: .ellipsis)
         var otherRows: [SettingsRowView] = []
         let otherShortcuts = shortcuts.filter { item in
-            [FFUserDefaultsKeys.shortcutSelectAll, FFUserDefaultsKeys.shortcutUndo, FFUserDefaultsKeys.shortcutRedo, FFUserDefaultsKeys.shortcutSearch, FFUserDefaultsKeys.shortcutDuplicateScan, FFUserDefaultsKeys.shortcutConnectServer, FFUserDefaultsKeys.shortcutPreferences].contains(item.2)
+            [FFUserDefaultsKeys.shortcutSelectAll, FFUserDefaultsKeys.shortcutUndo, FFUserDefaultsKeys.shortcutRedo, FFUserDefaultsKeys.shortcutSearch, FFUserDefaultsKeys.shortcutDuplicateScan, FFUserDefaultsKeys.shortcutConnectServer, FFUserDefaultsKeys.shortcutPreferences, FFUserDefaultsKeys.shortcutAICommand, FFUserDefaultsKeys.shortcutTerminalDrawer].contains(item.2)
         }
         for (name, defaultKey, key) in otherShortcuts {
             let saved = UserDefaults.standard.string(forKey: key) ?? defaultKey
             let row = SettingsRowView(title: name, desc: Self.shortcutRowHint[name] ?? "")
-            let recorder = ShortcutRecorderView(storageKey: key, shortcut: saved)
+            let recorder = FFShortcutRecorderView(storageKey: key)
             row.setControl(recorder)
             otherShortcutSection.addRow(row)
             otherRows.append(row)
@@ -841,7 +902,9 @@ public class SettingsWindowController: NSWindowController {
     /// 给这两行一句副标题说明它们分别对应剪贴板与就地副本。
     private static let shortcutRowHint: [String: String] = [
         "复制": "复制到剪贴板，再粘贴到别处",
-        "复制选中项": "在同一目录立即生成副本",
+        FFNaming.makeDuplicateTitle: "在同一目录立即生成副本",
+        "AI 输入条": "底坞 AI 圆钮同一入口",
+        "内置终端": "在底坞弹出 PTY 抽屉",
     ]
 
     /// Wave2 P0-3：恢复全部快捷键默认值：清空 shortcut_* 设置键 → 广播 .shortcutsChanged
@@ -849,6 +912,9 @@ public class SettingsWindowController: NSWindowController {
     @objc private func resetShortcutsToDefaults(_ sender: Any?) {
         for key in FFUserDefaultsKeys.allShortcutKeys {
             UserDefaults.standard.removeObject(forKey: key)
+            // 录制器的真源是 KeyboardShortcuts 存储；只清旧的 shortcut_* 会让
+            // 按钮继续显示上一次的键位，看着像「恢复默认」没生效。
+            KeyboardShortcuts.reset(KeyboardShortcuts.Name.ff(key))
         }
         NotificationCenter.default.post(name: .shortcutsChanged, object: nil)
         // 按钮位于当前分区视图内，重建分区会移除按钮自身——异步执行避免在自身 action 栈内重建
@@ -883,7 +949,7 @@ public class SettingsWindowController: NSWindowController {
         appName.translatesAutoresizingMaskIntoConstraints = false
 
         let versionLabel = NSTextField(labelWithString: "版本 \(FFBuildInfo.displayVersion)")
-        versionLabel.font = NSFont.systemFont(ofSize: 12)
+        versionLabel.font = FFDesign.Text.caption
         versionLabel.textColor = NSColor.secondaryLabelColor
         versionLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -892,11 +958,11 @@ public class SettingsWindowController: NSWindowController {
                                          action: #selector(checkForUpdatesClicked))
         checkUpdateButton.bezelStyle = .inline
         checkUpdateButton.controlSize = .small
-        checkUpdateButton.font = NSFont.systemFont(ofSize: 12)
+        checkUpdateButton.font = FFDesign.Text.caption
         checkUpdateButton.translatesAutoresizingMaskIntoConstraints = false
 
         let buildLabel = NSTextField(labelWithString: FFBuildInfo.aboutBuildLine)
-        buildLabel.font = NSFont.systemFont(ofSize: 11)
+        buildLabel.font = FFDesign.Text.sm
         buildLabel.textColor = NSColor.tertiaryLabelColor
         buildLabel.lineBreakMode = .byTruncatingMiddle
         // R4-16：bundle 原始路径不再摊在页面上，需要时悬停取用。
@@ -904,7 +970,7 @@ public class SettingsWindowController: NSWindowController {
         buildLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let descLabel = NSTextField(labelWithString: "原生 macOS 文件管理器，双面板、标签、查重、按类型自动分类")
-        descLabel.font = NSFont.systemFont(ofSize: 12)
+        descLabel.font = FFDesign.Text.caption
         descLabel.textColor = NSColor.secondaryLabelColor
         // 2026-11-01 审计 A6：单行 label 无宽度上限时按 intrinsic 宽画出容器右缘，
         // 「按类型自动分类」尾部被裁（真机复现）。允许两行换行并限制在卡片内宽。
@@ -914,7 +980,7 @@ public class SettingsWindowController: NSWindowController {
         descLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let copyrightLabel = NSTextField(labelWithString: "© 2026 FlowFinder. 保留所有权利。")
-        copyrightLabel.font = NSFont.systemFont(ofSize: 11)
+        copyrightLabel.font = FFDesign.Text.sm
         copyrightLabel.textColor = NSColor.tertiaryLabelColor
         copyrightLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -1023,7 +1089,10 @@ public class SettingsWindowController: NSWindowController {
             ])
         }
 
-        // 容器宽度跟随 scrollView 可视区域（contentView = NSClipView）
+        // 容器宽度跟随 scrollView 可视区域（contentView = NSClipView）。
+        // 试过加 348pt 下限 + 横向滚动：560pt 窗口下确实能保住卡片 300pt，
+        // 但内容被推到可视区外，用户要横滚才能读到设置项 —— 比压窄更糟，已撤回。
+        // 窄面板的应对放在行内：SettingsRowView 切紧凑（堆叠）布局 + 分段控件短标签。
         container.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor).isActive = true
     }
 
@@ -1062,6 +1131,8 @@ public class SettingsWindowController: NSWindowController {
 /// `FFGlassView(.component, .strokeOnly)` 描边，叠在侧栏底色上实测完全看不出来。
 /// 行自己画选中态：强调色淡底 + 描边 + 文字/图标同色，取消选中后整体还原。
 final class FFSettingsSidebarRow: NSTableCellView {
+    var noteTokens: [FFNoteSelectorToken] = []
+
 
     var isSelectedRow: Bool = false {
         didSet { guard oldValue != isSelectedRow else { return }; refreshChrome() }
@@ -1100,12 +1171,8 @@ final class FFSettingsSidebarRow: NSTableCellView {
         ])
 
         refreshChrome()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(refreshChrome),
-            name: .appearanceChanged, object: nil)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(refreshChrome),
-            name: .accentColorChanged, object: nil)
+        noteTokens.append(ffObserveSelector(.appearanceChanged, selector: #selector(refreshChrome)))
+        noteTokens.append(ffObserveSelector(.accentColorChanged, selector: #selector(refreshChrome)))
     }
 
     required init?(coder: NSCoder) {
@@ -1116,7 +1183,7 @@ final class FFSettingsSidebarRow: NSTableCellView {
 
     @objc private func refreshChrome() {
         let accent = FFAccent.current
-        layer?.cornerRadius = 7
+        layer?.ff_applyContinuousCorner(7)
         layer?.cornerCurve = .continuous
         layer?.borderWidth = isSelectedRow ? 1 : 0
         layer?.borderColor = (isSelectedRow ? accent.withAlphaComponent(0.5)
@@ -1124,7 +1191,7 @@ final class FFSettingsSidebarRow: NSTableCellView {
         layer?.backgroundColor = (isSelectedRow ? accent.withAlphaComponent(0.14)
                                                : NSColor.clear).cgColor
         titleLabel.textColor = isSelectedRow ? accent : NSColor.labelColor
-        titleLabel.font = NSFont.systemFont(ofSize: 13,
+        titleLabel.font = FFDesign.Font.system( 13,
                                             weight: isSelectedRow ? .semibold : .regular)
         iconView.contentTintColor = isSelectedRow ? accent : NSColor.secondaryLabelColor
     }
@@ -1188,178 +1255,14 @@ extension SettingsWindowController: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-// MARK: - ShortcutRecorderView
-
-/// 快捷键录制器：点击进入录制模式，捕获下一次按键组合，存储到 UserDefaults
-class ShortcutRecorderView: NSView {
-
-    private let storageKey: String
-    private let button = NSButton()
-    private var isRecording = false
-    private var currentShortcut: String
-
-    init(storageKey: String, shortcut: String) {
-        self.storageKey = storageKey
-        self.currentShortcut = shortcut
-        super.init(frame: .zero)
-        setupUI()
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    private func setupUI() {
-        button.title = currentShortcut
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        button.target = self
-        button.action = #selector(startRecording)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(button)
-
-        NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor),
-            button.topAnchor.constraint(equalTo: topAnchor),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor),
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
-        ])
-    }
-
-    @objc private func startRecording() {
-        if isRecording {
-            // 已在录制中，点击则取消
-            cancelRecording()
-            return
-        }
-        isRecording = true
-        button.title = "按下快捷键…"
-        button.highlight(true)
-        // 让当前窗口接受键盘事件
-        window?.makeFirstResponder(self)
-    }
-
-    private func cancelRecording() {
-        isRecording = false
-        button.title = currentShortcut
-        button.highlight(false)
-        window?.makeFirstResponder(nil)
-    }
-
-    // MARK: - 键盘捕获
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func keyDown(with event: NSEvent) {
-        guard isRecording else {
-            super.keyDown(with: event)
-            return
-        }
-
-        // ESC 取消录制
-        if event.keyCode == 53 {
-            cancelRecording()
-            return
-        }
-
-        // 解析修饰键 + 按键
-        let modifiers = event.modifierFlags
-        let shortcutStr = ShortcutRecorderView.formatShortcut(modifiers: modifiers, keyCode: event.keyCode)
-
-        // 必须至少包含一个修饰键（除功能键外）
-        let hasModifier = modifiers.contains(.command) || modifiers.contains(.control) ||
-                          modifiers.contains(.option) || modifiers.contains(.shift)
-        let isFunctionKey = (event.keyCode >= 122 && event.keyCode <= 140) // F1-F13
-
-        if !hasModifier && !isFunctionKey && event.keyCode != 49 { // 49 = space
-            // 不含修饰键且非功能键，忽略
-            return
-        }
-
-        let stored = FFShortcutSettings.storedShortcuts()
-        if let conflictKey = FFShortcutSettings.conflict(for: shortcutStr,
-                                                         storageKey: storageKey,
-                                                         stored: stored) {
-            let alert = NSAlert()
-            alert.messageText = "快捷键冲突"
-            alert.informativeText = "\(shortcutStr) 已用于「\(FFShortcutSettings.title(for: conflictKey))」。请换一个组合。"
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "好")
-            alert.runModal()
-            cancelRecording()
-            return
-        }
-
-        currentShortcut = shortcutStr
-        button.title = shortcutStr
-        UserDefaults.standard.set(shortcutStr, forKey: storageKey)
-        // C3: 快捷键已保存，广播通知 MainMenu 刷新对应菜单项
-        NotificationCenter.default.post(name: .shortcutsChanged, object: nil)
-        isRecording = false
-        button.highlight(false)
-        window?.makeFirstResponder(nil)
-    }
-
-    /// 将修饰键 + keyCode 格式化为可读快捷键字符串
-    static func formatShortcut(modifiers: NSEvent.ModifierFlags, keyCode: UInt16) -> String {
-        var parts: [String] = []
-        if modifiers.contains(.control) { parts.append("⌃") }
-        if modifiers.contains(.option) { parts.append("⌥") }
-        if modifiers.contains(.shift) { parts.append("⇧") }
-        if modifiers.contains(.command) { parts.append("⌘") }
-
-        // 转换 keyCode 为可读字符
-        let keyStr: String
-        switch keyCode {
-        case 36: keyStr = "↩"       // Return
-        case 48: keyStr = "⇥"       // Tab
-        case 49: keyStr = "空格键"   // Space
-        case 51: keyStr = "⌫"       // Delete
-        case 53: keyStr = "⎋"       // Escape
-        case 76: keyStr = "↩"       // Enter (numpad)
-        case 122...140:
-            let fn = keyCode - 122 + 1
-            keyStr = "F\(fn)"       // F1-F19
-        default:
-            // 尝试通过 TIS 转换为字符
-            let translated = translateKeyCode(keyCode, modifiers: modifiers)
-            keyStr = translated ?? "Key\(keyCode)"
-        }
-        parts.append(keyStr)
-        return parts.joined()
-    }
-
-    /// 将 keyCode 转换为可读字符（常见按键映射表）
-    private static func translateKeyCode(_ keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> String? {
-        // 常见 keyCode -> 字符映射（基于 ANSI 美式键盘布局）
-        let keyMap: [UInt16: String] = [
-            0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X",
-            8: "C", 9: "V", 11: "B", 12: "Q", 13: "W", 14: "E", 15: "R",
-            16: "Y", 17: "T", 18: "1", 19: "2", 20: "3", 21: "4", 22: "5",
-            23: "6", 24: "=", 25: "9", 26: "7", 27: "-", 28: "8", 29: "0",
-            30: "]", 31: "O", 32: "U", 33: "[", 34: "I", 35: "P",
-            37: "L", 38: "J", 39: "'", 40: "K", 41: ";",
-            42: "\\", 43: ",", 44: "/", 45: "N", 46: "M", 47: ".",
-            50: "`",
-            65: ".", 67: "*", 69: "+", 71: "清除", 75: "/", 76: "↩",
-            78: "-", 81: "=", 82: "0", 83: "1", 84: "2", 85: "3",
-            86: "4", 87: "5", 88: "6", 89: "7", 91: "8", 92: "9",
-            96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8",
-            101: "F9", 103: "F11", 109: "F10", 111: "F12",
-            118: "F4", 120: "F2", 122: "F1",
-            123: "←", 124: "→", 125: "↓", 126: "↑",
-        ]
-        return keyMap[keyCode]
-    }
-}
-
 // MARK: - TagManagementRowView
 
 /// 标签管理行视图：显示标签列表，支持新建/删除/编辑颜色
 /// 使用 UserDefaults "SidebarTags" key 与侧边栏标签同步
 class TagManagementRowView: SettingsRowView {
+    /// §5.17 数据流第二批：selector 式通知观察 token（deinit 自动清理）
+    var noteTokens: [FFNoteSelectorToken] = []
+
 
     private var tags: [Tag] = []
     private let tagsStack = NSStackView()
@@ -1368,10 +1271,7 @@ class TagManagementRowView: SettingsRowView {
         super.init(title: "", desc: "")
         loadTags()
         setupTagUI()
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(catalogDidChange(_:)),
-                                               name: .sidebarTagsDidRefresh,
-                                               object: nil)
+        noteTokens.append(ffObserveSelector(.sidebarTagsDidRefresh, selector: #selector(catalogDidChange(_:))))
     }
 
     required init?(coder: NSCoder) {
@@ -1392,10 +1292,11 @@ class TagManagementRowView: SettingsRowView {
     private func setupTagUI() {
         tagsStack.orientation = .vertical
         tagsStack.spacing = 6
-        // v0.7.4 修复标签列表布局：原默认 .leading 让标签行收缩到自身内容宽度，
-        // 颜色圆点/名称/删除按钮挤在一起。改 .width 让每行撑满列表宽度，
-        // 圆点靠左、删除按钮靠右。
-        tagsStack.alignment = .width
+        // P6：不再用 `.width` 对齐。
+        // `.width` 只在「第一次布局时已存在的」子视图上生效；refreshTagList 是运行时
+        // addArrangedSubview，结果行塌缩成一列贴右（真机「标签行挤在右边」）。
+        // 改 `.leading`，并在 refreshTagList 里给每一行显式钉满宽度。
+        tagsStack.alignment = .leading
         tagsStack.translatesAutoresizingMaskIntoConstraints = false
 
         let container = NSView()
@@ -1437,8 +1338,11 @@ class TagManagementRowView: SettingsRowView {
     private func refreshTagList() {
         tagsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        for (idx, tag) in tags.enumerated() {            let row = makeTagRow(tag: tag, index: idx)
+        for (idx, tag) in tags.enumerated() {
+            let row = makeTagRow(tag: tag, index: idx)
             tagsStack.addArrangedSubview(row)
+            // 运行时加进来的行必须自己钉宽度（`.leading` 不会替它撑满）。
+            row.widthAnchor.constraint(equalTo: tagsStack.widthAnchor).isActive = true
         }
 
         // 新建标签按钮行
@@ -1446,6 +1350,7 @@ class TagManagementRowView: SettingsRowView {
         addButton.bezelStyle = .rounded
         addButton.controlSize = .small
         tagsStack.addArrangedSubview(addButton)
+        addButton.widthAnchor.constraint(equalTo: tagsStack.widthAnchor).isActive = true
     }
 
     private func makeTagRow(tag: Tag, index: Int) -> NSView {
@@ -1458,7 +1363,7 @@ class TagManagementRowView: SettingsRowView {
         let dotColor = FFTagColorPalette.resolvedNSColor(forHex: tag.color)
         dot.isHidden = dotColor == nil
         dot.layer?.backgroundColor = dotColor?.cgColor
-        dot.layer?.cornerRadius = 7
+        dot.layer?.ff_applyContinuousCorner(7)
         dot.translatesAutoresizingMaskIntoConstraints = false
 
         let nameLabel = NSTextField(labelWithString: tag.name)

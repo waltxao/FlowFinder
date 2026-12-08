@@ -97,44 +97,61 @@ enum ConflictResolver {
         }
     }
 
-    /// 冲突弹窗（NSAlert 三按钮 + "应用于所有冲突"复选框）。
+    /// 冲突弹窗（三按钮 + "应用于所有冲突"复选框）。
     ///
-    /// 模态方式选择：**同步 `alert.runModal()`**（app-modal）。
-    /// - `beginSheetModal` 是异步回调式，会让 `resolveConflicts` 被迫变成异步
-    ///   （破坏同步返回接口，调用方需改为回调式，侵入面大）；
-    /// - `runModal` 以同步方式返回用户选择，调用方代码保持简单。
+    /// N07（2026-12-02）：从 `NSAlert` 换成自绘 `FFChoiceSheet`。
+    /// 同一个应用里原本并存两种弹窗外观 —— NSAlert 的系统灰底与其余 sheet 的
+    /// 连续曲率圆角，冲突框是唯一还留着系统脸的。换成 `FFChoiceSheet` 后
+    /// header/body/footer、12pt 连续曲率、按钮高 24 间距 8 与其余 sheet 同源。
+    ///
+    /// 模态方式仍是**同步 runModal**：`resolveConflicts` 的 6 个调用点
+    /// （FileListView / FileGridView / PaneState / PillDrop / MenuActions ×2）
+    /// 全部依赖同步返回，改异步会连带把整条复制/移动链改成回调式。
     private static func presentConflictDialog(name: String, window: NSWindow?, applyToAll: inout Bool) -> ConflictResolution {
-        let alert = NSAlert()
-        alert.messageText = "“\(name)”已存在"
-        alert.informativeText = "目标位置已存在同名文件。您想要如何处理？"
-        alert.alertStyle = .warning
-        // 默认按钮是第一个：跳过；替换危险且放最后
-        for resolution in FFConflictPolicy.buttonOrder {
-            switch resolution {
-            case .skip:
-                alert.addButton(withTitle: "跳过")
-            case .keepBoth:
-                alert.addButton(withTitle: "保留两者")
-            case .replace:
-                alert.addButton(withTitle: "替换…")
-            }
+        // 按钮顺序沿用 FFConflictPolicy.buttonOrder（首个=默认=跳过，末个=危险=替换），
+        // 语义与旧的 NSAlert 完全一致，只换外观。
+        let titles: [ConflictResolution: String] = [
+            .skip: "跳过",
+            .keepBoth: "保留两者",
+            .replace: "替换…",
+        ]
+        let responses: [NSApplication.ModalResponse] = [
+            .alertFirstButtonReturn, .alertSecondButtonReturn, .alertThirdButtonReturn,
+        ]
+        var actions: [FFChoiceSheetAction] = []
+        for (index, resolution) in FFConflictPolicy.buttonOrder.enumerated() {
+            let isDefault = index == 0
+            let isCancel = resolution == FFConflictPolicy.defaultDecision
+            actions.append(FFChoiceSheetAction(
+                title: titles[resolution] ?? "继续",
+                style: resolution == .replace ? .destructive : (isDefault ? .default : .plain),
+                response: responses[min(index, responses.count - 1)],
+                isDefault: isDefault,
+                isCancel: isCancel
+            ))
         }
-        alert.buttons.last?.hasDestructiveAction = true
 
         // "应用于所有冲突"复选框
         let checkbox = NSButton(checkboxWithTitle: "应用于所有冲突", target: nil, action: nil)
-        checkbox.frame = NSRect(x: 0, y: 0, width: 200, height: 20)
-        alert.accessoryView = checkbox
+        checkbox.translatesAutoresizingMaskIntoConstraints = false
+        checkbox.setAccessibilityLabel("应用于所有冲突")
 
-        _ = window // 当前为 app-modal runModal；保留参数以便后续切换为 sheet
+        let sheet = FFChoiceSheet(
+            title: "“\(name)”已存在",
+            message: "目标位置已存在同名文件。您想要如何处理？",
+            accessoryView: checkbox,
+            actions: actions
+        )
+        _ = window // app-modal runModal：不挂 sheet，避免与宿主窗口的 sheet 会话互锁
 
-        let response = alert.runModal()
+        let response = sheet.runModal()
         applyToAll = checkbox.state == .on
 
-        switch response {
-        case .alertFirstButtonReturn:  return .skip
-        case .alertSecondButtonReturn: return .keepBoth
-        default:                       return .replace
+        // 按下标回推：runModal 返回的 ModalResponse 即按钮声明的 response。
+        for (index, resolution) in FFConflictPolicy.buttonOrder.enumerated()
+        where responses[min(index, responses.count - 1)] == response {
+            return resolution
         }
+        return FFConflictPolicy.defaultDecision
     }
 }

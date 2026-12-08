@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Defaults
 
 // MARK: - FFOpaqueContainerView
 
@@ -7,8 +8,33 @@ import Combine
 /// 注意：isOpaque 必须返回 false——isOpaque=true 会告知 AppKit「本视图内容不变，可缓存」，
 /// 主题切换时系统会跳过该视图及子树的自动重绘，导致深色模式下窗口内容不跟随（视觉不变）。
 /// 背景色跟随主题由各窗口在 .appearanceChanged 时重设 layer.backgroundColor 保证。
-class FFOpaqueContainerView: NSView {
+class FFOpaqueContainerView: NSView, FFRegionAware {
     override var isOpaque: Bool { return false }
+
+    /// N02（2026-12-02）：主容器留白 = 「窗口」区，按住空白拖窗。
+    /// 距窗缘 ≤6pt 时由 FFPaneDragController 交还系统做 Resize，见 FFWindowChrome.isNearResizeEdge。
+    var ffRegion: FFRegion { .window }
+}
+
+// MARK: - 主题切换整树重绘
+
+extension NSView {
+    /// 主题切换必须重绘整棵子树。
+    ///
+    /// 根因（真机 2026-11-25）：needsDisplay = true 只把**接收者自己**标脏，
+    /// 不会传播给子视图。切深色后玻璃底板自己重画了（背景变深），但侧栏每一行的
+    /// 标签文字、顶栏自绘圆钮的图标仍是上一次外观绘制出来的像素——浅色模式画的是
+    /// 深色字形，压在深色底上就成了「文字消失」。实测像素：侧栏标签带
+    /// 背景 28、字形 4（对比度约 1.1:1），肉眼看不见。点一下该行会重建 cell，
+    /// 文字立刻恢复，这就是同一张截图里「有的行有字、有的行没字」的来源。
+    ///
+    /// 所以外观切换后统一走这个方法，而不是逐个视图 needsDisplay。
+    func ffSetNeedsDisplayRecursively() {
+        needsDisplay = true
+        for subview in subviews {
+            subview.ffSetNeedsDisplayRecursively()
+        }
+    }
 }
 
 /// 无边框图标按钮：统一 24pt 命中、hover 圆角底色与按下反馈。
@@ -49,11 +75,12 @@ final class FFHoverIconButton: NSButton {
         glassView.translatesAutoresizingMaskIntoConstraints = false
         glassView.appearance = NSApp.appearance
         glassView.isHidden = true  // 仅 hover 时显示
-        addSubview(glassView)
-        // 置于所有内容下方：先移除其他子视图再按序加回
-        let others = subviews.filter { $0 !== glassView }
-        for v in others { v.removeFromSuperview() }
-        for v in others { addSubview(v) }
+        // 置于所有内容下方：用 positioned:.below，不要「先移除再加回」。
+        // removeFromSuperview() 会连带撤掉子视图与本视图之间的布局约束
+        // （约束归父视图所有），加回来时不会恢复 —— 同行 FFPillButton 就是这么
+        // 把图标和标签打成 {0,0} 的（真机 2026-11-25）。这里虽然当前在 init 早期
+        // 调用、subviews 还空着，但同一写法留着就是下一个坑。
+        addSubview(glassView, positioned: .below, relativeTo: nil)
         glassBackgroundView = glassView
     }
 
@@ -105,9 +132,8 @@ final class FFHoverIconButton: NSButton {
             if isEnabled, hovering || isHighlighted {
                 let alpha = isHighlighted ? hoverAlpha + 0.04 : hoverAlpha
                 NSColor.labelColor.withAlphaComponent(alpha).setFill()
-                NSBezierPath(roundedRect: bounds,
-                             xRadius: hoverCornerRadius,
-                             yRadius: hoverCornerRadius).fill()
+                FFContinuousCornerPath.bezierPath(in: bounds,
+                                                 cornerRadius: hoverCornerRadius).fill()
             }
         }
         // macOS 26+：NSGlassEffectView 提供液态玻璃 hover 背景
@@ -117,12 +143,42 @@ final class FFHoverIconButton: NSButton {
 
 /// 操作面板内容裁切层：卡片外层的阴影/微光不裁切，内层工具栏/列表按 12pt 连续曲率裁切，
 /// 避免整幅工具栏背景把卡片圆角盖成直角。
+/// P7：把动态 NSColor 按**指定外观**解析成 CGColor。
+///
+/// `NSColor.white.withAlphaComponent(0.94).cgColor`、`NSColor.windowBackgroundColor.cgColor`
+/// 这类写法拿到的是「赋值那一刻」解析出的死值：浅色下取到白，切到深色后 layer 仍是白，
+/// 而同一视图里的文字色 `.labelColor` 会动态变白 —— 于是出现刺眼的「白底白字」。
+/// 所有要写进 CALayer 的颜色都必须经这里解析，并在 `viewDidChangeEffectiveAppearance()` 重刷。
+func ffLayerColor(_ color: NSColor, in appearance: NSAppearance?) -> CGColor {
+    guard let appearance else { return color.cgColor }
+    var resolved = color.cgColor
+    appearance.performAsCurrentDrawingAppearance {
+        resolved = color.cgColor
+    }
+    return resolved
+}
+
+extension NSView {
+    /// Step 4（P0 动态色清零）：整树重刷外观。
+    ///
+    /// 只标脏不够：`layer` 上的颜色是赋值那一刻解析出的 CGColor 快照，切主题后不会自己变。
+    /// 这里除了整树标脏，还逐个回调 `viewDidChangeEffectiveAppearance()` ——
+    /// AppKit 对窗口主容器子树不保证派发这条回调（真机 26112429 实测卡片栈 0 次回调），
+    /// 手动派发能让每个覆写了它的子视图重新解析自己的 layer 颜色。
+    func ffRefreshAppearanceRecursively() {
+        ffSetNeedsDisplayRecursively()
+        for sub in subviews { sub.ffRefreshAppearanceRecursively() }
+        viewDidChangeEffectiveAppearance()
+    }
+
+}
+
 final class FFPaneContentClipView: NSView {
     init(cornerRadius: CGFloat) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-        layer?.cornerRadius = cornerRadius
+        layer?.ff_applyContinuousCorner(cornerRadius)
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
     }
@@ -252,125 +308,6 @@ enum FFWindowDrag {
 /// 统一管理所有自定义 Notification.Name 常量
 /// 消除散布在各文件中的字符串字面量
 /// 注意：fileList* 系列通知定义在 FileListView.swift 的 extension 中，此处仅补充未定义的
-extension Notification.Name {
-
-    /// 标签缓存预热完成（2026-10-20 #4）——列表据此刷新标签色点
-    static let ffTagCacheWarmed = Notification.Name("FFTagCacheWarmed")
-    // 窗口/视图相关
-    static let openSettings = Notification.Name("OpenSettings")
-    /// 2026-10-19 #10：侧栏显隐（侧栏按钮或 ⌥⌘S 发出，窗口统一执行动画）
-    static let sidebarDidToggleVisibility = Notification.Name("FFSidebarDidToggleVisibility")
-    static let refreshHiddenFiles = Notification.Name("refreshHiddenFiles")
-    static let appearanceChanged = Notification.Name("AppearanceChanged")
-    // v0.6.9: 文件夹显示配置变更通知
-    static let refreshFileTags = Notification.Name("refreshFileTags")
-    static let refreshFileExtensions = Notification.Name("refreshFileExtensions")
-    static let refreshSystemFiles = Notification.Name("refreshSystemFiles")
-
-    // 任务相关
-    static let taskProgressUpdated = Notification.Name("TaskProgressUpdated")
-    static let taskCompleted = Notification.Name("TaskCompleted")
-
-    // 标签相关
-    static let fileListAddTag = Notification.Name("FileListAddTag")
-    /// B3 Task 6：侧栏标签区「管理标签…」→ 打开标签管理工具标签页
-    static let openTagManagerRequested = Notification.Name("FFOpenTagManagerRequested")
-    // 文件内容变更（重命名等数量不变的操作）→ 列表/网格强制刷新
-    static let fileListContentChanged = Notification.Name("FileListContentChanged")
-
-    // SMB 网络卷断连重连
-    static let smbVolumeDisconnected = Notification.Name("SMBVolumeDisconnected")
-    static let smbVolumeReconnected = Notification.Name("SMBVolumeReconnected")
-    static let smbVolumeReconnectFailed = Notification.Name("SMBVolumeReconnectFailed")
-
-    // 快捷键设置变更（设置页录制保存后广播；MainMenu 监听后刷新菜单快捷键）
-    static let shortcutsChanged = Notification.Name("FFShortcutsChanged")
-
-    // Wave2 P0-4（多窗口）：FSEvents 文件系统变更广播。FSEvents watcher 是 CoreBridge
-    // 进程级单例（重复 start 会先 stop 旧 watcher），故挂在 AppDelegate 生命周期上，
-    // 变更经此通知广播，各 MainWindowController 自行判断影响并刷新本窗口面板。
-    static let fileSystemDidChange = Notification.Name("FFFileSystemDidChange")
-
-    // Wave4 Task 4: 列表密度 / 网格图标大小变更广播（设置页与手势双入口共用，
-    // 所有 FileListView / FileGridView / 设置滑杆监听后同步刷新）
-    static let listDensityChanged = Notification.Name("FFListDensityChanged")
-    /// 批次 1：文件夹优先排序偏好变化，窗口收到后刷新两侧面板
-    static let sortPreferencesChanged = Notification.Name("FFSortPreferencesChanged")
-    static let gridIconSizeChanged = Notification.Name("FFGridIconSizeChanged")
-}
-
-// MARK: - FFUserDefaultsKeys
-
-/// 统一管理所有 UserDefaults key 常量
-/// 消除散布在各文件中的字符串字面量
-enum FFUserDefaultsKeys {
-    static let showHiddenFiles = "show_hidden_files"
-    static let themeMode = "appearance_mode"
-    // v0.6.9: 文件夹显示配置
-    static let showFileTags = "show_file_tags"
-    static let showFileExtensions = "show_file_extensions"
-    static let showSystemFiles = "show_system_files"
-
-    // 设置页：通用
-    static let startupLocation = "startup_location"
-    static let checkUpdateOnStartup = "check_update_on_startup"
-    static let defaultViewMode = "default_view_mode"
-    static let confirmFileOperations = "confirm_file_operations"
-    static let defaultFileBehavior = "default_file_behavior"
-    // 设置页：文件管理
-    static let folderFirstSort = "folder_first_sort"
-    static let keepSelectionPosition = "keep_selection_position"
-    // 设置页：SMB
-    static let smbDefaultDomain = "smb_default_domain"
-    static let smbAutoReconnect = "smb_auto_reconnect"
-    // 设置页：快捷键（MainMenu 读取并应用到菜单项）
-    static let shortcutNewFolder = "shortcut_new_folder"
-    static let shortcutOpenFile = "shortcut_open_file"
-    static let shortcutCloseWindow = "shortcut_close_window"
-    static let shortcutCopy = "shortcut_copy"
-    static let shortcutCut = "shortcut_cut"
-    static let shortcutPaste = "shortcut_paste"
-    static let shortcutSelectAll = "shortcut_select_all"
-    static let shortcutTrash = "shortcut_trash"
-    static let shortcutUndo = "shortcut_undo"
-    static let shortcutRedo = "shortcut_redo"
-    static let shortcutListView = "shortcut_list_view"
-    static let shortcutGridView = "shortcut_grid_view"
-    static let shortcutRefresh = "shortcut_refresh"
-    static let shortcutSearch = "shortcut_search"
-    static let shortcutDuplicateScan = "shortcut_duplicate_scan"
-    static let shortcutTaskPanel = "shortcut_task_panel"
-    static let shortcutQuicklook = "shortcut_quicklook"
-    static let shortcutDuplicate = "shortcut_duplicate"
-    static let shortcutConnectServer = "shortcut_connect_server"
-    static let shortcutPreferences = "shortcut_preferences"
-    // 标签（侧边栏/设置页/标签弹窗共享存储）
-    static let sidebarTags = "SidebarTags"
-
-    // Wave2 P0-3：运行时键位设置键（暂无录制器 UI，由 ShortcutCenter 读取，缺省回退内置默认值）
-    static let shortcutRename = "shortcut_rename"
-    static let shortcutDelete = "shortcut_delete"
-    static let shortcutGoUp = "shortcut_go_up"
-
-    /// 全部快捷键设置键（设置页「恢复默认」统一清空）
-    static let allShortcutKeys: [String] = [
-        shortcutNewFolder, shortcutOpenFile, shortcutCloseWindow, shortcutCopy,
-        shortcutCut, shortcutPaste, shortcutSelectAll, shortcutTrash,
-        shortcutUndo, shortcutRedo, shortcutListView, shortcutGridView,
-        shortcutRefresh, shortcutSearch, shortcutDuplicateScan, shortcutTaskPanel,
-        shortcutQuicklook, shortcutDuplicate, shortcutConnectServer, shortcutPreferences,
-        shortcutRename, shortcutDelete, shortcutGoUp,
-    ]
-
-    // 任务 T12: 删除确认"不再询问"开关（全入口统一读取；勾选后跳过确认弹窗直接执行）
-    static let deleteConfirmDisabled = "delete_confirm_disabled"
-
-    // Wave4 Task 4: 视图密度与缩放（列表密度三档 + 网格图标大小，跨会话记忆）
-    static let listDensity = "list_density"
-    static let gridIconSize = "grid_icon_size"
-    // 2026-10-21 UI/UX 精修：详情检查器预览图标大小（48–96，默认 64）
-    static let detailsPreviewSize = "details_preview_size"
-}
 
 // MARK: - FFListDensity（Wave4 Task 4: 列表密度三档）
 
@@ -402,9 +339,7 @@ enum FFListDensity: String, CaseIterable {
 
     /// 读取当前密度（无已保存设置时回退标准档）
     static var current: FFListDensity {
-        guard let raw = UserDefaults.standard.string(forKey: FFUserDefaultsKeys.listDensity),
-              let density = FFListDensity(rawValue: raw) else { return .standard }
-        return density
+        FFListDensity(rawValue: Defaults[.listDensity]) ?? .standard
     }
 }
 
@@ -434,7 +369,7 @@ enum ShortcutCenter {
         FFUserDefaultsKeys.shortcutGoUp: (126, commandRaw),                   // ⌘↑ → 上一级
         FFUserDefaultsKeys.shortcutListView: (18, commandRaw),                // ⌘1 → 列表视图
         FFUserDefaultsKeys.shortcutGridView: (19, commandRaw),                // ⌘2 → 网格视图
-        FFUserDefaultsKeys.shortcutDuplicate: (2, commandRaw),                // ⌘D → 复制选中项
+        FFUserDefaultsKeys.shortcutDuplicate: (2, commandRaw),                // ⌘D → 制作副本
     ]
 
     /// ⌘ 修饰键 rawValue（defaultBindings 字面量使用）
@@ -536,8 +471,13 @@ enum ShortcutCenter {
 enum FFAccent {
     /// UserDefaults key（hex 字符串，如 "#bf5af2"）
     static let storageKey = "accent_color"
-    /// 旧版默认蓝，仍供标签色板引用；当前强调色回退值改为系统强调色。
-    static let defaultHex = "#0a84ff"
+    /// R1/T7（用户拍板决定 A）：浅色模式主强调色正式定为 #0066CC。
+    ///
+    /// 原 #0A84FF 对白字只有 3.65:1，仅满足 WCAG AA Large，正文小字不达标；
+    /// #0066CC 对白字 5.57:1，过 AA 正文阈值。深色模式仍走高亮度蓝/系统强调色。
+    static let defaultHex = "#0066cc"
+    /// 深色模式下用的高亮度蓝（#0A84FF 在深底上对比足够，保留原视觉）。
+    static let darkHex = "#0a84ff"
     /// 一次性清理旧自定义强调色的迁移键。
     static let unifiedMigrationKey = "accent_unified_migration_v1"
     /// 用户是否在应用内显式选过强调色；旧版默认粉色不算用户选择。
@@ -547,15 +487,30 @@ enum FFAccent {
         "#" + NSColor.controlAccentColor.ffHexString
     }
 
+    /// R1/T7：用户没显式选过色时，浅色走 #0066CC、深色走 #0A84FF；
+    /// 显式选过则完全尊重用户选择（不按外观改写）。
     static func color(forStoredHex hex: String?) -> NSColor {
         guard let hex, let color = NSColor(hex: hex) else {
-            return .controlAccentColor
+            return defaultColor(for: NSApp?.effectiveAppearance)
         }
         return color
     }
 
+    /// 浅/深色两套默认强调色（对比度不同，不能一套通用）。
+    static func defaultColor(for appearance: NSAppearance?) -> NSColor {
+        let match = appearance?.bestMatch(from: [.aqua, .darkAqua])
+        let isDark = (match == .darkAqua)
+        return NSColor(hex: isDark ? darkHex : defaultHex) ?? .controlAccentColor
+    }
+
+    /// 供测试与设置页色板：当前外观下的默认 hex。
+    static func defaultHex(for appearance: NSAppearance?) -> String {
+        let match = appearance?.bestMatch(from: [.aqua, .darkAqua])
+        return match == .darkAqua ? darkHex : defaultHex
+    }
+
     static func resolvedHex(forStoredHex hex: String?) -> String {
-        hex ?? systemHex
+        hex ?? defaultHex(for: NSApp?.effectiveAppearance)
     }
 
     /// 清除旧版默认强调色；用户显式选择过的颜色保留。
@@ -563,20 +518,27 @@ enum FFAccent {
     /// 旧迁移键只跑一次，但历史安装里粉色可能在迁移之后又被写回，
     /// 所以这里每次启动都检查「是否为用户显式选择」，而不是信任迁移键。
     static func migrateToUnifiedAccent(defaults: UserDefaults = .standard) {
+        // R1/T7：旧默认 #8E8E93 / #0A84FF 都不再是默认色 —— 只要用户没显式选过，
+        // 就清掉存量值，让新默认（浅色 #0066CC / 深色 #0A84FF）生效。
         if !defaults.bool(forKey: explicitSelectionKey) {
             defaults.removeObject(forKey: storageKey)
+        } else if let stored = defaults.string(forKey: storageKey),
+                  stored.lowercased() == "#8e8e93" {
+            // 灰是历史遗留（当时误当强调色写入），即使被标成「显式选择」也清掉。
+            defaults.removeObject(forKey: storageKey)
+            defaults.set(false, forKey: explicitSelectionKey)
         }
         defaults.set(true, forKey: unifiedMigrationKey)
     }
 
     /// 当前强调色。每次读取都从 UserDefaults 取最新值，保证设置改动即时生效。
     static var current: NSColor {
-        color(forStoredHex: UserDefaults.standard.string(forKey: storageKey))
+        color(forStoredHex: Defaults[.accentHex])
     }
 
     /// 当前 hex 字符串（供 UI 颜色选择器高亮选中项）
     static var currentHex: String {
-        resolvedHex(forStoredHex: UserDefaults.standard.string(forKey: storageKey))
+        resolvedHex(forStoredHex: Defaults[.accentHex])
     }
 
     /// 设置新强调色并广播刷新全应用。
@@ -588,14 +550,6 @@ enum FFAccent {
     }
 }
 
-extension Notification.Name {
-    /// 强调色变更通知（由 FFAccent.set 广播，监听者收到后刷新 UI）
-    static let accentColorChanged = Notification.Name("FFAccentColorChanged")
-    /// 详情栏布局尺寸（高度/图标区宽/列宽）变更广播：左右两个面板的详情栏互相同步
-    static let FFDetailsBarLayoutChanged = Notification.Name("FFDetailsBarLayoutChanged")
-    /// 详情预览图标大小变更广播（应用级设置，两个详情栏同步）
-    static let detailsPreviewSizeChanged = Notification.Name("FFDetailsPreviewSizeChanged")
-}
 
 // MARK: - FFSwipeThrottler（两指轻扫节流）
 
@@ -643,8 +597,15 @@ enum FFPaneMenuBuilder {
         // 文件菜单的第一项应该是「打开」，而不是两个和当前选中无关的全局命令。
         // 1. 打开
         menu.addItem(withTitle: "打开", action: #selector(FFPaneActionsController.openSelected(_:)), keyEquivalent: "")
-        // B7 #4：在新标签页中打开（仅单个文件夹时显示，由 menuNeedsUpdate 控制）
-        let newTabItem = menu.addItem(withTitle: "在新标签页中打开",
+        // T01（Plan 07）：「打开方式 ▸」紧跟「打开」（仅单选普通文件时显示，由 menuNeedsUpdate 控制）
+        let openWithItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.openWith,
+                                        action: nil,
+                                        keyEquivalent: "")
+        openWithItem.image = FFIcon.template(.arrowUpForwardApp, size: FFIcon.Metrics.menu)
+        openWithItem.submenu = NSMenu(title: FFDynamicContextMenuBuilder.Titles.openWith)
+        openWithItem.isHidden = true
+        // B7 #4 → v0.8.1 Task 3.2：文案统一为「在新卡片中打开」（仅单个文件夹时显示）
+        let newTabItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.openInNewCard,
                                       action: #selector(FFPaneActionsController.openInNewTab(_:)),
                                       keyEquivalent: "")
         newTabItem.image = FFIcon.template(.externalLink, size: FFIcon.Metrics.menu)
@@ -660,21 +621,81 @@ enum FFPaneMenuBuilder {
         // 5. 粘贴
         let pasteItem = menu.addItem(withTitle: "粘贴", action: #selector(FFPaneActionsController.pasteSelected(_:)), keyEquivalent: "v")
         pasteItem.image = FFIcon.template(.clipboardPaste, size: FFIcon.Metrics.menu)
+        // T03（Plan 07）· ⌥⌘V 移动粘贴：按住 ⌥ 时原地替换「粘贴」。
+        //
+        // 为什么用 isAlternate 而不是另加一项常驻：macOS 的「按住 Option 换文案」是菜单原生能力，
+        // 常驻会让菜单列表无端长一行，且用户不知道它和「粘贴」什么区别。
+        // 动作复用 `menuMovePaste`（走 performPasteOperation(.cut)），撤销/进度/缓存失效全链路复用。
+        let movePasteItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.movePaste,
+                                         action: #selector(FFPaneActionsController.movePasteSelected(_:)),
+                                         keyEquivalent: "v")
+        movePasteItem.image = FFIcon.template(.arrowRightToLine, size: FFIcon.Metrics.menu)
+        movePasteItem.keyEquivalentModifierMask = [.command, .option]
+        movePasteItem.isAlternate = true
+        // T02（Plan 07）：⌘D 制作副本（与主菜单「编辑 → 制作副本」同一出口）。
+        let duplicateItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.duplicate,
+                                         action: #selector(FFPaneActionsController.duplicateSelected(_:)),
+                                         keyEquivalent: "d")
+        duplicateItem.image = FFIcon.template(.plusRectangleOnRectangle, size: FFIcon.Metrics.menu)
+        // T10（Plan 07）：制作替身（软链接）。默认隐藏，由 updateMainMenu 按选中态放出。
+        let makeAliasItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.makeAlias,
+                                         action: #selector(FFPaneActionsController.makeAliasSelected(_:)),
+                                         keyEquivalent: "")
+        makeAliasItem.image = FFIcon.template(.link2, size: FFIcon.Metrics.menu)
+        // T10（Plan 07）：显示原身（仅单选软链接 / Alias 时出现）。
+        let showOriginalItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.showOriginal,
+                                            action: #selector(FFPaneActionsController.showOriginalSelected(_:)),
+                                            keyEquivalent: "")
+        showOriginalItem.image = FFIcon.template(.arrowUpRight, size: FFIcon.Metrics.menu)
+        showOriginalItem.isHidden = true
         // Wave2 P1：拷贝路径（多选时每行一个路径，写入系统剪贴板）
         let copyPathItem = menu.addItem(withTitle: "拷贝路径", action: #selector(FFPaneActionsController.copyPathsSelected(_:)), keyEquivalent: "")
         copyPathItem.image = FFIcon.template(.link, size: FFIcon.Metrics.menu)
         // 6. 分隔线
         menu.addItem(.separator())
-        // 7. 移动到另一面板（箭头方向随面板）
-        let moveItem = menu.addItem(withTitle: "移动到另一面板", action: #selector(FFPaneActionsController.moveToOtherPane(_:)), keyEquivalent: "")
-        moveItem.image = FFIcon.template(isLeft ? .arrowRight : .arrowLeft, size: FFIcon.Metrics.menu)
-        // 8. 复制到另一面板
-        let copyOtherItem = menu.addItem(withTitle: "复制到另一面板", action: #selector(FFPaneActionsController.copyToOtherPane(_:)), keyEquivalent: "")
+        // 7. 移动到 ▸（N06：二级子菜单，子项由 updateMainMenu 按卡池重建）
+        //
+        // 为什么改成子菜单：三栏 + 轨道堆叠后目标可能是 4–6 张卡，平铺会把
+        // 「重命名 / 移到废纸篓」挤到菜单外；而「另一面板」只是其中最常用的一个。
+        // 父项自身不挂 action（NSMenuItem 有 submenu 时点击只会展开），
+        // 因此旧 selector 全部下沉为子项，行为不变。
+        let moveItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.moveToOtherPane,
+                                    action: nil,
+                                    keyEquivalent: "")
+        // R00b（2026-12-03，Plan 05）：与底坞「移动到…」统一用右上箭头 `↗`，
+        // 不再用「带 + 的文件夹」（会与新建文件夹撞形）。
+        moveItem.image = FFIcon.template(.arrowUpRight, size: FFIcon.Metrics.menu)
+        moveItem.submenu = NSMenu(title: FFDynamicContextMenuBuilder.Titles.moveToOtherPane)
+        // 7b. T05（Plan 07）· 共享…（系统 NSSharingServicePicker，含隔空投送）。
+        // 位置紧跟跨栏搬运组之后：都属于「把文件送到别处」，语义连续。
+        let shareMenuItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.share,
+                                         action: #selector(FFPaneActionsController.shareSelected(_:)),
+                                         keyEquivalent: "")
+        shareMenuItem.image = FFIcon.template(.squareAndArrowUp, size: FFIcon.Metrics.menu)
+        // 8. 复制到 ▸
+        let copyOtherItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.copyToOtherPane,
+                                         action: nil,
+                                         keyEquivalent: "")
         copyOtherItem.image = FFIcon.template(.copy, size: FFIcon.Metrics.menu)
+        copyOtherItem.submenu = NSMenu(title: FFDynamicContextMenuBuilder.Titles.copyToOtherPane)
         // 9. 在对侧面板打开（仅文件夹，由 menuNeedsUpdate 动态显示）
         let openOtherItem = menu.addItem(withTitle: "在对侧面板打开", action: #selector(FFPaneActionsController.openInOtherPane(_:)), keyEquivalent: "")
         openOtherItem.image = FFIcon.template(.columns2, size: FFIcon.Metrics.menu)
         openOtherItem.isHidden = true
+        // 9b. T08（Plan 07）· 在访达中显示（NSWorkspace.activateFileViewerSelecting）。
+        // 与面包屑「在访达中打开」（打开目录本身）语义不同：这里是把「这一批选中项」
+        // 交给 Finder 并选中它们，用于「我要用 Finder 的别的功能处理这几个文件」。
+        let revealSelectingItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.revealInFinderSelecting,
+                                               action: #selector(FFPaneActionsController.revealInFinderSelecting(_:)),
+                                               keyEquivalent: "")
+        revealSelectingItem.image = FFIcon.template(.folderOpen, size: FFIcon.Metrics.menu)
+        // 9c. T08（Plan 07）· 在内置终端中打开（仅单选文件夹 + 终端插件启用）。
+        // 文案刻意与面包屑的「在终端中打开」（系统终端）区分，避免两个同名项做不同事。
+        let builtInTerminalItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.openInBuiltInTerminal,
+                                               action: #selector(FFPaneActionsController.openInBuiltInTerminal(_:)),
+                                               keyEquivalent: "")
+        builtInTerminalItem.image = FFIcon.template(.terminal, size: FFIcon.Metrics.menu)
+        builtInTerminalItem.isHidden = true
         // 10. 分隔线
         menu.addItem(.separator())
         // 11. 重命名
@@ -691,11 +712,46 @@ enum FFPaneMenuBuilder {
         deleteItem.image = FFIcon.template(.trash2, size: FFIcon.Metrics.menu)
         let redAttrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.systemRed]
         deleteItem.attributedTitle = NSAttributedString(string: FFNaming.moveToTrashBase, attributes: redAttrs)
+        // T07（Plan 07）· 按住 ⌥ 时原地替换为「立即删除…」。
+        // 与主菜单「文件」保持同一语义：isAlternate + 同键位 + 红色标题；
+        // 真正执行前强制 `.critical` 二次确认（见 DeleteConfirmDialog.confirmImmediateDelete）。
+        let deleteImmediatelyItem = menu.addItem(withTitle: FFNaming.deleteImmediatelyTitle,
+                                                 action: #selector(FFPaneActionsController.deleteImmediately(_:)),
+                                                 keyEquivalent: "\u{7F}")
+        deleteImmediatelyItem.image = FFIcon.template(.trash2, size: FFIcon.Metrics.menu)
+        deleteImmediatelyItem.keyEquivalentModifierMask = [.command, .option]
+        deleteImmediatelyItem.isAlternate = true
+        deleteImmediatelyItem.attributedTitle = NSAttributedString(
+            string: FFNaming.deleteImmediatelyTitle, attributes: redAttrs)
         // 13. 分隔线
         menu.addItem(.separator())
         // 14. 新建文件夹
         let newFolderItem = menu.addItem(withTitle: "新建文件夹", action: #selector(FFPaneActionsController.createDirectory(_:)), keyEquivalent: "n")
         newFolderItem.image = FFIcon.template(.folderPlus, size: FFIcon.Metrics.menu)
+        // 14b. T06（Plan 07）· 新建空白文件 ▸（仅目录空白区右键时放出）。
+        let newBlankFileItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.newBlankFile,
+                                            action: nil,
+                                            keyEquivalent: "")
+        newBlankFileItem.image = FFIcon.template(.fileText, size: FFIcon.Metrics.menu)
+        newBlankFileItem.submenu = NSMenu(title: FFDynamicContextMenuBuilder.Titles.newBlankFile)
+        newBlankFileItem.isHidden = true
+        // 14c. T04（Plan 07）· 压缩为 ZIP / 解压到此处 / 解压到文件夹。
+        // 三个都默认隐藏：压缩要有选中项、解压要单选 .zip，都由 updateMainMenu 判定。
+        let compressItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.compressToZip,
+                                        action: #selector(FFPaneActionsController.compressToZip(_:)),
+                                        keyEquivalent: "")
+        compressItem.image = FFIcon.template(.fileArchive, size: FFIcon.Metrics.menu)
+        compressItem.isHidden = true
+        let extractHereItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.extractHere,
+                                           action: #selector(FFPaneActionsController.extractZipHere(_:)),
+                                           keyEquivalent: "")
+        extractHereItem.image = FFIcon.template(.archive, size: FFIcon.Metrics.menu)
+        extractHereItem.isHidden = true
+        let extractToFolderItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.extractToFolder,
+                                               action: #selector(FFPaneActionsController.extractZipToFolder(_:)),
+                                               keyEquivalent: "")
+        extractToFolderItem.image = FFIcon.template(.folderPlus, size: FFIcon.Metrics.menu)
+        extractToFolderItem.isHidden = true
         // 15. 用所选项目新建文件夹（选中数量在 menuNeedsUpdate 中动态更新标题）
         // v0.7.4 项 6：标题 "用所选 X 个项目新建文件夹"，X 由 updateMainMenu 填充
         let folderFromSelectionItem = menu.addItem(
@@ -705,6 +761,17 @@ enum FFPaneMenuBuilder {
         )
         folderFromSelectionItem.image = FFIcon.template(.folderPlus, size: FFIcon.Metrics.menu)
         folderFromSelectionItem.isHidden = true  // 无选中时隐藏，由 updateMainMenu 控制
+        // 15b. v0.8.1 Task 3.2：空白画布专属项（默认隐藏，仅空白右键时由 updateMainMenu 放出）
+        let terminalHereItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.openTerminalHere,
+                                            action: #selector(FFPaneActionsController.openTerminalHere(_:)),
+                                            keyEquivalent: "")
+        terminalHereItem.image = FFIcon.template(.terminal, size: FFIcon.Metrics.menu)
+        terminalHereItem.isHidden = true
+        let toggleHiddenItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.toggleHiddenFiles,
+                                            action: #selector(FFPaneActionsController.toggleHiddenFilesFromMenu(_:)),
+                                            keyEquivalent: "")
+        toggleHiddenItem.image = FFIcon.template(.eye, size: FFIcon.Metrics.menu)
+        toggleHiddenItem.isHidden = true
         // 16. 分隔线
         menu.addItem(.separator())
         // 17. 添加到我的收藏
@@ -716,12 +783,28 @@ enum FFPaneMenuBuilder {
             tagsItem.image = FFIcon.template(.tag, size: FFIcon.Metrics.menu)
             tagsItem.submenu = tagsSubmenu
         }
+        // 18b. v0.8.1 Task 3.2：在卡片中预览与编辑（仅单个文本类文件，由 menuNeedsUpdate 控制）
+        let previewInCardItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.previewInCard,
+                                             action: #selector(FFPaneActionsController.previewInCard(_:)),
+                                             keyEquivalent: "")
+        previewInCardItem.image = FFIcon.template(.fileCode, size: FFIcon.Metrics.menu)
+        previewInCardItem.isHidden = true
+        // 18c. v0.8.1 Task 3.1/3.2：放入 Drop Stack 暂存篮
+        let dropStackItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.addToDropStack,
+                                         action: #selector(FFPaneActionsController.addToDropStack(_:)),
+                                         keyEquivalent: "")
+        dropStackItem.image = FFIcon.template(.trayAndArrowDown, size: FFIcon.Metrics.menu)
         // 19. 按类型自动打标签（F-06：菜单不出现 AI 字样）
         let aiTagItem = menu.addItem(withTitle: "按类型自动打标签", action: #selector(FFPaneActionsController.generateAITags(_:)), keyEquivalent: "")
         aiTagItem.image = FFIcon.template(.sparkles, size: FFIcon.Metrics.menu)
         // 20. 重复文件扫描（R4-06：与侧栏/工具菜单同名，去掉「查重」口语缩写）
         let dupItem = menu.addItem(withTitle: FFNaming.duplicateScanBase, action: #selector(FFPaneActionsController.duplicateScan(_:)), keyEquivalent: "")
         dupItem.image = FFIcon.template(.scanSearch, size: FFIcon.Metrics.menu)
+        // 20b. v0.8.1 Task 3.2：⚡ 快捷整理（本地规则优先，Phase 5 接路由器）
+        let quickOrganizeItem = menu.addItem(withTitle: FFDynamicContextMenuBuilder.Titles.quickOrganize,
+                                              action: #selector(FFPaneActionsController.quickOrganize(_:)),
+                                              keyEquivalent: "")
+        quickOrganizeItem.image = FFIcon.template(.boltFill, size: FFIcon.Metrics.menu)
         // J3-10: 批量整理（R4-06：与侧栏/工具注册表同名；预览 Sheet 仍按目录范围执行）
         let organizeItem = menu.addItem(withTitle: FFNaming.batchOrganizeBase, action: #selector(FFPaneActionsController.organizeCurrentDirectory(_:)), keyEquivalent: "")
         organizeItem.image = FFIcon.template(.folderTree, size: FFIcon.Metrics.menu)
@@ -735,6 +818,9 @@ enum FFPaneMenuBuilder {
         // 设置 target 与快捷键修饰键（与访达一致：⌘N 新建文件夹用 ⇧⌘N）
         for item in menu.items where item.action != nil {
             item.target = target
+            // isAlternate 项自己带修饰键（⌥⌘V / ⌥⌘⌫），这里绝不能覆盖 ——
+            // 覆盖后「按住 ⌥ 切换」的物理键位就变成纯 ⌘V / ⌘⌫，正好与相邻的常驻项撞键。
+            if item.isAlternate { continue }
             if item.keyEquivalent == "n" {
                 item.keyEquivalentModifierMask = [.command, .shift]
             } else if !item.keyEquivalent.isEmpty {
@@ -761,13 +847,12 @@ enum FFPaneRetryKind: Equatable {
     case none           // 无重试
     case reload         // 重新加载目录（refresh）
     case deleteRetry    // 重试删除失败项（deleteSelected，失败项仍保留在选中集）
+    case clearFilters   // C12：清除搜索/标签筛选后刷新（空态下一步）
+    case reconnect      // C12：重试连接断开的网络卷（SMBBridge.reconnectSavedConnections）
 }
 
 /// 面板状态 → 呈现描述（纯函数，由 PaneState 真值驱动，不复制业务状态）。
 // B7 #4：文件夹右键「在新标签页中打开」
-extension Notification.Name {
-    static let fileListDidOpenInNewTab = Notification.Name("fileListDidOpenInNewTab")
-}
 
 struct FFPaneStateDescriptor: Equatable {
     let mode: FFPaneOverlayMode
@@ -780,6 +865,9 @@ struct FFPaneStateDescriptor: Equatable {
     let retryKind: FFPaneRetryKind
     /// 权限类错误：显示「打开系统设置」直达「隐私与安全性 › 文件和文件夹」
     var showsOpenSettings: Bool = false
+    /// C12（§5.37 冻结）：中性下一步按钮文案（全屏态唯一操作按钮）。
+    /// nil 时回落「重试」；权限态由 showsOpenSettings 接管为「打开系统设置」。
+    var nextStepTitle: String? = nil
 
     /// 由 PaneState 计算呈现描述。优先级：删除中 > 错误 > 加载 > 空 > 内容。
     /// - 删除中：顶部横幅进度（不遮挡列表）
@@ -788,6 +876,19 @@ struct FFPaneStateDescriptor: Equatable {
     /// - 加载 + 列表为空：全屏加载
     /// - 列表为空：区分首次无路径 / 搜索无结果 / 标签筛选 / 文件夹为空
     static func make(from state: PaneState) -> FFPaneStateDescriptor {
+        // C12（§5.37 冻结）：六态逐态全屏，每态 = 单色 SF 大图标 + 一句事实 + 一个中性下一步按钮。
+        // 网络卷断开是独立态，优先级高于错误/空态；删除进度与智能文件夹说明保持非阻塞横幅。
+        if let volume = state.networkVolumeDisconnected {
+            return FFPaneStateDescriptor(
+                mode: .error, isFullScreen: true, icon: .wifiOff,
+                title: "网络卷已断开",
+                subtitle: "连接「\(volume)」失败。检查网络后重试，或切换到本机目录。",
+                showsSpinner: false, showsRetry: true, retryKind: .reconnect,
+                showsOpenSettings: false,
+                nextStepTitle: "重试连接",
+            )
+        }
+
         if state.isDeleting {
             let count = state.selectedFiles.count
             return FFPaneStateDescriptor(
@@ -800,26 +901,20 @@ struct FFPaneStateDescriptor: Equatable {
         }
 
         if let error = state.error {
-            // J5：错误正文不得是系统英文原文，统一经 FFErrorText 转成中文 + 下一步
+            // J5：错误正文不得是系统英文原文，统一经 FFErrorText 转成中文 + 下一步。
             let msg = FFErrorText.humanize(error)
-            if state.files.isEmpty {
-                let retryKind: FFPaneRetryKind = state.deleteFailedPaths.isEmpty ? .reload : .deleteRetry
-                return FFPaneStateDescriptor(
-                    mode: .error, isFullScreen: true, icon: .triangleAlert,
-                    title: msg.title,
-                    subtitle: msg.detail.isEmpty ? "点「重试」再试一次。" : msg.detail,
-                    showsSpinner: false, showsRetry: true, retryKind: retryKind,
-                    showsOpenSettings: msg.isPermission
-                )
-            }
             let failedCount = state.deleteFailedPaths.count
+            let isPartialFailure = !state.files.isEmpty
+            // §7 回归（第一百一十三轮用户显式接受）：操作部分失败也逐态全屏，列表被遮。
             return FFPaneStateDescriptor(
-                mode: .error, isFullScreen: false, icon: .triangleAlert,
-                title: failedCount > 0 ? "\(failedCount) 个项目删除失败" : msg.title,
-                subtitle: msg.detail.isEmpty ? "点「重试」再试一次。" : msg.detail,
+                mode: .error, isFullScreen: true, icon: .triangleAlert,
+                title: isPartialFailure && failedCount > 0
+                    ? "\(failedCount) 个项目删除失败" : msg.title,
+                subtitle: msg.detail.isEmpty ? "点「重新加载」再试一次。" : msg.detail,
                 showsSpinner: false, showsRetry: true,
-                retryKind: failedCount > 0 ? .deleteRetry : .reload,
-                showsOpenSettings: msg.isPermission
+                retryKind: isPartialFailure && failedCount > 0 ? .deleteRetry : .reload,
+                showsOpenSettings: msg.isPermission,
+                nextStepTitle: isPartialFailure && failedCount > 0 ? "重试失败项" : "重新加载",
             )
         }
 
@@ -846,7 +941,9 @@ struct FFPaneStateDescriptor: Equatable {
                 return FFPaneStateDescriptor(
                     mode: .empty, isFullScreen: true, icon: .search,
                     title: "没有匹配项", subtitle: note,
-                    showsSpinner: false, showsRetry: false, retryKind: .none
+                    showsSpinner: false, showsRetry: true, retryKind: .clearFilters,
+                    showsOpenSettings: false,
+                    nextStepTitle: "清除筛选",
                 )
             }
             if state.isSmartFolder {
@@ -854,7 +951,9 @@ struct FFPaneStateDescriptor: Equatable {
                     mode: .empty, isFullScreen: true, icon: .folder,
                     title: "没有匹配项",
                     subtitle: "该智能文件夹当前没有匹配的文件",
-                    showsSpinner: false, showsRetry: false, retryKind: .none
+                    showsSpinner: false, showsRetry: true, retryKind: .clearFilters,
+                    showsOpenSettings: false,
+                    nextStepTitle: "清除筛选",
                 )
             }
             if state.path.isEmpty {
@@ -862,7 +961,9 @@ struct FFPaneStateDescriptor: Equatable {
                     mode: .empty, isFullScreen: true, icon: .panelLeft,
                     title: "打开一个文件夹",
                     subtitle: "在侧边栏选择一个文件夹开始浏览",
-                    showsSpinner: false, showsRetry: false, retryKind: .none
+                    showsSpinner: false, showsRetry: true, retryKind: .reload,
+                    showsOpenSettings: false,
+                    nextStepTitle: "重新加载",
                 )
             }
             if !state.searchQuery.isEmpty {
@@ -870,7 +971,9 @@ struct FFPaneStateDescriptor: Equatable {
                     mode: .empty, isFullScreen: true, icon: .search,
                     title: "未找到匹配项",
                     subtitle: "没有名称与「\(state.searchQuery)」匹配的项目",
-                    showsSpinner: false, showsRetry: false, retryKind: .none
+                    showsSpinner: false, showsRetry: true, retryKind: .clearFilters,
+                    showsOpenSettings: false,
+                    nextStepTitle: "清除筛选",
                 )
             }
             if state.tagFilter != nil {
@@ -878,14 +981,18 @@ struct FFPaneStateDescriptor: Equatable {
                     mode: .empty, isFullScreen: true, icon: .tag,
                     title: "没有符合所选标签的项目",
                     subtitle: "移除标签筛选或选择其他标签",
-                    showsSpinner: false, showsRetry: false, retryKind: .none
+                    showsSpinner: false, showsRetry: true, retryKind: .clearFilters,
+                    showsOpenSettings: false,
+                    nextStepTitle: "清除筛选",
                 )
             }
             return FFPaneStateDescriptor(
                 mode: .empty, isFullScreen: true, icon: .folder,
                 title: "此文件夹为空",
                 subtitle: "将文件拖到这里开始整理",
-                showsSpinner: false, showsRetry: false, retryKind: .none
+                showsSpinner: false, showsRetry: true, retryKind: .reload,
+                showsOpenSettings: false,
+                nextStepTitle: "重新加载",
             )
         }
 
@@ -904,6 +1011,7 @@ struct FFPaneStateDescriptor: Equatable {
             showsSpinner: false, showsRetry: false, retryKind: .none
         )
     }
+
 }
 
 /// 面板状态浮层视图：全屏（loading/empty/error）+ 顶部横幅（operation/删除部分失败）。
@@ -968,12 +1076,12 @@ final class FFPaneStateOverlayView: NSView {
         iconView.contentTintColor = NSColor.secondaryLabelColor
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        titleLabel.font = FFDesign.Text.baseEmphasis
         titleLabel.textColor = NSColor.labelColor
         titleLabel.alignment = .center
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleLabel.font = NSFont.systemFont(ofSize: 11)
+        subtitleLabel.font = FFDesign.Text.sm
         subtitleLabel.textColor = NSColor.secondaryLabelColor
         subtitleLabel.alignment = .center
         subtitleLabel.maximumNumberOfLines = 3
@@ -981,14 +1089,14 @@ final class FFPaneStateOverlayView: NSView {
 
         retryButton.bezelStyle = .rounded
         retryButton.controlSize = .small
-        retryButton.font = NSFont.systemFont(ofSize: 11)
+        retryButton.font = FFDesign.Text.sm
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.target = self
         retryButton.action = #selector(retryTapped)
 
         settingsButton.bezelStyle = .rounded
         settingsButton.controlSize = .small
-        settingsButton.font = NSFont.systemFont(ofSize: 11)
+        settingsButton.font = FFDesign.Text.sm
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         settingsButton.target = self
         settingsButton.action = #selector(openPrivacySettings)
@@ -1006,7 +1114,8 @@ final class FFPaneStateOverlayView: NSView {
         fullStack.addArrangedSubview(settingsButton)
 
         bannerView.wantsLayer = true
-        bannerView.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.98).cgColor
+        bannerView.layer?.backgroundColor = ffLayerColor(
+            NSColor.controlBackgroundColor.withAlphaComponent(0.98), in: effectiveAppearance)
         bannerView.translatesAutoresizingMaskIntoConstraints = false
 
         bannerSpinner.style = .spinning
@@ -1015,22 +1124,22 @@ final class FFPaneStateOverlayView: NSView {
         bannerSpinner.translatesAutoresizingMaskIntoConstraints = false
 
         bannerIcon.imageScaling = .scaleProportionallyDown
-        bannerIcon.contentTintColor = NSColor.systemYellow
+        bannerIcon.contentTintColor = NSColor.secondaryLabelColor
         bannerIcon.translatesAutoresizingMaskIntoConstraints = false
 
-        bannerLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        bannerLabel.font = FFDesign.Text.captionEmphasis
         bannerLabel.textColor = NSColor.labelColor
         bannerLabel.lineBreakMode = .byTruncatingTail
         bannerLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        bannerSubtitle.font = NSFont.systemFont(ofSize: 10)
+        bannerSubtitle.font = FFDesign.Text.xs
         bannerSubtitle.textColor = NSColor.secondaryLabelColor
         bannerSubtitle.lineBreakMode = .byTruncatingMiddle
         bannerSubtitle.translatesAutoresizingMaskIntoConstraints = false
 
         bannerRetryButton.bezelStyle = .rounded
         bannerRetryButton.controlSize = .small
-        bannerRetryButton.font = NSFont.systemFont(ofSize: 10)
+        bannerRetryButton.font = FFDesign.Text.xs
         bannerRetryButton.translatesAutoresizingMaskIntoConstraints = false
         bannerRetryButton.target = self
         bannerRetryButton.action = #selector(retryTapped)
@@ -1051,8 +1160,8 @@ final class FFPaneStateOverlayView: NSView {
             fullStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
             fullSpinner.widthAnchor.constraint(equalToConstant: 24),
             fullSpinner.heightAnchor.constraint(equalToConstant: 24),
-            iconView.widthAnchor.constraint(equalToConstant: 40),
-            iconView.heightAnchor.constraint(equalToConstant: 40),
+            iconView.widthAnchor.constraint(equalToConstant: 56),
+            iconView.heightAnchor.constraint(equalToConstant: 56),
 
             bannerView.topAnchor.constraint(equalTo: topAnchor),
             bannerView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -1096,16 +1205,20 @@ final class FFPaneStateOverlayView: NSView {
                 iconView.isHidden = true
                 subtitleLabel.isHidden = true
                 retryButton.isHidden = true
+                settingsButton.isHidden = true
             } else {
                 fullSpinner.isHidden = true
                 fullSpinner.stopAnimation(nil)
                 iconView.isHidden = false
                 iconView.image = descriptor.icon.map {
-                    FFIcon.image($0, size: 44, color: .secondaryLabelColor)
+                    FFIcon.image($0, size: 56, color: .secondaryLabelColor)
                 }
                 subtitleLabel.isHidden = descriptor.subtitle.isEmpty
                 subtitleLabel.stringValue = descriptor.subtitle
-                retryButton.isHidden = !descriptor.showsRetry
+                // C12（§5.37）：每态一个中性下一步按钮。权限态只留「打开系统设置」，
+                // 其余态用 descriptor.nextStepTitle（nil 回落「重试」）。
+                retryButton.title = descriptor.nextStepTitle ?? "重试"
+                retryButton.isHidden = !descriptor.showsRetry || descriptor.showsOpenSettings
                 settingsButton.isHidden = !descriptor.showsOpenSettings
             }
             titleLabel.stringValue = descriptor.title
@@ -1148,6 +1261,11 @@ final class FFPaneStateOverlayView: NSView {
 
     /// 打开「系统设置 › 隐私与安全性 › 文件和文件夹」，让用户就地授权。
     @objc private func openPrivacySettings() {
+        // K02①：权限结论是带缓存的（避免每次导航都 open(2)），用户即将去授权，
+        // 必须让这条路径的缓存失效，否则回来点「重新加载」仍会命中旧的 denied。
+        if let path = viewModel?.state.path, !path.isEmpty {
+            FFDirectoryPermissionPreflight.forget(path: path)
+        }
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
         if let url = url {
             NSWorkspace.shared.open(url)
@@ -1157,11 +1275,21 @@ final class FFPaneStateOverlayView: NSView {
     /// 重试：按描述符的重试语义分派（reload → refresh；deleteRetry → 重删失败项）。
     @objc private func retryTapped() {
         guard let viewModel = viewModel else { return }
+        // K02①：手动重试一律重新探测权限（用户可能刚在系统设置里授权）。
+        if !viewModel.state.path.isEmpty {
+            FFDirectoryPermissionPreflight.forget(path: viewModel.state.path)
+        }
         switch FFPaneStateDescriptor.make(from: viewModel.state).retryKind {
         case .reload:
             viewModel.refresh()
         case .deleteRetry:
             viewModel.deleteSelected()
+        case .clearFilters:
+            viewModel.state.searchQuery = ""
+            viewModel.state.tagFilters = []
+            viewModel.refresh()
+        case .reconnect:
+            SMBBridge.shared.reconnectSavedConnections()
         case .none:
             break
         }
@@ -1208,6 +1336,17 @@ enum FFMotion {
     /// 返回系统 reduced-motion 感知的动画时长。
     static func animationDuration(_ proposed: TimeInterval) -> TimeInterval {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : proposed
+    }
+
+    /// 形变收口兜底：`NSAnimationContext` 的 completionHandler 在锁屏、窗口离屏、
+    /// CoreAnimation 被系统暂停时**不会回调**（锁屏态实测 1.2s 后仍为 false）。
+    /// 凡是「动画结束才落到稳定态」的 UI（隐藏视图、切换约束、移除覆盖层）都必须
+    /// 同时挂这条兜底，否则界面会永久停在半形变态。
+    ///
+    /// 传进来的 settle 必须幂等：它会被 completionHandler 与兜底各调一次。
+    static func settle(after duration: TimeInterval, _ settle: @escaping () -> Void) {
+        let delay = max(duration, 0) + 0.12
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: settle)
     }
 }
 
@@ -1535,3 +1674,50 @@ enum FFInstanceGuard {
         }
     }
 }
+
+// MARK: - v0.8.1 Task 2.3 AI Kill Switch
+
+/// AI Kill Switch 状态出口（架构文档 §Kill Switch，:167）。
+///
+/// 契约：右键底坞 ✦ 圆钮 → 取消所有后台索引 DispatchWorkItem、卸载本地模型句柄、
+/// 熄灭 AI 光效、常驻内存 < 180MB。Phase 2 Task 2.3 只落地「状态位 + UI 光效」这一段：
+/// 索引与模型句柄属于 Phase 5（content_index / FFLocalEmbeddingEngine），
+/// 这里预留下注入口，Phase 5 接线时只需注册 handler，不改调用点。
+final class FFLocalAIKillSwitch {
+
+    static let shared = FFLocalAIKillSwitch()
+
+    /// Phase 5 注册：关闭时取消索引任务并卸载模型。
+    var onDisable: (() -> Void)?
+    /// Phase 5 注册：重新开启时按需懒加载。
+    var onEnable: (() -> Void)?
+
+    private(set) var isEnabled: Bool = Defaults[.localAIEnabled]
+
+    private init() {}
+
+    /// 应用开关：先写状态位，再回调 Phase 5 的 handler（幂等，重复同值不触发）。
+    ///
+    /// 幂等判据取**持久层真值**（`Defaults[.localAIEnabled]`）而非内存里的 `isEnabled`：
+    /// 单例是首次访问惰性创建的，只要别处（底坞 `setLocalAIEnabled` / 设置卡 / 上一轮已落盘
+    /// 的偏好）直接写过 Defaults，内存位就会与真值背离，此时按内存位判等会误触发 handler
+    /// —— 2026-12-07 实测：全量跑批时 `isEnabled` 停在 false、Defaults 已是 true，
+    /// `apply(enabled: true)` 白跑一次 `onEnable`（把嵌入模型又加载一遍）。
+    func apply(enabled: Bool) {
+        let persisted = Defaults[.localAIEnabled]
+        isEnabled = enabled
+        guard enabled != persisted else { return }
+        Defaults[.localAIEnabled] = enabled
+        if enabled {
+            onEnable?()
+        } else {
+            onDisable?()
+        }
+    }
+
+    /// 读取当前值（未初始化时回落到默认开）。
+    static var currentEnabled: Bool {
+        Defaults[.localAIEnabled]
+    }
+}
+

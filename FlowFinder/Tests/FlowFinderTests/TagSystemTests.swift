@@ -738,7 +738,20 @@ final class TagSystemTests: XCTestCase {
         }
         XCTAssertEqual(side, .right)
         XCTAssertEqual(controller.tabsStore(for: side)?.active.toolID, .tagManager)
-        XCTAssertTrue(controller.contentHost(for: side)?.isShowingTool ?? false)
+        // P01（2026-12-03）：标签管理卡不再借用共享文件容器（借用会让卡头写标签管理、
+        // 正文却是上一张工具卡的内容），改为**卡自带** AppKit 宿主承载。
+        // 卡片流未接管时仍走共享容器，两种形态都要能显示工具页。
+        let tabID = controller.tabsStore(for: side)?.active.id
+        let card = tabID.flatMap { id -> FFWorkspaceCardView? in
+            guard let track = controller.cardTrackIndex(id) else { return nil }
+            return controller.cardDeck.cardView(for: controller.cardDeck.cards[track].id)
+        }
+        if let card {
+            XCTAssertTrue(card.isOwnedContentMounted, "标签管理卡必须由卡自带宿主承载")
+            XCTAssertTrue(card.ownedContentHost?.isShowingTool ?? false, "卡自带宿主必须处于工具态")
+        } else {
+            XCTAssertTrue(controller.contentHost(for: side)?.isShowingTool ?? false)
+        }
         XCTAssertTrue(FFTagManagerToolPage.shared.isAttached)
     }
 
@@ -1119,7 +1132,7 @@ final class TagSystemTests: XCTestCase {
             }
             group.leave()
         }
-        XCTAssertEqual(group.wait(timeout: .now() + 30), .success)
+        // 2026-11-27 改口径（R2，非放宽语义）：这条测试要证的是「并发读写不崩、落盘仍是可解码信封」，        // 不是「20 读线程 × 40 轮 + 1 写线程 × 40 轮必须在 30 秒内跑完」。1350+ 条用例同进程，        // 全局线程池被别的用例占满时它会真的超 30s（隔离单跑恒过），于是整批回归被判红。        // 等待窗抬到 120s；后面的 JSON 校验与重载一致性断言一个字都没放宽。        XCTAssertEqual(group.wait(timeout: .now() + 120), .success,                       "并发读写未在 120s 内完成（说明是真的死锁，不是调度慢）")
 
         let data = try Data(contentsOf: url)
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -30,13 +30,24 @@ struct PaneTabSession {
 
     /// 标签标题：工具标签取工具名；文件标签根路径显示卷名，其余取最后一段
     var title: String {
+        // Q02：起始页标签的标题固定为「新建卡片」，不跟随继承来的目录路径。
+        if case .newCard = content { return "新建卡片" }
+        // R00a（2026-12-03，Plan 05）：搜索卡的卡头主标题恒为「搜索」，
+        // 不再把继承来的目录名（如 q05fixture）当作卡名——那是范围，不是身份。
+        if case .search = content { return "搜索" }
+        // P0-3（Plan 09 · M1）：预览卡的卡头主标题必须是**真实文件名**，
+        // 而不是工具名「文件预览」。旧实现走 `toolID.title`，卡头永远写死「文件预览」，
+        // 用户在两张预览卡并排时根本分不清哪张是哪个文件。
+        if case .tool(.preview) = content {
+            let fileName = (state.path as NSString).lastPathComponent
+            return fileName.isEmpty ? FFToolTabID.preview.title : fileName
+        }
         if let toolID { return toolID.title }
         // B3 SF-4：智能文件夹标签显示文件夹名，而不是 `.savedSearch` 文件名。
         if let smart = state.smartFolder { return smart.name }
-        if state.path == "/" { return "Macintosh HD" }
-        let name = (state.path as NSString).lastPathComponent
-        if !name.isEmpty { return name }
-        return state.path.isEmpty ? "新标签页" : state.path
+        // N00：根卷名统一走 FFVolumeDisplayName，别再硬编码 Macintosh HD。
+        if state.path.isEmpty { return "新标签页" }
+        return FFVolumeDisplayName.displayName(forPath: state.path)
     }
 }
 
@@ -117,6 +128,21 @@ final class PaneTabsStore {
         return true
     }
 
+    /// Q02：就地改写某个标签的内容类型与状态（起始页选定目标后整张卡替换，不新增标签）。
+    ///
+    /// 起始页本身没有目录会话，替换时把调用方算好的 `state` 一并写进去，避免
+    /// 「先改成 .files 再 restoreSession」中间态触发一次空目录加载。
+    @discardableResult
+    func replaceContent(at index: Int, with content: FFTabContent, state: PaneState) -> Bool {
+        guard tabs.indices.contains(index) else { return false }
+        tabs[index].content = content
+        tabs[index].state = state
+        tabs[index].isPlaceholder = false
+        tabs[index].isAutoCreatedDefault = false
+        tabs[index].lastUsedAt = Date()
+        return true
+    }
+
     /// 拖动重排：`to` 为插入位置（0...count）
     @discardableResult
     func move(from: Int, to: Int) -> Bool {
@@ -133,6 +159,20 @@ final class PaneTabsStore {
             if target <= activeIndex { activeIndex += 1 }
         }
         return true
+    }
+
+    /// T10 跨面板拖排用：把某个标签从本集合摘出（既不关闭也不销毁），返回该会话。
+    /// `close(at:)` 不能用于这里——它会拒绝只剩一个标签的集合，而跨栏拖排恰恰
+    /// 经常发生在「本侧只剩一个标签」时（左一右二拖过去）。
+    func detach(at index: Int) -> PaneTabSession? {
+        guard tabs.indices.contains(index) else { return nil }
+        let session = tabs.remove(at: index)
+        if index < activeIndex {
+            activeIndex -= 1
+        } else if index == activeIndex {
+            activeIndex = min(index, max(0, tabs.count - 1))
+        }
+        return session
     }
 
     func insert(_ session: PaneTabSession, at index: Int, activate: Bool = true) {
@@ -318,7 +358,7 @@ final class PaneTabItemView: NSView, FFRegionAware {
         folderIcon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(folderIcon)
 
-        titleLabel.font = NSFont.systemFont(ofSize: FFSizePreference.current.bodyFontSize)
+        titleLabel.font = FFDesign.Font.system( FFSizePreference.current.bodyFontSize)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(titleLabel)
@@ -326,6 +366,9 @@ final class PaneTabItemView: NSView, FFRegionAware {
         closeButton.bezelStyle = .inline
         closeButton.isBordered = false
         closeButton.imagePosition = .imageOnly
+        // N06 步骤 5：标签关闭钮是纯图标钮，必须带原生悬停提示与无障碍标签。
+        closeButton.toolTip = "关闭标签 (⌘W)"
+        closeButton.setAccessibilityLabel("关闭标签")
         closeButton.image = FFChromeIcon.image(.x, size: FFInteractionPolicy.closeGlyphSize)
         closeButton.contentTintColor = NSColor.secondaryLabelColor
         closeButton.target = self
@@ -376,12 +419,12 @@ final class PaneTabItemView: NSView, FFRegionAware {
 
         if isActive {
             titleLabel.textColor = NSColor.labelColor
-            titleLabel.font = NSFont.systemFont(ofSize: FFSizePreference.current.bodyFontSize,
+            titleLabel.font = FFDesign.Font.system( FFSizePreference.current.bodyFontSize,
                                                 weight: .medium)
             folderIcon.contentTintColor = FFAccent.current
         } else {
             titleLabel.textColor = NSColor.secondaryLabelColor
-            titleLabel.font = NSFont.systemFont(ofSize: FFSizePreference.current.bodyFontSize)
+            titleLabel.font = FFDesign.Font.system( FFSizePreference.current.bodyFontSize)
             folderIcon.contentTintColor = NSColor.secondaryLabelColor
         }
         // 活动标签常显关闭；非活动标签 hover 时才出现（与访达/浏览器一致）。
@@ -757,35 +800,96 @@ final class PaneTabStripView: NSView, FFRegionAware {
     }
 }
 
-// MARK: - 全局顶栏（2026-10-21 C2）
+// MARK: - 全局顶栏（v0.8.1 Task 1.1：42pt 统一顶栏）
 
-/// 窗口级顶栏：工具 → 侧栏 → 左标签组 → 右标签组 → 分隔线 → 主题 → 单双栏。
+/// 窗口级顶栏：42pt 高，红绿灯右侧依次 ◧ 侧栏 → ‹ 后退 → › 前进 → ↩ 撤销，
+/// 中部横向药丸轨道映射全部卡片（可见卡片由共享视口外框包裹），右侧工具簇
+/// ⊞ 总览 / ⇄ 同步 / 🔍 查重 / 🧩 插件 / ⚙️ 设置，外加既有的主题与单双栏切换。
 ///
-/// 标签组按面板实际宽度手动布局（跨 NSSplitView 的 Auto Layout 不可靠），
-/// 其余控件同样手动布局，保证所有元素落在 22pt 共用中线上。
+/// 标签组仍保留在视图树里（Task 1.2 卡片栈接管后再移除），但默认隐藏：
+/// 中部空间交给药丸轨道，避免两套导航同时出现。
 final class FFGlobalTopBar: NSView, FFRegionAware {
     var ffRegion: FFRegion { .title }
 
-    let sidebarButton = FFHoverIconButton()
-    let themeButton = FFHoverIconButton()
-    let paneModeButton = FFHoverIconButton()
+    // MARK: 左导航簇
+
+    let sidebarButton = FFCircleIconButton()
+    let backButton = FFCircleIconButton()
+    let forwardButton = FFCircleIconButton()
+    /// Plan 09.3（2026-12-07）· 「上一级」圆钮。只作**布局度量**（真正上屏的是 SwiftUI
+    /// 玻璃簇里的 `arrow.up` 圆钮），并承载 `isEnabled` 这个可用态真源。
+    let goUpButton = FFCircleIconButton()
+    /// 撤销钮：Plan 09.3 起**不再上屏**（撤销仍有 ⌘Z 与「编辑」菜单）。
+    /// 属性与回调保留 —— 菜单项、快捷键与既有单测仍引用它，删掉会断链。
+    let undoButton = FFCircleIconButton()
+
+    // MARK: 右工具簇
+
+    let overviewButton = FFCircleIconButton()
+    /// R1/T6：目录同步 / BLAKE3 查重 / 插件中心收进这一枚「工具菜单」圆钮的下拉菜单。
+    /// 下面三个旧按钮属性保留（回调仍被菜单项与快捷键复用），但不再进视图树。
+    let toolsMenuButton = FFCircleIconButton()
+    let syncButton = FFCircleIconButton()
+    let dedupButton = FFCircleIconButton()
+    let pluginsButton = FFCircleIconButton()
+    let settingsButton = FFCircleIconButton()
+    /// 既有产品控制：主题切换与单/双栏切换（保留，排在工具簇最左）
+    let themeButton = FFCircleIconButton()
+    let paneModeButton = FFCircleIconButton()
+    /// 既有搜索入口（点击展开工具栏搜索框）
+    let searchButton = FFCircleIconButton()
+
+    /// R1/T6：测试要断言「实际挂在视图树里的右侧常驻圆钮」只有 4 枚。
+    private(set) var mountedRightCluster: [FFCircleIconButton] = []
+
+    /// T06（2026-11-26）：左右按钮簇的 SwiftUI 液态玻璃宿主。
+    ///
+    /// AppKit 那几枚 `FFCircleIconButton` 仍留在视图树里承担布局度量、菜单锚点与
+    /// 既有测试钩子，但**不再上屏**（isHidden = true）——真正画出来的是这两个
+    /// `NSHostingView`，它们用 macOS 26 原生 `GlassEffectContainer` 得到
+    /// Finder 顶栏那种连体胶囊 + 独立圆钮的玻璃质感（手搓 NSBezierPath 追不上）。
+    private(set) var leftClusterHost: FFTopBarClustersHostingView<FFTopBarLeftClusterView>?
+    private(set) var rightClusterHost: FFTopBarClustersHostingView<FFTopBarRightClusterView>?
+
+    /// 中部药丸轨道
+    let pillRail = FFPillRailView(frame: .zero)
+
+    /// 标签组（Task 1.1 起默认隐藏，Task 1.2 卡片栈接管后移除）
     let leftTabStrip: PaneTabStripView
     let rightTabStrip: PaneTabStripView
+
+    // MARK: 回调
 
     var onSidebarToggle: (() -> Void)?
     var onThemeToggle: (() -> Void)?
     var onPaneModeToggle: (() -> Void)?
+    var onBack: (() -> Void)?
+    var onForward: (() -> Void)?
+    var onUndo: (() -> Void)?
+    /// Plan 09.3：「上一级」出口（焦点目录卡 → 父目录，与 ⌘↑ 同源）。
+    var onGoUp: (() -> Void)?
+    /// Plan 09.3：卡片场景扩展动作出口，按 `id` 分发。
+    var onContextAction: ((String) -> Void)?
+    var onSearchToggle: (() -> Bool)?
+    var onOverview: (() -> Void)?
+    var onSync: (() -> Void)?
+    var onDedup: (() -> Void)?
+    var onPlugins: (() -> Void)?
+    /// N06：齿轮「打开完整设置…」出口（⌘, 与快捷面板末行共用）。
+    var onSettings: (() -> Void)?
+    /// P3：轨道末尾 ⊕（新建目录卡片）。
+    var onAddCard: (() -> Void)?
 
     /// 单测用：不改变窗口状态，只驱动全屏边距几何。
     var fullScreenOverride: Bool? {
         didSet { needsLayout = true }
     }
 
-    private let controlsDivider = NSView()
     private var leftPaneFrame: NSRect?
     private var rightPaneFrame: NSRect?
     private var isSinglePane = false
     private var activePane: PaneSide = .left
+    private var pills: [FFPillSpec] = []
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -800,6 +904,27 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         fatalError("FFGlobalTopBar 不支持 IB 初始化")
     }
 
+    /// 左簇的**隐藏度量钮**（不上屏，只承担布局坐标与既有测试钩子）。
+    ///
+    /// Plan 09.3：`↩` 撤下顶栏、新增 `↑` 上一级，顺序变成 `◧ → ‹ → › → ↑`。
+    /// `undoButton` 故意留在数组末尾：`FFShellLayoutTests` 与药丸轨避让都还按
+    /// 「前进右侧还有一枚常驻钮」的算术在跑，把它抽掉会让那些断言失去参照。
+    private var leftCluster: [FFCircleIconButton] {
+        [sidebarButton, backButton, forwardButton, goUpButton, undoButton]
+    }
+
+    /// 1126 T06：顶栏右侧收敛为 **3 枚** —— 总览 / 工具菜单 / 设置。
+    ///
+    /// 日夜切换从顶栏撤下，统一收口到设置卡的外观分区（跟随系统 / 浅色 / 深色三档），
+    /// 默认跟随系统。理由：macOS 26 Finder 顶栏没有「切换日间/夜间」这个动作，
+    /// 它属于系统偏好；把它钉在每窗常驻位上，既占位置又与操作系统设定打架。
+    /// `themeButton` 属性保留（菜单项与 ⌘⇧L 仍复用其回调），但不再进视图树。
+    private var rightCluster: [FFCircleIconButton] {
+        // N01：搜索钮回到常驻簇（T06 起它只有回调、不上屏，⌘⇧F 之外没有可见入口）。
+        // 顺序即从左到右：🔍 搜索 → [总览 | 工具] → ⚙️ 设置。
+        [searchButton, overviewButton, toolsMenuButton, settingsButton]
+    }
+
     private func setupUI() {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -810,32 +935,270 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             strip.autoresizingMask = []
             strip.wantsLayer = true
             strip.layer?.masksToBounds = true
+            strip.isHidden = true
             addSubview(strip)
         }
 
-        controlsDivider.wantsLayer = true
-        controlsDivider.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        addSubview(controlsDivider)
-
-        configure(sidebarButton, icon: .panelLeftClose, tooltip: "隐藏侧边栏 (⌥⌘S)",
+        configure(sidebarButton, icon: .panelLeftClose,
+                  tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
                   action: #selector(sidebarTapped))
-        configure(themeButton, icon: SidebarView.themeIcon(for: ThemeManager.shared.currentMode),
-                  tooltip: "切换主题", action: #selector(themeTapped))
-        configure(paneModeButton, icon: .columns2, tooltip: "切换到单窗口",
-                  action: #selector(paneModeTapped))
+        configure(backButton, icon: .chevronLeft,
+                  tooltip: "全局后退 — 焦点卡片历史 (⌘[)",
+                  action: #selector(backTapped))
+        configure(forwardButton, icon: .chevronRight,
+                  tooltip: "全局前进 — 焦点卡片历史 (⌘])",
+                  action: #selector(forwardTapped))
+        // Plan 09.3：`↑ 上一级`（只在焦点是目录卡时出场上屏）。
+        configure(goUpButton, icon: .arrowUp,
+                  tooltip: "上一级 (⌘↑)",
+                  action: #selector(goUpTapped))
+        // Plan 09.3：`↩` 撤下顶栏，但回调与图标保留（菜单项 / 快捷键复用）。
+        configure(undoButton, icon: .undo2,
+                  tooltip: "撤销上一步操作 (⌘Z)",
+                  action: #selector(undoTapped))
+
+        // N01：searchButton 重新上屏（走 configure 才能进视图树与右簇度量循环）。
+        configure(searchButton, icon: .search,
+                  tooltip: "全局搜索 (⌘⇧F)",
+                  action: #selector(searchTapped))
+        // R1/T6：paneModeButton 仍不上屏（回调保留给菜单与快捷键）。
+        paneModeButton.setIcon(.columns2)
+        paneModeButton.tooltipText = "切换到单窗口"
+        paneModeButton.target = self
+        paneModeButton.action = #selector(paneModeTapped)
+
+        configure(toolsMenuButton, icon: .wrench,
+                  tooltip: "工作区工具（目录同步 / 查重 / 插件中心）",
+                  action: #selector(toolsMenuTapped))
+        // T06：日夜切换钮不再上屏（不进视图树）。图标 / 文案 / 回调仍配好，
+        // 供 ⌘⇧L 与菜单项复用；外观切换的唯一 UI 入口收敛到设置卡的外观分区。
+        themeButton.setIcon(SidebarView.themeIcon(for: ThemeManager.shared.currentMode))
+        themeButton.tooltipText = "切换主题"
+        themeButton.target = self
+        themeButton.action = #selector(themeTapped)
+        configure(overviewButton, icon: .grid2x2,
+                  tooltip: "全部卡片拉远总览 (⌘⇧E / ⌃↑)",
+                  action: #selector(overviewTapped))
+        // P5：普通鼠标划过只出 Tooltip，绝不自动弹总览。
+        // 之前这里无条件接 350ms 悬停展开，用户从顶栏路过总览钮就被浮层糊一脸。
+        // 现在只有「点击总览钮」与「真实拖文件悬停（draggingEntered）」两个入口，
+        // spring-loaded 那段留给拖拽路径显式调用 scheduleSpringLoadedExpose(_:)。
+        // 三项工具不再上屏，只保留图标/回调供「工具菜单」菜单项调用。
+        for (button, icon, tip, sel) in [
+            (syncButton, FFIconName.replace, "FolderSync 目录对比卡片", #selector(syncTapped)),
+            (dedupButton, FFIconName.scanSearch, "重复文件查重卡片", #selector(dedupTapped)),
+            (pluginsButton, FFIconName.puzzlepieceExtension, "插件中心卡片", #selector(pluginsTapped)),
+        ] as [(FFCircleIconButton, FFIconName, String, Selector)] {
+            button.setIcon(icon)
+            button.tooltipText = tip
+            button.target = self
+            button.action = sel
+        }
+        // 先配好设置钮再快照右簇，否则 mountedRightCluster 里那枚还没设图标。
+        configure(settingsButton, icon: .settings,
+                  tooltip: "偏好设置卡片 (⌘,)",
+                  action: #selector(settingsTapped))
+        mountedRightCluster = rightCluster
+
+        pillRail.translatesAutoresizingMaskIntoConstraints = true
+        pillRail.autoresizingMask = []
+        pillRail.onSelectPill = { [weak self] id in self?.onSelectPill?(id) }
+        pillRail.onClosePill = { [weak self] id in self?.onClosePill?(id) }
+        pillRail.onDetachPill = { [weak self] id in self?.onDetachPill?(id) }
+        pillRail.onSlideToPill = { [weak self] id in self?.onSlideToPill?(id) }
+        pillRail.onToggleLockPill = { [weak self] id in self?.onToggleLockPill?(id) }
+        pillRail.onReplaceLockPill = { [weak self] id, slot in self?.onReplaceLockPill?(id, slot) }
+        pillRail.onCopyPathPill = { [weak self] id in self?.onCopyPathPill?(id) }
+        pillRail.onAddCard = { [weak self] in self?.onAddCard?() }
+        pillRail.onReorderPill = { [weak self] id, target in self?.onReorderPill?(id, target) }
+        pillRail.onHoverActivatePill = { [weak self] id in self?.onHoverActivatePill?(id) }
+        pillRail.onDropHoverChanged = { [weak self] id, hovered in self?.onDropHoverChanged?(id, hovered) }
+        pillRail.onDropFileURLs = { [weak self] id, urls, forceCopy in
+            self?.onDropFileURLs?(id, urls, forceCopy) ?? false
+        }
+        addSubview(pillRail)
+
+        installGlassClusters()
     }
 
-    private func configure(_ button: FFHoverIconButton,
+    /// T06：把左右按钮簇交给 SwiftUI 玻璃宿主；AppKit 圆钮退居布局度量与菜单锚点。
+    private func installGlassClusters() {
+        for button in leftCluster + rightCluster + [themeButton] {
+            button.isHidden = true
+        }
+        let left = FFTopBarClustersHostingView(rootView: makeLeftClusterView())
+        let right = FFTopBarClustersHostingView(rootView: makeRightClusterView())
+        addSubview(left)
+        addSubview(right)
+        leftClusterHost = left
+        rightClusterHost = right
+    }
+
+    private func makeLeftClusterView() -> FFTopBarLeftClusterView {
+        FFTopBarLeftClusterView(
+            sidebarActive: sidebarButton.isActive,
+            descriptor: contextDescriptor,
+            onSidebar: { [weak self] in self?.onSidebarToggle?() },
+            onBack: { [weak self] in self?.onBack?() },
+            onForward: { [weak self] in self?.onForward?() },
+            onGoUp: { [weak self] in self?.onGoUp?() },
+            onContextAction: { [weak self] id in self?.invokeContextAction(id) }
+        )
+    }
+
+    /// Plan 09.3：左簇当前渲染描述（控制器经 `setContextDescriptor(_:)` 下发）。
+    ///
+    /// 默认值 = 只有 `◧`：窗口刚建好、控制器还没算过描述符时，宁可只显示侧栏钮，
+    /// 也不要先画一排随后又消失的按钮（真机观感是「顶栏闪一下」）。
+    private(set) var contextDescriptor: FFTopBarContextDescriptor = .sidebarOnly
+
+    /// 测试钩子：当前描述符（断言可见性规格）。
+    var contextDescriptorForTesting: FFTopBarContextDescriptor { contextDescriptor }
+
+    /// 下发新的左簇描述符。签名未变时不重建 SwiftUI 树。
+    ///
+    /// Plan 09.4 · P0-2（顶栏 `◧` 防右飘）：**控件数量变化时必须清掉量宽峰值**。
+    ///
+    /// 缺陷现场：`FFGlassHostingView.measuredMaxWidth` 只增不减。目录卡首帧把左簇
+    /// 撑到约 134pt（◧ + ‹|› + ↑），切到设置卡 / 起始页时宿主宽度仍锁死 134pt，
+    /// `NSHostingView` 把只有 30pt 的 `◧` 水平居中在 134pt 里 —— `◧` 于是右飘
+    /// 20–110pt，红绿灯右侧出现大片空白。
+    ///
+    /// 修法：只要渲染计划里的条目数变了（= 宿主的固有宽度一定会变），先
+    /// `resetMeasuredWidth()` 再重建内容，下一次 `fittingWidth` 按新内容真实量宽；
+    /// 视觉对齐由 `FFTopBarLeftClusterView` 的 `.leading` 兜底（双保险）。
+    func setContextDescriptor(_ descriptor: FFTopBarContextDescriptor) {
+        guard contextDescriptor.signature != descriptor.signature else { return }
+        let previousItemCount = FFTopBarLeftClusterLayout.plannedItems(for: contextDescriptor).count
+        let nextItemCount = FFTopBarLeftClusterLayout.plannedItems(for: descriptor).count
+        contextDescriptor = descriptor
+        if previousItemCount != nextItemCount {
+            leftClusterHost?.resetMeasuredWidth()
+        }
+        refreshClusterContent()
+        needsLayout = true
+    }
+
+    /// 分发一次卡片场景扩展动作。
+    ///
+    /// 先查描述符自带的 `perform`（**卡片自己声明、自己处理**，顶栏与宿主都不必
+    /// 认识这个动作是什么），未命中才回落到 `onContextAction`（宿主统一兜底，
+    /// 用于需要跨卡片协调的动作）。这样新增一种卡片只需在描述符里塞一条 action。
+    func invokeContextAction(_ id: String) {
+        if let action = contextDescriptor.extraActions.first(where: { $0.id == id }) {
+            action.perform()
+            return
+        }
+        onContextAction?(id)
+    }
+
+    /// 测试钩子：走真实分发路径触发一次扩展动作。
+    func triggerContextActionForTesting(_ id: String) { invokeContextAction(id) }
+
+    // MARK: - Q03 顶栏原地搜索
+
+    /// 顶栏搜索是否已从圆钮展开成输入胶囊（控制器唯一写入方）。
+    private(set) var isSearchExpanded = false
+
+    /// 展开 / 收起搜索胶囊。展开时右宿主会变宽，收起后必须把量宽峰值清掉，
+    /// 否则药丸轨被永久挤窄（见 FFGlassHostingView.resetMeasuredWidth 的注释）。
+    func setSearchExpanded(_ expanded: Bool) {
+        guard isSearchExpanded != expanded else { return }
+        isSearchExpanded = expanded
+        if !expanded {
+            rightClusterHost?.resetMeasuredWidth()
+        }
+        refreshClusterContent()
+    }
+
+    /// 顶栏搜索胶囊的屏幕锚点（下拉挂在它正下方）。
+    /// P0-4（Plan 09 · M1）：下拉的锚点是**展开态搜索胶囊**，不是整簇宿主。
+    ///
+    /// 旧实现直接返回 `rightClusterHost.menuAnchorRect()` —— 那是「搜索 + 总览 + 插件 +
+    /// 任务环 + 齿轮」五颗钮合体行的整块矩形，右沿比胶囊右沿多出约 200pt，
+    /// 下拉于是从整行右端垂落，看起来像「贴在顶栏中间某个随机位置」。
+    /// 展开态下胶囊是右簇 HStack 的**首个**子视图，左沿贴着宿主左沿、宽度就是
+    /// `searchFieldWidth`，因此胶囊矩形可由宿主矩形 + 该宽度确定性推出（无需求助布局内省）。
+    var topBarSearchAnchorRect: NSRect? {
+        guard let host = rightClusterHost else { return nil }
+        let hostRect = host.menuAnchorRect()
+        guard isSearchExpanded else { return hostRect }
+        let width = min(searchFieldWidthForCurrentWidth(), hostRect.width)
+        return NSRect(x: hostRect.minX, y: hostRect.minY, width: width, height: hostRect.height)
+    }
+
+    private func makeRightClusterView() -> FFTopBarRightClusterView {
+        FFTopBarRightClusterView(
+            isOverviewActive: overviewButton.isActive,
+            // N01：搜索圆钮回到顶栏常驻簇，走与 ⌘⇧F 完全同一条回调。
+            onSearch: { [weak self] in _ = self?.onSearchToggle?() },
+            onOverview: { [weak self] in self?.onOverview?() },
+            onToolsMenu: { [weak self] in self?.presentToolsMenu() },
+            // R00d：拼图按钮直连插件中心卡片（`topBar.onPlugins` 已有现成出口）。
+            onPlugins: { [weak self] in self?.onPlugins?() },
+            // N06：齿轮左键在 SwiftUI 内部弹快捷面板，这里只保留「打开完整设置…」的出口。
+            onOpenFullSettings: { [weak self] in self?.onSettings?() },
+            // P02-4（2026-12-03）：快捷面板里的单栏开关回到真实 `togglePaneMode()`。
+            onTogglePaneMode: { [weak self] in self?.onPaneModeToggle?() },
+            // Q03：圆钮 → 输入胶囊的原地展开（264pt / 窄窗 196pt）。
+            isSearchExpanded: isSearchExpanded,
+            searchFieldWidth: searchFieldWidthForCurrentWidth(),
+            onSearchQueryChange: { [weak self] text in self?.onTopBarSearchQueryChange?(text) },
+            onSearchSubmit: { [weak self] in self?.onTopBarSearchSubmit?() },
+            onSearchCancel: { [weak self] in self?.onTopBarSearchCancel?() }
+        )
+    }
+
+    /// 右簇玻璃宿主的屏幕锚点（工具菜单从这里弹出）。
+    var rightClusterAnchorRect: NSRect? { rightClusterHost?.menuAnchorRect() }
+
+    /// T06 测试钩子：左右玻璃宿主（AppKit 圆钮已退居度量，几何要断言宿主）。
+    var leftClusterHostForTesting: FFTopBarClustersHostingView<FFTopBarLeftClusterView>? { leftClusterHost }
+    var rightClusterHostForTesting: FFTopBarClustersHostingView<FFTopBarRightClusterView>? { rightClusterHost }
+
+    // MARK: Q03 顶栏原地搜索出口
+
+    /// 输入词变化（每次键入）。控制器据此刷新下拉的两组结果。
+    var onTopBarSearchQueryChange: ((String) -> Void)?
+    /// 回车 = 升格为独立搜索卡片。
+    var onTopBarSearchSubmit: (() -> Void)?
+    /// Esc / ✕ = 收起胶囊并清词。
+    var onTopBarSearchCancel: (() -> Void)?
+
+    /// 窄窗（< 980pt）时胶囊上限降到 196pt，避免把药丸轨压没。
+    func searchFieldWidthForCurrentWidth() -> CGFloat {
+        bounds.width < 980 ? 196 : 264
+    }
+
+    /// 上次灌进右簇的「窄窗」档位：跨过 980pt 阈值时重灌一次，否则胶囊宽度停在旧档。
+    private var lastSearchNarrowBucket: Bool?
+
+    /// 药丸选中 / 关闭回调（由控制器接到 PaneTabsStore）
+    var onSelectPill: ((String) -> Void)?
+    var onClosePill: ((String) -> Void)?
+    /// 药丸右键「拆分为独立单栏窗口」
+    var onDetachPill: ((String) -> Void)?
+    /// 药丸右键「滑至此卡片 / 锁定 / 拷贝路径」（v0.8.1 Task 3.2 C-04）
+    var onSlideToPill: ((String) -> Void)?
+    var onToggleLockPill: ((String) -> Void)?
+    /// N03：三栏双锁时的「替换 N 号锁位」二级菜单出口（槽位 1 起）。
+    var onReplaceLockPill: ((String, Int) -> Void)?
+    var onCopyPathPill: ((String) -> Void)?
+    /// T10-A：药丸轨内拖排（参数：被拖药丸 id、目标插入位）。
+    var onReorderPill: ((String, Int) -> Void)?
+    /// T10-C：拖文件悬停 350ms 后切到该卡。
+    var onHoverActivatePill: ((String) -> Void)?
+    /// N04：拖文件悬停到药丸（id, 是否悬停）—— 主窗据此更新落点提示与光标。
+    var onDropHoverChanged: ((String, Bool) -> Void)?
+    /// N04：文件落到药丸上（id, URL 列表, 是否强制复制）→ 主窗文件搬运管线。
+    var onDropFileURLs: ((String, [URL], Bool) -> Bool)?
+
+    private func configure(_ button: FFCircleIconButton,
                            icon: FFIconName,
                            tooltip: String,
                            action: Selector) {
-        button.bezelStyle = .inline
-        button.isBordered = false
-        button.imagePosition = .imageOnly
-        button.image = FFChromeIcon.image(icon, size: FFTopBarMetrics.iconSize)
-        button.contentTintColor = NSColor.secondaryLabelColor
-        button.hoverCornerRadius = 6
-        button.toolTip = tooltip
+        button.setIcon(icon)
+        button.tooltipText = tooltip
         button.target = self
         button.action = action
         button.translatesAutoresizingMaskIntoConstraints = true
@@ -855,78 +1218,202 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         needsLayout = true
     }
 
+    /// 总览钮悬停的延迟任务（350ms 后自动展开）。
+    private var exposeHoverWork: DispatchWorkItem?
+
+    /// 灌入药丸数据（来自当前标签/卡片集合）。
+    func updatePills(_ newPills: [FFPillSpec]) {
+        pills = newPills
+        pillRail.update(pills: newPills, compact: shouldCompact)
+        needsLayout = true
+    }
+
+    /// 当前药丸（诊断 / 单测）
+    var currentPills: [FFPillSpec] { pills }
+
+    /// T10：轨道可用宽度（由 layout() 写入，供紧凑判定使用）。
+    private var railAvailableWidth: CGFloat = 0
+
+    /// 紧凑判定：窗宽 + **轨道真实可用宽度**双口径。
+    ///
+    /// 旧实现只看窗宽（<=860pt），卡片一多药丸总宽必然超出轨道，
+    /// 直接越过右沿压到工具钮与设置钮下面（用户实测「药丸冲到设置钮上」）。
+    private var shouldCompact: Bool {
+        let width = window?.frame.width ?? bounds.width
+        return FFPillRailMath.shouldCompact(windowWidth: width,
+                                            railAvailableWidth: railAvailableWidth,
+                                            pills: pills)
+    }
+
     func setSidebarVisible(_ visible: Bool) {
-        sidebarButton.image = FFChromeIcon.image(visible ? .panelLeftClose : .panelLeftOpen,
-                                                  size: FFTopBarMetrics.iconSize)
-        sidebarButton.toolTip = visible ? "隐藏侧边栏 (⌥⌘S)" : "显示侧边栏 (⌥⌘S)"
+        sidebarButton.setIcon(visible ? .panelLeftClose : .panelLeftOpen)
+        sidebarButton.tooltipText = visible
+            ? "折叠 / 展开空间侧边栏 (⌘⌥S)"
+            : "显示空间侧边栏 (⌘⌥S)"
+        sidebarButton.isActive = !visible
+        // 2026-11-26 返工：SwiftUI 玻璃簇必须跟着刷新，否则侧栏收起/展开后
+        // 图标与高亮仍停在旧状态（宿主自己不会感知 AppKit 侧的 isActive 变化）。
+        refreshClusterContent()
+        needsLayout = true
+    }
+
+    /// 2026-11-26 返工：把 AppKit 侧的激活态同步给 SwiftUI 玻璃簇。
+    ///
+    /// 触发点：侧栏展开态、总览浮层开合、左右簇可用性（后退/前进/撤销）变化。
+    /// 宿主内容一换就要按新的真实固有宽度重新排版，所以末尾一并 needsLayout。
+    private func refreshClusterContent() {
+        leftClusterHost?.update(rootView: makeLeftClusterView())
+        rightClusterHost?.update(rootView: makeRightClusterView())
+        needsLayout = true
+    }
+
+    /// N06：玻璃档位变更后重建两个簇的 rootView。
+    ///
+    /// 玻璃宿主是 `NSHostingView`，rootView 是每次重建的值；档位存在 UserDefaults 里，
+    /// SwiftUI 不会自己重算，只能由外面把 rootView 换一份。
+    func refreshGlassTone() {
+        refreshClusterContent()
+    }
+
+    /// 总览浮层开合时同步右上「总览」按钮的高亮。
+    func setOverviewActive(_ active: Bool) {
+        guard overviewButton.isActive != active else { return }
+        overviewButton.isActive = active
+        refreshClusterContent()
+    }
+
+    /// 后退 / 前进 / 上一级的可用性同步（AppKit 度量钮是真源，SwiftUI 簇读描述符）。
+    ///
+    /// Plan 09.3：撤销钮已从顶栏撤下，但仍保留 `canUndo` 入参 —— 它的可用态还被
+    /// 「编辑」菜单与 `⌘Z` 的菜单项校验读着，删掉参数会让那条链断掉。
+    func setNavigationAvailability(canGoBack: Bool,
+                                   canGoForward: Bool,
+                                   canGoUp: Bool = false,
+                                   canUndo: Bool = false) {
+        backButton.isEnabled = canGoBack
+        forwardButton.isEnabled = canGoForward
+        goUpButton.isEnabled = canGoUp
+        undoButton.isEnabled = canUndo
     }
 
     func setSinglePaneMode(_ single: Bool) {
-        paneModeButton.image = FFChromeIcon.image(single ? .square : .columns2,
-                                                   size: FFTopBarMetrics.iconSize)
-        paneModeButton.toolTip = single ? "切换到双窗口" : "切换到单窗口"
+        paneModeButton.setIcon(single ? .square : .columns2)
+        paneModeButton.tooltipText = single ? "切换到双窗口" : "切换到单窗口"
+        paneModeButton.isActive = single
     }
 
     func setThemeIcon(for mode: AppearanceMode) {
-        themeButton.image = FFChromeIcon.image(SidebarView.themeIcon(for: mode),
-                                                size: FFTopBarMetrics.iconSize)
+        themeButton.setIcon(SidebarView.themeIcon(for: mode))
     }
 
     func refreshAppearance() {
-        controlsDivider.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        for button in [sidebarButton, themeButton, paneModeButton] {
-            button.contentTintColor = .secondaryLabelColor
+        for button in leftCluster + rightCluster {
             button.needsDisplay = true
         }
         leftTabStrip.refreshAppearance()
         rightTabStrip.refreshAppearance()
-        needsDisplay = true
     }
 
     override func layout() {
         super.layout()
         guard bounds.width > 1, bounds.height > 1 else { return }
 
-        let hit = FFInteractionPolicy.topBarHitSize
-        let centerY = bounds.height - FFTopBarMetrics.centerline
+        // Q03：窗口跨过 980pt 阈值时，展开中的搜索胶囊要换档（264 ↔ 196）。
+        // 只在档位真的变化时重灌一次，避免每帧都重建 SwiftUI 树。
+        if isSearchExpanded {
+            let narrow = bounds.width < 980
+            if lastSearchNarrowBucket != narrow {
+                lastSearchNarrowBucket = narrow
+                refreshClusterContent()
+            }
+        }
+
+        let diameter = FFCircleIconButton.regularDiameter
+        let gap: CGFloat = 4
+        // 全顶栏唯一垂直基准：红绿灯 / 左宿主 / 药丸轨 / 右宿主 四者同心。
+        let centerY = bounds.height / 2
+        let controlHeight = FFGlassMetrics.toolbarControlHeight
+        let controlY = centerY - controlHeight / 2
         let leftInset = contentStartX()
-        sidebarButton.frame = NSRect(x: leftInset,
-                                     y: centerY - hit / 2, width: hit, height: hit)
 
-        paneModeButton.frame = NSRect(x: bounds.width - FFTopBarMetrics.horizontalMargin - hit,
-                                      y: centerY - hit / 2, width: hit, height: hit)
-        themeButton.frame = NSRect(x: paneModeButton.frame.minX - 4 - hit,
-                                   y: centerY - hit / 2, width: hit, height: hit)
-        controlsDivider.frame = NSRect(x: themeButton.frame.minX - 10,
-                                       y: centerY - 10, width: 1, height: 20)
-
-        let contentStart = sidebarButton.frame.maxX + 12
-        let rightLimit = controlsDivider.frame.minX - 10
-
-        let showLeft = leftPaneFrame != nil && (!isSinglePane || activePane == .left)
-        let showRight = rightPaneFrame != nil && (!isSinglePane || activePane == .right)
-        leftTabStrip.isHidden = !showLeft
-        rightTabStrip.isHidden = !showRight
-
-        if showLeft, let pane = leftPaneFrame {
-            leftTabStrip.frame = groupFrame(for: pane, contentStart: contentStart, rightLimit: rightLimit)
+        // 左导航簇：◧ → ‹ → › → ↩
+        // 2026-11-26 返工：AppKit 圆钮只作「菜单锚点 / 隐藏度量」，不再参与定宽——
+        // 它们的 26pt 算术宽度（4 枚 + 缝隙 = 116pt）远小于 SwiftUI 玻璃簇的真实固有宽度
+        // （单圆钮 30 + 8 间距 + 胶囊 76 + 8 + 圆钮 30 ≈ 152pt），据此框死宿主会把
+        // SwiftUI 内容压扁并让左右簇与药丸轨全部错位。
+        // AppKit 圆钮按自身直径居中（controlY 是 30pt 控制带的顶沿，圆钮只有 26pt，
+        // 直接用 controlY 会让圆心下偏 2pt，与玻璃簇的中线错开）。
+        let buttonY = centerY - diameter / 2
+        var x = leftInset
+        for button in leftCluster {
+            button.frame = NSRect(x: x,
+                                  y: buttonY,
+                                  width: diameter,
+                                  height: diameter)
+            x += diameter + gap
         }
-        if showRight, let pane = rightPaneFrame {
-            rightTabStrip.frame = groupFrame(for: pane, contentStart: contentStart, rightLimit: rightLimit)
+
+        // 右工具簇：settings 钉在右内边距，其余依次向左排（同样只作度量）。
+        var rightX = bounds.width - FFTopBarMetrics.horizontalMargin - diameter
+        let ordered = rightCluster
+        for button in ordered.reversed() {
+            button.frame = NSRect(x: rightX,
+                                  y: buttonY,
+                                  width: diameter,
+                                  height: diameter)
+            rightX -= diameter + gap
+        }
+
+        // T06：玻璃宿主按 SwiftUI 真实固有宽度定宽（唯一真源），永远不被压缩。
+        var leftHostMaxX = leftInset
+        var rightHostMinX = bounds.width - FFTopBarMetrics.horizontalMargin
+        if let host = leftClusterHost {
+            let leftW = max(0, host.fittingWidth)
+            host.frame = NSRect(x: leftInset,
+                                y: controlY,
+                                width: leftW,
+                                height: controlHeight)
+            leftHostMaxX = leftInset + leftW
+        }
+        if let host = rightClusterHost {
+            let rightW = max(0, host.fittingWidth)
+            let rightEdge = bounds.width - FFTopBarMetrics.horizontalMargin
+            host.frame = NSRect(x: rightEdge - rightW,
+                                y: controlY,
+                                width: rightW,
+                                height: controlHeight)
+            rightHostMinX = rightEdge - rightW
+        }
+
+        // 中部药丸轨道：严格夹在两个宿主之间，杜绝左右碰撞。
+        //
+        // M3（Plan 09）：与右簇之间**保底 24pt 空白拖动区**。
+        // 旧值 12pt 在五颗圆钮并排时会让最后一枚药丸紧贴「更多」钮，整条顶栏没有一处
+        // 可以按住拖窗（用户反馈「点顶栏想拖窗口结果点开了卡片」）。24pt 是能稳定
+        // 命中窗口拖动的最小视觉间隙，同时不挤压药丸轨的本职空间。
+        let railMinX = leftHostMaxX + 12
+        let railMaxX = rightHostMinX - FFTopBarMetrics.minDragGap
+        railAvailableWidth = max(0, railMaxX - railMinX)
+        if railMaxX > railMinX {
+            pillRail.isHidden = false
+            pillRail.frame = NSRect(x: railMinX,
+                                    y: controlY,
+                                    width: railMaxX - railMinX,
+                                    height: controlHeight)
+            pillRail.update(pills: pills, compact: shouldCompact)
+        } else {
+            pillRail.isHidden = true
+            pillRail.frame = NSRect(x: max(railMinX, 0), y: controlY, width: 0, height: controlHeight)
+        }
+
+        // 标签组保留几何（隐藏态），保证既有自检/测试读数不崩
+        for strip in [leftTabStrip, rightTabStrip] {
+            strip.frame = NSRect(x: railMinX, y: controlY,
+                                 width: max(0, railMaxX - railMinX),
+                                 height: controlHeight)
         }
     }
 
-    private func groupFrame(for pane: NSRect,
-                            contentStart: CGFloat,
-                            rightLimit: CGFloat) -> NSRect {
-        let normalized = NSRect(x: pane.minX, y: 0,
-                                width: pane.width, height: bounds.height)
-        return FFTopBarLayout.tabGroupFrame(pane: normalized,
-                                            contentStart: contentStart,
-                                            rightLimit: rightLimit)
-    }
-
-    /// 全屏 16pt；窗口模式紧跟系统红绿灯后的缩放键。
     private func contentStartX() -> CGFloat {
         if fullScreenOverride ?? (window?.styleMask.contains(.fullScreen) ?? false) {
             return FFTopBarMetrics.horizontalMargin
@@ -936,7 +1423,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             let rect = superview.convert(zoom.frame, to: nil)
             let inSelf = convert(rect, from: nil)
             if inSelf.maxX.isFinite, inSelf.maxX > 20 {
-                return inSelf.maxX + 10
+                // R1/T6：左簇首钮必须在最右红绿灯右侧至少 12pt，绝不叠上红绿灯。
+                return inSelf.maxX + 12
             }
         }
         return 84
@@ -950,4 +1438,94 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     @objc private func sidebarTapped() { onSidebarToggle?() }
     @objc private func themeTapped() { onThemeToggle?() }
     @objc private func paneModeTapped() { onPaneModeToggle?() }
+    @objc private func backTapped() { onBack?() }
+    @objc private func forwardTapped() { onForward?() }
+    /// P5 测试钩子：模拟鼠标划过总览钮（必须只出 Tooltip，不得自动弹浮层）。
+    func simulateOverviewHoverForTesting(_ hovering: Bool) {
+        overviewButton.onHoverChanged?(hovering)
+    }
+
+    @objc private func undoTapped() { onUndo?() }
+    @objc private func goUpTapped() { onGoUp?() }
+    @objc private func overviewTapped() { onOverview?() }
+
+    /// 悬停 350ms 自动展开总览（设计系统 .spring-active / FFMotionTokens.springLoadedExposeDelayMs）。
+    private func scheduleSpringLoadedExpose(_ hovering: Bool) {
+        exposeHoverWork?.cancel()
+        exposeHoverWork = nil
+        guard hovering else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.exposeHoverWork = nil
+            self?.onOverview?()
+        }
+        exposeHoverWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(FFMotionTokens.springLoadedExposeDelayMs),
+                                      execute: work)
+    }
+    /// R1/T6：工具菜单 —— 把此前各占一枚圆钮的三项收进一个原生 NSMenu。
+    /// 菜单项带 SF Symbol 图标；每项调用与原按钮完全相同的回调，行为零变化。
+    @objc private func toolsMenuTapped() {
+        presentToolsMenu()
+    }
+
+    /// T06：工具菜单的唯一出口（AppKit 圆钮与 SwiftUI 玻璃胶囊共用）。
+    ///
+    /// 锚点：玻璃宿主在屏时锚到宿主的底部中缝（视觉上就是那颗 🔧 的下沿）；
+    /// 宿主缺席（旧路径 / 单测）时退回原来的 `toolsMenuButton` 锚点。
+    func presentToolsMenu() {
+        let menu = makeToolsMenu()
+        if let host = rightClusterHost, host.window != nil {
+            let anchorInSelf = NSPoint(x: host.frame.midX, y: host.frame.minY - 4)
+            menu.popUp(positioning: nil, at: anchorInSelf, in: self)
+        } else {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: toolsMenuButton)
+        }
+    }
+
+    private func makeToolsMenu() -> NSMenu {
+        let menu = NSMenu(title: "工作区工具")
+        func add(_ title: String, _ icon: FFIconName, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.image = FFIcon.template(icon, size: FFIcon.Metrics.menu)
+            menu.addItem(item)
+        }
+        // Q04：目录对比 / 查重是官方内置插件，停用后入口一并消失；插件中心恒在。
+        for entry in builtinToolEntries {
+            add(entry.title, entry.icon, entry.action)
+        }
+        add("插件中心", .puzzlepieceExtension, #selector(pluginsTapped))
+        menu.addItem(.separator())
+        let paneItem = NSMenuItem(title: "切换单 / 双栏布局",
+                                  action: #selector(paneModeTapped), keyEquivalent: "")
+        paneItem.target = self
+        paneItem.image = FFIcon.template(.columns2, size: FFIcon.Metrics.menu)
+        menu.addItem(paneItem)
+        return menu
+    }
+
+    /// 内置插件驱动的工具项：顺序固定，开关只决定去留。
+    private var builtinToolEntries: [(title: String, icon: FFIconName, action: Selector)] {
+        var entries: [(title: String, icon: FFIconName, action: Selector)] = []
+        if FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.folderSyncID) {
+            entries.append(("FolderSync 目录对比", .replace, #selector(syncTapped)))
+        }
+        if FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.dedupID) {
+            // Plan 09.4 · P1-3：菜单项同样不许出现实现算法名（零开发术语）。
+            entries.append(("重复文件查重", .scanSearch, #selector(dedupTapped)))
+        }
+        return entries
+    }
+
+    /// 供测试断言：工具菜单的条目标题与图标（不真的弹菜单）。
+    var toolsMenuTitlesForTesting: [String] {
+        builtinToolEntries.map(\.title) + ["插件中心"]
+    }
+
+    @objc private func syncTapped() { onSync?() }
+    @objc private func dedupTapped() { onDedup?() }
+    @objc private func pluginsTapped() { onPlugins?() }
+    @objc private func settingsTapped() { onSettings?() }
+    /// 搜索为「点击展开」式：返回是否展开，供工具栏搜索框迁入时驱动。
+    @objc private func searchTapped() { _ = onSearchToggle?() }
 }

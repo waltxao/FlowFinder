@@ -946,7 +946,7 @@ final class FFTagEditorSheetController: NSViewController {
         super.viewDidLoad()
 
         let titleLabel = NSTextField(labelWithString: sheetTitle)
-        titleLabel.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        titleLabel.font = FFDesign.Font.system(14, weight: .semibold)
 
         nameField.placeholderString = "标签名称"
         nameField.setAccessibilityLabel("标签名称")
@@ -964,7 +964,7 @@ final class FFTagEditorSheetController: NSViewController {
             button.tag = color.rawValue
             button.isBordered = false
             button.wantsLayer = true
-            button.layer?.cornerRadius = 9
+            button.layer?.ff_applyContinuousCorner(9)
             button.toolTip = color.displayName
             button.setAccessibilityLabel("颜色：\(color.displayName)")
             button.widthAnchor.constraint(equalToConstant: 18).isActive = true
@@ -1014,10 +1014,15 @@ final class FFTagEditorSheetController: NSViewController {
 
     @objc private func saveTapped() {
         if case .rejected(let reason)? = onSave(nameField.stringValue, selectedColor) {
-            let alert = NSAlert()
-            alert.messageText = "无法保存"
-            alert.informativeText = reason
-            alert.runModal()
+            // N07（2026-12-02）：NSAlert → FFChoiceSheet，与全应用其余弹窗同源外观。
+            FFChoiceSheet(title: "无法保存",
+                          message: reason,
+                          actions: [FFChoiceSheetAction(title: "好",
+                                                        style: .default,
+                                                        response: .alertFirstButtonReturn,
+                                                        isDefault: true,
+                                                        isCancel: true)])
+                .runModal()
             return
         }
         dismiss(self)
@@ -1174,15 +1179,25 @@ enum FFTagDeleteConfirmation {
 
     static func present(from window: NSWindow, tag: Tag, files: Int, rules: Int,
                         onConfirm: @escaping () -> Void) {
-        let alert = NSAlert()
-        alert.messageText = "删除标签「\(tag.name)」？"
-        alert.informativeText = informativeText(files: files, rules: rules)
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
-        alert.buttons.first?.hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { response in
+        // N07（2026-12-02）：NSAlert → FFChoiceSheet。
+        // 按钮顺序与语义保持原样：首个按钮「删除」仍是默认回车项，第二个「取消」接 Esc。
+        let sheet = FFChoiceSheet(
+            title: "删除标签「\(tag.name)」？",
+            message: informativeText(files: files, rules: rules),
+            actions: [
+                FFChoiceSheetAction(title: "删除",
+                                    style: .destructive,
+                                    response: .alertFirstButtonReturn,
+                                    isDefault: true),
+                FFChoiceSheetAction(title: "取消",
+                                    style: .plain,
+                                    response: .alertSecondButtonReturn,
+                                    isCancel: true),
+            ]
+        )
+        sheet.onResponse = { response in
             if response == .alertFirstButtonReturn { onConfirm() }
         }
+        sheet.beginSheetModal(for: window)
     }
 }

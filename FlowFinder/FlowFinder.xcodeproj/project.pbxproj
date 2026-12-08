@@ -7,12 +7,155 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FF7DD3135DA34D34D94CE938 /* FFPlan08DecouplingAndFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF52F61A10CA1A3BA5962097 /* FFPlan08DecouplingAndFixesTests.swift */; };
+		FFD4E5C0410B85BC85CCD139 /* FFPlan09P0AndCardHeaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD0BA11D1464DBAFA324EB1 /* FFPlan09P0AndCardHeaderTests.swift */; };
+		FF814DC60055AA8F0D9DC6F8 /* FFQATourRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFBBF920140DD121EDCCE0F3 /* FFQATourRunner.swift */; };
+		FF8C5D60F7B5CEF1B9A05C38 /* FFSidebarResizeHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF08082E5A5D3A5684A0DA3C /* FFSidebarResizeHandle.swift */; };
+		FF335D6251BFE86A7189F5D0 /* FFSidebarResizeHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF8CE0FC4217E535ABAD57A9 /* FFSidebarResizeHandle.swift */; };
+		FF210741C38DA49CFEFC96E3 /* FFAppKeysAndNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF2FA9A75ADDF78418C2CBF2 /* FFAppKeysAndNotifications.swift */; };
+		FFC5EA166A7067265DB51ADA /* MainWindowController+SelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF195A8C26523084E167944B /* MainWindowController+SelfTests.swift */; };
+		FFB8036B90E8D2040A0C1BE3 /* MainWindowController+CardOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC9235AE60B499F1E7BDB9C /* MainWindowController+CardOverview.swift */; };
+		FFAEBD456094A3798CA3ABB3 /* FFCardTrailingControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF6B1D41B0E22C4CDC9084D7 /* FFCardTrailingControlsView.swift */; };
+		FF1A2B3C4D5E6F708192A3B5 /* FFCardFolderOpsCluster.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1A2B3C4D5E6F708192A3B4 /* FFCardFolderOpsCluster.swift */; };
+		FFF42614F309EF5B0AE3B5D1 /* FFCardPluginPillSlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF1D5F15B6EB841F1572F82 /* FFCardPluginPillSlot.swift */; };
+		FFEAE40DB6BD8207853F9D4A /* FFCardPluginSlotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7CD8CB88220020B27BF2FA /* FFCardPluginSlotStore.swift */; };
+		FFEC19082ABD46A053D839C6 /* FFDockActionCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF53EC9E3005605E06D1AA94 /* FFDockActionCatalog.swift */; };
+		FF719D679744BE8678053E31 /* FFCardHeaderTier.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF95CD277EE338148098D724 /* FFCardHeaderTier.swift */; };
+FF0A11B2C3D4E5F607182931 /* MainWindowController+TopBarNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0A11B2C3D4E5F607182930 /* MainWindowController+TopBarNavigation.swift */; };
+		FFB25800DC4912FCE9A934DA /* FFFolderMenuFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1F6CCDB4437539501C197D /* FFFolderMenuFactory.swift */; };
+		FF779338EBE871EA3B2647B0 /* FFGlassPillCapsule.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD9CB0137C84BC5DE9F88DC /* FFGlassPillCapsule.swift */; };
+		FF60DD7863AC856D4D850636 /* FFGlassOrbButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFBBB20FAF3B8E2AFA1DD6F /* FFGlassOrbButton.swift */; };
+		FFE2B0060000000000000001 /* FFFinderCoreParityV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0060000000000000002 /* FFFinderCoreParityV081Tests.swift */; };
+		FFE2B0050000000000000001 /* MainWindowController+FinderParity.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0050000000000000002 /* MainWindowController+FinderParity.swift */; };
+		FFE2B0040000000000000001 /* FFFolderSizeCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0040000000000000002 /* FFFolderSizeCalculator.swift */; };
+		FFE2B0030000000000000001 /* FFAliasHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0030000000000000002 /* FFAliasHelper.swift */; };
+		FFE2B0020000000000000001 /* FFDuplicateNaming.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0020000000000000002 /* FFDuplicateNaming.swift */; };
+		FFE2B0010000000000000001 /* FFOpenWithHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0010000000000000002 /* FFOpenWithHelper.swift */; };
+		AAA106000000000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = AAA106000000000000000002 /* SwiftTerm */; };
+		AAA108000000000000000001 /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = AAA108000000000000000002 /* KeyboardShortcuts */; };
+		AAA108000000000000000011 /* Defaults in Frameworks */ = {isa = PBXBuildFile; productRef = AAA108000000000000000012 /* Defaults */; };
+		AAA10A000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AAA10A000000000000000002 /* Sparkle */; };
+		AA5A00010000000000000001 /* FFUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5A00010000000000000002 /* FFUpdater.swift */; };
+		AAB100000000000000000023 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = AAB100000000000000000022 /* MLX */; };
+		AAB100000000000000000001 /* FFSemanticEmbeddingBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAB100000000000000000002 /* FFSemanticEmbeddingBackend.swift */; };
+		AAB100000000000000000011 /* FFSemanticBackendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAB100000000000000000012 /* FFSemanticBackendTests.swift */; };
+		AA5A00020000000000000001 /* FFUpdaterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5A00020000000000000002 /* FFUpdaterTests.swift */; };
+		AAA107000000000000000001 /* STTextView in Frameworks */ = {isa = PBXBuildFile; productRef = AAA107000000000000000002 /* STTextView */; };
+		AAA107000000000000000011 /* STTextView-Plugin-Neon in Frameworks */ = {isa = PBXBuildFile; productRef = AAA107000000000000000012 /* STTextView-Plugin-Neon */; };
+		AAA107000000000000000021 /* Textual in Frameworks */ = {isa = PBXBuildFile; productRef = AAA107000000000000000022 /* Textual */; };
+		FFA171000000000000000007 /* FFCardOverviewSwiftUIHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA170000000000000000007 /* FFCardOverviewSwiftUIHostingView.swift */; };
+		FFA171000000000000000001 /* FFSwiftUICardHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA170000000000000000001 /* FFSwiftUICardHost.swift */; };
+		FFA171000000000000000002 /* FFSettingsCardSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA170000000000000000002 /* FFSettingsCardSwiftUIView.swift */; };
+		FFA1710000000000000000J1 /* FFTaskCenterCardSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000J2 /* FFTaskCenterCardSwiftUIView.swift */; };
+		FFA1710000000000000000H1 /* FFDedupThumbnailLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000H2 /* FFDedupThumbnailLoader.swift */; };
+		FFA1710000000000000000G1 /* FFCardGlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000G2 /* FFCardGlassKit.swift */; };
+		FFA1710000000000000000E2 /* FFNewCardStartSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000E2 /* FFNewCardStartSwiftUIView.swift */; };
+		FFA1700000000000000000F2 /* FFSearchCardSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000F1 /* FFSearchCardSwiftUIView.swift */; };
+		FFA1700000000000000000F4 /* FFSearchExtensionRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000F3 /* FFSearchExtensionRegistry.swift */; };
+		FFA17B0000000000000000B1 /* FFOpenSourceCredits.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA17B0000000000000000B2 /* FFOpenSourceCredits.swift */; };
+		FFA17A0000000000000000A1 /* FFPluginRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA17A0000000000000000A0 /* FFPluginRegistry.swift */; };
+		FFA17A0000000000000000A3 /* FFBuiltinPlugins.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA17A0000000000000000A2 /* FFBuiltinPlugins.swift */; };
+		FFA1700000000000000000F6 /* FFTopBarSearchDropdownSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000F5 /* FFTopBarSearchDropdownSwiftUIView.swift */; };
+		FFA171000000000000000003 /* FFPluginCenterSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA170000000000000000003 /* FFPluginCenterSwiftUIView.swift */; };
+		FFA171000000000000000004 /* FFFolderSyncSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA170000000000000000004 /* FFFolderSyncSwiftUIView.swift */; };
+		FFA171000000000000000005 /* FFDedupCardSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA170000000000000000005 /* FFDedupCardSwiftUIView.swift */; };
+		FFA171000000000000000006 /* FFCardOverviewSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA170000000000000000006 /* FFCardOverviewSwiftUIView.swift */; };
+		FFA1710000000000000000A1 /* FFSwiftUIDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000A1 /* FFSwiftUIDesign.swift */; };
+		FFA1710000000000000000A2 /* FFTopBarClustersSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000A2 /* FFTopBarClustersSwiftUIView.swift */; };
+		FFA1710000000000000000A3 /* FFTopBarClustersHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000A3 /* FFTopBarClustersHostingView.swift */; };
+		FFA1710000000000000000B1 /* FFPillRailGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000B1 /* FFPillRailGeometry.swift */; };
+		FFA1710000000000000000B2 /* FFPillRailSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000B2 /* FFPillRailSwiftUIView.swift */; };
+		FFA1710000000000000000B3 /* FFPillHitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000B3 /* FFPillHitView.swift */; };
+		FFA1710000000000000000B4 /* FFPillRailHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000B4 /* FFPillRailHostingView.swift */; };
+		FFA1700000000000000000C1 /* FFBottomDockViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000C1 /* FFBottomDockViewModel.swift */; };
+		FFA1700000000000000000C2 /* FFBottomDockSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000C2 /* FFBottomDockSwiftUIView.swift */; };
+		FFA1700000000000000000C3 /* FFBottomDockHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000C3 /* FFBottomDockHostingView.swift */; };
+		FFA1700000000000000000C4 /* FFBottomDockSlotMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000C4 /* FFBottomDockSlotMath.swift */; };
+		FFA1700000000000000000C5 /* FFBottomDockSlotMathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000C5 /* FFBottomDockSlotMathTests.swift */; };
+		FFA1700000000000000000D1 /* FFSidebarGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000D1 /* FFSidebarGeometry.swift */; };
+		FFA1700000000000000000D2 /* FFSidebarViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000D2 /* FFSidebarViewModel.swift */; };
+		FFA1700000000000000000D3 /* FFSidebarSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000D3 /* FFSidebarSwiftUIView.swift */; };
+		FFA1700000000000000000D4 /* FFSidebarHostingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1710000000000000000D4 /* FFSidebarHostingView.swift */; };
+		FFA1710000000000000000E1 /* FFSidebarSwiftUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000E1 /* FFSidebarSwiftUITests.swift */; };
 		FF610002 /* FFDetailsDockRedesignTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF610001 /* FFDetailsDockRedesignTests.swift */; };
 		FF620002 /* FFR1Metrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620001 /* FFR1Metrics.swift */; };
 		FF620004 /* FFHeroHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620003 /* FFHeroHeaderView.swift */; };
 		FF620006 /* FFR1LayoutSpecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620005 /* FFR1LayoutSpecTests.swift */; };
-		FF620008 /* FFWindowChromeBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620007 /* FFWindowChromeBar.swift */; };
+		FFB2B2000000000000000002 /* FFCircleIconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B2000000000000000001 /* FFCircleIconButton.swift */; };
+		FFB2B2000000000000000006 /* FFPillRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B2000000000000000005 /* FFPillRail.swift */; };
+		FFB2B2000000000000000012 /* FFWorkspaceCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B2000000000000000011 /* FFWorkspaceCardView.swift */; };
+		FFB2B2000000000000000014 /* FFCardOverviewOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B2000000000000000013 /* FFCardOverviewOverlayView.swift */; };
+		FFB2B2000000000000000016 /* FFCardDeckStageController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B2000000000000000015 /* FFCardDeckStageController.swift */; };
+		FFB2B2000000000000000018 /* FFDeckTrackMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B2000000000000000017 /* FFDeckTrackMath.swift */; };
+		FFB2B2000000000000000022 /* FFWindowFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B2000000000000000021 /* FFWindowFactory.swift */; };
+		FF1C00010000000000000001 /* FFCardTransferAffordance.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1C00020000000000000001 /* FFCardTransferAffordance.swift */; };
+		FF1D00010000000000000001 /* FFCardHeaderScrollState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1D00020000000000000001 /* FFCardHeaderScrollState.swift */; };
+		FF1D00030000000000000001 /* FFBottomDockInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1D00040000000000000001 /* FFBottomDockInspectorView.swift */; };
+		AA5800010000000000000001 /* FFShortcutBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5800010000000000000002 /* FFShortcutBridge.swift */; };
+		AA5800010000000000000011 /* FFPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5800010000000000000012 /* FFPreferences.swift */; };
+		FFEE000100000000000000B1 /* FFUnifiedBottomDockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEE000100000000000000B2 /* FFUnifiedBottomDockView.swift */; };
+		FFA1000100000000000000C1 /* FFOverlayScrollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1000100000000000000C2 /* FFOverlayScrollView.swift */; };
+		AA5500010000000000000001 /* FFContinuousCorner.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5500010000000000000002 /* FFContinuousCorner.swift */; };
+		AA55C0DE0000000000000001 /* FFCardOptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000002 /* FFCardOptics.swift */; };
+		AA55C0DE0000000000000011 /* FFCardLockPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000012 /* FFCardLockPolicy.swift */; };
+		AA55C0DE0000000000000013 /* MainWindowController+PaneSlots.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000014 /* MainWindowController+PaneSlots.swift */; };
+		AA55C0DE0000000000000021 /* FFDeckGhostSlotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000022 /* FFDeckGhostSlotView.swift */; };
+		AA55C0DE0000000000000023 /* MainWindowController+PillDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000024 /* MainWindowController+PillDrop.swift */; };
+		FFA1700000000000000000F8 /* MainWindowController+TopBarSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA1700000000000000000F7 /* MainWindowController+TopBarSearch.swift */; };
+		AA55C0DE0000000000000025 /* FFCardSnapshotCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000026 /* FFCardSnapshotCache.swift */; };
+		AA55C0DE0000000000000029 /* MainWindowController+CardSets.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE000000000000002A /* MainWindowController+CardSets.swift */; };
+		AA55C0DE000000000000002B /* FFLiquidGlassStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE000000000000002C /* FFLiquidGlassStyle.swift */; };
+		AA55C0DE000000000000002D /* FFSettingsQuickPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE000000000000002E /* FFSettingsQuickPopover.swift */; };
+		AA55C0DE0000000000000041 /* FFAppearancePreviewPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000042 /* FFAppearancePreviewPicker.swift */; };
+		AA55C0DE0000000000000061 /* FFSMBManagerPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000062 /* FFSMBManagerPanelView.swift */; };
+		AA55C0DE0000000000000071 /* FFChoiceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000072 /* FFChoiceSheet.swift */; };
+		AA55C0DE0000000000000081 /* FFDesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000082 /* FFDesignTokens.swift */; };
+		AA55C0DE0000000000000031 /* FFTaskRingButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000032 /* FFTaskRingButton.swift */; };
+		AA55C0DE0000000000000033 /* FFTaskPopoverSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000034 /* FFTaskPopoverSwiftUIView.swift */; };
+		AA55C0DE0000000000000027 /* FFSavedCardSetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000028 /* FFSavedCardSetStore.swift */; };
+		FF1E000100000000000001 /* FFBatchRenameSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1E000200000000000001 /* FFBatchRenameSwiftUIView.swift */; };
+		FF1E000300000000000001 /* FFQuickOrganizeSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1E000400000000000001 /* FFQuickOrganizeSwiftUIView.swift */; };
+		FFB2B3000000000000000002 /* FFTopBarV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B3000000000000000001 /* FFTopBarV081Tests.swift */; };
+		FFB2B3000000000000000011 /* FFBottomDockSwiftUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B3000000000000000010 /* FFBottomDockSwiftUITests.swift */; };
+		FFB2B3000000000000000004 /* FFCardDeckV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B3000000000000000003 /* FFCardDeckV081Tests.swift */; };
+		FFB2B3000000000000000006 /* FFCardDragV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B3000000000000000005 /* FFCardDragV081Tests.swift */; };
+		FF1D00050000000000000001 /* FFBottomDockE081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1D00060000000000000001 /* FFBottomDockE081Tests.swift */; };
+		FFA20001000000000000FF03 /* FFStandardLocationIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA20001000000000000FF04 /* FFStandardLocationIconTests.swift */; };
+		AA5800020000000000000001 /* FFPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5800020000000000000002 /* FFPreferencesTests.swift */; };
+		FFA20001000000000000FF01 /* FFUnifiedBottomDockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA20001000000000000FF02 /* FFUnifiedBottomDockTests.swift */; };
+		FF1E000500000000000001 /* FFBatchRenameE081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1E000600000000000001 /* FFBatchRenameE081Tests.swift */; };
+		FF1E000700000000000001 /* FFQuickOrganizeE081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1E000800000000000001 /* FFQuickOrganizeE081Tests.swift */; };
+		FF1D00070000000000000001 /* FFSidebarInteractionE081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1D00080000000000000001 /* FFSidebarInteractionE081Tests.swift */; };
+		FFB2B30000000000000000B1 /* FFDeckTakeoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B30000000000000000B2 /* FFDeckTakeoverTests.swift */; };
+		FFB2B3000000000000000102 /* FFWindowInteractionSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2B3000000000000000101 /* FFWindowInteractionSmokeTests.swift */; };
 		FFC000020000000000000002 /* FFPillButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC000010000000000000001; };
+		FFDB00010000000000000001 /* FFDropStackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDB00020000000000000002; };
+		FFDD00010000000000000001 /* FFDynamicContextMenuBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDD00020000000000000002; };
+		FFE000010000000000000001 /* FFFolderSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE000020000000000000002; };
+		FFEA42010000000000000A01 /* FFTerminalDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA42020000000000000A02; };
+		FFEA43010000000000000A01 /* FFFileAttributesService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA43020000000000000A02; };
+		FFEA44010000000000000A01 /* FFRenameDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA44020000000000000A02; };
+		FFEAC0090000000000000009 /* FFCardEditingV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEAC00A000000000000000A; };
+		FFA17C0000000000000000D5 /* FFLiquidGlassCardsSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA17C0000000000000000D4 /* FFLiquidGlassCardsSmokeTests.swift */; };
+		FFA17C0000000000000000C5 /* FFSpecialCardsAndPluginsSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA17C0000000000000000C4 /* FFSpecialCardsAndPluginsSmokeTests.swift */; };
+		FFF030010000000000000001 /* FFK03VisualEvidenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF020010000000000000001; };
+		FFEAD1000000000000000001 /* FlowFinderUITreeAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEAD2000000000000000001; };
+		FFEAD3000000000000000001 /* FFInteractionProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEAD4000000000000000001 /* FFInteractionProbeTests.swift */; };
+		FF529C27FE3136959273A578 /* FFHybridSearchV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF520C904269E2279F8AB7CD; };
+		FF53B2D5E3F6C71829BA0402 /* FFQuickOrganizeV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF53B2D5E3F6C71829BA0401 /* FFQuickOrganizeV081Tests.swift */; };
+		FF54B2D5E3F6C71829BA0406 /* FFThirdPartyAIKeychainV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF54B2D5E3F6C71829BA0405 /* FFThirdPartyAIKeychainV081Tests.swift */; };
+		FF56C3E6F4A7D8293BCB0602 /* FFPluginSDKV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF56C3E6F4A7D8293BCB0601 /* FFPluginSDKV081Tests.swift */; };
+		FF56D4F7A5B8E93A4CDC0702 /* FFReleaseGateV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF56D4F7A5B8E93A4CDC0701 /* FFReleaseGateV081Tests.swift */; };
+		FFEAC0070000000000000007 /* FFTextFilePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEAC0080000000000000008; };
+		FFEAC0050000000000000005 /* FFTextEditorCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEAC0060000000000000006; };
+		FFEAC0030000000000000003 /* FFSettingsCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEAC0040000000000000004; };
+		FF56B2D5E3F6C71829BA0502 /* FFPluginCenterCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF56B2D5E3F6C71829BA0501 /* FFPluginCenterCardView.swift */; };
+		FF56B2D5E3F6C71829BA0504 /* FFPluginCenterToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF56B2D5E3F6C71829BA0503 /* FFPluginCenterToolPage.swift */; };
+		FFEAC0010000000000000001 /* FFDedupCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEAC0020000000000000002; };
+		FFEA45010000000000000A01 /* FFTerminalRenameV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA45020000000000000A02; };
+		FFE2A0001000000000000001 /* FFArchiveService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2A0002000000000000002; };
+		FFE2B0001000000000000001 /* FFFolderSyncCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0002000000000000002; };
+		FFE2C0001000000000000001 /* FFFolderSyncToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2C0002000000000000002; };
 		FFC100020000000000000002 /* FFPermissionGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC100010000000000000001; };
 		FFC200020000000000000002 /* FFPaneDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC200010000000000000001; };
 		FFD100020000000000000002 /* FFDropResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD100010000000000000001; };
@@ -53,6 +196,9 @@
 		FFE900080000000000000008 /* FFToolRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE900070000000000000007; };
 		FFEA00020000000000000002 /* TaskService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA00010000000000000001; };
 		FFEA00040000000000000004 /* FFTaskServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA00030000000000000003; };
+		FFEA00060000000000000006 /* FFN06DockTaskAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA00050000000000000005; };
+		FFEA00080000000000000008 /* FFNetworkMountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA00070000000000000007; };
+		FFEA000A000000000000000A /* FFN07ModalTokenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEA00090000000000000009; };
 		FFEB00020000000000000002 /* PaneCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEB00010000000000000001; };
 		FFEB00040000000000000004 /* ToolCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEB00030000000000000003; };
 		FFEB00060000000000000006 /* TaskCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEB00050000000000000005; };
@@ -66,7 +212,6 @@
 		FFED00020000000000000002 /* FFPerf.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFED00010000000000000001; };
 		FFED00040000000000000004 /* FFAccessibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFED00030000000000000003; };
 		FFEE00020000000000000002 /* FFAccentSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEE00010000000000000001; };
-		FFEF00020000000000000002 /* FFToolbarPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEF00010000000000000001; };
 		FFEF00040000000000000004 /* FFGlowSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEF00030000000000000003; };
 		FFEF00060000000000000006 /* FFToolbarPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEF00050000000000000005; };
 		FFEF00080000000000000008 /* FFGlowSpecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFEF00070000000000000007; };
@@ -80,13 +225,17 @@
 		FFF300020000000000000002 /* FFDetailsLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF300010000000000000001; };
 		FFFC00020000000000000002 /* FFDetailsBarV2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFC00010000000000000001; };
 		FFFE00020000000000000002 /* FFToolsBarV2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFE00010000000000000001; };
+		FFAD00010000000000000001 /* FFAICommandBarV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFAD00020000000000000002; };
+		FFDC00010000000000000001 /* FFSidebarDropStackV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDC00020000000000000002; };
+		FFDE00010000000000000001 /* FFContextMenuScenesV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDE00020000000000000002; };
+		FFDF00010000000000000001 /* FFTaskSchedulerFFIV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDF00020000000000000002; };
+		FFE2D0001000000000000001 /* FFFolderSyncArchiveV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2D0002000000000000002; };
 		FFF500020000000000000002 /* FFSearchEmptyStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF500010000000000000001; };
 		FFF600020000000000000002 /* FFDuplicateLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF600010000000000000001; };
 		FFF700020000000000000002 /* FFTagSelectorDialogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF700010000000000000001; };
 		FFF800020000000000000002 /* FFNewFolderRenameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF800010000000000000001; };
 		FFF900020000000000000002 /* FFBatchRenameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF900010000000000000001; };
 		FFP900000000000000000001 /* FFOrganizePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFP900000000000000000002; };
-		FFP900000000000000000003 /* FFOrganizeSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFP900000000000000000004; };
 		FFP900000000000000000005 /* FFOrganizeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFP900000000000000000006; };
 		FFB0A1000000000000000001 /* FFWindowGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A1000000000000000002; };
 		FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A1000000000000000004; };
@@ -101,6 +250,10 @@
 		FFB1A2000000000000000001 /* FFChromeIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A2000000000000000002; };
 		FFB1A4000000000000000001 /* FFPaneContentHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A4000000000000000002; };
 		FFB1A5000000000000000001 /* FFSettingsToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A5000000000000000002; };
+		FFB1D0000000000000000001 /* FFDuplicateScanToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1D0000000000000000002; };
+		FFB1D3000000000000000001 /* FFWelcomeToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1D3000000000000000002; };
+		FFB1D2000000000000000001 /* FFPreviewToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1D2000000000000000002; };
+		FFB1D1000000000000000001 /* FFTaskCenterToolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1D1000000000000000002; };
 		FFB1A6000000000000000001 /* FFChromeVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A6000000000000000002; };
 		FFB1C0000000000000000001 /* AppCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1C0000000000000000002; };
 		FFB2A1000000000000000001 /* FFMainWindowMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB2A1000000000000000002; };
@@ -126,6 +279,7 @@
 		FFB1A5000000000000000005 /* FFSettingsToolTabTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A5000000000000000006; };
 		FFB1A4000000000000000003 /* FFPaneContentHostViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A4000000000000000004; };
 		FFB1A2000000000000000003 /* FFChromeIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A2000000000000000004; };
+		FFAA02000000000000000002 /* FFV081ContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFAA01000000000000000001; };
 		FFB1A1000000000000000001 /* FFDeploymentTargetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB1A1000000000000000002; };
 		FFB0A4000000000000000003 /* FFDirectoryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB0A4000000000000000004; };
 		FFD400020000000000000002 /* FFDragGeometryCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD400010000000000000001; };
@@ -140,14 +294,18 @@
 		FFB000020000000000000002 /* FFTagRemovalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB000010000000000000001; };
 		FFA200010000000000000001 /* TagIndexStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA100010000000000000001; };
 		FFA200020000000000000002 /* FFTagColorPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA100020000000000000002; };
-		FFA200030000000000000003 /* ColorPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA100030000000000000003; };
-		FFA200040000000000000004 /* ColorPickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA100040000000000000004; };
-		FFA200050000000000000005 /* ColorCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA100050000000000000005; };
-		FFA200060000000000000006 /* ColorButtonCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA100060000000000000006; };
-		FFA200070000000000000007 /* NSColor+Colors.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA100070000000000000007; };
 		FF8000020000000000000002 /* Icons in Resources */ = {isa = PBXBuildFile; fileRef = FF8000010000000000000001; };
 		FFFB00020000000000000002 /* zh-Hans.lproj in Resources */ = {isa = PBXBuildFile; fileRef = FFFB00010000000000000001; };
 		FF8000040000000000000004 /* FFIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF8000030000000000000003; };
+		FFC800010000000000000001 /* FFMotionTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC900010000000000000001; };
+		FFC800020000000000000002 /* FFDeckLayoutMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC900020000000000000002; };
+		FFC8000200000000000000A2 /* FFDeckContentHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC9000200000000000000A2; };
+		FFC8000200000000000000A1 /* FFDeckPresentationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC9000200000000000000A1; };
+		FFC800030000000000000003 /* FFDockTierContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC900030000000000000003; };
+		FFC800040000000000000004 /* FFWorkspaceCardKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC900040000000000000004; };
+		FFC8000F0000000000000001 /* FFTopBarContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC9000F0000000000000001; };
+		FFC800050000000000000005 /* FFContextMenuContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC900050000000000000005; };
+		FFDA00010000000000000001 /* FFDropStackStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDA00020000000000000002; };
 		FF0C0D0E0000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0C0D0E0000000000000011; };
 		FF0000020000000000000002 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000120000000000000012; };
 		FF0000040000000000000004 /* FileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000140000000000000014; };
@@ -156,6 +314,16 @@
 		FF0000060000000000000006 /* MainWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000160000000000000016; };
 		FF7400020000000000000002 /* PaneTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7400010000000000000001; };
 		FF7400040000000000000004 /* MainWindowController+Tabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7400030000000000000003; };
+		1F2E3D4C5B6A7988012345AB /* MainWindowController+DockOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7400A0000000000000001A; };
+1F2E3D4C5B6A7988012345EE /* FFObservation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7400A0000000000000002D; };
+1F2E3D4C5B6A7988012345DD /* MainWindowController+PaneCoordination.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7400A0000000000000002C; };
+1F2E3D4C5B6A7988012345CC /* MainWindowController+WindowChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7400A0000000000000002B; };
+1F2E3D4C5B6A7988012345BB /* MainWindowController+FileOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7400A0000000000000002A; };
+		A7F103FB9EEBC884128DB9BF /* ExpandableDetailsBar+Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BBDCE3373898D7F7454220; };
+		A73478237B1D88336B3090CA /* ExpandableDetailsBar+Layout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B82F04A6C3B91A3463B60A6A; };
+		A74CBA9E09CB91C47074156A /* ExpandableDetailsBar+Fields.swift in Sources */ = {isa = PBXBuildFile; fileRef = B866AF25A64E55F01FD9C5C9; };
+		A7ACAF93959D7BEAAC6568A1 /* ExpandableDetailsBar+Inspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B806BA6A2DFF58B86CE857F8; };
+		A73AA07DE5A1C09C6BD1AB9D /* ExpandableDetailsBar+AICommandBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E19651E045F9ED6BE8DA36; };
 		FF0000070000000000000007 /* FileEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000170000000000000017; };
 		FF0000090000000000000009 /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000190000000000000019; };
 		FF00000A000000000000000A /* FFIFunctions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF00001A000000000000001A; };
@@ -192,7 +360,6 @@
 		FF0000000000000000200059 /* FFScroller.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF000000000000000020005A; };
 		FF000000000000000020003D /* BatchRenameWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF000000000000000020003E; };
 		FF0000000000000000200041 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200042; };
-		FF0000000000000000200043 /* FFGlassView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200044; };
 		FF0000000000000000200045 /* FFModalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200046; };
 		FF0000000000000000200047 /* SettingsSectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200048; };
 		FF0000000000000000200049 /* SearchFilterSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF000000000000000020004A; };
@@ -202,18 +369,27 @@
 		FF0000000000000020000000 /* FFCreateTagDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000020000001; };
 		FF0000000000000000200053 /* DeleteConfirmDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200054; };
 		FF0000000000000000200055 /* ConnectServerDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200056; };
+		AA55C0DE0000000000000051 /* FFNetworkMount.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55C0DE0000000000000052; };
 		FF0000000000000000200063 /* FFLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200064; };
 		FF0000000000000000200065 /* FFCommon.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200066; };
 		FF0000000000000000200075 /* FFPaneActionsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200076; };
 		FF2000010000000000000001 /* SidebarFavoritesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF2000020000000000000002; };
+		FF1A00010000000000000001 /* FFIconInk.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1A00020000000000000002; };
 		FF5000010000000000000001 /* FFStandardLocationIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5000020000000000000002; };
 		FF7000010000000000000001 /* FFErrorText.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7000020000000000000002; };
 		FF7100010000000000000001 /* FFStartupPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7100020000000000000002; };
 		FF6000010000000000000001 /* TagCountService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF6000020000000000000002; };
 		FF3000010000000000000001 /* FFComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3000020000000000000002; };
-		FF0000000000000000200067 /* SquircleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000000000000000200068; };
 		FF000000000000000020006B /* FFFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF000000000000000020006C; };
 		FF10002A000000000000002A /* ContentIndexBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1000290000000000000029; };
+		FF51D56C08DF969127CC1AAE /* FFContentExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF513FEAB5EB9C8473A3CD51 /* FFContentExtractor.swift */; };
+		FF53A1C4D2E5B60718A9F302 /* FFPlanDiffCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF53A1C4D2E5B60718A9F301 /* FFPlanDiffCompiler.swift */; };
+		FF54A1C4D2E5B60718A9F402 /* FFKeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF54A1C4D2E5B60718A9F401 /* FFKeychainStore.swift */; };
+		FF54A1C4D2E5B60718A9F404 /* FFThirdPartyAIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF54A1C4D2E5B60718A9F403 /* FFThirdPartyAIClient.swift */; };
+		FF55A1C4D2E5B60718A9F502 /* FFPluginSDK.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF55A1C4D2E5B60718A9F501 /* FFPluginSDK.swift */; };
+		FF55A1C4D2E5B60718A9F504 /* FFPluginHostManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF55A1C4D2E5B60718A9F503 /* FFPluginHostManager.swift */; };
+		FF53A1C4D2E5B60718A9F304 /* FFQuickOrganizeRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF53A1C4D2E5B60718A9F303 /* FFQuickOrganizeRouter.swift */; };
+		FF51717DA38BD8995F6BC934 /* FFLocalEmbeddingEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5137B956622422B1574240 /* FFLocalEmbeddingEngine.swift */; };
 		FF1000310000000000000031 /* MainWindowController+MenuActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1000300000000000000030; };
 		FF1000230000000000000023 /* FlowFinderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1000200000000000000020; };
 		FF1000240000000000000024 /* ContentIndexBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1000210000000000000021; };
@@ -235,12 +411,147 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		FF52F61A10CA1A3BA5962097 /* FFPlan08DecouplingAndFixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPlan08DecouplingAndFixesTests.swift; sourceTree = "<group>"; };
+		FFD0BA11D1464DBAFA324EB1 /* FFPlan09P0AndCardHeaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPlan09P0AndCardHeaderTests.swift; sourceTree = "<group>"; };
+		FFBBF920140DD121EDCCE0F3 /* FFQATourRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../QA/FFQATourRunner.swift"; sourceTree = "<group>"; };
+		FF08082E5A5D3A5684A0DA3C /* FFSidebarResizeHandle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFSidebarResizeHandle.swift; sourceTree = "<group>"; };
+		FF8CE0FC4217E535ABAD57A9 /* FFSidebarResizeHandle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFSidebarResizeHandle.swift; sourceTree = "<group>"; };
+		FF2FA9A75ADDF78418C2CBF2 /* FFAppKeysAndNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFAppKeysAndNotifications.swift; sourceTree = "<group>"; };
+		FF195A8C26523084E167944B /* MainWindowController+SelfTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Window/MainWindowController+SelfTests.swift"; sourceTree = "<group>"; };
+		FFC9235AE60B499F1E7BDB9C /* MainWindowController+CardOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Window/MainWindowController+CardOverview.swift"; sourceTree = "<group>"; };
+		FF6B1D41B0E22C4CDC9084D7 /* FFCardTrailingControlsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/CardHeader/FFCardTrailingControlsView.swift; sourceTree = "<group>"; };
+		FF1A2B3C4D5E6F708192A3B4 /* FFCardFolderOpsCluster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/CardHeader/FFCardFolderOpsCluster.swift; sourceTree = "<group>"; };
+		FFF1D5F15B6EB841F1572F82 /* FFCardPluginPillSlot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/CardHeader/FFCardPluginPillSlot.swift; sourceTree = "<group>"; };
+		FF7CD8CB88220020B27BF2FA /* FFCardPluginSlotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components/CardHeader/FFCardPluginSlotStore.swift; sourceTree = "<group>"; };
+		FF53EC9E3005605E06D1AA94 /* FFDockActionCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFDockActionCatalog.swift; sourceTree = "<group>"; };
+		FF95CD277EE338148098D724 /* FFCardHeaderTier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFCardHeaderTier.swift; sourceTree = "<group>"; };
+FF0A11B2C3D4E5F607182930 /* MainWindowController+TopBarNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+TopBarNavigation.swift"; sourceTree = "<group>"; };
+		FF1F6CCDB4437539501C197D /* FFFolderMenuFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFFolderMenuFactory.swift; sourceTree = "<group>"; };
+		FFD9CB0137C84BC5DE9F88DC /* FFGlassPillCapsule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFGlassPillCapsule.swift; sourceTree = "<group>"; };
+		FFFBBB20FAF3B8E2AFA1DD6F /* FFGlassOrbButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFGlassOrbButton.swift; sourceTree = "<group>"; };
+		FFE2B0060000000000000002 /* FFFinderCoreParityV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFinderCoreParityV081Tests.swift; sourceTree = "<group>"; };
+		FFE2B0050000000000000002 /* MainWindowController+FinderParity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+FinderParity.swift"; sourceTree = "<group>"; };
+		FFE2B0040000000000000002 /* FFFolderSizeCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFolderSizeCalculator.swift; sourceTree = "<group>"; };
+		FFE2B0030000000000000002 /* FFAliasHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFAliasHelper.swift; sourceTree = "<group>"; };
+		FFE2B0020000000000000002 /* FFDuplicateNaming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDuplicateNaming.swift; sourceTree = "<group>"; };
+		FFE2B0010000000000000002 /* FFOpenWithHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOpenWithHelper.swift; sourceTree = "<group>"; };
+		FFA170000000000000000007 /* FFCardOverviewSwiftUIHostingView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFCardOverviewSwiftUIHostingView.swift; sourceTree = "<group>"; };
+		FFA170000000000000000001 /* FFSwiftUICardHost.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFSwiftUICardHost.swift; sourceTree = "<group>"; };
+		FFA170000000000000000002 /* FFSettingsCardSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFSettingsCardSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000J2 /* FFTaskCenterCardSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFTaskCenterCardSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000H2 /* FFDedupThumbnailLoader.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFDedupThumbnailLoader.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000G2 /* FFCardGlassKit.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFCardGlassKit.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000E2 /* FFNewCardStartSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFNewCardStartSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000F1 /* FFSearchCardSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFSearchCardSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000F3 /* FFSearchExtensionRegistry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFSearchExtensionRegistry.swift; sourceTree = "<group>"; };
+		FFA17B0000000000000000B2 /* FFOpenSourceCredits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOpenSourceCredits.swift; sourceTree = "<group>"; };
+		FFA17A0000000000000000A0 /* FFPluginRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPluginRegistry.swift; sourceTree = "<group>"; };
+		FFA17A0000000000000000A2 /* FFBuiltinPlugins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFBuiltinPlugins.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000F5 /* FFTopBarSearchDropdownSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFTopBarSearchDropdownSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA170000000000000000003 /* FFPluginCenterSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFPluginCenterSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA170000000000000000004 /* FFFolderSyncSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFFolderSyncSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA170000000000000000005 /* FFDedupCardSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFDedupCardSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA170000000000000000006 /* FFCardOverviewSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFCardOverviewSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000A1 /* FFSwiftUIDesign.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFSwiftUIDesign.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000A2 /* FFTopBarClustersSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFTopBarClustersSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000A3 /* FFTopBarClustersHostingView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFTopBarClustersHostingView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000B1 /* FFPillRailGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/TopBar/FFPillRailGeometry.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000B2 /* FFPillRailSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/TopBar/FFPillRailSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000B3 /* FFPillHitView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/TopBar/FFPillHitView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000B4 /* FFPillRailHostingView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/TopBar/FFPillRailHostingView.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000C1 /* FFBottomDockViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/BottomDock/FFBottomDockViewModel.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000C2 /* FFBottomDockSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/BottomDock/FFBottomDockSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000C3 /* FFBottomDockHostingView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/BottomDock/FFBottomDockHostingView.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000C4 /* FFBottomDockSlotMath.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/BottomDock/FFBottomDockSlotMath.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000C5 /* FFBottomDockSlotMathTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFBottomDockSlotMathTests.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000D1 /* FFSidebarGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/Sidebar/FFSidebarGeometry.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000D2 /* FFSidebarViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/Sidebar/FFSidebarViewModel.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000D3 /* FFSidebarSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/Sidebar/FFSidebarSwiftUIView.swift; sourceTree = "<group>"; };
+		FFA1710000000000000000D4 /* FFSidebarHostingView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/Sidebar/FFSidebarHostingView.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000E1 /* FFSidebarSwiftUITests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFSidebarSwiftUITests.swift; sourceTree = "<group>"; };
 		FF610001 /* FFDetailsDockRedesignTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFDetailsDockRedesignTests.swift; sourceTree = "<group>"; };
 		FF620001 /* FFR1Metrics.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFR1Metrics.swift; sourceTree = "<group>"; };
 		FF620003 /* FFHeroHeaderView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFHeroHeaderView.swift; sourceTree = "<group>"; };
 		FF620005 /* FFR1LayoutSpecTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFR1LayoutSpecTests.swift; sourceTree = "<group>"; };
-		FF620007 /* FFWindowChromeBar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFWindowChromeBar.swift; sourceTree = "<group>"; };
+		FFB2B2000000000000000001 /* FFCircleIconButton.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFCircleIconButton.swift; sourceTree = "<group>"; };
+		FFB2B2000000000000000005 /* FFPillRail.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFPillRail.swift; sourceTree = "<group>"; };
+		FFB2B2000000000000000011 /* FFWorkspaceCardView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFWorkspaceCardView.swift; sourceTree = "<group>"; };
+		FFB2B2000000000000000013 /* FFCardOverviewOverlayView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFCardOverviewOverlayView.swift; sourceTree = "<group>"; };
+		FFB2B2000000000000000015 /* FFCardDeckStageController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFCardDeckStageController.swift; sourceTree = "<group>"; };
+		FFB2B2000000000000000021 /* FFWindowFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowFactory.swift; sourceTree = "<group>"; };
+		FF1C00020000000000000001 /* FFCardTransferAffordance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCardTransferAffordance.swift; sourceTree = "<group>"; };
+		FF1D00020000000000000001 /* FFCardHeaderScrollState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCardHeaderScrollState.swift; sourceTree = "<group>"; };
+		FF1D00040000000000000001 /* FFBottomDockInspectorView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/BottomDock/FFBottomDockInspectorView.swift; sourceTree = "<group>"; };
+		AA5800010000000000000002 /* FFShortcutBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFShortcutBridge.swift; sourceTree = "<group>"; };
+		AA5A00010000000000000002 /* FFUpdater.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFUpdater.swift; sourceTree = "<group>"; };
+		AAB100000000000000000002 /* FFSemanticEmbeddingBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSemanticEmbeddingBackend.swift; sourceTree = "<group>"; };
+		AAB100000000000000000012 /* FFSemanticBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSemanticBackendTests.swift; sourceTree = "<group>"; };
+		AA5800010000000000000012 /* FFPreferences.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFPreferences.swift; sourceTree = "<group>"; };
+		FFEE000100000000000000B2 /* FFUnifiedBottomDockView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/BottomDock/FFUnifiedBottomDockView.swift; sourceTree = "<group>"; };
+		FFA1000100000000000000C2 /* FFOverlayScrollView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFOverlayScrollView.swift; sourceTree = "<group>"; };
+		AA5500010000000000000002 /* FFContinuousCorner.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFContinuousCorner.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000002 /* FFCardOptics.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFCardOptics.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000012 /* FFCardLockPolicy.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFCardLockPolicy.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000014 /* MainWindowController+PaneSlots.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "MainWindowController+PaneSlots.swift"; sourceTree = "<group>"; };
+		AA55C0DE0000000000000022 /* FFDeckGhostSlotView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFDeckGhostSlotView.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000024 /* MainWindowController+PillDrop.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "MainWindowController+PillDrop.swift"; sourceTree = "<group>"; };
+		FFA1700000000000000000F7 /* MainWindowController+TopBarSearch.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "MainWindowController+TopBarSearch.swift"; sourceTree = "<group>"; };
+		AA55C0DE000000000000002A /* MainWindowController+CardSets.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "MainWindowController+CardSets.swift"; sourceTree = "<group>"; };
+		AA55C0DE000000000000002C /* FFLiquidGlassStyle.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "FFLiquidGlassStyle.swift"; sourceTree = "<group>"; };
+		AA55C0DE000000000000002E /* FFSettingsQuickPopover.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFSettingsQuickPopover.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000042 /* FFAppearancePreviewPicker.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFAppearancePreviewPicker.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000062 /* FFSMBManagerPanelView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/FFSMBManagerPanelView.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000072 /* FFChoiceSheet.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFChoiceSheet.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000082 /* FFDesignTokens.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFDesignTokens.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000032 /* FFTaskRingButton.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/TopBar/FFTaskRingButton.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000034 /* FFTaskPopoverSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/TopBar/FFTaskPopoverSwiftUIView.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000026 /* FFCardSnapshotCache.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFCardSnapshotCache.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000028 /* FFSavedCardSetStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFSavedCardSetStore.swift; sourceTree = "<group>"; };
+		FF1E000200000000000001 /* FFBatchRenameSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/Sheets/FFBatchRenameSwiftUIView.swift; sourceTree = "<group>"; };
+		FF1E000400000000000001 /* FFQuickOrganizeSwiftUIView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUI/Sheets/FFQuickOrganizeSwiftUIView.swift; sourceTree = "<group>"; };
+		FFB2B2000000000000000017 /* FFDeckTrackMath.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFDeckTrackMath.swift; sourceTree = "<group>"; };
+		FFB2B3000000000000000001 /* FFTopBarV081Tests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFTopBarV081Tests.swift; sourceTree = "<group>"; };
+		FFB2B3000000000000000010 /* FFBottomDockSwiftUITests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFBottomDockSwiftUITests.swift; sourceTree = "<group>"; };
+		FFB2B3000000000000000005 /* FFCardDragV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCardDragV081Tests.swift; sourceTree = "<group>"; };
+		FF1D00060000000000000001 /* FFBottomDockE081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFBottomDockE081Tests.swift; sourceTree = "<group>"; };
+		FFA20001000000000000FF04 /* FFStandardLocationIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFStandardLocationIconTests.swift; sourceTree = "<group>"; };
+		AA5800020000000000000002 /* FFPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPreferencesTests.swift; sourceTree = "<group>"; };
+		AA5A00020000000000000002 /* FFUpdaterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFUpdaterTests.swift; sourceTree = "<group>"; };
+		FFA20001000000000000FF02 /* FFUnifiedBottomDockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFUnifiedBottomDockTests.swift; sourceTree = "<group>"; };
+		FF1E000600000000000001 /* FFBatchRenameE081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFBatchRenameE081Tests.swift; sourceTree = "<group>"; };
+		FF1E000800000000000001 /* FFQuickOrganizeE081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFQuickOrganizeE081Tests.swift; sourceTree = "<group>"; };
+		FF1D00080000000000000001 /* FFSidebarInteractionE081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSidebarInteractionE081Tests.swift; sourceTree = "<group>"; };
+		FFB2B30000000000000000B2 /* FFDeckTakeoverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDeckTakeoverTests.swift; sourceTree = "<group>"; };
+		FFB2B3000000000000000101 /* FFWindowInteractionSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowInteractionSmokeTests.swift; sourceTree = "<group>"; };
+		FFB2B3000000000000000003 /* FFCardDeckV081Tests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FFCardDeckV081Tests.swift; sourceTree = "<group>"; };
 		FFC000010000000000000001 /* FFPillButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPillButton.swift; sourceTree = "<group>"; };
+		FFDB00020000000000000002 /* FFDropStackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDropStackView.swift; sourceTree = "<group>"; };
+		FFDD00020000000000000002 /* FFDynamicContextMenuBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDynamicContextMenuBuilder.swift; sourceTree = "<group>"; };
+		FFE000020000000000000002 /* FFFolderSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFolderSyncService.swift; sourceTree = "<group>"; };
+		FFEA42020000000000000A02 /* FFTerminalDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTerminalDrawerView.swift; sourceTree = "<group>"; };
+		FFEA43020000000000000A02 /* FFFileAttributesService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFileAttributesService.swift; sourceTree = "<group>"; };
+		FFEA44020000000000000A02 /* FFRenameDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFRenameDiff.swift; sourceTree = "<group>"; };
+		FFEAC00A000000000000000A /* FFCardEditingV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCardEditingV081Tests.swift; sourceTree = "<group>"; };
+		FFA17C0000000000000000D4 /* FFLiquidGlassCardsSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFLiquidGlassCardsSmokeTests.swift; sourceTree = "<group>"; };
+		FFA17C0000000000000000C4 /* FFSpecialCardsAndPluginsSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSpecialCardsAndPluginsSmokeTests.swift; sourceTree = "<group>"; };
+		FFF020010000000000000001 /* FFK03VisualEvidenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFK03VisualEvidenceTests.swift; sourceTree = "<group>"; };
+		FFEAD2000000000000000001 /* FlowFinderUITreeAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowFinderUITreeAuditTests.swift; sourceTree = "<group>"; };
+		FFEAD4000000000000000001 /* FFInteractionProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFInteractionProbeTests.swift; sourceTree = "<group>"; };
+		FF520C904269E2279F8AB7CD /* FFHybridSearchV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFHybridSearchV081Tests.swift; sourceTree = "<group>"; };
+		FF53B2D5E3F6C71829BA0401 /* FFQuickOrganizeV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFQuickOrganizeV081Tests.swift; sourceTree = "<group>"; };
+		FF54B2D5E3F6C71829BA0405 /* FFThirdPartyAIKeychainV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFThirdPartyAIKeychainV081Tests.swift; sourceTree = "<group>"; };
+		FF56C3E6F4A7D8293BCB0601 /* FFPluginSDKV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPluginSDKV081Tests.swift; sourceTree = "<group>"; };
+		FF56D4F7A5B8E93A4CDC0701 /* FFReleaseGateV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFReleaseGateV081Tests.swift; sourceTree = "<group>"; };
+		FFEAC0080000000000000008 /* FFTextFilePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTextFilePolicy.swift; sourceTree = "<group>"; };
+		FFEAC0060000000000000006 /* FFTextEditorCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTextEditorCardView.swift; sourceTree = "<group>"; };
+		FFEAC0040000000000000004 /* FFSettingsCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSettingsCardView.swift; sourceTree = "<group>"; };
+		FF56B2D5E3F6C71829BA0501 /* FFPluginCenterCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPluginCenterCardView.swift; sourceTree = "<group>"; };
+		FF56B2D5E3F6C71829BA0503 /* FFPluginCenterToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPluginCenterToolPage.swift; sourceTree = "<group>"; };
+		FFEAC0020000000000000002 /* FFDedupCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDedupCardView.swift; sourceTree = "<group>"; };
+		FFEA45020000000000000A02 /* FFTerminalRenameV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTerminalRenameV081Tests.swift; sourceTree = "<group>"; };
+		FFE2A0002000000000000002 /* FFArchiveService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFArchiveService.swift; sourceTree = "<group>"; };
+		FFE2B0002000000000000002 /* FFFolderSyncCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFolderSyncCardView.swift; sourceTree = "<group>"; };
+		FFE2C0002000000000000002 /* FFFolderSyncToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFolderSyncToolPage.swift; sourceTree = "<group>"; };
 		FFC100010000000000000001 /* FFPermissionGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPermissionGate.swift; sourceTree = "<group>"; };
 		FFC200010000000000000001 /* FFPaneDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneDrag.swift; sourceTree = "<group>"; };
 		FFD100010000000000000001 /* FFDropResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDropResolver.swift; sourceTree = "<group>"; };
@@ -281,6 +592,9 @@
 		FFE900070000000000000007 /* FFToolRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFToolRegistryTests.swift; sourceTree = "<group>"; };
 		FFEA00010000000000000001 /* TaskService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskService.swift; sourceTree = "<group>"; };
 		FFEA00030000000000000003 /* FFTaskServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTaskServiceTests.swift; sourceTree = "<group>"; };
+		FFEA00050000000000000005 /* FFN06DockTaskAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFN06DockTaskAppearanceTests.swift; sourceTree = "<group>"; };
+		FFEA00070000000000000007 /* FFNetworkMountTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFNetworkMountTests.swift; sourceTree = "<group>"; };
+		FFEA00090000000000000009 /* FFN07ModalTokenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFN07ModalTokenTests.swift; sourceTree = "<group>"; };
 		FFEB00010000000000000001 /* PaneCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCoordinator.swift; sourceTree = "<group>"; };
 		FFEB00030000000000000003 /* ToolCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCoordinator.swift; sourceTree = "<group>"; };
 		FFEB00050000000000000005 /* TaskCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCoordinator.swift; sourceTree = "<group>"; };
@@ -294,7 +608,6 @@
 		FFED00010000000000000001 /* FFPerf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPerf.swift; sourceTree = "<group>"; };
 		FFED00030000000000000003 /* FFAccessibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFAccessibilityTests.swift; sourceTree = "<group>"; };
 		FFEE00010000000000000001 /* FFAccentSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFAccentSourceTests.swift; sourceTree = "<group>"; };
-		FFEF00010000000000000001 /* FFToolbarPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFToolbarPreferences.swift; sourceTree = "<group>"; };
 		FFEF00030000000000000003 /* FFGlowSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFGlowSpec.swift; sourceTree = "<group>"; };
 		FFEF00050000000000000005 /* FFToolbarPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFToolbarPreferencesTests.swift; sourceTree = "<group>"; };
 		FFEF00070000000000000007 /* FFGlowSpecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFGlowSpecTests.swift; sourceTree = "<group>"; };
@@ -308,13 +621,17 @@
 		FFF300010000000000000001 /* FFDetailsLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDetailsLayoutTests.swift; sourceTree = "<group>"; };
 		FFFC00010000000000000001 /* FFDetailsBarV2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDetailsBarV2Tests.swift; sourceTree = "<group>"; };
 		FFFE00010000000000000001 /* FFToolsBarV2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFToolsBarV2Tests.swift; sourceTree = "<group>"; };
+		FFAD00020000000000000002 /* FFAICommandBarV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFAICommandBarV081Tests.swift; sourceTree = "<group>"; };
+		FFDC00020000000000000002 /* FFSidebarDropStackV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSidebarDropStackV081Tests.swift; sourceTree = "<group>"; };
+		FFDE00020000000000000002 /* FFContextMenuScenesV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFContextMenuScenesV081Tests.swift; sourceTree = "<group>"; };
+		FFDF00020000000000000002 /* FFTaskSchedulerFFIV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTaskSchedulerFFIV081Tests.swift; sourceTree = "<group>"; };
+		FFE2D0002000000000000002 /* FFFolderSyncArchiveV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFolderSyncArchiveV081Tests.swift; sourceTree = "<group>"; };
 		FFF500010000000000000001 /* FFSearchEmptyStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSearchEmptyStateTests.swift; sourceTree = "<group>"; };
 		FFF600010000000000000001 /* FFDuplicateLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDuplicateLayoutTests.swift; sourceTree = "<group>"; };
 		FFF700010000000000000001 /* FFTagSelectorDialogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagSelectorDialogTests.swift; sourceTree = "<group>"; };
 		FFF800010000000000000001 /* FFNewFolderRenameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFNewFolderRenameTests.swift; sourceTree = "<group>"; };
 		FFF900010000000000000001 /* FFBatchRenameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFBatchRenameTests.swift; sourceTree = "<group>"; };
 		FFP900000000000000000002 /* FFOrganizePlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOrganizePlanner.swift; sourceTree = "<group>"; };
-		FFP900000000000000000004 /* FFOrganizeSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOrganizeSheetController.swift; sourceTree = "<group>"; };
 		FFP900000000000000000006 /* FFOrganizeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFOrganizeTests.swift; sourceTree = "<group>"; };
 		FFB0A1000000000000000002 /* FFWindowGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowGeometryTests.swift; sourceTree = "<group>"; };
 		FFB0A1000000000000000004 /* FFWindowGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWindowGeometry.swift; sourceTree = "<group>"; };
@@ -329,6 +646,10 @@
 		FFB1A2000000000000000002 /* FFChromeIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeIcon.swift; sourceTree = "<group>"; };
 		FFB1A4000000000000000002 /* FFPaneContentHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneContentHostView.swift; sourceTree = "<group>"; };
 		FFB1A5000000000000000002 /* FFSettingsToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSettingsToolPage.swift; sourceTree = "<group>"; };
+		FFB1D0000000000000000002 /* FFDuplicateScanToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDuplicateScanToolPage.swift; sourceTree = "<group>"; };
+		FFB1D3000000000000000002 /* FFWelcomeToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWelcomeToolPage.swift; sourceTree = "<group>"; };
+		FFB1D2000000000000000002 /* FFPreviewToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPreviewToolPage.swift; sourceTree = "<group>"; };
+		FFB1D1000000000000000002 /* FFTaskCenterToolPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTaskCenterToolPage.swift; sourceTree = "<group>"; };
 		FFB1A6000000000000000002 /* FFChromeVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeVisibility.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000002 /* AppCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCoordinator.swift; sourceTree = "<group>"; };
 		FFB2A1000000000000000002 /* FFMainWindowMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFMainWindowMetrics.swift; sourceTree = "<group>"; };
@@ -344,6 +665,7 @@
 		FFB2A7000000000000000002 /* FFDockLayoutPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDockLayoutPolicyTests.swift; sourceTree = "<group>"; };
 		FFB2A8000000000000000002 /* FFDockActionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDockActionTests.swift; sourceTree = "<group>"; };
 		FFB2A2000000000000000004 /* FFSidebarB2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSidebarB2Tests.swift; sourceTree = "<group>"; };
+		FFA1700000000000000000E1 /* FFSidebarSwiftUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSidebarSwiftUITests.swift; sourceTree = "<group>"; };
 		FFB2A1000000000000000004 /* FFMainWindowMetricsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFMainWindowMetricsTests.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000004 /* WindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowCoordinator.swift; sourceTree = "<group>"; };
 		FFB1C0000000000000000006 /* FeatureCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureCoordinator.swift; sourceTree = "<group>"; };
@@ -354,6 +676,7 @@
 		FFB1A5000000000000000006 /* FFSettingsToolTabTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFSettingsToolTabTests.swift; sourceTree = "<group>"; };
 		FFB1A4000000000000000004 /* FFPaneContentHostViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneContentHostViewTests.swift; sourceTree = "<group>"; };
 		FFB1A2000000000000000004 /* FFChromeIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFChromeIconTests.swift; sourceTree = "<group>"; };
+		FFAA01000000000000000001 /* FFV081ContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFV081ContractTests.swift; sourceTree = "<group>"; };
 		FFB1A1000000000000000002 /* FFDeploymentTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDeploymentTargetTests.swift; sourceTree = "<group>"; };
 		FFB0A4000000000000000004 /* FFDirectoryServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDirectoryServiceTests.swift; sourceTree = "<group>"; };
 		FFD400010000000000000001 /* FFDragGeometryCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDragGeometryCacheTests.swift; sourceTree = "<group>"; };
@@ -368,14 +691,18 @@
 		FFB000010000000000000001 /* FFTagRemovalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagRemovalSheet.swift; sourceTree = "<group>"; };
 		FFA100010000000000000001 /* TagIndexStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagIndexStore.swift; sourceTree = "<group>"; };
 		FFA100020000000000000002 /* FFTagColorPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTagColorPalette.swift; sourceTree = "<group>"; };
-		FFA100030000000000000003 /* ColorPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPicker.swift; sourceTree = "<group>"; };
-		FFA100040000000000000004 /* ColorPickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPickerViewController.swift; sourceTree = "<group>"; };
-		FFA100050000000000000005 /* ColorCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorCell.swift; sourceTree = "<group>"; };
-		FFA100060000000000000006 /* ColorButtonCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorButtonCell.swift; sourceTree = "<group>"; };
-		FFA100070000000000000007 /* NSColor+Colors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSColor+Colors.swift"; sourceTree = "<group>"; };
 		FF8000010000000000000001 /* Icons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Icons; sourceTree = "<group>"; };
 		FFFB00010000000000000001 /* zh-Hans.lproj */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "zh-Hans.lproj"; sourceTree = "<group>"; };
 		FF8000030000000000000003 /* FFIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFIcon.swift; sourceTree = "<group>"; };
+		FFC900010000000000000001 /* FFMotionTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFMotionTokens.swift; sourceTree = "<group>"; };
+		FFC900020000000000000002 /* FFDeckLayoutMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDeckLayoutMath.swift; sourceTree = "<group>"; };
+		FFC9000200000000000000A2 /* FFDeckContentHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDeckContentHandoff.swift; sourceTree = "<group>"; };
+		FFC9000200000000000000A1 /* FFDeckPresentationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDeckPresentationPolicy.swift; sourceTree = "<group>"; };
+		FFC900030000000000000003 /* FFDockTierContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDockTierContract.swift; sourceTree = "<group>"; };
+		FFC900040000000000000004 /* FFWorkspaceCardKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFWorkspaceCardKind.swift; sourceTree = "<group>"; };
+		FFC9000F0000000000000001 /* FFTopBarContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFTopBarContext.swift; sourceTree = "<group>"; };
+		FFC900050000000000000005 /* FFContextMenuContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFContextMenuContract.swift; sourceTree = "<group>"; };
+		FFDA00020000000000000002 /* FFDropStackStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFDropStackStore.swift; sourceTree = "<group>"; };
 		FF0000100000000000000010 /* FlowFinder */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = FlowFinder; sourceTree = BUILT_PRODUCTS_DIR; };
 		FF0C0D0E0000000000000011 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		FF0000120000000000000012 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -385,6 +712,16 @@
 		FF0000160000000000000016 /* MainWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowController.swift; sourceTree = "<group>"; };
 		FF7400010000000000000001 /* PaneTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTabs.swift; sourceTree = "<group>"; };
 		FF7400030000000000000003 /* MainWindowController+Tabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+Tabs.swift"; sourceTree = "<group>"; };
+		FF7400A0000000000000001A /* MainWindowController+DockOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+DockOverlays.swift"; sourceTree = "<group>"; };
+FF7400A0000000000000002D /* FFObservation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FFObservation.swift"; sourceTree = "<group>"; };
+FF7400A0000000000000002C /* MainWindowController+PaneCoordination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+PaneCoordination.swift"; sourceTree = "<group>"; };
+FF7400A0000000000000002B /* MainWindowController+WindowChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+WindowChrome.swift"; sourceTree = "<group>"; };
+FF7400A0000000000000002A /* MainWindowController+FileOps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+FileOps.swift"; sourceTree = "<group>"; };
+		B8BBDCE3373898D7F7454220 /* ExpandableDetailsBar+Setup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ExpandableDetailsBar+Setup.swift"; sourceTree = "<group>"; };
+		B82F04A6C3B91A3463B60A6A /* ExpandableDetailsBar+Layout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ExpandableDetailsBar+Layout.swift"; sourceTree = "<group>"; };
+		B866AF25A64E55F01FD9C5C9 /* ExpandableDetailsBar+Fields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ExpandableDetailsBar+Fields.swift"; sourceTree = "<group>"; };
+		B806BA6A2DFF58B86CE857F8 /* ExpandableDetailsBar+Inspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ExpandableDetailsBar+Inspector.swift"; sourceTree = "<group>"; };
+		B8E19651E045F9ED6BE8DA36 /* ExpandableDetailsBar+AICommandBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ExpandableDetailsBar+AICommandBar.swift"; sourceTree = "<group>"; };
 		FF0000170000000000000017 /* FileEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileEntry.swift; sourceTree = "<group>"; };
 		FF0000190000000000000019 /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridge.swift; sourceTree = "<group>"; };
 		FF00001A000000000000001A /* FFIFunctions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFIFunctions.swift; sourceTree = "<group>"; };
@@ -421,7 +758,6 @@
 		FF000000000000000020005A /* FFScroller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFScroller.swift; sourceTree = "<group>"; };
 		FF000000000000000020003E /* BatchRenameWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchRenameWindowController.swift; sourceTree = "<group>"; };
 		FF0000000000000000200042 /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
-		FF0000000000000000200044 /* FFGlassView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFGlassView.swift; sourceTree = "<group>"; };
 		FF0000000000000000200046 /* FFModalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFModalSheet.swift; sourceTree = "<group>"; };
 		FF0000000000000000200048 /* SettingsSectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSectionView.swift; sourceTree = "<group>"; };
 		FF000000000000000020004A /* SearchFilterSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchFilterSidebar.swift; sourceTree = "<group>"; };
@@ -431,19 +767,28 @@
 		FF0000000000000020000001 /* FFCreateTagDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCreateTagDialog.swift; sourceTree = "<group>"; };
 		FF0000000000000000200054 /* DeleteConfirmDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteConfirmDialog.swift; sourceTree = "<group>"; };
 		FF0000000000000000200056 /* ConnectServerDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectServerDialog.swift; sourceTree = "<group>"; };
+		AA55C0DE0000000000000052 /* FFNetworkMount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFNetworkMount.swift; sourceTree = "<group>"; };
 		FF0000000000000000200064 /* FFLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFLog.swift; sourceTree = "<group>"; };
 		FF0000000000000000200066 /* FFCommon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFCommon.swift; sourceTree = "<group>"; };
 		FF0000000000000000200076 /* FFPaneActionsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPaneActionsController.swift; sourceTree = "<group>"; };
 		FF2000020000000000000002 /* SidebarFavoritesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarFavoritesStore.swift; sourceTree = "<group>"; };
+		FF1A00020000000000000002 /* FFIconInk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFIconInk.swift; sourceTree = "<group>"; };
 		FF5000020000000000000002 /* FFStandardLocationIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFStandardLocationIcon.swift; sourceTree = "<group>"; };
 		FF7000020000000000000002 /* FFErrorText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFErrorText.swift; sourceTree = "<group>"; };
 		FF7100020000000000000002 /* FFStartupPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFStartupPath.swift; sourceTree = "<group>"; };
 		FF6000020000000000000002 /* TagCountService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagCountService.swift; sourceTree = "<group>"; };
 		FF3000020000000000000002 /* FFComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFComponents.swift; sourceTree = "<group>"; };
-		FF0000000000000000200068 /* SquircleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SquircleView.swift; sourceTree = "<group>"; };
 		FF000000000000000020006C /* FFFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFormat.swift; sourceTree = "<group>"; };
 		FF00000000000000002000A2 /* FFMiniThumbnailStackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFMiniThumbnailStackView.swift; sourceTree = "<group>"; };
 		FF1000290000000000000029 /* ContentIndexBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentIndexBridge.swift; sourceTree = "<group>"; };
+		FF513FEAB5EB9C8473A3CD51 /* FFContentExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFContentExtractor.swift; sourceTree = "<group>"; };
+		FF53A1C4D2E5B60718A9F301 /* FFPlanDiffCompiler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPlanDiffCompiler.swift; sourceTree = "<group>"; };
+		FF54A1C4D2E5B60718A9F401 /* FFKeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFKeychainStore.swift; sourceTree = "<group>"; };
+		FF54A1C4D2E5B60718A9F403 /* FFThirdPartyAIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFThirdPartyAIClient.swift; sourceTree = "<group>"; };
+		FF55A1C4D2E5B60718A9F501 /* FFPluginSDK.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPluginSDK.swift; sourceTree = "<group>"; };
+		FF55A1C4D2E5B60718A9F503 /* FFPluginHostManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFPluginHostManager.swift; sourceTree = "<group>"; };
+		FF53A1C4D2E5B60718A9F303 /* FFQuickOrganizeRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFQuickOrganizeRouter.swift; sourceTree = "<group>"; };
+		FF5137B956622422B1574240 /* FFLocalEmbeddingEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFLocalEmbeddingEngine.swift; sourceTree = "<group>"; };
 		FF1000300000000000000030 /* MainWindowController+MenuActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+MenuActions.swift"; sourceTree = "<group>"; };
 		FF1000200000000000000020 /* FlowFinderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowFinderTests.swift; sourceTree = "<group>"; };
 		FF1000210000000000000021 /* ContentIndexBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentIndexBridgeTests.swift; sourceTree = "<group>"; };
@@ -477,6 +822,14 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA106000000000000000001 /* SwiftTerm in Frameworks */,
+				AAA108000000000000000001 /* KeyboardShortcuts in Frameworks */,
+				AAA108000000000000000011 /* Defaults in Frameworks */,
+				AAA10A000000000000000001 /* Sparkle in Frameworks */,
+				AAB100000000000000000023 /* MLX in Frameworks */,
+				AAA107000000000000000001 /* STTextView in Frameworks */,
+				AAA107000000000000000011 /* STTextView-Plugin-Neon in Frameworks */,
+				AAA107000000000000000021 /* Textual in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -507,9 +860,10 @@
 				FF0000420000000000000042 /* UI */,
 				FF0000430000000000000043 /* Model */,
 				FF0000440000000000000044 /* Bridge */,
+				FF510A9FADE4EE36FDFEB249 /* AI */,
+				FF5600000000000000000A01 /* Plugins */,
 				FFB0A3000000000000000005 /* Service */,
 				FF0000450000000000000045 /* Resources */,
-				FFA000010000000000000001 /* Libraries */,
 				FF0000000000000000300001 /* Assets.xcassets */,
 			);
 			path = FlowFinder;
@@ -545,15 +899,41 @@
 		FF0000420000000000000042 /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				FFBBF920140DD121EDCCE0F3 /* FFQATourRunner.swift */,
+				FF08082E5A5D3A5684A0DA3C /* FFSidebarResizeHandle.swift */,
+				FF8CE0FC4217E535ABAD57A9 /* FFSidebarResizeHandle.swift */,
+				FF195A8C26523084E167944B /* MainWindowController+SelfTests.swift */,
+				FFC9235AE60B499F1E7BDB9C /* MainWindowController+CardOverview.swift */,
+				FF6B1D41B0E22C4CDC9084D7 /* FFCardTrailingControlsView.swift */,
+				FF1A2B3C4D5E6F708192A3B4 /* FFCardFolderOpsCluster.swift */,
+				FFF1D5F15B6EB841F1572F82 /* FFCardPluginPillSlot.swift */,
+				FF7CD8CB88220020B27BF2FA /* FFCardPluginSlotStore.swift */,
+				FF53EC9E3005605E06D1AA94 /* FFDockActionCatalog.swift */,
+				FF95CD277EE338148098D724 /* FFCardHeaderTier.swift */,
+				FF0A11B2C3D4E5F607182930 /* MainWindowController+TopBarNavigation.swift */,
+				FF1F6CCDB4437539501C197D /* FFFolderMenuFactory.swift */,
+				FFD9CB0137C84BC5DE9F88DC /* FFGlassPillCapsule.swift */,
+				FFFBBB20FAF3B8E2AFA1DD6F /* FFGlassOrbButton.swift */,
 				FF0000140000000000000014 /* FileListView.swift */,
 				FF0000B0000000000000000B /* ConflictResolver.swift */,
 				FF0000150000000000000015 /* SidebarView.swift */,
 				FF000000000000000020003A /* BreadcrumbBar.swift */,
 				FF000000000000000020005A /* FFScroller.swift */,
+				FFA1000100000000000000C2 /* FFOverlayScrollView.swift */,
 				FF000000000000000020003E /* BatchRenameWindowController.swift */,
 				FF0000160000000000000016 /* MainWindowController.swift */,
 				FF7400010000000000000001 /* PaneTabs.swift */,
 				FF7400030000000000000003 /* MainWindowController+Tabs.swift */,
+				FF7400A0000000000000001A /* MainWindowController+DockOverlays.swift */,
+				FF7400A0000000000000002D /* FFObservation.swift */,
+				FF7400A0000000000000002C /* MainWindowController+PaneCoordination.swift */,
+				FF7400A0000000000000002B /* MainWindowController+WindowChrome.swift */,
+				FF7400A0000000000000002A /* MainWindowController+FileOps.swift */,
+				B8BBDCE3373898D7F7454220 /* ExpandableDetailsBar+Setup.swift */,
+				B82F04A6C3B91A3463B60A6A /* ExpandableDetailsBar+Layout.swift */,
+				B866AF25A64E55F01FD9C5C9 /* ExpandableDetailsBar+Fields.swift */,
+				B806BA6A2DFF58B86CE857F8 /* ExpandableDetailsBar+Inspector.swift */,
+				B8E19651E045F9ED6BE8DA36 /* ExpandableDetailsBar+AICommandBar.swift */,
 							FF000000000000000020001C /* AppearanceSettingsView.swift */,
 				FF000000000000000020003C /* ExpandableDetailsBar.swift */,
 				FFFD00010000000000000001 /* FFToolsBar.swift */,
@@ -570,8 +950,9 @@
 				FF0000000000000000200034 /* TaskPanelWindowController.swift */,
 				FF0000000000000000200036 /* TaskProgressBar.swift */,
 				FF0000000000000000200042 /* DesignTokens.swift */,
-				FF0000000000000000200044 /* FFGlassView.swift */,
 				FF0000000000000000200046 /* FFModalSheet.swift */,
+				AA55C0DE0000000000000072 /* FFChoiceSheet.swift */,
+				AA55C0DE0000000000000082 /* FFDesignTokens.swift */,
 				FF0000000000000000200048 /* SettingsSectionView.swift */,
 				FF000000000000000020004A /* SearchFilterSidebar.swift */,
 				FF000000000000000020004C /* DuplicateGroupView.swift */,
@@ -580,29 +961,70 @@
 				FF0000000000000020000001 /* FFCreateTagDialog.swift */,
 				FF0000000000000000200054 /* DeleteConfirmDialog.swift */,
 				FF0000000000000000200056 /* ConnectServerDialog.swift */,
+				AA55C0DE0000000000000052 /* FFNetworkMount.swift */,
 				FF0000000000000000200066 /* FFCommon.swift */,
 				FF0000000000000000200076 /* FFPaneActionsController.swift */,
 				FF2000020000000000000002 /* SidebarFavoritesStore.swift */,
+				FF1A00020000000000000002 /* FFIconInk.swift */,
 				FF5000020000000000000002 /* FFStandardLocationIcon.swift */,
 				FF7000020000000000000002 /* FFErrorText.swift */,
 				FF7100020000000000000002 /* FFStartupPath.swift */,
 				FF6000020000000000000002 /* TagCountService.swift */,
 				FF3000020000000000000002 /* FFComponents.swift */,
-				FF0000000000000000200068 /* SquircleView.swift */,
 				FF000000000000000020006C /* FFFormat.swift */,
 				FF1000300000000000000030 /* MainWindowController+MenuActions.swift */,
 				FF8000030000000000000003 /* FFIcon.swift */,
+				FFC900010000000000000001 /* FFMotionTokens.swift */,
 				FFA100020000000000000002 /* FFTagColorPalette.swift */,
 				FFC000010000000000000001 /* FFPillButton.swift */,
+				FFDB00020000000000000002 /* FFDropStackView.swift */,
+				FFDD00020000000000000002 /* FFDynamicContextMenuBuilder.swift */,
 				FF620001 /* FFR1Metrics.swift */,
 				FF620003 /* FFHeroHeaderView.swift */,
-				FF620007 /* FFWindowChromeBar.swift */,
+				FFB2B2000000000000000001 /* FFCircleIconButton.swift */,
+				FFB2B2000000000000000005 /* FFPillRail.swift */,
+				FFB2B2000000000000000011 /* FFWorkspaceCardView.swift */,
+				FFB2B2000000000000000013 /* FFCardOverviewOverlayView.swift */,
+				FFB2B2000000000000000015 /* FFCardDeckStageController.swift */,
+				FFC9000200000000000000A2 /* FFDeckContentHandoff.swift */,
+				FFEA42020000000000000A02 /* FFTerminalDrawerView.swift */,
+				FFEAC0060000000000000006 /* FFTextEditorCardView.swift */,
+				FFEAC0040000000000000004 /* FFSettingsCardView.swift */,
+				FF56B2D5E3F6C71829BA0501 /* FFPluginCenterCardView.swift */,
+				FF56B2D5E3F6C71829BA0503 /* FFPluginCenterToolPage.swift */,
+				FFEAC0020000000000000002 /* FFDedupCardView.swift */,
+				FFB2B2000000000000000017 /* FFDeckTrackMath.swift */,
+				FFB2B2000000000000000021 /* FFWindowFactory.swift */,
+				FF1C00020000000000000001 /* FFCardTransferAffordance.swift */,
+				FF1D00020000000000000001 /* FFCardHeaderScrollState.swift */,
+				FF1D00040000000000000001 /* FFBottomDockInspectorView.swift */,
+				AA5800010000000000000002 /* FFShortcutBridge.swift */,
+				AA5A00010000000000000002 /* FFUpdater.swift */,
+				AA5800010000000000000012 /* FFPreferences.swift */,
+				FFEE000100000000000000B2 /* FFUnifiedBottomDockView.swift */,
+				AA5500010000000000000002 /* FFContinuousCorner.swift */,
+				AA55C0DE0000000000000002 /* FFCardOptics.swift */,
+				AA55C0DE0000000000000012 /* FFCardLockPolicy.swift */,
+				AA55C0DE0000000000000014 /* MainWindowController+PaneSlots.swift */,
+				AA55C0DE0000000000000022 /* FFDeckGhostSlotView.swift */,
+				AA55C0DE0000000000000024 /* MainWindowController+PillDrop.swift */,
+				FFA1700000000000000000F7 /* MainWindowController+TopBarSearch.swift */,
+				AA55C0DE000000000000002A /* MainWindowController+CardSets.swift */,
+				AA55C0DE000000000000002C /* FFLiquidGlassStyle.swift */,
+				AA55C0DE000000000000002E /* FFSettingsQuickPopover.swift */,
+				AA55C0DE0000000000000042 /* FFAppearancePreviewPicker.swift */,
+				AA55C0DE0000000000000062 /* FFSMBManagerPanelView.swift */,
+				AA55C0DE0000000000000026 /* FFCardSnapshotCache.swift */,
+				FF1E000200000000000001 /* FFBatchRenameSwiftUIView.swift */,
+				FF1E000400000000000001 /* FFQuickOrganizeSwiftUIView.swift */,
 				FFC100010000000000000001 /* FFPermissionGate.swift */,
 				FFC200010000000000000001 /* FFPaneDrag.swift */,
 				FFD100010000000000000001 /* FFDropResolver.swift */,
 				FFD300010000000000000001 /* FFDragGeometryCache.swift */,
 				FFD700010000000000000001 /* FFDragOverlay.swift */,
 				FFE100010000000000000001 /* FFVisualTokens.swift */,
+				FFE2B0002000000000000002 /* FFFolderSyncCardView.swift */,
+				FFE2C0002000000000000002 /* FFFolderSyncToolPage.swift */,
 				FFF400010000000000000001 /* FFDetailsLayout.swift */,
 				FFE100030000000000000003 /* FFContrast.swift */,
 				FFE100050000000000000005 /* FFKeyboardContract.swift */,
@@ -622,7 +1044,6 @@
 				FFEB00050000000000000005 /* TaskCoordinator.swift */,
 				FFEB00070000000000000007 /* SidebarCoordinator.swift */,
 				FFEB00090000000000000009 /* WindowShellCoordinator.swift */,
-				FFEF00010000000000000001 /* FFToolbarPreferences.swift */,
 				FFEF00030000000000000003 /* FFGlowSpec.swift */,
 				FFEC00010000000000000001 /* FFDestructivePolicy.swift */,
 				FFEC00030000000000000003 /* FFShortcutSettings.swift */,
@@ -637,17 +1058,51 @@
 				FFB1A2000000000000000002 /* FFChromeIcon.swift */,
 				FFB1A4000000000000000002 /* FFPaneContentHostView.swift */,
 				FFB1A5000000000000000002 /* FFSettingsToolPage.swift */,
+				FFB1D0000000000000000002 /* FFDuplicateScanToolPage.swift */,
+				FFB1D3000000000000000002 /* FFWelcomeToolPage.swift */,
+				FFB1D2000000000000000002 /* FFPreviewToolPage.swift */,
+				FFB1D1000000000000000002 /* FFTaskCenterToolPage.swift */,
 				FFB1A6000000000000000004 /* FFGlassShell.swift */,
 				FFB2A1000000000000000002 /* FFMainWindowMetrics.swift */,
 				FFB2A3000000000000000004 /* FFPaneTitleHeaderView.swift */,
 				FFB2A5000000000000000002 /* FFTagChipView.swift */,
 				FFB2A3000000000000000006 /* MainWindowController+TitleHeader.swift */,
+				FFE2B0050000000000000002 /* MainWindowController+FinderParity.swift */,
 				FFB1A5000000000000000004 /* MainWindowController+ToolTabs.swift */,
 				FFB300000000000000000005 /* FFTagManagerPage.swift */,
 				FFB300000000000000000007 /* FFTagManagerSheets.swift */,
 				FFB310000000000000000007 /* FFSmartFolderSheets.swift */,
 				FFB000010000000000000001 /* FFTagRemovalSheet.swift */,
-				FFP900000000000000000004 /* FFOrganizeSheetController.swift */,
+				FFA170000000000000000001 /* FFSwiftUICardHost.swift */,
+				FFA170000000000000000002 /* FFSettingsCardSwiftUIView.swift */,
+				FFA1700000000000000000J2 /* FFTaskCenterCardSwiftUIView.swift */,
+				FFA1700000000000000000H2 /* FFDedupThumbnailLoader.swift */,
+				FFA1700000000000000000G2 /* FFCardGlassKit.swift */,
+				FFA1700000000000000000E2 /* FFNewCardStartSwiftUIView.swift */,
+				FFA1700000000000000000F1 /* FFSearchCardSwiftUIView.swift */,
+				FFA1700000000000000000F5 /* FFTopBarSearchDropdownSwiftUIView.swift */,
+				FFA170000000000000000003 /* FFPluginCenterSwiftUIView.swift */,
+				FFA170000000000000000004 /* FFFolderSyncSwiftUIView.swift */,
+				FFA170000000000000000005 /* FFDedupCardSwiftUIView.swift */,
+				FFA170000000000000000006 /* FFCardOverviewSwiftUIView.swift */,
+				FFA1700000000000000000A1 /* FFSwiftUIDesign.swift */,
+				FFA1700000000000000000A2 /* FFTopBarClustersSwiftUIView.swift */,
+				FFA1700000000000000000A3 /* FFTopBarClustersHostingView.swift */,
+				FFA1700000000000000000B1 /* FFPillRailGeometry.swift */,
+				FFA1700000000000000000B2 /* FFPillRailSwiftUIView.swift */,
+				FFA1700000000000000000B3 /* FFPillHitView.swift */,
+				FFA1700000000000000000B4 /* FFPillRailHostingView.swift */,
+				AA55C0DE0000000000000032 /* FFTaskRingButton.swift */,
+				AA55C0DE0000000000000034 /* FFTaskPopoverSwiftUIView.swift */,
+				FFA1710000000000000000C1 /* FFBottomDockViewModel.swift */,
+				FFA1710000000000000000C2 /* FFBottomDockSwiftUIView.swift */,
+				FFA1710000000000000000C3 /* FFBottomDockHostingView.swift */,
+				FFA1710000000000000000C4 /* FFBottomDockSlotMath.swift */,
+				FFA1710000000000000000D1 /* FFSidebarGeometry.swift */,
+				FFA1710000000000000000D2 /* FFSidebarViewModel.swift */,
+				FFA1710000000000000000D3 /* FFSidebarSwiftUIView.swift */,
+				FFA1710000000000000000D4 /* FFSidebarHostingView.swift */,
+				FFA170000000000000000007 /* FFCardOverviewSwiftUIHostingView.swift */,
 		);
 		path = UI;
 		sourceTree = "<group>";
@@ -655,6 +1110,7 @@
 		FF0000430000000000000043 /* Model */ = {
 			isa = PBXGroup;
 			children = (
+				FF2FA9A75ADDF78418C2CBF2 /* FFAppKeysAndNotifications.swift */,
 				FF0000170000000000000017 /* FileEntry.swift */,
 				FFP900000000000000000002 /* FFOrganizePlanner.swift */,
 				FFB0A2000000000000000004 /* FFTabMergePolicy.swift */,
@@ -662,6 +1118,17 @@
 				FFB1A3000000000000000004 /* FFToolTabPlacementPolicy.swift */,
 				FFB1A6000000000000000002 /* FFChromeVisibility.swift */,
 				FFB2A6000000000000000002 /* FFDockLayoutPolicy.swift */,
+				FFC900020000000000000002 /* FFDeckLayoutMath.swift */,
+				FFC9000200000000000000A1 /* FFDeckPresentationPolicy.swift */,
+				FFC900030000000000000003 /* FFDockTierContract.swift */,
+				FFC900040000000000000004 /* FFWorkspaceCardKind.swift */,
+				FFC9000F0000000000000001 /* FFTopBarContext.swift */,
+				FFA17B0000000000000000B2 /* FFOpenSourceCredits.swift */,
+				FFC900050000000000000005 /* FFContextMenuContract.swift */,
+				FFEA44020000000000000A02 /* FFRenameDiff.swift */,
+				FFE2B0020000000000000002 /* FFDuplicateNaming.swift */,
+				FFEAC0080000000000000008 /* FFTextFilePolicy.swift */,
+				FFDA00020000000000000002 /* FFDropStackStore.swift */,
 				FFB2A2000000000000000002 /* FFSidebarDevicePolicy.swift */,
 				FFB2A3000000000000000002 /* FFTitleHeaderPolicy.swift */,
 							FF0000000000000000200012 /* PaneState.swift */,
@@ -674,8 +1141,35 @@
 				FF0000000000000000200018 /* TaskInfo.swift */,
 				FF000000000000000020001A /* VolumeInfo.swift */,
 				FFA100010000000000000001 /* TagIndexStore.swift */,
+				AA55C0DE0000000000000028 /* FFSavedCardSetStore.swift */,
 );
 			path = Model;
+			sourceTree = "<group>";
+		};
+		FF510A9FADE4EE36FDFEB249 /* AI */ = {
+			isa = PBXGroup;
+			children = (
+				FF513FEAB5EB9C8473A3CD51 /* FFContentExtractor.swift */,
+				FF53A1C4D2E5B60718A9F301 /* FFPlanDiffCompiler.swift */,
+				FF54A1C4D2E5B60718A9F401 /* FFKeychainStore.swift */,
+				FF54A1C4D2E5B60718A9F403 /* FFThirdPartyAIClient.swift */,
+				FF53A1C4D2E5B60718A9F303 /* FFQuickOrganizeRouter.swift */,
+				FF5137B956622422B1574240 /* FFLocalEmbeddingEngine.swift */,
+				AAB100000000000000000002 /* FFSemanticEmbeddingBackend.swift */,
+			);
+			path = AI;
+			sourceTree = "<group>";
+		};
+		FF5600000000000000000A01 /* Plugins */ = {
+			isa = PBXGroup;
+			children = (
+				FF55A1C4D2E5B60718A9F501 /* FFPluginSDK.swift */,
+				FF55A1C4D2E5B60718A9F503 /* FFPluginHostManager.swift */,
+				FFA1700000000000000000F3 /* FFSearchExtensionRegistry.swift */,
+				FFA17A0000000000000000A0 /* FFPluginRegistry.swift */,
+				FFA17A0000000000000000A2 /* FFBuiltinPlugins.swift */,
+			);
+			path = Plugins;
 			sourceTree = "<group>";
 		};
 		FF0000440000000000000044 /* Bridge */ = {
@@ -716,28 +1210,14 @@
 				FFB0A3000000000000000004 /* FFCopyUndo.swift */,
 				FFB0A4000000000000000002 /* FFDirectoryService.swift */,
 				FFB400000000000000000001 /* FFVolumesFSEventsWatcher.swift */,
+				FFE000020000000000000002 /* FFFolderSyncService.swift */,
+				FFE2A0002000000000000002 /* FFArchiveService.swift */,
+				FFE2B0030000000000000002 /* FFAliasHelper.swift */,
+				FFE2B0040000000000000002 /* FFFolderSizeCalculator.swift */,
+				FFE2B0010000000000000002 /* FFOpenWithHelper.swift */,
+				FFEA43020000000000000A02 /* FFFileAttributesService.swift */,
 			);
 			path = Service;
-			sourceTree = "<group>";
-		};
-		FFA000010000000000000001 /* Libraries */ = {
-			isa = PBXGroup;
-			children = (
-				FFA000020000000000000002 /* macColorPicker */,
-			);
-			path = Libraries;
-			sourceTree = "<group>";
-		};
-		FFA000020000000000000002 /* macColorPicker */ = {
-			isa = PBXGroup;
-			children = (
-				FFA100030000000000000003 /* ColorPicker.swift */,
-				FFA100040000000000000004 /* ColorPickerViewController.swift */,
-				FFA100050000000000000005 /* ColorCell.swift */,
-				FFA100060000000000000006 /* ColorButtonCell.swift */,
-				FFA100070000000000000007 /* NSColor+Colors.swift */,
-			);
-			path = macColorPicker;
 			sourceTree = "<group>";
 		};
 		FF0000620000000000000062 /* Products */ = {
@@ -752,6 +1232,8 @@
 		FF10002B000000000000002B /* FlowFinderTests */ = {
 			isa = PBXGroup;
 			children = (
+				FF52F61A10CA1A3BA5962097 /* FFPlan08DecouplingAndFixesTests.swift */,
+				FFD0BA11D1464DBAFA324EB1 /* FFPlan09P0AndCardHeaderTests.swift */,
 				FF1000200000000000000020 /* FlowFinderTests.swift */,
 				FF1000210000000000000021 /* ContentIndexBridgeTests.swift */,
 				FF1000220000000000000022 /* PaneStateDeleteFilterTests.swift */,
@@ -777,6 +1259,9 @@
 				FFE800030000000000000003 /* FFPerformancePolicyTests.swift */,
 				FFE900070000000000000007 /* FFToolRegistryTests.swift */,
 				FFEA00030000000000000003 /* FFTaskServiceTests.swift */,
+				FFEA00050000000000000005 /* FFN06DockTaskAppearanceTests.swift */,
+				FFEA00070000000000000007 /* FFNetworkMountTests.swift */,
+				FFEA00090000000000000009 /* FFN07ModalTokenTests.swift */,
 				FFEB000B000000000000000B /* FFShellCoordinatorTests.swift */,
 				FFEC00050000000000000005 /* FFDestructivePolicyTests.swift */,
 				FFEC00070000000000000007 /* FFShortcutSettingsTests.swift */,
@@ -793,6 +1278,24 @@
 				FFF300010000000000000001 /* FFDetailsLayoutTests.swift */,
 				FFFC00010000000000000001 /* FFDetailsBarV2Tests.swift */,
 				FFFE00010000000000000001 /* FFToolsBarV2Tests.swift */,
+				FFAD00020000000000000002 /* FFAICommandBarV081Tests.swift */,
+				FFDC00020000000000000002 /* FFSidebarDropStackV081Tests.swift */,
+				FFDE00020000000000000002 /* FFContextMenuScenesV081Tests.swift */,
+				FFDF00020000000000000002 /* FFTaskSchedulerFFIV081Tests.swift */,
+				FFEA45020000000000000A02 /* FFTerminalRenameV081Tests.swift */,
+				FFEAC00A000000000000000A /* FFCardEditingV081Tests.swift */,
+				FFA17C0000000000000000D4 /* FFLiquidGlassCardsSmokeTests.swift */,
+				FFE2B0060000000000000002 /* FFFinderCoreParityV081Tests.swift */,
+				FFA17C0000000000000000C4 /* FFSpecialCardsAndPluginsSmokeTests.swift */,
+				FFF020010000000000000001 /* FFK03VisualEvidenceTests.swift */,
+				FFEAD2000000000000000001 /* FlowFinderUITreeAuditTests.swift */,
+				FFEAD4000000000000000001 /* FFInteractionProbeTests.swift */,
+				FF520C904269E2279F8AB7CD /* FFHybridSearchV081Tests.swift */,
+				FF53B2D5E3F6C71829BA0401 /* FFQuickOrganizeV081Tests.swift */,
+				FF54B2D5E3F6C71829BA0405 /* FFThirdPartyAIKeychainV081Tests.swift */,
+				FF56C3E6F4A7D8293BCB0601 /* FFPluginSDKV081Tests.swift */,
+				FF56D4F7A5B8E93A4CDC0701 /* FFReleaseGateV081Tests.swift */,
+				FFE2D0002000000000000002 /* FFFolderSyncArchiveV081Tests.swift */,
 				FF610001 /* FFDetailsDockRedesignTests.swift */,
 				FF620005 /* FFR1LayoutSpecTests.swift */,
 				FFF500010000000000000001 /* FFSearchEmptyStateTests.swift */,
@@ -808,11 +1311,29 @@
 				FFB0A4000000000000000004 /* FFDirectoryServiceTests.swift */,
 				FFB1A1000000000000000002 /* FFDeploymentTargetTests.swift */,
 				FFB1A2000000000000000004 /* FFChromeIconTests.swift */,
+				FFAA01000000000000000001 /* FFV081ContractTests.swift */,
+				FFB2B3000000000000000001 /* FFTopBarV081Tests.swift */,
+				FFB2B3000000000000000010 /* FFBottomDockSwiftUITests.swift */,
+				FFB2B3000000000000000003 /* FFCardDeckV081Tests.swift */,
+				FFB2B3000000000000000005 /* FFCardDragV081Tests.swift */,
+				FF1D00060000000000000001 /* FFBottomDockE081Tests.swift */,
+				FFA20001000000000000FF04 /* FFStandardLocationIconTests.swift */,
+				AA5800020000000000000002 /* FFPreferencesTests.swift */,
+				AA5A00020000000000000002 /* FFUpdaterTests.swift */,
+				AAB100000000000000000012 /* FFSemanticBackendTests.swift */,
+				FFA20001000000000000FF02 /* FFUnifiedBottomDockTests.swift */,
+				FF1E000600000000000001 /* FFBatchRenameE081Tests.swift */,
+				FF1E000800000000000001 /* FFQuickOrganizeE081Tests.swift */,
+				FF1D00080000000000000001 /* FFSidebarInteractionE081Tests.swift */,
+				FFA1710000000000000000C5 /* FFBottomDockSlotMathTests.swift */,
+				FFB2B30000000000000000B2 /* FFDeckTakeoverTests.swift */,
+				FFB2B3000000000000000101 /* FFWindowInteractionSmokeTests.swift */,
 				FFB1A4000000000000000004 /* FFPaneContentHostViewTests.swift */,
 				FFB1A5000000000000000006 /* FFSettingsToolTabTests.swift */,
 				FFB1A6000000000000000006 /* FFGlassShellTests.swift */,
 				FFB2A1000000000000000004 /* FFMainWindowMetricsTests.swift */,
 				FFB2A2000000000000000004 /* FFSidebarB2Tests.swift */,
+				FFA1700000000000000000E1 /* FFSidebarSwiftUITests.swift */,
 				FFB2A3000000000000000008 /* FFTitleHeaderTests.swift */,
 				FFB2A4000000000000000002 /* FFColumnAdaptivePolicyTests.swift */,
 				FFB2A5000000000000000004 /* FFTagChipViewTests.swift */,
@@ -845,6 +1366,16 @@
 			dependencies = (
 			);
 			name = FlowFinder;
+			packageProductDependencies = (
+				AAA106000000000000000002 /* SwiftTerm */,
+				AAA108000000000000000002 /* KeyboardShortcuts */,
+				AAA108000000000000000012 /* Defaults */,
+				AAA10A000000000000000002 /* Sparkle */,
+				AAB100000000000000000022 /* MLX */,
+				AAA107000000000000000002 /* STTextView */,
+				AAA107000000000000000012 /* STTextView-Plugin-Neon */,
+				AAA107000000000000000022 /* Textual */,
+			);
 			productName = FlowFinder;
 			productReference = FF0000100000000000000010 /* FlowFinder */;
 			productType = "com.apple.product-type.application";
@@ -898,6 +1429,16 @@
 				Base,
 			);
 			mainGroup = FF0000300000000000000030;
+			packageReferences = (
+				AAA106000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				AAA108000000000000000003 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */,
+				AAA108000000000000000013 /* XCRemoteSwiftPackageReference "Defaults" */,
+				AAA10A000000000000000003 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				AAB100000000000000000021 /* XCRemoteSwiftPackageReference "mlx-swift" */,
+				AAA107000000000000000003 /* XCRemoteSwiftPackageReference "STTextView" */,
+				AAA107000000000000000013 /* XCRemoteSwiftPackageReference "STTextView-Plugin-Neon" */,
+				AAA107000000000000000023 /* XCRemoteSwiftPackageReference "textual" */,
+			);
 			productRefGroup = FF0000620000000000000062 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -970,9 +1511,43 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FF814DC60055AA8F0D9DC6F8 /* FFQATourRunner.swift in Sources */,
+				FF8C5D60F7B5CEF1B9A05C38 /* FFSidebarResizeHandle.swift in Sources */,
+				FF335D6251BFE86A7189F5D0 /* FFSidebarResizeHandle.swift in Sources */,
+				FF210741C38DA49CFEFC96E3 /* FFAppKeysAndNotifications.swift in Sources */,
+				FFC5EA166A7067265DB51ADA /* MainWindowController+SelfTests.swift in Sources */,
+				FFB8036B90E8D2040A0C1BE3 /* MainWindowController+CardOverview.swift in Sources */,
+				FFAEBD456094A3798CA3ABB3 /* FFCardTrailingControlsView.swift in Sources */,
+				FF1A2B3C4D5E6F708192A3B5 /* FFCardFolderOpsCluster.swift in Sources */,
+				FFF42614F309EF5B0AE3B5D1 /* FFCardPluginPillSlot.swift in Sources */,
+				FFEAE40DB6BD8207853F9D4A /* FFCardPluginSlotStore.swift in Sources */,
+				FFEC19082ABD46A053D839C6 /* FFDockActionCatalog.swift in Sources */,
+				FF719D679744BE8678053E31 /* FFCardHeaderTier.swift in Sources */,
+				FF0A11B2C3D4E5F607182931 /* MainWindowController+TopBarNavigation.swift in Sources */,
+				FFB25800DC4912FCE9A934DA /* FFFolderMenuFactory.swift in Sources */,
+				FF779338EBE871EA3B2647B0 /* FFGlassPillCapsule.swift in Sources */,
+				FF60DD7863AC856D4D850636 /* FFGlassOrbButton.swift in Sources */,
 				FF0C0D0E0000000000000001 /* main.swift in Sources */,
 				FF8000040000000000000004 /* FFIcon.swift in Sources */,
+				FFC800010000000000000001 /* FFMotionTokens.swift in Sources */,
+				FFC800020000000000000002 /* FFDeckLayoutMath.swift in Sources */,
+				FFC8000200000000000000A2 /* FFDeckContentHandoff.swift in Sources */,
+				FFC8000200000000000000A1 /* FFDeckPresentationPolicy.swift in Sources */,
+				FFC800030000000000000003 /* FFDockTierContract.swift in Sources */,
+				FFC800040000000000000004 /* FFWorkspaceCardKind.swift in Sources */,
+				FFC8000F0000000000000001 /* FFTopBarContext.swift in Sources */,
+				FFA17B0000000000000000B1 /* FFOpenSourceCredits.swift in Sources */,
+				FFC800050000000000000005 /* FFContextMenuContract.swift in Sources */,
+				FFEA44010000000000000A01 /* FFRenameDiff.swift in Sources */,
+				FFDA00010000000000000001 /* FFDropStackStore.swift in Sources */,
 				FFC000020000000000000002 /* FFPillButton.swift in Sources */,
+				FFDB00010000000000000001 /* FFDropStackView.swift in Sources */,
+				FFDD00010000000000000001 /* FFDynamicContextMenuBuilder.swift in Sources */,
+				FFE000010000000000000001 /* FFFolderSyncService.swift in Sources */,
+				FFE2A0001000000000000001 /* FFArchiveService.swift in Sources */,
+				FFEA43010000000000000A01 /* FFFileAttributesService.swift in Sources */,
+				FFE2B0001000000000000001 /* FFFolderSyncCardView.swift in Sources */,
+				FFE2C0001000000000000001 /* FFFolderSyncToolPage.swift in Sources */,
 				FFC100020000000000000002 /* FFPermissionGate.swift in Sources */,
 				FFC200020000000000000002 /* FFPaneDrag.swift in Sources */,
 				FFD100020000000000000002 /* FFDropResolver.swift in Sources */,
@@ -1001,7 +1576,6 @@
 				FFEB00060000000000000006 /* TaskCoordinator.swift in Sources */,
 				FFEB00080000000000000008 /* SidebarCoordinator.swift in Sources */,
 				FFEB000A000000000000000A /* WindowShellCoordinator.swift in Sources */,
-				FFEF00020000000000000002 /* FFToolbarPreferences.swift in Sources */,
 				FFEF00040000000000000004 /* FFGlowSpec.swift in Sources */,
 				FFEC00020000000000000002 /* FFDestructivePolicy.swift in Sources */,
 				FFEC00040000000000000004 /* FFShortcutSettings.swift in Sources */,
@@ -1014,11 +1588,6 @@
 				FFC500040000000000000004 /* FFPaneModeAnimator.swift in Sources */,
 				FFA200010000000000000001 /* TagIndexStore.swift in Sources */,
 				FFA200020000000000000002 /* FFTagColorPalette.swift in Sources */,
-				FFA200030000000000000003 /* ColorPicker.swift in Sources */,
-				FFA200040000000000000004 /* ColorPickerViewController.swift in Sources */,
-				FFA200050000000000000005 /* ColorCell.swift in Sources */,
-				FFA200060000000000000006 /* ColorButtonCell.swift in Sources */,
-				FFA200070000000000000007 /* NSColor+Colors.swift in Sources */,
 				FFB000020000000000000002 /* FFTagRemovalSheet.swift in Sources */,
 				FF0000020000000000000002 /* AppDelegate.swift in Sources */,
 				FF0000040000000000000004 /* FileListView.swift in Sources */,
@@ -1027,6 +1596,16 @@
 				FF0000060000000000000006 /* MainWindowController.swift in Sources */,
 				FF7400020000000000000002 /* PaneTabs.swift in Sources */,
 				FF7400040000000000000004 /* MainWindowController+Tabs.swift in Sources */,
+				1F2E3D4C5B6A7988012345AB /* MainWindowController+DockOverlays.swift in Sources */,
+				1F2E3D4C5B6A7988012345EE /* FFObservation.swift in Sources */,
+				1F2E3D4C5B6A7988012345DD /* MainWindowController+PaneCoordination.swift in Sources */,
+				1F2E3D4C5B6A7988012345CC /* MainWindowController+WindowChrome.swift in Sources */,
+				1F2E3D4C5B6A7988012345BB /* MainWindowController+FileOps.swift in Sources */,
+				A7F103FB9EEBC884128DB9BF /* ExpandableDetailsBar+Setup.swift in Sources */,
+				A73478237B1D88336B3090CA /* ExpandableDetailsBar+Layout.swift in Sources */,
+				A74CBA9E09CB91C47074156A /* ExpandableDetailsBar+Fields.swift in Sources */,
+				A7ACAF93959D7BEAAC6568A1 /* ExpandableDetailsBar+Inspector.swift in Sources */,
+				A73AA07DE5A1C09C6BD1AB9D /* ExpandableDetailsBar+AICommandBar.swift in Sources */,
 				FF0000070000000000000007 /* FileEntry.swift in Sources */,
 				FF0000090000000000000009 /* CoreBridge.swift in Sources */,
 				FF00000A000000000000000A /* FFIFunctions.swift in Sources */,
@@ -1058,14 +1637,16 @@
 				FF0000000000000000200035 /* TaskProgressBar.swift in Sources */,
 				FF0000000000000000200039 /* BreadcrumbBar.swift in Sources */,
 				FF0000000000000000200059 /* FFScroller.swift in Sources */,
+				FFA1000100000000000000C1 /* FFOverlayScrollView.swift in Sources */,
 				FF000000000000000020003B /* ExpandableDetailsBar.swift in Sources */,
 				FFFD00020000000000000002 /* FFToolsBar.swift in Sources */,
 				FF00000000000000002000A1 /* FFMiniThumbnailStackView.swift in Sources */,
 				FF0000000000000000200061 /* FileInfoWindowController.swift in Sources */,
 				FF000000000000000020003D /* BatchRenameWindowController.swift in Sources */,
 				FF0000000000000000200041 /* DesignTokens.swift in Sources */,
-				FF0000000000000000200043 /* FFGlassView.swift in Sources */,
 				FF0000000000000000200045 /* FFModalSheet.swift in Sources */,
+				AA55C0DE0000000000000071 /* FFChoiceSheet.swift in Sources */,
+				AA55C0DE0000000000000081 /* FFDesignTokens.swift in Sources */,
 				FF0000000000000000200047 /* SettingsSectionView.swift in Sources */,
 				FF0000000000000000200049 /* SearchFilterSidebar.swift in Sources */,
 				FF000000000000000020004B /* DuplicateGroupView.swift in Sources */,
@@ -1074,28 +1655,110 @@
 				FF0000000000000020000000 /* FFCreateTagDialog.swift in Sources */,
 				FF0000000000000000200053 /* DeleteConfirmDialog.swift in Sources */,
 				FF0000000000000000200055 /* ConnectServerDialog.swift in Sources */,
+				AA55C0DE0000000000000051 /* FFNetworkMount.swift in Sources */,
 				FF0000000000000000200063 /* FFLog.swift in Sources */,
 				FF0000000000000000200065 /* FFCommon.swift in Sources */,
 				FF0000000000000000200075 /* FFPaneActionsController.swift in Sources */,
 				FF2000010000000000000001 /* SidebarFavoritesStore.swift in Sources */,
+				FF1A00010000000000000001 /* FFIconInk.swift in Sources */,
 				FF5000010000000000000001 /* FFStandardLocationIcon.swift in Sources */,
 				FF7000010000000000000001 /* FFErrorText.swift in Sources */,
 				FF7100010000000000000001 /* FFStartupPath.swift in Sources */,
 				FF6000010000000000000001 /* TagCountService.swift in Sources */,
 				FF620002 /* FFR1Metrics.swift in Sources */,
 				FF620004 /* FFHeroHeaderView.swift in Sources */,
-				FF620008 /* FFWindowChromeBar.swift in Sources */,
+				FFB2B2000000000000000002 /* FFCircleIconButton.swift in Sources */,
+				FFB2B2000000000000000006 /* FFPillRail.swift in Sources */,
+				FFB2B2000000000000000012 /* FFWorkspaceCardView.swift in Sources */,
+				FFB2B2000000000000000014 /* FFCardOverviewOverlayView.swift in Sources */,
+				FFB2B2000000000000000016 /* FFCardDeckStageController.swift in Sources */,
+				FFA171000000000000000001 /* FFSwiftUICardHost.swift in Sources */,
+				FFA171000000000000000002 /* FFSettingsCardSwiftUIView.swift in Sources */,
+				FFA1710000000000000000J1 /* FFTaskCenterCardSwiftUIView.swift in Sources */,
+				FFA1710000000000000000H1 /* FFDedupThumbnailLoader.swift in Sources */,
+				FFA1710000000000000000G1 /* FFCardGlassKit.swift in Sources */,
+				FFA1710000000000000000E2 /* FFNewCardStartSwiftUIView.swift in Sources */,
+				FFA1700000000000000000F2 /* FFSearchCardSwiftUIView.swift in Sources */,
+				FFA1700000000000000000F6 /* FFTopBarSearchDropdownSwiftUIView.swift in Sources */,
+				FFA171000000000000000003 /* FFPluginCenterSwiftUIView.swift in Sources */,
+				FFA171000000000000000004 /* FFFolderSyncSwiftUIView.swift in Sources */,
+				FFA171000000000000000005 /* FFDedupCardSwiftUIView.swift in Sources */,
+				FFA171000000000000000006 /* FFCardOverviewSwiftUIView.swift in Sources */,
+				FFA1710000000000000000A1 /* FFSwiftUIDesign.swift in Sources */,
+				FFA1710000000000000000A2 /* FFTopBarClustersSwiftUIView.swift in Sources */,
+				FFA1710000000000000000A3 /* FFTopBarClustersHostingView.swift in Sources */,
+				FFA1710000000000000000B1 /* FFPillRailGeometry.swift in Sources */,
+				FFA1710000000000000000B2 /* FFPillRailSwiftUIView.swift in Sources */,
+				FFA1710000000000000000B3 /* FFPillHitView.swift in Sources */,
+				FFA1710000000000000000B4 /* FFPillRailHostingView.swift in Sources */,
+				FFA1700000000000000000C1 /* FFBottomDockViewModel.swift in Sources */,
+				FFA1700000000000000000C2 /* FFBottomDockSwiftUIView.swift in Sources */,
+				FFA1700000000000000000C3 /* FFBottomDockHostingView.swift in Sources */,
+				FFA1700000000000000000C4 /* FFBottomDockSlotMath.swift in Sources */,
+				FFA1700000000000000000D1 /* FFSidebarGeometry.swift in Sources */,
+				FFA1700000000000000000D2 /* FFSidebarViewModel.swift in Sources */,
+				FFA1700000000000000000D3 /* FFSidebarSwiftUIView.swift in Sources */,
+				FFA1700000000000000000D4 /* FFSidebarHostingView.swift in Sources */,
+				FFA171000000000000000007 /* FFCardOverviewSwiftUIHostingView.swift in Sources */,
+				FFEA42010000000000000A01 /* FFTerminalDrawerView.swift in Sources */,
+				FFEAC0070000000000000007 /* FFTextFilePolicy.swift in Sources */,
+				FFEAC0050000000000000005 /* FFTextEditorCardView.swift in Sources */,
+				FFEAC0030000000000000003 /* FFSettingsCardView.swift in Sources */,
+				FF56B2D5E3F6C71829BA0502 /* FFPluginCenterCardView.swift in Sources */,
+				FF56B2D5E3F6C71829BA0504 /* FFPluginCenterToolPage.swift in Sources */,
+				FFEAC0010000000000000001 /* FFDedupCardView.swift in Sources */,
+				FFB2B2000000000000000018 /* FFDeckTrackMath.swift in Sources */,
+				FFB2B2000000000000000022 /* FFWindowFactory.swift in Sources */,
+				FF1C00010000000000000001 /* FFCardTransferAffordance.swift in Sources */,
+				FF1D00010000000000000001 /* FFCardHeaderScrollState.swift in Sources */,
+				FF1D00030000000000000001 /* FFBottomDockInspectorView.swift in Sources */,
+				AA5800010000000000000001 /* FFShortcutBridge.swift in Sources */,
+				AA5A00010000000000000001 /* FFUpdater.swift in Sources */,
+				AAB100000000000000000001 /* FFSemanticEmbeddingBackend.swift in Sources */,
+				AA5800010000000000000011 /* FFPreferences.swift in Sources */,
+				FFEE000100000000000000B1 /* FFUnifiedBottomDockView.swift in Sources */,
+				AA5500010000000000000001 /* FFContinuousCorner.swift in Sources */,
+				AA55C0DE0000000000000001 /* FFCardOptics.swift in Sources */,
+				AA55C0DE0000000000000011 /* FFCardLockPolicy.swift in Sources */,
+				AA55C0DE0000000000000013 /* MainWindowController+PaneSlots.swift in Sources */,
+				AA55C0DE0000000000000021 /* FFDeckGhostSlotView.swift in Sources */,
+				AA55C0DE0000000000000023 /* MainWindowController+PillDrop.swift in Sources */,
+				FFA1700000000000000000F8 /* MainWindowController+TopBarSearch.swift in Sources */,
+				AA55C0DE0000000000000029 /* MainWindowController+CardSets.swift in Sources */,
+				AA55C0DE000000000000002B /* FFLiquidGlassStyle.swift in Sources */,
+				AA55C0DE000000000000002D /* FFSettingsQuickPopover.swift in Sources */,
+				AA55C0DE0000000000000041 /* FFAppearancePreviewPicker.swift in Sources */,
+				AA55C0DE0000000000000061 /* FFSMBManagerPanelView.swift in Sources */,
+				AA55C0DE0000000000000031 /* FFTaskRingButton.swift in Sources */,
+				AA55C0DE0000000000000033 /* FFTaskPopoverSwiftUIView.swift in Sources */,
+				AA55C0DE0000000000000025 /* FFCardSnapshotCache.swift in Sources */,
+				AA55C0DE0000000000000027 /* FFSavedCardSetStore.swift in Sources */,
+				FF1E000100000000000001 /* FFBatchRenameSwiftUIView.swift in Sources */,
+				FF1E000300000000000001 /* FFQuickOrganizeSwiftUIView.swift in Sources */,
 				FF3000010000000000000001 /* FFComponents.swift in Sources */,
-				FF0000000000000000200067 /* SquircleView.swift in Sources */,
 				FF10002A000000000000002A /* ContentIndexBridge.swift in Sources */,
+				FF51D56C08DF969127CC1AAE /* FFContentExtractor.swift in Sources */,
+				FF53A1C4D2E5B60718A9F302 /* FFPlanDiffCompiler.swift in Sources */,
+				FF54A1C4D2E5B60718A9F402 /* FFKeychainStore.swift in Sources */,
+				FF54A1C4D2E5B60718A9F404 /* FFThirdPartyAIClient.swift in Sources */,
+				FF55A1C4D2E5B60718A9F502 /* FFPluginSDK.swift in Sources */,
+				FF55A1C4D2E5B60718A9F504 /* FFPluginHostManager.swift in Sources */,
+				FFA1700000000000000000F4 /* FFSearchExtensionRegistry.swift in Sources */,
+				FFA17A0000000000000000A1 /* FFPluginRegistry.swift in Sources */,
+				FFA17A0000000000000000A3 /* FFBuiltinPlugins.swift in Sources */,
+				FF53A1C4D2E5B60718A9F304 /* FFQuickOrganizeRouter.swift in Sources */,
+				FF51717DA38BD8995F6BC934 /* FFLocalEmbeddingEngine.swift in Sources */,
 				FF1000310000000000000031 /* MainWindowController+MenuActions.swift in Sources */,
 				FF000000000000000020006B /* FFFormat.swift in Sources */,
 				FFP900000000000000000001 /* FFOrganizePlanner.swift in Sources */,
-				FFP900000000000000000003 /* FFOrganizeSheetController.swift in Sources */,
 				FFB0A1000000000000000003 /* FFWindowGeometry.swift in Sources */,
 				FFB1A2000000000000000001 /* FFChromeIcon.swift in Sources */,
 				FFB1A4000000000000000001 /* FFPaneContentHostView.swift in Sources */,
 				FFB1A5000000000000000001 /* FFSettingsToolPage.swift in Sources */,
+				FFB1D0000000000000000001 /* FFDuplicateScanToolPage.swift in Sources */,
+				FFB1D3000000000000000001 /* FFWelcomeToolPage.swift in Sources */,
+				FFB1D2000000000000000001 /* FFPreviewToolPage.swift in Sources */,
+				FFB1D1000000000000000001 /* FFTaskCenterToolPage.swift in Sources */,
 				FFB1A6000000000000000001 /* FFChromeVisibility.swift in Sources */,
 				FFB2A2000000000000000001 /* FFSidebarDevicePolicy.swift in Sources */,
 				FFB2A3000000000000000001 /* FFTitleHeaderPolicy.swift in Sources */,
@@ -1119,6 +1782,11 @@
 				FFB400000000000000000002 /* FFVolumesFSEventsWatcher.swift in Sources */,
 				FFB310000000000000000002 /* SmartFolder.swift in Sources */,
 				FFB310000000000000000008 /* FFSmartFolderSheets.swift in Sources */,
+				FFE2B0010000000000000001 /* FFOpenWithHelper.swift in Sources */,
+				FFE2B0020000000000000001 /* FFDuplicateNaming.swift in Sources */,
+				FFE2B0030000000000000001 /* FFAliasHelper.swift in Sources */,
+				FFE2B0040000000000000001 /* FFFolderSizeCalculator.swift in Sources */,
+				FFE2B0050000000000000001 /* MainWindowController+FinderParity.swift in Sources */,
 		);
 		runOnlyForDeploymentPostprocessing = 0;
 	};
@@ -1126,6 +1794,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FF7DD3135DA34D34D94CE938 /* FFPlan08DecouplingAndFixesTests.swift in Sources */,
+				FFD4E5C0410B85BC85CCD139 /* FFPlan09P0AndCardHeaderTests.swift in Sources */,
 				FF1000230000000000000023 /* FlowFinderTests.swift in Sources */,
 				FF1000240000000000000024 /* ContentIndexBridgeTests.swift in Sources */,
 				FF1000250000000000000025 /* PaneStateDeleteFilterTests.swift in Sources */,
@@ -1151,6 +1821,9 @@
 				FFE800040000000000000004 /* FFPerformancePolicyTests.swift in Sources */,
 				FFE900080000000000000008 /* FFToolRegistryTests.swift in Sources */,
 				FFEA00040000000000000004 /* FFTaskServiceTests.swift in Sources */,
+				FFEA00060000000000000006 /* FFN06DockTaskAppearanceTests.swift in Sources */,
+				FFEA00080000000000000008 /* FFNetworkMountTests.swift in Sources */,
+				FFEA000A000000000000000A /* FFN07ModalTokenTests.swift in Sources */,
 				FFEB000C000000000000000C /* FFShellCoordinatorTests.swift in Sources */,
 				FFEC00060000000000000006 /* FFDestructivePolicyTests.swift in Sources */,
 				FFEC00080000000000000008 /* FFShortcutSettingsTests.swift in Sources */,
@@ -1167,6 +1840,23 @@
 				FFF300020000000000000002 /* FFDetailsLayoutTests.swift in Sources */,
 				FFFC00020000000000000002 /* FFDetailsBarV2Tests.swift in Sources */,
 				FFFE00020000000000000002 /* FFToolsBarV2Tests.swift in Sources */,
+				FFAD00010000000000000001 /* FFAICommandBarV081Tests.swift in Sources */,
+				FFDC00010000000000000001 /* FFSidebarDropStackV081Tests.swift in Sources */,
+				FFDE00010000000000000001 /* FFContextMenuScenesV081Tests.swift in Sources */,
+				FFDF00010000000000000001 /* FFTaskSchedulerFFIV081Tests.swift in Sources */,
+				FFEA45010000000000000A01 /* FFTerminalRenameV081Tests.swift in Sources */,
+				FFEAC0090000000000000009 /* FFCardEditingV081Tests.swift in Sources */,
+				FFA17C0000000000000000D5 /* FFLiquidGlassCardsSmokeTests.swift in Sources */,
+				FFA17C0000000000000000C5 /* FFSpecialCardsAndPluginsSmokeTests.swift in Sources */,
+				FFF030010000000000000001 /* FFK03VisualEvidenceTests.swift in Sources */,
+				FFEAD1000000000000000001 /* FlowFinderUITreeAuditTests.swift in Sources */,
+				FFEAD3000000000000000001 /* FFInteractionProbeTests.swift in Sources */,
+				FF529C27FE3136959273A578 /* FFHybridSearchV081Tests.swift in Sources */,
+				FF53B2D5E3F6C71829BA0402 /* FFQuickOrganizeV081Tests.swift in Sources */,
+				FF54B2D5E3F6C71829BA0406 /* FFThirdPartyAIKeychainV081Tests.swift in Sources */,
+				FF56C3E6F4A7D8293BCB0602 /* FFPluginSDKV081Tests.swift in Sources */,
+				FF56D4F7A5B8E93A4CDC0702 /* FFReleaseGateV081Tests.swift in Sources */,
+				FFE2D0001000000000000001 /* FFFolderSyncArchiveV081Tests.swift in Sources */,
 				FF610002 /* FFDetailsDockRedesignTests.swift in Sources */,
 				FF620006 /* FFR1LayoutSpecTests.swift in Sources */,
 				FFF500020000000000000002 /* FFSearchEmptyStateTests.swift in Sources */,
@@ -1182,11 +1872,29 @@
 				FFB0A4000000000000000003 /* FFDirectoryServiceTests.swift in Sources */,
 				FFB1A1000000000000000001 /* FFDeploymentTargetTests.swift in Sources */,
 				FFB1A2000000000000000003 /* FFChromeIconTests.swift in Sources */,
+				FFAA02000000000000000002 /* FFV081ContractTests.swift in Sources */,
+				FFB2B3000000000000000002 /* FFTopBarV081Tests.swift in Sources */,
+				FFB2B3000000000000000011 /* FFBottomDockSwiftUITests.swift in Sources */,
+				FFB2B3000000000000000004 /* FFCardDeckV081Tests.swift in Sources */,
+				FFB2B3000000000000000006 /* FFCardDragV081Tests.swift in Sources */,
+				FF1D00050000000000000001 /* FFBottomDockE081Tests.swift in Sources */,
+				FFA20001000000000000FF03 /* FFStandardLocationIconTests.swift in Sources */,
+				AA5800020000000000000001 /* FFPreferencesTests.swift in Sources */,
+				AA5A00020000000000000001 /* FFUpdaterTests.swift in Sources */,
+				AAB100000000000000000011 /* FFSemanticBackendTests.swift in Sources */,
+				FFA20001000000000000FF01 /* FFUnifiedBottomDockTests.swift in Sources */,
+				FF1E000500000000000001 /* FFBatchRenameE081Tests.swift in Sources */,
+				FF1E000700000000000001 /* FFQuickOrganizeE081Tests.swift in Sources */,
+				FF1D00070000000000000001 /* FFSidebarInteractionE081Tests.swift in Sources */,
+				FFA1700000000000000000C5 /* FFBottomDockSlotMathTests.swift in Sources */,
+				FFB2B30000000000000000B1 /* FFDeckTakeoverTests.swift in Sources */,
+				FFB2B3000000000000000102 /* FFWindowInteractionSmokeTests.swift in Sources */,
 				FFB1A4000000000000000003 /* FFPaneContentHostViewTests.swift in Sources */,
 				FFB1A5000000000000000005 /* FFSettingsToolTabTests.swift in Sources */,
 				FFB1A6000000000000000005 /* FFGlassShellTests.swift in Sources */,
 				FFB2A1000000000000000003 /* FFMainWindowMetricsTests.swift in Sources */,
 				FFB2A2000000000000000003 /* FFSidebarB2Tests.swift in Sources */,
+				FFA1710000000000000000E1 /* FFSidebarSwiftUITests.swift in Sources */,
 				FFB2A3000000000000000007 /* FFTitleHeaderTests.swift in Sources */,
 				FFB2A4000000000000000001 /* FFColumnAdaptivePolicyTests.swift in Sources */,
 				FFB2A5000000000000000003 /* FFTagChipViewTests.swift in Sources */,
@@ -1197,6 +1905,7 @@
 				FFB30000000000000000000C /* TagRuleTests.swift in Sources */,
 				FFB400000000000000000004 /* FFVolumesWatcherTests.swift in Sources */,
 				FFB31000000000000000000A /* SmartFolderTests.swift in Sources */,
+				FFE2B0060000000000000001 /* FFFinderCoreParityV081Tests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1329,7 +2038,7 @@
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26110202;
+				CURRENT_PROJECT_VERSION = 26120735;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -1353,7 +2062,7 @@
 					"$(PROJECT_DIR)/FlowFinder/Libraries",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.8.1;
 				OTHER_LDFLAGS = (
 					"-lflowfinder_core",
 					"-L$(PROJECT_DIR)/FlowFinder/Libraries",
@@ -1374,7 +2083,7 @@
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26110202;
+				CURRENT_PROJECT_VERSION = 26120735;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -1398,7 +2107,7 @@
 					"$(PROJECT_DIR)/FlowFinder/Libraries",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.8.1;
 				OTHER_LDFLAGS = (
 					"-lflowfinder_core",
 					"-L$(PROJECT_DIR)/FlowFinder/Libraries",
@@ -1460,6 +2169,115 @@
 		};
 /* End XCBuildConfiguration section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		AAB100000000000000000021 /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.33.0;
+			};
+		};
+		AAA10A000000000000000003 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.7.0;
+			};
+		};
+		AAA108000000000000000003 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sindresorhus/KeyboardShortcuts";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
+			};
+		};
+		AAA108000000000000000013 /* XCRemoteSwiftPackageReference "Defaults" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sindresorhus/Defaults";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 9.0.0;
+			};
+		};
+	AAA106000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+		isa = XCRemoteSwiftPackageReference;
+		repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
+		requirement = {
+			kind = exactVersion;
+			version = 1.11.2;
+		};
+	};
+		AAA107000000000000000003 /* XCRemoteSwiftPackageReference "STTextView" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/krzyzanowskim/STTextView";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.4.0;
+			};
+		};
+		AAA107000000000000000013 /* XCRemoteSwiftPackageReference "STTextView-Plugin-Neon" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/krzyzanowskim/STTextView-Plugin-Neon";
+			requirement = {
+				kind = revision;
+				revision = 482b73cf442b2262525a0aa4355603b6467b6084;
+			};
+		};
+		AAA107000000000000000023 /* XCRemoteSwiftPackageReference "textual" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/gonzalezreal/textual";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.5.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AAB100000000000000000022 /* MLX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAB100000000000000000021 /* XCRemoteSwiftPackageReference "mlx-swift" */;
+			productName = MLX;
+		};
+		AAA10A000000000000000002 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAA10A000000000000000003 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+		AAA108000000000000000002 /* KeyboardShortcuts */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAA108000000000000000003 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */;
+			productName = KeyboardShortcuts;
+		};
+		AAA108000000000000000012 /* Defaults */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAA108000000000000000013 /* XCRemoteSwiftPackageReference "Defaults" */;
+			productName = Defaults;
+		};
+	AAA106000000000000000002 /* SwiftTerm */ = {
+		isa = XCSwiftPackageProductDependency;
+		package = AAA106000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+		productName = SwiftTerm;
+	};
+		AAA107000000000000000002 /* STTextView */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAA107000000000000000003 /* XCRemoteSwiftPackageReference "STTextView" */;
+			productName = STTextView;
+		};
+		AAA107000000000000000012 /* STTextView-Plugin-Neon */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAA107000000000000000013 /* XCRemoteSwiftPackageReference "STTextView-Plugin-Neon" */;
+			productName = "STTextView-Plugin-Neon";
+		};
+		AAA107000000000000000022 /* Textual */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAA107000000000000000023 /* XCRemoteSwiftPackageReference "textual" */;
+			productName = Textual;
+		};
+/* End XCSwiftPackageProductDependency section */
 /* Begin XCConfigurationList section */
 		FF0000610000000000000061 /* Build configuration list for PBXProject "FlowFinder" */ = {
 			isa = XCConfigurationList;

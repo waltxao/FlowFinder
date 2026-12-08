@@ -30,7 +30,11 @@ public struct FileEntry: Identifiable, Equatable, Hashable {
 
     /// Human-readable file kind description
     public var kindDescription: String {
-        if isDirectory { return "文件夹" }
+        // B14（Plan 08 · M4）：.app 是**目录**，旧实现一律返回「文件夹」——
+        // 底坞与详情栏把「Google Chrome.app」描述成文件夹，与访达口径相反。
+        if isDirectory {
+            return fileExtension == "app" ? "应用程序" : "文件夹"
+        }
         let ext = fileExtension
         let kinds: [String: String] = [
             "jpg": "JPEG 图像", "jpeg": "JPEG 图像", "png": "PNG 图像",
@@ -90,9 +94,17 @@ public struct FileEntry: Identifiable, Equatable, Hashable {
         return byteCountFormatter.string(fromByteCount: Int64(size))
     }
 
-    /// Formatted modification date string
+    /// Formatted modification date string（详情栏用：2026年8月2日 14:30）
     public var formattedModificationDate: String {
         return FFFormat.date(modificationDate)
+    }
+
+    /// 列表「修改日期」列专用：Finder 相对格式（今天 21:17 / 昨天 22:27 / 2026/11/28 22:27）。
+    ///
+    /// 与详情栏的 `formattedModificationDate` 分开是刻意的：详情栏空间足够，
+    /// 完整年月日更好读；列表列宽有限，相对词能省下 3~4 个字符且扫读更快。
+    public var formattedListModificationDate: String {
+        return FFFormat.dateFinderRelative(modificationDate)
     }
 
     /// Formatted creation date string
