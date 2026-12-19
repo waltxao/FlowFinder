@@ -173,6 +173,12 @@ private final class ProgressBox {
 }
 
 /// Context for volume list callback
+/// One receipt per synchronous call, never shared between operations.
+final class FFTransferReport {
+    fileprivate(set) var completed: [String] = []
+    fileprivate(set) var failure = ""
+}
+
 private struct VolumeListContext {
     let volumes: UnsafeMutablePointer<[VolumeInfo]>
 }
@@ -189,8 +195,12 @@ public final class CoreBridge {
 
     // MARK: - Properties
 
-    /// Thread-safe access to the last error message
-    private let lastErrorMessage = ThreadSafeFFIResult<String>()
+    /// Read the thread-local error on the same worker that performed the operation.
+    private func checkedFFI(_ call: () -> Int32) throws {
+        try ffiQueue.sync {
+            guard call() == 0 else { throw CoreBridgeError.ffiError(getLastError()) }
+        }
+    }
 
     /// Serial queue for FFI operations to ensure thread safety
     private let ffiQueue = DispatchQueue(label: "com.flowfinder.ffi", qos: .userInitiated)
@@ -255,6 +265,7 @@ public final class CoreBridge {
         // 目录列举走专用并发队列（directoryListQueue），不再进共享 ffiQueue：
         // 慢目录（iCloud/网络盘）的阻塞 syscall 不得拖累其余 FFI 操作。
         var ffiResult: Int32 = -1
+        var scanError = ""
         var ffiEntries: [FileEntry] = []
 
         // 等待 FFI 结果（活体死锁热修：10 秒超时兜底——阻塞 syscall 无法中断，
@@ -296,6 +307,7 @@ public final class CoreBridge {
             }
 
             ffiResult = result
+            if result != 0 { scanError = self.captureLastErrorFFI() }
             ffiEntries = scanContext.entries
 
             // On a successful scan, populate the cache (best-effort) so the
@@ -317,7 +329,7 @@ public final class CoreBridge {
         }
 
         guard ffiResult == 0 else {
-            let errorMessage = getLastError()
+            let errorMessage = scanError
             throw CoreBridgeError.ffiError(errorMessage)
         }
 
@@ -394,25 +406,12 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Source or destination path is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = src.withCString { cSrc in
+        try checkedFFI {
+            src.withCString { cSrc in
                 dst.withCString { cDst in
                     ff_copy_file(cSrc, cDst)
                 }
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -426,25 +425,12 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Source or destination path is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = src.withCString { cSrc in
+        try checkedFFI {
+            src.withCString { cSrc in
                 dst.withCString { cDst in
                     ff_move_file(cSrc, cDst)
                 }
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -456,23 +442,10 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Path is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = path.withCString { cPath in
+        try checkedFFI {
+            path.withCString { cPath in
                 ff_delete_file(cPath)
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -484,23 +457,10 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Path is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = path.withCString { cPath in
+        try checkedFFI {
+            path.withCString { cPath in
                 ff_delete_dir(cPath)
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -512,23 +472,10 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Path is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = path.withCString { cPath in
+        try checkedFFI {
+            path.withCString { cPath in
                 ff_create_dir(cPath)
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -542,166 +489,60 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Source or destination path is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = src.withCString { cSrc in
+        try checkedFFI {
+            src.withCString { cSrc in
                 dst.withCString { cDst in
                     ff_rename(cSrc, cDst)
                 }
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
     // MARK: - Parallel Batch File Operations
 
-    /// No-op C callback used when the caller does not supply a progress handler.
-    private static let noopBatchProgress: FFBatchProgressCallback = { _, _, _, _ in }
-
-    /// Parallel copy multiple files into a destination directory (rayon-backed).
-    ///
-    /// Each source file is copied (CoW when possible) into `dstDir` keeping its
-    /// basename. Partial failures are reported via the return value.
-    ///
-    /// - Parameters:
-    ///   - srcs: Array of source file paths.
-    ///   - dstDir: Destination directory path.
-    ///   - progress: Optional `(completed, total)` callback invoked from worker threads.
-    /// - Returns: Number of successfully copied files.
-    /// - Throws: `CoreBridgeError.ffiError` if FFI returns a negative error code.
-    func parallelCopy(srcs: [String], dstDir: String, progress: ((Int, Int) -> Void)? = nil) throws -> Int {
-        guard !dstDir.isEmpty else {
-            throw CoreBridgeError.invalidPath("Destination directory is empty")
-        }
-        if srcs.isEmpty { return 0 }
-
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        // Allocate C string pointers (`strdup`) so the array remains valid
-        // across the FFI call. Cleanup happens after `semaphore.wait()`.
-        let cStringPtrs: [UnsafeMutablePointer<CChar>?] = srcs.map { strdup($0) }
-        defer {
-            for p in cStringPtrs { if let p = p { free(p) } }
-        }
-
-        // Bridge the optional Swift closure to a C function pointer via a
-        // context box. When `progress` is nil, a no-op callback is used.
-        let progressBox = ProgressBox(handler: progress)
-        let progressCallback: FFBatchProgressCallback = { completed, total, _, userData in
-            guard let userData = userData else { return }
-            let box = Unmanaged<ProgressBox>.fromOpaque(userData).takeUnretainedValue()
-            box.handler?(completed, total)
-        }
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = dstDir.withCString { cDstDir in
-                cStringPtrs.withUnsafeBufferPointer { buffer in
-                    guard let baseAddress = buffer.baseAddress else { return Int32(0) }
-                    return baseAddress.withMemoryRebound(to: UnsafePointer<CChar>?.self, capacity: cStringPtrs.count) { reboundPtr in
-                        ff_parallel_copy(
-                            reboundPtr,
-                            cStringPtrs.count,
-                            cDstDir,
-                            progressBox.handler != nil ? progressCallback : CoreBridge.noopBatchProgress,
-                            Unmanaged.passUnretained(progressBox).toOpaque()
-                        )
-                    }
-                }
-            }
-            ffiResult = result
-            // I3: capture ff_last_error() on this FFI thread so callers on
-            // the UI thread can retrieve partial-failure details ("N/M
-            // failed: …") via getLastError(). Only stored when non-empty so
-            // a fully-successful batch does not mask a later error.
-            let captured = self.captureLastErrorFFI()
-            if !captured.isEmpty {
-                self.lastErrorMessage.set(captured)
-            }
-        }
-
-        semaphore.wait()
-
-        guard ffiResult >= 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
-        }
-        return Int(ffiResult)
+    func parallelCopy(srcs: [String], dstDir: String, report: FFTransferReport? = nil,
+                      progress: ((Int, Int) -> Void)? = nil) throws -> Int {
+        try transfer(srcs, to: dstDir, moving: false, report: report, progress: progress)
     }
 
-    /// Parallel move multiple files into a destination directory (rayon-backed).
-    ///
-    /// Same semantics as `parallelCopy`, but moves files instead. Falls back
-    /// to copy-then-delete for cross-volume moves.
-    func parallelMove(srcs: [String], dstDir: String, progress: ((Int, Int) -> Void)? = nil) throws -> Int {
-        guard !dstDir.isEmpty else {
-            throw CoreBridgeError.invalidPath("Destination directory is empty")
+    func parallelMove(srcs: [String], dstDir: String, report: FFTransferReport? = nil,
+                      progress: ((Int, Int) -> Void)? = nil) throws -> Int {
+        try transfer(srcs, to: dstDir, moving: true, report: report, progress: progress)
+    }
+
+    private func transfer(_ sources: [String], to directory: String, moving: Bool,
+                          report: FFTransferReport?, progress: ((Int, Int) -> Void)?) throws -> Int {
+        report?.completed = []
+        report?.failure = ""
+        guard !directory.isEmpty else { throw CoreBridgeError.invalidPath("Destination directory is empty") }
+        guard !sources.isEmpty else { return 0 }
+        let pointers = sources.map { strdup($0) }
+        defer { pointers.forEach { free($0) } }
+        guard pointers.allSatisfy({ $0 != nil }) else { throw CoreBridgeError.ffiError("无法分配路径缓冲区") }
+        let inputs: [UnsafePointer<CChar>?] = pointers.map { pointer in pointer.map { UnsafePointer($0) } }
+        let box = ProgressBox(handler: progress)
+        let notify: FFBatchProgressCallback = { done, total, _, context in
+            guard let context else { return }
+            Unmanaged<ProgressBox>.fromOpaque(context).takeUnretainedValue().handler?(done, total)
         }
-        if srcs.isEmpty { return 0 }
-
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        let cStringPtrs: [UnsafeMutablePointer<CChar>?] = srcs.map { strdup($0) }
-        defer {
-            for p in cStringPtrs { if let p = p { free(p) } }
-        }
-
-        let progressBox = ProgressBox(handler: progress)
-        let progressCallback: FFBatchProgressCallback = { completed, total, _, userData in
-            guard let userData = userData else { return }
-            let box = Unmanaged<ProgressBox>.fromOpaque(userData).takeUnretainedValue()
-            box.handler?(completed, total)
-        }
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = dstDir.withCString { cDstDir in
-                cStringPtrs.withUnsafeBufferPointer { buffer in
-                    guard let baseAddress = buffer.baseAddress else { return Int32(0) }
-                    return baseAddress.withMemoryRebound(to: UnsafePointer<CChar>?.self, capacity: cStringPtrs.count) { reboundPtr in
-                        ff_parallel_move(
-                            reboundPtr,
-                            cStringPtrs.count,
-                            cDstDir,
-                            progressBox.handler != nil ? progressCallback : CoreBridge.noopBatchProgress,
-                            Unmanaged.passUnretained(progressBox).toOpaque()
-                        )
+        var flags = [UInt8](repeating: 0, count: sources.count)
+        let (count, detail): (Int32, String) = ffiQueue.sync {
+            let code = withExtendedLifetime(box) {
+                inputs.withUnsafeBufferPointer { paths in
+                    flags.withUnsafeMutableBufferPointer { bytes in
+                        directory.withCString { destination in
+                            ff_parallel_transfer(paths.baseAddress, paths.count, destination, moving ? 1 : 0,
+                                                 bytes.baseAddress, notify, Unmanaged.passUnretained(box).toOpaque())
+                        }
                     }
                 }
             }
-            ffiResult = result
-            // I3: capture ff_last_error() on this FFI thread so callers on
-            // the UI thread can retrieve partial-failure details ("N/M
-            // failed: …") via getLastError(). Only stored when non-empty so
-            // a fully-successful batch does not mask a later error.
-            let captured = self.captureLastErrorFFI()
-            if !captured.isEmpty {
-                self.lastErrorMessage.set(captured)
-            }
+            return (code, Int(code) < sources.count ? captureLastErrorFFI() : "")
         }
-
-        semaphore.wait()
-
-        guard ffiResult >= 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
-        }
-        return Int(ffiResult)
+        guard count >= 0 else { throw CoreBridgeError.ffiError(detail) }
+        report?.completed = sources.indices.compactMap { flags[$0] == 1 ? sources[$0] : nil }
+        report?.failure = detail
+        return Int(count)
     }
 
     // MARK: - Cache Operations
@@ -720,22 +561,10 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("dbPath is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-            let result = dbPath.withCString { cPath in
+        try checkedFFI {
+            dbPath.withCString { cPath in
                 ff_cache_init(cPath)
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -747,22 +576,10 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Path is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-            let result = path.withCString { cPath in
+        try checkedFFI {
+            path.withCString { cPath in
                 ff_cache_invalidate(cPath)
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -918,8 +735,7 @@ public final class CoreBridge {
             throw CoreBridgeError.invalidPath("Items array is empty")
         }
 
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
+        var failure = ""
 
         // Convert items to C-compatible format
         var cItems: [FFRenameItem] = []
@@ -939,17 +755,16 @@ public final class CoreBridge {
             cItems.append(FFRenameItem(originalPath: op, newName: np))
         }
 
-        ffiQueue.async {
-            defer { semaphore.signal() }
+        let ffiResult: Int32 = ffiQueue.sync {
 
             let result = cItems.withUnsafeBufferPointer { buffer in
                 guard let baseAddress = buffer.baseAddress else { return Int32(0) }
                 return ff_batch_rename(baseAddress, cItems.count)
             }
-            ffiResult = result
+            if result < 0 { failure = getLastError() }
+            return result
         }
 
-        semaphore.wait()
 
         // Free allocated strings
         for item in cItems {
@@ -958,7 +773,7 @@ public final class CoreBridge {
         }
 
         guard ffiResult >= 0 else {
-            let errorMessage = getLastError()
+            let errorMessage = failure
             throw CoreBridgeError.ffiError(errorMessage)
         }
 
@@ -996,44 +811,10 @@ public final class CoreBridge {
 
     // MARK: - Error Handling
 
-    /// Get the last error message from the Rust core.
-    ///
-    /// Rust stores `last_error` in thread-local storage, so a direct
-    /// `ff_last_error()` call only returns a value when called on the same
-    /// thread that ran the FFI function. Because every CoreBridge FFI call
-    /// runs on the serial `ffiQueue`, calling `ff_last_error()` from the
-    /// UI thread returns nothing.
-    ///
-    /// To bridge that gap, the parallel batch methods (parallelCopy /
-    /// parallelMove) capture `ff_last_error()` on the
-    /// FFI thread right after the call and stash the result in
-    /// `lastErrorMessage`. This getter prefers that captured value
-    /// (read-once: it is cleared after being returned so subsequent calls
-    /// do not observe a stale message) and falls back to a direct
-    /// `ff_last_error()` call for non-parallel methods.
-    /// - Returns: Error message string
+    /// Only for direct FFI calls on the current thread. Queued operations carry their own details.
     func getLastError() -> String {
-        // Prefer the captured error from the FFI thread (set by parallel ops).
-        // Read-once: clear after reading so stale messages don't leak across
-        // unrelated operations.
-        if let captured = lastErrorMessage.get() {
-            lastErrorMessage.clear()
-            if !captured.isEmpty {
-                return captured
-            }
-        }
-
-        guard let cString = ff_last_error() else {
-            return "Unknown error"
-        }
-
-        // Safely convert C string to Swift String
-        let message = String(cString: cString)
-
-        // Free the C string allocated by Rust
-        ff_free_string(UnsafeMutablePointer(mutating: cString))
-
-        return message
+        let message = captureLastErrorFFI()
+        return message.isEmpty ? "Unknown error" : message
     }
 
     /// Capture the current thread's `ff_last_error()` as a Swift String.
@@ -1078,25 +859,12 @@ public final class CoreBridge {
     ///   - value: Setting value
     /// - Throws: CoreBridgeError if operation fails
     func setSetting(key: String, value: String) throws {
-        var ffiResult: Int32 = -1
-        let semaphore = DispatchSemaphore(value: 0)
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-
-            let result = key.withCString { cKey in
+        try checkedFFI {
+            key.withCString { cKey in
                 value.withCString { cValue in
                     ff_settings_set(cKey, cValue)
                 }
             }
-            ffiResult = result
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -1118,6 +886,7 @@ public final class CoreBridge {
     func submitTask(name: String, description: String? = nil, priority: Int32 = 1) throws -> String {
         let semaphore = DispatchSemaphore(value: 0)
         var ffiResult: Int32 = -1
+        var submitError = ""
         var outId: UnsafeMutablePointer<CChar>?
 
         ffiQueue.async {
@@ -1133,6 +902,7 @@ public final class CoreBridge {
                     ffiResult = ff_task_submit(cName, nil, priority, &outId)
                 }
             }
+            if ffiResult != 0 || outId == nil { submitError = self.getLastError() }
         }
 
         semaphore.wait()
@@ -1143,7 +913,7 @@ public final class CoreBridge {
         }
 
         guard ffiResult == 0, let outId else {
-            throw CoreBridgeError.ffiError(getLastError())
+            throw CoreBridgeError.ffiError(submitError)
         }
         return String(cString: outId)
     }
@@ -1153,21 +923,10 @@ public final class CoreBridge {
     /// - Parameter taskId: 任务 ID 字符串
     /// - Throws: CoreBridgeError if operation fails
     func cancelTask(taskId: String) throws {
-        let semaphore = DispatchSemaphore(value: 0)
-        var ffiResult: Int32 = -1
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
+        try checkedFFI {
             taskId.withCString { cTaskId in
-                ffiResult = ff_task_cancel(cTaskId)
+                ff_task_cancel(cTaskId)
             }
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
         }
     }
 
@@ -1195,19 +954,8 @@ public final class CoreBridge {
     /// 清除任务历史中已完成/失败的任务（保留正在执行及取消的任务）
     /// - Throws: CoreBridgeError if operation fails
     func clearCompletedTasks() throws {
-        let semaphore = DispatchSemaphore(value: 0)
-        var ffiResult: Int32 = -1
-
-        ffiQueue.async {
-            defer { semaphore.signal() }
-            ffiResult = ff_task_clear_history()
-        }
-
-        semaphore.wait()
-
-        guard ffiResult == 0 else {
-            let errorMessage = getLastError()
-            throw CoreBridgeError.ffiError(errorMessage)
+        try checkedFFI {
+            ff_task_clear_history()
         }
     }
 

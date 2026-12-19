@@ -1,5 +1,30 @@
 import Foundation
 
+/// Accessed serially by the window undo/redo queue. Never replace a file created
+/// after the original move. An unsuccessful undo must not become a redo.
+final class FFMoveReplay {
+    typealias Pair = (src: String, dst: String)
+    private(set) var pairs: [Pair]
+
+    init(_ pairs: [Pair]) { self.pairs = pairs }
+
+    func perform(undo: Bool) -> [String] {
+        var failures: [String] = []
+        pairs = pairs.filter { pair in
+            let from = undo ? pair.dst : pair.src
+            let to = undo ? pair.src : pair.dst
+            do {
+                try FileManager.default.moveItem(atPath: from, toPath: to)
+                return true
+            } catch {
+                failures.append("\(to)：\(error.localizedDescription)")
+                return false
+            }
+        }
+        return failures
+    }
+}
+
 protocol FFMovingToTrash {
     func trash(_ url: URL) throws
 }

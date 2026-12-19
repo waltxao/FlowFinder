@@ -1435,7 +1435,8 @@ public class PaneViewModel: ObservableObject {
             // 2. 普通源：批量移动（progress 回调从 ffi 线程切主线程更新进度条）
             if !normalSrcs.isEmpty {
                 do {
-                    _ = try CoreBridge.shared.parallelMove(srcs: normalSrcs, dstDir: folderPath) { completed, total in
+                    let report = FFTransferReport()
+                    _ = try CoreBridge.shared.parallelMove(srcs: normalSrcs, dstDir: folderPath, report: report) { completed, total in
                         DispatchQueue.main.async {
                             progressBar?.updateDirectProgress(
                                 operation: "移动",
@@ -1445,7 +1446,8 @@ public class PaneViewModel: ObservableObject {
                             )
                         }
                     }
-                    movedPairs.append(contentsOf: normalSrcs.map {
+                    failedCount += normalSrcs.count - report.completed.count
+                    movedPairs.append(contentsOf: report.completed.map {
                         (src: $0, dst: (folderPath as NSString).appendingPathComponent(($0 as NSString).lastPathComponent))
                     })
                 } catch {

@@ -349,13 +349,14 @@ extension MainWindowController: NSMenuItemValidation {
                 let total = conflictPlan.count
                 let srcs = conflictPlan.normalSrcs
                 let allSrcs = srcs + conflictPlan.keepBoth.map { $0.src }
+                let report = FFTransferReport()
                 var success: Int
                 let isMove: Bool
                 switch operation {
                 case .copy:
                     isMove = false
                     // 任务 F11-9：传入 progress 回调，实时更新底部进度栏
-                    success = try CoreBridge.shared.parallelCopy(srcs: srcs, dstDir: destPath) { completed, total in
+                    success = try CoreBridge.shared.parallelCopy(srcs: srcs, dstDir: destPath, report: report) { completed, total in
                         let opName = operationName
                         DispatchQueue.main.async { [weak self] in
                             self?.taskProgressBar.updateDirectProgress(
@@ -368,7 +369,7 @@ extension MainWindowController: NSMenuItemValidation {
                     }
                 case .cut:
                     isMove = true
-                    success = try CoreBridge.shared.parallelMove(srcs: srcs, dstDir: destPath) { completed, total in
+                    success = try CoreBridge.shared.parallelMove(srcs: srcs, dstDir: destPath, report: report) { completed, total in
                         let opName = operationName
                         DispatchQueue.main.async { [weak self] in
                             self?.taskProgressBar.updateDirectProgress(
@@ -415,16 +416,16 @@ extension MainWindowController: NSMenuItemValidation {
                 // (getLastError is read-once) before the async UI refresh -
                 // refresh -> listDirectory would otherwise consume it on its
                 // own failure path. Appended to the user-facing alert.
-                let partialDetail = (success < total) ? CoreBridge.shared.getLastError() : ""
+                let partialDetail = (success < total) ? (report.failure.isEmpty ? "部分项目未能移动或复制" : report.failure) : ""
 
                 // 计算 dst 路径用于撤销注册（best-effort：假设都成功）。
                 // 保留两者项仅计入成功者，normalDstPaths 与 keepBothPairs 顺序对齐，
                 // undoPairs 由 src 列表 + 成功项组成，避免单项失败时 zip 错配 src↔dst
-                let normalDstPaths = srcs.map { src -> String in
+                let normalDstPaths = report.completed.map { src -> String in
                     let name = (src as NSString).lastPathComponent
                     return (destPath as NSString).appendingPathComponent(name)
                 }
-                let undoPairs = zip(srcs, normalDstPaths).map { (src: $0, dst: $1) } + keepBothPairs
+                let undoPairs = zip(report.completed, normalDstPaths).map { (src: $0, dst: $1) } + keepBothPairs
 
                 // 复制凭证：在粘贴完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
                 // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
@@ -432,7 +433,7 @@ extension MainWindowController: NSMenuItemValidation {
                 // 仍是用户原有文件，捕获它会让 ⌘Z 把这份原有文件移入废纸篓。
                 // 移动不需要凭证（撤销是移回源），保持原有移动语义。
                 let copyReceipts: FFCopyReceiptBox? = !isMove
-                    && FFCopyCaptureGate.shouldCapture(success: success, total: total)
+                    && FFCopyCaptureGate.shouldCapture(success: success, total: undoPairs.count)
                     ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: undoPairs.map { $0.dst }))
                     : nil
 
@@ -498,39 +499,24 @@ extension MainWindowController: NSMenuItemValidation {
     /// redoMove 处理器内又会注册反向 undo（= undoMoveBack），从而形成无限撤销/重做闭环：
     /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
     func undoMoveBack(pairs: [(src: String, dst: String)], actionName: String) {
-        // 必须先注册 redo 再排队文件操作：registerUndo 在撤销会话内（isUndoing）会路由到 redo 栈，
-        // 而文件操作异步执行，需先建立 redo 栈再排队，否则重做栈可能为空。
-        undoManager?.registerUndo(withTarget: self) { ctrl in
-            ctrl.redoMove(pairs: pairs, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        Self.undoRedoQueue.async { [weak self] in
-            for pair in pairs {
-                try? CoreBridge.shared.moveFile(src: pair.dst, dst: pair.src)
-            }
-            DispatchQueue.main.async {
-                self?.refreshPane(.left)
-                self?.refreshPane(.right)
-            }
-        }
+        replayMove(FFMoveReplay(pairs), undo: true, actionName: actionName)
     }
 
-    /// 重做"移动"：把文件再次移动到目标位置（与初始移动相同）。
-    /// 处理器内同步注册反向 undo（undoMoveBack，路由到 undo 栈，isRedoing == true），
-    /// 从而形成无限撤销/重做闭环。
-    func redoMove(pairs: [(src: String, dst: String)], actionName: String) {
-        // 先注册反向 undo 再排队文件操作：registerUndo 在重做会话内（isRedoing）路由到 undo 栈。
-        undoManager?.registerUndo(withTarget: self) { ctrl in
-            ctrl.undoMoveBack(pairs: pairs, actionName: actionName)
+    private func replayMove(_ replay: FFMoveReplay, undo: Bool, actionName: String) {
+        // Register synchronously with NSUndoManager; the serial queue owns the surviving pairs.
+        undoManager?.registerUndo(withTarget: self) { owner in
+            owner.replayMove(replay, undo: !undo, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
         Self.undoRedoQueue.async { [weak self] in
-            for (src, dst) in pairs {
-                try? CoreBridge.shared.moveFile(src: src, dst: dst)
-            }
+            let failures = replay.perform(undo: undo)
             DispatchQueue.main.async {
                 self?.refreshPane(.left)
                 self?.refreshPane(.right)
+                if !failures.isEmpty {
+                    FFGlassDialogHost.presentAlert(title: "部分项目未移动，已有文件未被替换",
+                                                   message: failures.prefix(4).joined(separator: "\n"))
+                }
             }
         }
     }
@@ -783,12 +769,7 @@ extension MainWindowController: NSMenuItemValidation {
 
             // 跨卷安全移动：moveFile 跨卷会失败，失败时回退 copyFile + deleteFile
             func safeMove(src: String, dst: String) throws {
-                do {
-                    try CoreBridge.shared.moveFile(src: src, dst: dst)
-                } catch {
-                    try CoreBridge.shared.copyFile(src: src, dst: dst)
-                    try CoreBridge.shared.deleteFile(path: src)
-                }
+                try CoreBridge.shared.moveFile(src: src, dst: dst)
             }
 
             // 1) 批量处理无冲突/替换文件（parallel 接口，跨卷移动自动回退复制+删除）
@@ -807,11 +788,18 @@ extension MainWindowController: NSMenuItemValidation {
                     }
                 }
                 do {
+                    let report = FFTransferReport()
                     let ok = isMove
-                        ? try CoreBridge.shared.parallelMove(srcs: batchSrcList, dstDir: destPath, progress: progressHandler)
-                        : try CoreBridge.shared.parallelCopy(srcs: batchSrcList, dstDir: destPath, progress: progressHandler)
+                        ? try CoreBridge.shared.parallelMove(srcs: batchSrcList, dstDir: destPath, report: report, progress: progressHandler)
+                        : try CoreBridge.shared.parallelCopy(srcs: batchSrcList, dstDir: destPath, report: report, progress: progressHandler)
                     successCount += ok
-                    for src in batchSrcList {
+                    if ok < batchCount {
+                        let completed = Set(report.completed)
+                        for failed in batchSrcList where !completed.contains(failed) {
+                            failedFiles.append(((failed as NSString).lastPathComponent, CoreBridgeError.ffiError(report.failure)))
+                        }
+                    }
+                    for src in report.completed {
                         movedOrCopied.append((src: src, dst: (destPath as NSString).appendingPathComponent((src as NSString).lastPathComponent)))
                     }
                 } catch {
@@ -883,7 +871,7 @@ extension MainWindowController: NSMenuItemValidation {
             // 仍是用户原有文件，捕获它会让 ⌘Z 把这份原有文件移入废纸篓。
             // 移动不需要凭证（撤销是移回源），保持原有移动语义。
             let copyReceipts: FFCopyReceiptBox? = !isMove
-                && FFCopyCaptureGate.shouldCapture(success: successCount, total: totalCount)
+                && FFCopyCaptureGate.shouldCapture(success: successCount, total: movedOrCopied.count)
                 ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: movedOrCopied.map { $0.dst }))
                 : nil
 

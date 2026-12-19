@@ -100,6 +100,9 @@ int ff_parallel_copy(const char *const *srcs, size_t src_count, const char *dst_
                      FFBatchProgressCallback progress, void *user_data);
 int ff_parallel_move(const char *const *srcs, size_t src_count, const char *dst_dir,
                      FFBatchProgressCallback progress, void *user_data);
+/* Optional outcomes[src_count]: 1 = success, 0 = failure, in input order on nonnegative return. */
+int ff_parallel_transfer(const char *const *srcs, size_t src_count, const char *dst_dir,
+                         int moving, uint8_t *outcomes, FFBatchProgressCallback progress, void *user_data);
 int ff_parallel_delete(const char *const *paths, size_t path_count,
                        FFBatchProgressCallback progress, void *user_data);
 

@@ -2559,6 +2559,21 @@ pub extern "C" fn ff_parallel_copy(
     progress: FFBatchProgressCallback,
     user_data: *mut c_void,
 ) -> c_int {
+    ff_parallel_transfer(srcs, src_count, dst_dir, 0, ptr::null_mut(), progress, user_data)
+}
+
+/// If non-null, outcomes must point to src_count writable bytes. One result
+/// per source in input order, written after all rayon workers have joined.
+#[no_mangle]
+pub extern "C" fn ff_parallel_transfer(
+    srcs: *const *const c_char,
+    src_count: usize,
+    dst_dir: *const c_char,
+    moving: c_int,
+    outcomes: *mut u8,
+    progress: FFBatchProgressCallback,
+    user_data: *mut c_void,
+) -> c_int {
     ffi_catch_int(|| {
         if srcs.is_null() && src_count > 0 {
             set_last_error("srcs is null".to_string());
@@ -2599,11 +2614,17 @@ pub extern "C" fn ff_parallel_copy(
         // (raw pointers are `!Sync` by default, which would violate the
         // `Fn(...) + Sync` bound required by rayon's `par_iter`).
         let user_data_addr = user_data as usize;
-        let results = crate::core::parallel_ops::parallel_copy_files(
-            &srcs_vec,
-            &dst_dir_str,
-            move |done, total| progress(done, total, ptr::null(), user_data_addr as *mut c_void),
-        );
+        let notify = move |done, total| progress(done, total, ptr::null(), user_data_addr as *mut c_void);
+        let results = if moving != 0 {
+            crate::core::parallel_ops::parallel_move_files(&srcs_vec, &dst_dir_str, notify)
+        } else {
+            crate::core::parallel_ops::parallel_copy_files(&srcs_vec, &dst_dir_str, notify)
+        };
+        if !outcomes.is_null() {
+            for (i, (_, result)) in results.iter().enumerate() {
+                unsafe { *outcomes.add(i) = u8::from(result.is_ok()) };
+            }
+        }
         let success = results.iter().filter(|(_, r)| r.is_ok()).count();
         if success < results.len() {
             set_last_error(summarize_parallel_failures(&results, 5));
@@ -2630,56 +2651,7 @@ pub extern "C" fn ff_parallel_move(
     progress: FFBatchProgressCallback,
     user_data: *mut c_void,
 ) -> c_int {
-    ffi_catch_int(|| {
-        if srcs.is_null() && src_count > 0 {
-            set_last_error("srcs is null".to_string());
-            return FF_ERR_INVALID_PATH;
-        }
-        if dst_dir.is_null() {
-            set_last_error("dst_dir is null".to_string());
-            return FF_ERR_INVALID_PATH;
-        }
-
-        let srcs_vec = if src_count == 0 {
-            Vec::new()
-        } else {
-            unsafe { parse_c_string_array(srcs, src_count) }
-        };
-        let dst_dir_str = unsafe {
-            match CStr::from_ptr(dst_dir).to_str() {
-                Ok(s) => s.to_string(),
-                Err(_) => {
-                    set_last_error("dst_dir is not valid UTF-8".to_string());
-                    return FF_ERR_INVALID_PATH;
-                }
-            }
-        };
-
-        if let Err(msg) = crate::core::path_guard::path_guard(&dst_dir_str) {
-            set_last_error(msg);
-            return FF_ERR_INVALID_PATH;
-        }
-        for src in &srcs_vec {
-            if let Err(msg) = crate::core::path_guard::path_guard(src) {
-                set_last_error(msg);
-                return FF_ERR_INVALID_PATH;
-            }
-        }
-
-        let user_data_addr = user_data as usize;
-        let results = crate::core::parallel_ops::parallel_move_files(
-            &srcs_vec,
-            &dst_dir_str,
-            move |done, total| progress(done, total, ptr::null(), user_data_addr as *mut c_void),
-        );
-        let success = results.iter().filter(|(_, r)| r.is_ok()).count();
-        if success < results.len() {
-            set_last_error(summarize_parallel_failures(&results, 5));
-        } else {
-            clear_last_error();
-        }
-        success as c_int
-    })
+    ff_parallel_transfer(srcs, src_count, dst_dir, 1, ptr::null_mut(), progress, user_data)
 }
 
 /// Parallel delete multiple files/directories using rayon.
