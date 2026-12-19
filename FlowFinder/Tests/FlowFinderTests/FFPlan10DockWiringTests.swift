@@ -4,6 +4,21 @@ import AppKit
 
 @MainActor
 final class FFP0CardSafetyTests: XCTestCase {
+    func testEditorTracksUTF8BufferAfterMultipleChanges() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data().write(to: file)
+        let editor = FFTextEditorCardView(frame: .zero)
+        editor.open(url: file)
+        XCTAssertTrue(editor.infoBarTextForTesting.contains("0 字节"))
+        editor.typeForTesting("中")
+        editor.typeForTesting("中\n😀")
+        XCTAssertTrue(editor.infoBarTextForTesting.contains("2 行"))
+        XCTAssertTrue(editor.infoBarTextForTesting.contains("8 字节"))
+        XCTAssertTrue(editor.saveNow())
+        XCTAssertEqual(try Data(contentsOf: file).count, 8)
+    }
+
     func testScopedAdditionsSkipOppositeDirectoryAndConflict() {
         func entry(_ status: FFSyncStatus, directory: Bool = false) -> FFSyncDiffEntry {
             FFSyncDiffEntry(relativePath: status.rawValue, status: status, leftSize: nil, rightSize: nil, isDirectory: directory)

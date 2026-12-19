@@ -192,6 +192,7 @@ final class FFPreviewToolPage {
 
     /// 显隐唯一入口（`display` 打开内容时置真，空态 / 关闭编辑器卡片时置假）。
     private func setQuickActionsVisible(_ visible: Bool) {
+        quickOpenButton.isHidden = dockBox != nil
         guard quickActionsBar.isHidden == visible else { return }
         quickActionsBar.isHidden = !visible
         guard visible else { return }

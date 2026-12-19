@@ -32,6 +32,7 @@ struct FFPluginCenterSwiftUIView: View {
     @State private var segment: Segment = .all
     @State private var keyword = ""
     @State private var expandedPluginID: String?
+    @State private var scanning = false
     @ObservedObject private var registry = FFPluginRegistry.shared
 
     init() {
@@ -216,6 +217,17 @@ struct FFPluginCenterSwiftUIView: View {
     /// 容器统一走 `FFCardGlassSubcard(isMuted: !item.isEnabled)`：停用的插件整块柔暗，
     /// 一眼能看出「这个能力现在不在位」，而不是只靠右侧开关的位置去猜。
     /// 图标徽标 32×32pt，并补「已停用」橙色微标与挂载位微胶囊。
+    private func disabledEffect(_ id: String) -> String {
+        switch id {
+        case FFBuiltinPlugins.terminalID: return "隐藏卡头终端入口。请先在已有终端中结束需要停止的命令。"
+        case FFBuiltinPlugins.dropStackID: return "隐藏侧栏暂存篮，不会移动或删除原文件。"
+        case FFBuiltinPlugins.dedupID: return "隐藏查重入口和重复项筛选。关闭开关不等于取消已开始的扫描。"
+        case FFBuiltinPlugins.folderSyncID: return "隐藏同步入口。已开始的同步不会因停用而回滚。"
+        case FFBuiltinPlugins.tagRulesID: return "取消排队中的自动打标，当前文件完成后停止。保留规则、运行记录与手动标签。"
+        default: return "停用对应入口。"
+        }
+    }
+
     private func builtinRow(_ item: FFManagedPluginItem) -> some View {
         let isExpanded = expandedPluginID == item.id
         return FFCardGlassSubcard(isMuted: !item.isEnabled) {
@@ -277,23 +289,29 @@ struct FFPluginCenterSwiftUIView: View {
                     // 影响被材质压掉一档：开态读作浅灰粉、与关态几乎同亮度（Plan 08 加了 tint
                     // 仍偏灰，真机复核坐实）。这里换成自绘强调色胶囊开关 —— 开态是实心强调色
                     // 白点、关态是次级灰底白点，两态亮度差 ≥ 3:1，浅色玻璃上也能一眼分辨。
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            expandedPluginID = isExpanded ? nil : item.id
+                        }
+                    } label: {
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.name + "停用说明")
+                    .accessibilityValue(isExpanded ? "已展开" : "已收起")
                     FFAccentCapsuleSwitch(isOn: item.isEnabled) {
                         registry.setEnabled($0, for: item.id)
                     }
                     .accessibilityIdentifier("pluginCenter.toggle.\(item.id)")
                     .accessibilityLabel(item.name)
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        expandedPluginID = isExpanded ? nil : item.id
-                    }
+                    .accessibilityValue(item.isEnabled ? "开启" : "关闭")
                 }
 
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("关闭后：\(item.summary)")
-                        Text("不影响任何已有文件；重新打开即恢复。")
+                        Text("关闭后：" + disabledEffect(item.id))
+                        Text("停用不会删除已有配置，重新启用后恢复入口。")
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -310,8 +328,14 @@ struct FFPluginCenterSwiftUIView: View {
     private var thirdPartySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader("第三方扩展",
-                          detail: "把扩展文件夹放进上面的目录，点「重新扫描」即可。读不出来的会连原因一起列出来。")
-            if hasThirdPartyKeyword && filteredThirdPartyPlugins.isEmpty && filteredThirdPartyRejections.isEmpty {
+                          detail: "仅检查清单与入口文件，不代表扩展已加载或能运行。")
+            if scanning {
+                ProgressView("正在扫描插件目录…")
+            } else if let error = report.scanError {
+                Text(error).foregroundStyle(.primary)
+                Text(rootPath).font(.caption).textSelection(.enabled)
+                Button("重试扫描", action: rescan)
+            } else if hasThirdPartyKeyword && filteredThirdPartyPlugins.isEmpty && filteredThirdPartyRejections.isEmpty {
                 // P03：搜索词非空且两列都无命中，不得回落到「还没有安装」空态误导用户。
                 Text("没有匹配的第三方扩展。")
                     .font(.system(size: 11.5))
@@ -325,8 +349,8 @@ struct FFPluginCenterSwiftUIView: View {
                     ForEach(filteredThirdPartyPlugins) { plugin in
                         thirdPartyRow(title: plugin.manifest.name,
                                       detail: "\(plugin.manifest.id) · v\(plugin.manifest.version)",
-                                      note: plugin.manifest.runtime.displayName,
-                                      isRejected: false)
+                                      note: report.entryWarnings[plugin.id] ?? (plugin.manifest.runtime.displayName + " · 清单通过，入口存在，未执行"),
+                                      isRejected: report.entryWarnings[plugin.id] != nil)
                     }
                     ForEach(filteredThirdPartyRejections) { rejection in
                         thirdPartyRow(title: rejection.directoryName,
@@ -454,13 +478,17 @@ struct FFPluginCenterSwiftUIView: View {
     // MARK: - 动作
 
     private func rescan() {
-        let manager = FFPluginHostManager.shared
+        guard !scanning else { return }
+        scanning = true
+        let root = FFPluginHostManager.shared.root
         Task.detached(priority: .userInitiated) {
-            let scanned = manager.scan()
-            let scannedRoot = manager.root.path
+            let scanned = FFPluginHostManager(root: root).scan()
             await MainActor.run {
+                scanning = false
+                guard root == FFPluginHostManager.shared.root else { rescan(); return }
+                FFPluginHostManager.shared.installScan(scanned)
                 report = scanned
-                rootPath = scannedRoot
+                rootPath = root.path
             }
         }
     }
@@ -468,9 +496,11 @@ struct FFPluginCenterSwiftUIView: View {
     private func revealFolder() {
         let url = FFPluginHostManager.shared.root
         if !FileManager.default.fileExists(atPath: url.path) {
-            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            catch { report.scanError = error.localizedDescription; return }
         }
-        NSWorkspace.shared.open(url)
+        if NSWorkspace.shared.open(url) { rescan() }
+        else { report.scanError = "无法打开插件目录，请检查权限" }
     }
 }
 

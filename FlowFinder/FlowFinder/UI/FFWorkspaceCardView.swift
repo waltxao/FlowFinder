@@ -996,7 +996,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = FFDesign.Text.xs
-        subtitleLabel.textColor = .tertiaryLabelColor
+        subtitleLabel.textColor = .labelColor
         subtitleLabel.lineBreakMode = .byTruncatingTail
         headerBar.addSubview(subtitleLabel)
 

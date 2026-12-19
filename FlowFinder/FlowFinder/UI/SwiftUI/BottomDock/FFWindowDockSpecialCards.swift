@@ -294,31 +294,33 @@ extension FFWindowDockView {
         HStack(spacing: FFUnifiedDockMetrics.orbGap) {
             mainPill(tap: nil) {
                 HStack(spacing: 10) {
-                    Button { callbacks.previewStep(-1) } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
+                    if model.payload.previewPlaylist.count > 1 {
+                        Button { callbacks.previewStep(-1) } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(labelColor)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("上一张 (←)")
+                        .accessibilityIdentifier("unifiedDock.preview.prev")
+                        Text(previewCounter)
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(labelColor)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
+                            .monospacedDigit()
+                            .frame(minWidth: 56)
+                        Button { callbacks.previewStep(1) } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(labelColor)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("下一张 (→)")
+                        .accessibilityIdentifier("unifiedDock.preview.next")
                     }
-                    .buttonStyle(.plain)
-                    .help("上一张 (←)")
-                    .accessibilityIdentifier("unifiedDock.preview.prev")
-                    Text(previewCounter)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(labelColor)
-                        .monospacedDigit()
-                        .frame(minWidth: 56)
-                    Button { callbacks.previewStep(1) } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(labelColor)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("下一张 (→)")
-                    .accessibilityIdentifier("unifiedDock.preview.next")
                     Text(currentPreviewName)
                         .font(.system(size: 11.5))
                         .foregroundStyle(secondaryColor)
@@ -327,25 +329,22 @@ extension FFWindowDockView {
                     Spacer(minLength: 0)
                 }
             }
-            orbButton(symbol: "rectangle.on.rectangle",
-                      help: "显示 / 隐藏胶片轨道",
-                      tint: labelColor,
-                      size: FFUnifiedDockMetrics.orbSize,
-                      identifier: "unifiedDock.preview.filmstripToggle",
-                      glassID: FFDockGlassUnitID.action(.showInfo)) { callbacks.previewToggleFilmstrip() }
-            orbButton(symbol: "rotate.right",
-                      help: "顺时针旋转",
-                      tint: labelColor,
-                      size: FFUnifiedDockMetrics.orbSize,
-                      identifier: "unifiedDock.preview.rotate",
-                      glassID: FFDockGlassUnitID.action(.rename)) { callbacks.previewRotate() }
-            orbButton(symbol: "arrow.up.forward.app",
-                      help: "用默认应用打开",
-                      tint: labelColor,
-                      size: FFUnifiedDockMetrics.orbSize,
-                      identifier: "unifiedDock.preview.openExternal",
-                      glassID: FFDockGlassUnitID.action(.share)) { callbacks.previewOpenExternal() }
-            aiOrb(size: FFUnifiedDockMetrics.aiOrbSize)
+            if model.payload.previewPlaylist.count > 1 && model.payload.previewCanRotate {
+                orbButton(symbol: "rectangle.on.rectangle",
+                          help: "显示 / 隐藏胶片轨道",
+                          tint: labelColor,
+                          size: FFUnifiedDockMetrics.orbSize,
+                          identifier: "unifiedDock.preview.filmstripToggle",
+                          glassID: FFDockGlassUnitID.action(.showInfo)) { callbacks.previewToggleFilmstrip() }
+            }
+            if model.payload.previewCanRotate {
+                orbButton(symbol: "rotate.right",
+                          help: "顺时针旋转",
+                          tint: labelColor,
+                          size: FFUnifiedDockMetrics.orbSize,
+                          identifier: "unifiedDock.preview.rotate",
+                          glassID: FFDockGlassUnitID.action(.rename)) { callbacks.previewRotate() }
+            }
         }
     }
 

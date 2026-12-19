@@ -11,12 +11,15 @@ import Foundation
 struct FFPluginScanReport: Equatable {
     var plugins: [FFValidatedPlugin] = []
     var rejections: [FFPluginRejection] = []
+    var scanError: String?
+    var entryWarnings: [String: String] = [:]
 
-    var isEmpty: Bool { plugins.isEmpty && rejections.isEmpty }
+    var isEmpty: Bool { scanError == nil && plugins.isEmpty && rejections.isEmpty }
     var summaryText: String {
+        if let scanError { return scanError }
         if isEmpty { return "还没有安装任何插件。" }
         var parts: [String] = []
-        if !plugins.isEmpty { parts.append("\(plugins.count) 个可用") }
+        if !plugins.isEmpty { parts.append("\(plugins.count) 份清单通过") }
         if !rejections.isEmpty { parts.append("\(rejections.count) 个被拒") }
         return parts.joined(separator: " · ")
     }
@@ -61,6 +64,11 @@ final class FFPluginHostManager {
     /// 已登记插件按 id 索引（后发现的覆盖先发现的，并在 rejections 里记一条重复）。
     private(set) var registry: [String: FFValidatedPlugin] = [:]
 
+    func installScan(_ result: FFPluginScanReport) {
+        report = result
+        registry = Dictionary(uniqueKeysWithValues: result.plugins.map { ($0.manifest.id, $0) })
+    }
+
     init(root: URL? = nil) {
         self.root = root ?? Self.defaultRoot()
     }
@@ -77,7 +85,15 @@ final class FFPluginHostManager {
     func scan(fileManager: FileManager = .default) -> FFPluginScanReport {
         var scanned = FFPluginScanReport()
         var index: [String: FFValidatedPlugin] = [:]
-        let names = (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? []
+        let names: [String]
+        do {
+            names = try fileManager.contentsOfDirectory(atPath: root.path)
+        } catch {
+            scanned.scanError = "无法扫描插件目录：\(error.localizedDescription)"
+            report = scanned
+            registry = [:]
+            return scanned
+        }
         for name in names.sorted() where !name.hasPrefix(".") {
             let dir = root.appendingPathComponent(name, isDirectory: true)
             var isDir: ObjCBool = false
@@ -91,6 +107,9 @@ final class FFPluginHostManager {
                         directoryName: name,
                         reason: "插件 id「\(plugin.manifest.id)」与已登记的插件重复，后扫描到的这份被忽略。"))
                     continue
+                }
+                if case .denied(let reason) = sandboxDecision(for: plugin, fileManager: fileManager) {
+                    scanned.entryWarnings[plugin.manifest.id] = reason
                 }
                 index[plugin.manifest.id] = plugin
                 scanned.plugins.append(plugin)
@@ -158,10 +177,10 @@ final class FFPluginHostManager {
     func sandboxDecision(for plugin: FFValidatedPlugin,
                          fileManager: FileManager = .default) -> FFPluginSandboxDecision {
         let entry = plugin.entryURL
-        let rootPath = plugin.directory.standardizedFileURL.path
-        let entryPath = entry.standardizedFileURL.path
+        let rootPath = plugin.directory.resolvingSymlinksInPath().standardizedFileURL.path
         let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        guard entryPath.hasPrefix(rootPrefix) else {
+        let dirPrefix = plugin.directory.standardizedFileURL.path + "/"
+        guard entry.standardizedFileURL.path.hasPrefix(dirPrefix) else {
             return .denied(reason: "入口文件跑到插件目录之外了，已拒绝执行。")
         }
         switch plugin.manifest.runtime {

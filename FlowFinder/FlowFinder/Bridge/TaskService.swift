@@ -215,10 +215,11 @@ final class FFTaskService: ObservableObject {
     }
 
     func cancel(_ id: String) {
-        guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
-        cancelHandlers[id]?()
-        tasks[index].state = .cancelled
-        cancelHandlers.removeValue(forKey: id)
+        guard canCancel(id), let cancel = cancelHandlers.removeValue(forKey: id) else { return }
+        cancel()
+        if let index = tasks.firstIndex(where: { $0.id == id && $0.isActive }) {
+            tasks[index].state = .cancelled
+        }
     }
 
     func retry(_ id: String) {

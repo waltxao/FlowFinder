@@ -100,12 +100,15 @@ public final class TaskSchedulerManager: ObservableObject {
 
     /// 取消指定任务
     /// - Parameter taskId: 任务 ID 字符串
-    public func cancelTask(taskId: String) {
+    @discardableResult
+    public func cancelTask(taskId: String) -> Bool {
         do {
             try CoreBridge.shared.cancelTask(taskId: taskId)
             refreshTasks()
+            return true
         } catch {
             FFLog.error("TaskSchedulerManager: 取消任务失败: \(error.localizedDescription)", log: FFLog.task)
+            return false
         }
     }
 

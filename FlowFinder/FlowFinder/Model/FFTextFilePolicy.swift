@@ -41,6 +41,7 @@ public enum FFTextFilePolicy {
     }
 
     public static func sizeText(_ byteCount: Int) -> String {
+        if byteCount < 1024 { return "\(max(0, byteCount)) 字节" }
         let mb = Double(byteCount) / (1024 * 1024)
         if mb >= 1 { return String(format: "%.1f MB", mb) }
         let kb = Double(byteCount) / 1024

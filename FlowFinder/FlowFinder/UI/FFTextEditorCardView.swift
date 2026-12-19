@@ -309,6 +309,7 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
         stTextView.showsLineNumbers = true
         stTextView.highlightSelectedLine = true
         stTextView.gutterView?.drawSeparator = true
+        refreshGutterContrast()
         stTextView.delegate = self
         stTextView.textContainer.lineFragmentPadding = 4
         editorScroll.hasVerticalScroller = true
@@ -347,7 +348,7 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
         infoBar.layer?.ff_applyContinuousCorner(11)
         infoBar.translatesAutoresizingMaskIntoConstraints = false
         infoLabel.font = FFDesign.Text.xs
-        infoLabel.textColor = .tertiaryLabelColor
+        infoLabel.textColor = .labelColor
         infoLabel.lineBreakMode = .byTruncatingTail
         infoLabel.translatesAutoresizingMaskIntoConstraints = false
         infoBar.addSubview(infoLabel)
@@ -685,8 +686,15 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
     ///
     /// B12（Plan 08 · M4）：同一次回调里也重刷工具条胶囊与底部信息条 —— 两者都是
     /// 按「当时的 effectiveAppearance」解析出的 CGColor，不重刷会在深色下留浅底。
+    private func refreshGutterContrast() {
+        stTextView.gutterView?.textColor = NSColor.labelColor.withAlphaComponent(0.86)
+        stTextView.gutterView?.selectedLineTextColor = .labelColor
+        stTextView.gutterView?.needsDisplay = true
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        refreshGutterContrast()
         // 底色是按外观解析后写进 layer 的死值，切主题必须重刷。
         layer?.backgroundColor = ffLayerColor(FFDesign.operationAreaBackground, in: effectiveAppearance)
         previewToggle.selectedSegmentBezelColor = FFAccent.current
@@ -816,6 +824,7 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
         let embedded = FFCardSurfaceContext.isInsideCard(self)
         nameLabel.isHidden = embedded
         closeButton.isHidden = embedded
+        openExternallyButton.isHidden = embedded
         // R07：两个按钮的显隐同样改变动作组并集，胶囊层必须重算一次。
         invalidateToolbarCapsule()
     }
@@ -1087,24 +1096,27 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
     /// 底部信息条：编码 / 行数 / 大小。三个值都从当前真实内容算，不做缓存。
     func refreshInfoBar() {
         let text = stTextView.text ?? ""
-        let lines = text.isEmpty ? 0 : text.components(separatedBy: "\n").count
+        let lines = text.isEmpty ? 0 : 1 + text.utf8.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
         var parts = [isReadonly ? "编码未确认" : "UTF-8", "\(lines) 行"]
-        if let result = loadResult {
-            let bytes: Int?
-            switch result {
-            case let .editable(_, byteCount): bytes = byteCount
-            case let .readonlyPreview(_, byteCount): bytes = byteCount
-            case .unsupported, .unreadable: bytes = nil
-            }
-            if let bytes {
-                parts.append(FFTextFilePolicy.sizeText(bytes))
-            }
+        if case let .readonlyPreview(_, bytes)? = loadResult {
+            parts[1] = "预览 \(lines) 行"
+            parts.append("原文件 " + FFTextFilePolicy.sizeText(bytes))
+        } else if !isReadonly {
+            parts.append("正文 \(text.utf8.count) 字节")
         }
         if isReadonly { parts.append("只读") }
         infoLabel.stringValue = parts.joined(separator: " · ")
     }
 
+    private var pendingInfoRefresh: DispatchWorkItem?
     private func setDirty(_ dirty: Bool) {
+        pendingInfoRefresh?.cancel()
+        if dirty && isDirty {
+            let update = DispatchWorkItem { [weak self] in self?.refreshInfoBar() }
+            pendingInfoRefresh = update
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: update)
+            return
+        }
         guard isDirty != dirty else { return }
         isDirty = dirty
         dirtyDot.isHidden = !dirty

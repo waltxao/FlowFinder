@@ -190,6 +190,16 @@ final class FFPluginSDKV081Tests: XCTestCase {
 
     // MARK: - 3. 扫描
 
+    func testScanDistinguishesMissingRootAndMissingEntry() throws {
+        let missing = FFPluginHostManager(root: root.appendingPathComponent("missing")).scan()
+        XCTAssertFalse(missing.isEmpty)
+        XCTAssertNotNil(missing.scanError)
+        try makePlugin(directory: "no-entry", manifest: validManifest(), entryFile: nil)
+        let report = FFPluginHostManager(root: root).scan()
+        XCTAssertEqual(report.plugins.count, 1)
+        XCTAssertTrue(report.entryWarnings["com.example.p.png"]?.contains("plugin.wasm") == true)
+    }
+
     func testScanCollectsGoodPluginsAndRejectsBadOnes() throws {
         try makePlugin(directory: "good", manifest: validManifest(id: "com.example.good"))
         try makePlugin(directory: "bad-id", manifest: validManifest(id: "nodot"))
@@ -210,7 +220,7 @@ final class FFPluginSDKV081Tests: XCTestCase {
         XCTAssertTrue(reasons.contains("不合法"), "id 不合法要给出中文原因")
         XCTAssertTrue(reasons.contains("未知挂载点"))
         XCTAssertTrue(reasons.contains("缺少必填字段"), "缺字段要指名缺哪个字段：\(reasons)")
-        XCTAssertEqual(report.summaryText, "1 个可用 · 3 个被拒")
+        XCTAssertEqual(report.summaryText, "1 份清单通过 · 3 个被拒")
     }
 
     func testDuplicateIDKeepsFirstAndReportsSecond() throws {
