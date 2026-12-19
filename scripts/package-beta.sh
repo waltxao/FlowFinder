@@ -60,7 +60,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+# App 的最低版本由 Xcode 工程统一提供；Rust 库有独立的工具链设置。
+unset MACOSX_DEPLOYMENT_TARGET
 
 echo ""
 echo "=== FlowFinder Native 测试版打包 ==="
