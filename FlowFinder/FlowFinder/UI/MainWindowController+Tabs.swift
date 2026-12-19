@@ -1312,7 +1312,15 @@ extension MainWindowController: PaneTabStripDelegate {
         page.dockBox = dockBox
         page.installDockActions()
         // 每张卡都把「当前文件」显式推给它：同一路径重复调用只刷新胶片条高亮，不重建视图。
-        page.display(path: url.path, files: [url.path])
+        let shared = FFPreviewToolPage.shared
+        let candidates = page.currentFiles.isEmpty ? shared.currentFiles : page.currentFiles
+        let images = candidates.filter { FFPreviewToolPage.isFilmstripImage($0) }
+        if images.contains(url.path) {
+            let selected = page.currentPath.flatMap { images.contains($0) ? $0 : nil } ?? url.path
+            page.display(path: selected, files: images)
+        } else {
+            page.display(path: url.path, files: [url.path])
+        }
         return page.ensureLoaded()
     }
 

@@ -137,8 +137,8 @@ final class FFPluginCenterCardView: NSView {
         for plugin in report.plugins {
             let row = FFPluginRowView(title: plugin.manifest.name,
                                       detail: "\(plugin.manifest.id) · v\(plugin.manifest.version) · \(plugin.manifest.runtime.displayName)",
-                                      note: "挂载点：\(plugin.displaySlots)",
-                                      isRejected: false)
+                                      note: report.entryWarnings[plugin.manifest.id] ?? "挂载点：\(plugin.displaySlots) · 未执行",
+                                      isRejected: report.entryWarnings[plugin.manifest.id] != nil)
             listStack.addArrangedSubview(row)
         }
         for rejection in report.rejections {

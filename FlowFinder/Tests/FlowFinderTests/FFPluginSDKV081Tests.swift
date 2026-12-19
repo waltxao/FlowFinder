@@ -337,7 +337,7 @@ final class FFPluginSDKV081Tests: XCTestCase {
         card.apply(report, rootPath: root.path)
         XCTAssertEqual(card.rowTitlesForTesting, ["压缩卡片", "broken-dir"])
         XCTAssertTrue(card.rejectionTextsForTesting.joined().contains("缺少必填字段"))
-        XCTAssertEqual(card.summaryTextForTesting, "1 个可用 · 1 个被拒")
+        XCTAssertEqual(card.summaryTextForTesting, "1 份清单通过 · 1 个被拒")
     }
 
     func testPluginCenterCardShowsEmptyStateWithGuidance() {
