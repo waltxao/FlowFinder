@@ -131,8 +131,8 @@ extension MainWindowController {
     /// - Returns: `true` 表示这是本流程打开的预览卡且已处理（调用方无需再关卡）。
     @discardableResult
     func closePreviewCardAndRestore(cardID: UUID) -> Bool {
-        guard let snapshot = previewOriginSnapshots.removeValue(forKey: cardID) else { return false }
-        guard cardDeck.cards.contains(where: { $0.id == cardID }) else { return false }
+        guard cardDeck.cards.contains(where: { $0.id == cardID }),
+              let snapshot = previewOriginSnapshots.removeValue(forKey: cardID) else { return false }
         // ① 卸载预览会话并从标签仓库移除该卡（最后一张时用同目录占位兜底）。
         for slot in allPaneSlots {
             guard let store = tabsStore(slot: slot),

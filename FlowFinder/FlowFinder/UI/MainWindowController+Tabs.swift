@@ -623,10 +623,7 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 右半屏却还原样渲染已关闭的卡片（查重卡/设置卡都复现）。
     /// 现在与 closeTab 走同一条收口路径：关标签 → loadActiveTab → 各工具页 detach 同步。
     func closePill(_ id: String) {
-        // **W6-0A.1**：药丸 × 与卡头 × 都走这里 —— 若关的是「本流程打开的预览卡」，
-        // 必须先走统一还原链（切回源目录卡 / 还原 trackStart / 还原单栏态），
-        // 否则关掉预览后界面停在预览卡原来的位置，用户得自己找回原来那张卡。
-        if let uuid = UUID(uuidString: id), closePreviewCardAndRestore(cardID: uuid) { return }
+        // 药丸 ×、卡头 × 与菜单统一进 closeTab，确认前不能消费来源快照。
         // N03：药丸可能属于第三栏，按槽位遍历。
         for slot in [0, 1, 2] {
             guard let store = tabsStore(slot: slot) else { continue }
@@ -2553,12 +2550,42 @@ extension MainWindowController: PaneTabStripDelegate {
     nonisolated(unsafe) static var suppressExitConfirmationForTesting = false
 
     /// N03：槽位版关闭标签（第三栏也走同一条收口路径）。
+    func previewEditor(for cardID: UUID) -> FFTextEditorCardView? {
+        guard let tab = tabSession(for: cardID), tab.content.isPreview else { return nil }
+        if let page = Self.previewPages[cardID] { return page.editorCard }
+        // 旧单页宿主只允许匹配本标签的文件，不能借用别张卡的编辑器。
+        let shared = FFPreviewToolPage.shared
+        return shared.currentPath == tab.state.path ? shared.editorCard : nil
+    }
+
     func closeTab(slot: Int, index: Int) {
-        guard let store = tabsStore(slot: slot) else { return }
-        // **W6-0A.1**：菜单 / ⌘W 也走这里 —— 预览卡关闭时统一还原。
-        if store.tabs.indices.contains(index),
-           closePreviewCardAndRestore(cardID: store.tabs[index].id) { return }
-        guard store.tabs.indices.contains(index) else { return }
+        guard let store = tabsStore(slot: slot), store.tabs.indices.contains(index) else { return }
+        let tab = store.tabs[index]
+        if tab.content.isPreview, let editor = previewEditor(for: tab.id), editor.hasUnsavedChanges {
+            // 后台卡可能不在视口内，确认框要在窗口中可见。弹窗期间允许卡片重排。
+            let id = tab.id
+            editor.confirmCloseIfNeeded(scope: .window) { [weak self, weak editor] in
+                guard let self, let editor, self.previewEditor(for: id) === editor,
+                      let location = self.locateCardSlot(id) else { return }
+                self.finishClosingTab(slot: location.slot, index: location.index)
+            }
+            return
+        }
+        finishClosingTab(slot: slot, index: index)
+    }
+
+    private func finishClosingTab(slot: Int, index: Int) {
+        guard let store = tabsStore(slot: slot), store.tabs.indices.contains(index) else { return }
+        let tab = store.tabs[index]
+        defer {
+            if tab.content.isPreview, tabSession(for: tab.id) == nil {
+                Self.releasePreviewPage(for: tab.id)
+                if FFPreviewToolPage.shared.currentPath == tab.state.path {
+                    FFPreviewToolPage.shared.closeAndDetach()
+                }
+            }
+        }
+        if tab.content.isPreview, closePreviewCardAndRestore(cardID: tab.id) { return }
         // 02-A 4A：多栏单槽的最后一张不等于全轨最后一张；跨槽统计后只做同槽/单栏收拢。
         if totalLiveCardCount <= 1 {
             requestExitAfterClosingLastCard()
@@ -3082,13 +3109,8 @@ extension MainWindowController: PaneTabStripDelegate {
             key.performClose(sender)
             return
         }
-        guard let store = tabsStore(for: activePane), store.canClose else { return }
-        // 02-A 4A：与关闭按钮/药丸×走同一条全轨真卡计数与末卡确认链。
-        if totalLiveCardCount <= 1 {
-            requestExitAfterClosingLastCard()
-            return
-        }
         let slot = activePaneSlot
+        guard let store = tabsStore(slot: slot), store.canClose else { return }
         closeTab(slot: slot, index: store.activeIndex)
     }
 

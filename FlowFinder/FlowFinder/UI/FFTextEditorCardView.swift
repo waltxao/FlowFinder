@@ -1033,9 +1033,23 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
 
     private func requestClose() {
         guard let onRequestClose else { return }
+        let scope: FFGlassDialogScope
+        if let wc = window?.windowController as? MainWindowController,
+           let cardID = wc.cardDeck.focusedCardIDForQA {
+            scope = .card(cardID)
+        } else {
+            scope = .window
+        }
+        confirmCloseIfNeeded(scope: scope, onClose: onRequestClose)
+    }
+
+    private var closeConfirmationPending = false
+
+    func confirmCloseIfNeeded(scope: FFGlassDialogScope, onClose: @escaping () -> Void) {
+        guard !closeConfirmationPending else { return }
         // 有未保存修改时先确认，避免一键关掉丢掉正文。
         guard isDirty else {
-            onRequestClose()
+            onClose()
             return
         }
         // Wave 4A · W4A-3.1：卡片级 L1 三钮确认。
@@ -1045,27 +1059,24 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
         // 现在三钮顺序按「保存并关闭 / 直接关闭 / 取消」，主操作是保存。
         var model = FFGlassDialogModel(
             title: "还有未保存的修改",
-            message: "关闭后这些修改会丢失。",
+            message: "关闭后会丢失「\(url?.lastPathComponent ?? "当前文件")」的未保存修改。",
             iconSymbol: "exclamationmark.triangle.fill")
         model.buttons = [
             .primary("保存并关闭") { },
             .destructive("直接关闭") { },
             .cancel { },
         ]
-        let scope: FFGlassDialogScope = {
-            if let wc = window?.windowController as? MainWindowController,
-               let cardID = wc.cardDeck.focusedCardIDForQA {
-                return .card(cardID)
-            }
-            return .window
-        }()
+        let target = url
+        closeConfirmationPending = true
         FFGlassDialogHost.present(model, scope: scope) { [weak self] index in
             guard let self else { return }
+            self.closeConfirmationPending = false
+            guard self.url == target else { return }
             switch index {
             case 0:
-                if self.saveNow() { onRequestClose() }
+                if self.saveNow() { onClose() }
             case 1:
-                onRequestClose()
+                onClose()
             default:
                 // 取消：什么都不做，编辑内容原样保留。
                 break

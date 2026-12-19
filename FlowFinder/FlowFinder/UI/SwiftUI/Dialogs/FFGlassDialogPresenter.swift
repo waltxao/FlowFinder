@@ -95,8 +95,9 @@ final class FFGlassDialogPresenter: ObservableObject {
         onFinish = { [weak self] index in
             self?.activeDialog = nil
             FFWindowStateRegistry.shared.setActiveDialog(.none)
-            completion?(index)
             self?.onFinish = nil
+            // 保存确认之后可能紧接「关闭最后一张卡片」，不能清掉新弹窗的回调。
+            completion?(index)
         }
     }
 

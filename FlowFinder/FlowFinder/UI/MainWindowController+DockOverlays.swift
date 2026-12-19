@@ -948,14 +948,23 @@ extension MainWindowController {
         }
         let side = activePane
         // **W6-0A.1**：空格 / Esc 关闭必须走统一还原链（切回源目录卡 + 还原轨道起点与单栏态）。
-        if let store = tabsStore(for: side),
-           let preview = store.tabs.first(where: { $0.toolID == .preview }) {
-            page.closeAndDetach()
-            if closePreviewCardAndRestore(cardID: preview.id) { return true }
+        if let store = tabsStore(slot: activePaneSlot),
+           let preview = store.active.content.isPreview ? store.active : store.tabs.first(where: {
+               $0.content.isPreview && $0.state.path == page.currentPath
+           }) {
+            closePill(preview.id.uuidString)
+            return true
         }
-        page.closeAndDetach()
-        closePreviewTabIfPresent(side: side)
-        restoreFilePaneFocus(side: side)
+        // 独立宿主没有对应标签时也不能在确认前摘走编辑器。
+        let dismiss = { [weak self] in
+            page.closeAndDetach()
+            self?.restoreFilePaneFocus(side: side)
+        }
+        if let editor = page.editorCard {
+            editor.confirmCloseIfNeeded(scope: .window, onClose: dismiss)
+        } else {
+            dismiss()
+        }
         return true
     }
 
@@ -1027,26 +1036,6 @@ extension MainWindowController {
         // 连按 ↑↓ 时会把换图拖到下一轮 runloop，手感发滞。
         refreshPreviewForSelection(side: side, files: [entry])
         return true
-    }
-
-    /// 关掉承载预览的工具标签（没有就什么都不做）。
-    private func closePreviewTabIfPresent(side: PaneSide) {
-        guard let store = tabsStore(for: side),
-              let index = store.tabs.firstIndex(where: { $0.toolID == .preview }) else { return }
-        if store.count <= 1 {
-            // 只剩预览这一个标签时 PaneTabsStore 拒绝关闭，退回一个文件标签更合理。
-            let path = viewModel(for: side).currentPath
-            var state = PaneState()
-            state.path = path.isEmpty ? NSHomeDirectory() : path
-            state.history = [state.path]
-            state.historyIndex = 0
-            var session = PaneTabSession(state: state)
-            session.content = .files
-            store.replaceAll([session], activeIndex: 0)
-            loadActiveTab(side: side)
-        } else {
-            closeTab(side: side, index: index)
-        }
     }
 
     /// 把焦点还给源文件夹列表 / 网格（跟随该面板当前的视图模式）。
