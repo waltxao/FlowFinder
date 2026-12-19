@@ -56,7 +56,7 @@ struct FFDedupCardSwiftUIView: View {
         var out = FFDockPayload()
         out.markedCount = model.markedForTrashPaths.count
         out.reclaimableText = FFDedupCardModel.byteText(model.reclaimBytes)
-        out.canTrashMarked = model.canTrashMarked
+        out.canTrashMarked = !isScanning && model.canTrashMarked
         return out
     }
 
@@ -65,7 +65,7 @@ struct FFDedupCardSwiftUIView: View {
     /// 旧实现每次 SwiftUI `body` 求值都新建一个 `FFDedupCardModel` 并立刻 `apply(strategy:)`，
     /// 于是用户手动点某条副本的「保留 / 删除」在下一帧就被策略覆盖回去 —— 真机上表现为
     /// 「点了没反应」（其实点了、立刻又被抹掉）。
-    /// 现在策略只在**扫描完成**与**用户主动切换策略胶囊**两处应用（见 rescan / reapply）。
+    /// 现在策略只在扫描完成与用户确认切换策略时写回。
     private var model: FFDedupCardModel { FFDedupCardModel(groups: groups) }
 
     /// Wave 2 · W2-A3：把底坞「移入废纸篓」接到**卡片自己**的清理逻辑上。
@@ -76,6 +76,7 @@ struct FFDedupCardSwiftUIView: View {
     private func installDockActions() {
         guard let dockBox else { return }
         dockBox.onTrashMarked = { [self] in
+            guard !isScanning else { return }
             let paths = model.markedForTrashPaths
             guard !paths.isEmpty else { return }
             onTrash?(paths)
@@ -144,8 +145,8 @@ struct FFDedupCardSwiftUIView: View {
             HStack(spacing: 10) {
                 FFCardGlassSegmentedControl(items: FFDedupStrategy.allCases,
                                             title: { $0.title },
-                                            selection: $strategy)
-                    .onChange(of: strategy) { _, _ in reapply() }
+                                            selection: Binding(get: { strategy }, set: changeStrategy))
+                    .disabled(isScanning)
                 if isScanning { ProgressView().controlSize(.small) }
                 Spacer(minLength: 8)
                 Button {
@@ -162,6 +163,7 @@ struct FFDedupCardSwiftUIView: View {
                 .buttonStyle(.plain)
                 .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
                 .help("重新扫描一遍重复文件")
+                .disabled(isScanning)
             }
         }
         .padding(.horizontal, 14)
@@ -512,6 +514,7 @@ struct FFDedupCardSwiftUIView: View {
     }
 
     private func toggle(groupID: String, copyID: String) {
+        guard !isScanning else { return }
         rejection = Self.toggleCopy(in: &groups, groupID: groupID, copyID: copyID)
     }
 
@@ -523,10 +526,30 @@ struct FFDedupCardSwiftUIView: View {
         return nil
     }
 
-    private func reapply() {
-        let m = FFDedupCardModel(groups: groups)
-        m.apply(strategy: strategy)
-        groups = m.groups
+    /// 仅在用户请求重置结果时判断是否有手工修改，普通勾选不重算策略。
+    static func confirmReset(groups: [FFDedupGroupModel], strategy: FFDedupStrategy,
+                             action: String, perform: @escaping () -> Void) {
+        let defaults = FFDedupCardModel(groups: groups)
+        defaults.apply(strategy: strategy)
+        guard defaults.groups != groups else { perform(); return }
+        FFGlassDialogHost.presentConfirm(
+            title: "\(action)会重置手动选择",
+            message: "所有组将按策略重新选择保留项，手动保留的文件可能重新列入待清理。此操作不会直接删除文件。",
+            confirmTitle: action
+        ) { confirmed in
+            if confirmed { perform() }
+        }
+    }
+
+    private func changeStrategy(_ next: FFDedupStrategy) {
+        guard next != strategy, !isScanning else { return }
+        Self.confirmReset(groups: groups, strategy: strategy, action: "切换策略") {
+            let updated = model
+            updated.apply(strategy: next)
+            groups = updated.groups
+            strategy = next
+            rejection = nil
+        }
     }
 
     /// R09 收口轮：首帧自动扫一次（`didAutoScan` 守卫，重扫按钮不受影响）。
@@ -573,6 +596,7 @@ struct FFDedupCardSwiftUIView: View {
                 let m = FFDedupCardModel(groups: scanned)
                 m.apply(strategy: self.strategy)
                 self.groups = m.groups
+                self.rejection = nil
                 self.isScanning = false
             }
             if Thread.isMainThread { applyResult() } else { DispatchQueue.main.async(execute: applyResult) }
@@ -580,7 +604,10 @@ struct FFDedupCardSwiftUIView: View {
     }
 
     private func rescan() {
-        startScan()
+        guard !isScanning else { return }
+        Self.confirmReset(groups: groups, strategy: strategy, action: "重新扫描") {
+            startScan()
+        }
     }
 }
 

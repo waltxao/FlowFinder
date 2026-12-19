@@ -218,6 +218,21 @@ final class FFP0CardSafetyTests: XCTestCase {
         XCTAssertNil(toggle("one", "A"))
         XCTAssertNotNil(toggle("one", "C"))
         XCTAssertEqual(FFDedupCardModel(groups: groups).markedForTrashPaths, ["/one/A", "/one/B", "/two/C"])
+        let presenter = FFGlassDialogPresenter.shared
+        let old = presenter.testInterceptor
+        defer { presenter.testInterceptor = old }
+        var choice = 0
+        var resets = 0
+        presenter.testInterceptor = { _, _ in choice }
+        FFDedupCardSwiftUIView.confirmReset(groups: groups, strategy: .keepNewest, action: "切换策略") {
+            resets += 1
+        }
+        XCTAssertEqual(resets, 0)
+        choice = 1
+        FFDedupCardSwiftUIView.confirmReset(groups: groups, strategy: .keepNewest, action: "重新扫描") {
+            resets += 1
+        }
+        XCTAssertEqual(resets, 1)
     }
 }
 
