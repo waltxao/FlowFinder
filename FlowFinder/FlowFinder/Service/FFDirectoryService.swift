@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// 目录枚举的阻塞实现抽象，供测试注入慢/计数实现。
 ///
@@ -7,11 +8,13 @@ protocol FFDirectoryListing {
     func list(path: String, keys: [URLResourceKey]) throws -> [FileEntry]
 }
 
-/// 基于 `FileManager` 的实现：`contentsOfDirectory` 一次性预取资源键，
-/// 随后逐条读 `resourceValues` 时命中预取缓存，不再逐项 stat。
+/// 本地卷直接读取文件元数据，远程卷或卷类型不明时保留 Foundation 的批量预取。
 struct FFFileManagerListing: FFDirectoryListing {
     func list(path: String, keys: [URLResourceKey]) throws -> [FileEntry] {
         let url = URL(fileURLWithPath: path, isDirectory: true)
+        if (try? url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true {
+            return try listLocal(path: path)
+        }
         let children = try FileManager.default.contentsOfDirectory(
             at: url, includingPropertiesForKeys: keys, options: [])
         let keySet = Set(keys)
@@ -58,6 +61,38 @@ struct FFFileManagerListing: FFDirectoryListing {
                     tags: [])
             }
         }
+    }
+
+    /// 仅用于本地卷。按原路径拼接名称，避免把 /tmp 改成 /private/tmp。
+    /// 不跟随 symlink，也不在网络卷上逐个发起 lstat 请求。
+    private func listLocal(path: String) throws -> [FileEntry] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: path)
+        let prefix = path.hasSuffix("/") ? path : path + "/"
+        let protected = Self.isSystemProtectedPath(prefix)
+        return names.map { name in
+            let child = prefix + name
+            var info = stat()
+            let available = child.withCString { Darwin.lstat($0, &info) } == 0
+            if !available {
+                FFDebug.log("[DIR] 元数据读取失败，降级为仅名称条目 path=\(child)")
+            }
+            let kind = available ? info.st_mode & mode_t(S_IFMT) : 0
+            let regular = kind == mode_t(S_IFREG)
+            let hidden = name.hasPrefix(".") || (available && info.st_flags & UInt32(UF_HIDDEN) != 0)
+            return FileEntry(
+                path: child, name: name,
+                isDirectory: kind == mode_t(S_IFDIR), isFile: regular,
+                isSymlink: kind == mode_t(S_IFLNK), isHidden: hidden,
+                isSystemProtected: protected,
+                size: regular ? UInt64(clamping: info.st_size) : 0,
+                modificationDate: available ? Self.date(info.st_mtimespec) : .distantPast,
+                creationDate: available ? Self.date(info.st_birthtimespec) : .distantPast,
+                tags: [])
+        }
+    }
+
+    private static func date(_ time: timespec) -> Date {
+        Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1e9)
     }
 
     /// 与 `rust-core/src/core/utils.rs::is_system_protected_path` 保持同一口径：

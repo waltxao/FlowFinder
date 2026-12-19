@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import FlowFinder
 
 final class FFDirectoryServiceTests: XCTestCase {
@@ -17,6 +18,23 @@ final class FFDirectoryServiceTests: XCTestCase {
         XCTAssertEqual(entries.count, 2)
         XCTAssertEqual(entries.first { $0.name == "a.txt" }?.size, 12)
         XCTAssertEqual(entries.first { $0.name == "sub" }?.isDirectory, true)
+    }
+
+    func testLocalListingPreservesHiddenNamesAndTimestamps() async throws {
+        let hidden = root.appendingPathComponent(".资料 100%.txt")
+        let flagged = root.appendingPathComponent("flagged.txt")
+        try Data([42]).write(to: hidden)
+        try Data([1]).write(to: flagged)
+        let date = Date(timeIntervalSince1970: 1_700_000_000.625)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: hidden.path)
+        XCTAssertEqual(flagged.path.withCString { chflags($0, UInt32(UF_HIDDEN)) }, 0)
+        let entries = try await FFDirectoryService().list(path: root.path + "/")
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertTrue(entries.allSatisfy { $0.isHidden && $0.isFile })
+        let entry = try XCTUnwrap(entries.first { $0.path == hidden.path })
+        XCTAssertEqual(entry.size, 1)
+        XCTAssertEqual(entry.modificationDate.timeIntervalSince1970, date.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertGreaterThan(entry.creationDate, .distantPast)
     }
 
     func testKeepsInputDirectoryPrefixForSymlinkedTmp() async throws {
@@ -437,6 +455,7 @@ extension FFDirectoryServiceTests {
             if !viewModel.isLoading && !viewModel.state.files.isEmpty { break }
         }
 
+        print("[FF-5000] enumeration=\(enumerationMs)ms firstBatch=\(firstBatchMs)ms maxRunLoopOverrun=\(maxMainThreadBlockMs)ms")
         XCTAssertGreaterThanOrEqual(firstBatchMs, 0, "20s 内首批条目没有上屏")
         // 门槛分两层，别混成一个数：
         //   · maxMainThreadBlockMs 守 100ms —— 这才是「卡顿」的真实口径（主线程被同步 I/O 或排序占住）；
