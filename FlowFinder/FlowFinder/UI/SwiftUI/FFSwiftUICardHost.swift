@@ -36,7 +36,7 @@ extension FFWorkspaceCardView {
     /// `tagID` 是幂等键：同一张卡重复挂同一份内容时直接返回，避免每次 relayout
     /// 都重建 SwiftUI 视图树（会丢滚动位置与 TextField 焦点）。
     func mountSwiftUIContent<Content: View>(_ view: Content, tagID: String) {
-        if contentView.identifier?.rawValue == tagID, !contentView.subviews.isEmpty {
+        if clippedContentView.identifier?.rawValue == tagID, !clippedContentView.subviews.isEmpty {
             refreshContentPlaceholder()
             return
         }
@@ -47,14 +47,29 @@ extension FFWorkspaceCardView {
         unmountOwnedContent()
         purgeResidualHosts(excluding: nil)
         let host = FFSwiftUICardHostingView(rootView: view)
-        contentView.addSubview(host)
-        NSLayoutConstraint.activate([
-            host.topAnchor.constraint(equalTo: contentView.topAnchor),
-            host.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            host.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
-        contentView.identifier = NSUserInterfaceItemIdentifier(tagID)
+        // Plan 10C-R3 · A2（2026-12-09）：四边钉死之外再压一轮 intrinsic，防「托管视图飘到卡外」。
+        //
+        // 病根（真机 `R5a-settings.png` 里顶栏上方那块白方块）：`NSHostingView` 的
+        // intrinsic size 由 SwiftUI 内容反推；`sizingOptions = []` 只关掉「反推宿主
+        // 尺寸」，但在**容器自身宽度为 0 的首帧**，Auto Layout 仍会先按 intrinsic 给
+        // 一个临时 frame，那一帧里托管层可能被画到 `clippedContentView` 的圆角裁切之外
+        // （卡顶之上 = 顶栏区域），读作一块无归属的白。
+        // 对冲手段：把宿主的 hugging / compression-resistance 全部降到 `.defaultLow`，
+        // 于是「钉满四边」的四条 `required` 约束永远赢过 intrinsic —— 宿主不会
+        // 反过来要求更大尺寸，也就不会把内容画到卡外。
+        host.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        host.setContentHuggingPriority(.defaultLow, for: .vertical)
+        host.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        host.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        clippedContentView.addSubview(host)
+        let top = host.topAnchor.constraint(equalTo: clippedContentView.topAnchor)
+        let leading = host.leadingAnchor.constraint(equalTo: clippedContentView.leadingAnchor)
+        let trailing = host.trailingAnchor.constraint(equalTo: clippedContentView.trailingAnchor)
+        let bottom = host.bottomAnchor.constraint(equalTo: clippedContentView.bottomAnchor)
+        // 四条都必须 `required`：任何一条被降级都会让宿主按 intrinsic 撑开，
+        // 于是「内容宽 > 容器宽」时托管层溢出到卡右沿外（真机 = 顶栏上方白块）。
+        NSLayoutConstraint.activate([top, leading, trailing, bottom])
+        clippedContentView.identifier = NSUserInterfaceItemIdentifier(tagID)
         refreshContentPlaceholder()
     }
 
@@ -62,12 +77,12 @@ extension FFWorkspaceCardView {
 
     /// 把一块 AppKit 视图宿主钉满卡片内容区。
     ///
-    /// 与 `mountSwiftUIContent` 共用 `contentView.identifier` 这一个槽位（互斥）：
+    /// 与 `mountSwiftUIContent` 共用 `clippedContentView.identifier` 这一个槽位（互斥）：
     /// 标签管理 / 任务中心 / 欢迎页仍是 AppKit 单例页，不能塞进 SwiftUI 宿主，
     /// 但也绝不能去抢 left/rightPaneContainer —— 那正是真机缺陷「卡头写标签管理、
     /// 正文是插件中心」的成因。
     func mountOwnedContent(_ host: NSView, tagID: String) {
-        if contentView.identifier?.rawValue == tagID, contentView.subviews.contains(host) {
+        if clippedContentView.identifier?.rawValue == tagID, clippedContentView.subviews.contains(host) {
             refreshContentPlaceholder()
             return
         }
@@ -75,56 +90,66 @@ extension FFWorkspaceCardView {
         unmountOwnedContent()
         purgeResidualHosts(excluding: host)
         host.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(host)
+        clippedContentView.addSubview(host)
         NSLayoutConstraint.activate([
-            host.topAnchor.constraint(equalTo: contentView.topAnchor),
-            host.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            host.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            host.topAnchor.constraint(equalTo: clippedContentView.topAnchor),
+            host.leadingAnchor.constraint(equalTo: clippedContentView.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: clippedContentView.trailingAnchor),
+            host.bottomAnchor.constraint(equalTo: clippedContentView.bottomAnchor),
         ])
-        contentView.identifier = NSUserInterfaceItemIdentifier(tagID)
+        clippedContentView.identifier = NSUserInterfaceItemIdentifier(tagID)
         refreshContentPlaceholder()
     }
 
     /// 摘掉卡片自带的 AppKit 宿主（该卡改由文件容器承载时必须调用）。
     func unmountOwnedContent() {
-        guard contentView.identifier?.rawValue.hasPrefix("owned:") == true else { return }
-        contentView.subviews.forEach { $0.removeFromSuperview() }
-        contentView.identifier = nil
+        guard clippedContentView.identifier?.rawValue.hasPrefix("owned:") == true else { return }
+        clippedContentView.subviews.forEach { $0.removeFromSuperview() }
+        clippedContentView.identifier = nil
         refreshContentPlaceholder()
     }
 
     /// 这张卡当前是否由自带 AppKit 宿主承载（测试断言用）。
     var isOwnedContentMounted: Bool {
-        contentView.identifier?.rawValue.hasPrefix("owned:") == true
+        clippedContentView.identifier?.rawValue.hasPrefix("owned:") == true
     }
 
     /// 这张卡自带的 AppKit 宿主（没有时 nil）。
     var ownedContentHost: FFPaneContentHostView? {
         guard isOwnedContentMounted else { return nil }
-        return contentView.subviews.compactMap { $0 as? FFPaneContentHostView }.first
+        return clippedContentView.subviews.compactMap { $0 as? FFPaneContentHostView }.first
     }
 
     /// 摘掉 SwiftUI 内容（退出接管 / 该卡改由文件容器承载时必须调用）。
     func unmountSwiftUIContent() {
-        guard contentView.identifier?.rawValue.hasPrefix("swiftui:") == true else { return }
-        contentView.subviews.forEach { $0.removeFromSuperview() }
-        contentView.identifier = nil
+        guard clippedContentView.identifier?.rawValue.hasPrefix("swiftui:") == true else { return }
+        clippedContentView.subviews.forEach { $0.removeFromSuperview() }
+        clippedContentView.identifier = nil
         refreshContentPlaceholder()
     }
 
-    /// R00a · 兜底清掉所有残留宿主，保证任意时刻 `contentView.subviews.count == 1`。
+    /// R00a · 兜底清掉所有残留宿主，保证任意时刻 `clippedContentView.subviews.count == 1`。
     ///
     /// 正常路径下 `unmount*` 已经清干净；这里再兜一层，防的是历史上被别的路径
     /// 插进来的 AppKit 页（如工具页 attach 到卡自带 host 后又被搬走留下的空壳）。
     func purgeResidualHosts(excluding keep: NSView?) {
-        contentView.subviews
+        clippedContentView.subviews
             .filter { $0 !== keep }
             .forEach { $0.removeFromSuperview() }
     }
 
     /// 这张卡当前是否由 SwiftUI 内容承载（测试断言用）。
     var isSwiftUIContentMounted: Bool {
-        contentView.identifier?.rawValue.hasPrefix("swiftui:") == true
+        clippedContentView.identifier?.rawValue.hasPrefix("swiftui:") == true
+    }
+
+    /// P2-10：非目录工具卡纳入窗口 keyViewLoop 的焦点落点。
+    /// SwiftUI 工具卡取 mounted 的宿主视图；自带 AppKit 宿主的工具卡取该宿主。
+    var keyViewFocusTarget: NSView? {
+        if isSwiftUIContentMounted {
+            return clippedContentView.subviews.first { !$0.isHidden }
+        }
+        if let owned = ownedContentHost { return owned }
+        return nil
     }
 }

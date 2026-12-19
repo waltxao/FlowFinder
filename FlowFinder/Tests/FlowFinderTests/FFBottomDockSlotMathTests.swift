@@ -97,10 +97,12 @@ final class FFBottomDockSlotMathTests: XCTestCase {
 
     // MARK: - 五态状态机（D07 第 3 条 + D08 五态前置）
 
-    func testViewModelDrivesFiveStatesWithDistinctHeights() {
+    @MainActor
+    func testViewModelDrivesStatesWithDistinctHeights() {
         let vm = FFBottomDockViewModel()
-        XCTAssertEqual(vm.state, .unfocused, "冷启动必须是非焦点态")
-        XCTAssertEqual(vm.dockHeight, 28, accuracy: 0.5, "态 1 是 28pt 小药丸")
+        // Wave 1：`unfocused`（28pt 失焦小药丸）已物理删除，冷启动即焦点空闲态。
+        XCTAssertEqual(vm.state, .focusedIdle, "冷启动必须是焦点空闲态")
+        XCTAssertEqual(vm.dockHeight, 44, accuracy: 0.5, "态 1 填满 44pt 底坞带")
 
         vm.setState(.focusedIdle)
         XCTAssertEqual(vm.dockHeight, 44, accuracy: 0.5, "态 2 填满 44pt 底坞带")
@@ -109,46 +111,69 @@ final class FFBottomDockSlotMathTests: XCTestCase {
         XCTAssertEqual(vm.dockHeight, 44, accuracy: 0.5, "态 3 同为 44pt 带")
 
         // G02（2026-11-29）：高度真源收敛到 FFUnifiedDockMetrics，态 4 / 态 5 不再借 44pt 基座。
+        // P2-5：展开态取消 245pt 强制下限，默认空内容按真实需求（218pt）自适应收紧。
         vm.setState(.expanded)
-        XCTAssertEqual(vm.dockHeight, 245, accuracy: 0.5, "态 4 展开卡 245pt")
+        let expectedExpanded = FFUnifiedDockMetrics.expandedHeight(
+            forContent: vm.inspectorContent,
+            cardWidth: vm.cardWidth,
+            thumbEdge: vm.inspectorThumbEdge,
+            available: 0)
+        XCTAssertEqual(vm.dockHeight, expectedExpanded, accuracy: 0.5,
+                       "态 4 展开卡高度必须等于内容真实需求")
+        XCTAssertEqual(vm.dockHeight, 218, accuracy: 0.5, "默认空内容展开卡真实高度应为 218pt")
+        XCTAssertLessThan(vm.dockHeight, 245, "不得再被旧 245pt 强制下限撑高")
 
         vm.setState(.aiCommand)
-        XCTAssertEqual(vm.dockHeight, 76, accuracy: 0.5, "态 5 = 26 规则条 + 6 + 44 输入条")
-        XCTAssertEqual(vm.selectedCount, 0, "进 AI 态必须清空选中，避免残留动作圆钮")
+        XCTAssertEqual(vm.dockHeight, 80, accuracy: 0.5, "AI 态 = 26 规则条 + 10 间距 + 44 输入条")
     }
 
-    func testSelectionWriteFiltersCandidatesThroughPureContext() {
+    @MainActor
+    func testPayloadFiltersCandidatesThroughPureContext() {
         let vm = FFBottomDockViewModel()
-        vm.updateSelection(count: 3, thumbnails: [], allWritable: true, allDeletable: true,
-                           visibleCardCount: 2, hasOtherWritableTarget: true)
+        var payload = FFDockPayload()
+        payload.selectedFiles = [
+            FileEntry(path: "/tmp/a", name: "a", isDirectory: false),
+            FileEntry(path: "/tmp/b", name: "b", isDirectory: false),
+            FileEntry(path: "/tmp/c", name: "c", isDirectory: false),
+        ]
+        payload.allWritable = true
+        payload.allDeletable = true
+        // 「移动到…」需要窗口里有第二张可写目录卡 —— 载荷如实带这两个布尔。
+        payload.visibleCardCount = 2
+        payload.hasOtherWritableTarget = true
+        vm.apply(capability: .folder, payload: payload)
         XCTAssertEqual(vm.candidates, [.copy, .cut, .moveTo, .trash, .share, .rename])
 
-        vm.updateSelection(count: 1, thumbnails: [], allWritable: false, allDeletable: false,
-                           visibleCardCount: 1, hasOtherWritableTarget: false)
-        XCTAssertEqual(vm.candidates, [.copy, .share], "单选 + 只读 + 单卡只剩拷贝与分享（T00e：底坞不再外露显示简介）")
+        var readOnly = FFDockPayload()
+        readOnly.selectedFiles = [FileEntry(path: "/tmp/a", name: "a", isDirectory: false)]
+        readOnly.allWritable = false
+        readOnly.allDeletable = false
+        vm.apply(capability: .folder, payload: readOnly)
+        XCTAssertEqual(vm.candidates, [.copy, .share],
+                       "单选 + 只读只剩拷贝与分享（T00e：底坞不再外露显示简介）")
     }
 
-    func testClipboardPasteIsSuppressedOnUnfocusedPill() {
+    @MainActor
+    func testClipboardPasteOnlyExposesInIdleState() {
         let vm = FFBottomDockViewModel()
         vm.updateCardWidth(660)
-        vm.updateSelection(count: 2, thumbnails: [], allWritable: true, allDeletable: true,
-                           visibleCardCount: 2, hasOtherWritableTarget: true)
+        var payload = FFDockPayload()
+        payload.selectedFiles = [
+            FileEntry(path: "/tmp/a", name: "a", isDirectory: false),
+            FileEntry(path: "/tmp/b", name: "b", isDirectory: false),
+        ]
+        vm.apply(capability: .folder, payload: payload)
         vm.hasClipboardFiles = true
 
-        vm.setState(.unfocused)
-        XCTAssertFalse(vm.slots.contains(.action(.paste)), "非焦点小药丸上不得画粘贴")
-
-        // G03C（1129 计划 Phase 1.5）改口径：粘贴圆钮**只在态 2（焦点空闲）**外露。
-        // 旧断言「焦点态（=选中态）必须有粘贴」是 G02 之前的规格，已由计划取代 ——
-        // 选中文件时右侧是动作簇（拷贝/剪切/移动/删除/分享），粘贴属于「对着目录做事」，
-        // 语义上只该出现在没选任何东西的空闲态。
+        // G03C 第 1 项：粘贴圆钮**只在态 2（焦点空闲）**外露。
         vm.setState(.focusedSelected)
         XCTAssertFalse(vm.slots.contains(.action(.paste)),
                        "态 3 选中态不得外露粘贴（G03C 第 1 项）")
 
+        var empty = FFDockPayload()
+        empty.itemCount = 5
+        vm.apply(capability: .folder, payload: empty)
         vm.setState(.focusedIdle)
-        vm.updateSelection(count: 0, thumbnails: [], allWritable: true, allDeletable: true,
-                           visibleCardCount: 2, hasOtherWritableTarget: true)
         XCTAssertTrue(vm.slots.contains(.action(.paste)),
                       "态 2 焦点空闲 + 有文件剪贴板必须外露粘贴")
     }

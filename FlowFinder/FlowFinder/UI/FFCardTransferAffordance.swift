@@ -30,6 +30,7 @@ final class FFTearOffBadge {
 
     private var panel: NSPanel?
     private var label: NSTextField?
+    private weak var attachedParentWindow: NSWindow?
 
     private init() {}
 
@@ -55,6 +56,11 @@ final class FFTearOffBadge {
                              height: height - Metrics.paddingV * 2)
         if !isVisible {
             panel.alphaValue = 0
+            if let parent = NSApp.keyWindow ?? NSApp.mainWindow,
+               parent !== panel, parent.isVisible, parent.isOnActiveSpace {
+                parent.addChildWindow(panel, ordered: .above)
+                attachedParentWindow = parent
+            }
             panel.orderFront(nil)
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = FFMotionTokens.tooltipFadeDuration
@@ -75,17 +81,26 @@ final class FFTearOffBadge {
             context.duration = FFMotionTokens.tooltipFadeDuration
             panel.animator().alphaValue = 0
         }, completionHandler: {
-            panel.orderOut(nil)
+            self.detachAndOrderOut(panel)
         })
         // 锁屏 / 离屏时动画回调不触发，提示面板会一直挂在屏幕上；补一条兜底（幂等）。
         FFMotion.settle(after: FFMotionTokens.tooltipFadeDuration) { [weak panel] in
-            panel?.orderOut(nil)
+            guard let panel else { return }
+            self.detachAndOrderOut(panel)
         }
+    }
+
+    private func detachAndOrderOut(_ panel: NSPanel) {
+        if let parent = attachedParentWindow {
+            parent.removeChildWindow(panel)
+            attachedParentWindow = nil
+        }
+        panel.orderOut(nil)
     }
 
     /// 单测用：不建面板也能把状态机复位（避免跨用例残留）。
     func resetForTesting() {
-        panel?.orderOut(nil)
+        if let panel { detachAndOrderOut(panel) }
         panel = nil
         label = nil
         isVisible = false
@@ -101,10 +116,10 @@ final class FFTearOffBadge {
         panel.level = .floating
         panel.hasShadow = true
         panel.isOpaque = false
-        panel.backgroundColor = .clear
+        panel.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.001)
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenAuxiliary]
         panel.animationBehavior = .none
 
         let blur = NSVisualEffectView(frame: panel.contentLayoutRect)
@@ -187,7 +202,8 @@ final class FFRedockAffordanceView: NSView {
         layer?.ff_applyContinuousCorner(Metrics.cornerRadius)
         layer?.cornerCurve = .continuous
         layer?.borderWidth = Metrics.borderWidth
-        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.backgroundColor = ffLayerColor(NSColor.windowBackgroundColor.withAlphaComponent(0.001),
+                                              in: effectiveAppearance)
 
         hintChip.translatesAutoresizingMaskIntoConstraints = false
         hintChip.wantsLayer = true

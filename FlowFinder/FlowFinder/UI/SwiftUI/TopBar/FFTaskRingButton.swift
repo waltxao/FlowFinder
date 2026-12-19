@@ -34,7 +34,17 @@ enum FFTaskRingState: Equatable {
 
 /// 26×26pt 玻璃圆钮 + 任务环。
 struct FFTaskRingButton: View {
-    static let diameter: CGFloat = 26
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    /// Plan 10C-R3 · A4（2026-12-09 用户裁定）：直径 26 → **30pt**，与右侧其余 4 枚圆钮
+    /// 100% 等大（旧值 26 让任务钮在 5 枚里「矮一档」，视觉上像漏了一个）。
+    static let diameter: CGFloat = 30
+    /// 进度环半径相对按钮半径的**内缩量**（计划原文 3.5pt）。
+    ///
+    /// 为什么会有一条内缩：30pt 圆钮里若让环贴着按钮边缘走，玻璃折射的亮边会与
+    /// 进度弧描边重叠成一圈糊边；内缩 3.5pt 后弧线落在玻璃「实心区」上，读得清。
+    static let ringInset: CGFloat = 3.5
     static let ringWidth: CGFloat = 2.2
     static let finishedHoldSeconds: Double = 2.8
 
@@ -90,12 +100,15 @@ struct FFTaskRingButton: View {
         Button(action: onToggle) {
             ZStack {
                 Circle()
-                    .fill(isPanelOpen ? Color(nsColor: FFAccent.current).opacity(0.16) : Color.clear)
+                    .fill(isPanelOpen ? Color(nsColor: accentStore.color).opacity(0.16) : Color.clear)
                 ring
                 glyph
-                if case .running(_, let count, _) = state, count > 1 {
-                    countBadge(count)
-                }
+                // Plan 10C-R3 · A4：右下角外飘 `countBadge` **彻底删除**。
+                //
+                // 旧实现在 `offset(x: 8, y: 8)` 上挂一枚 11pt 胶囊数字，30pt 钮里它会
+                // 超出圆钮边界 8pt —— 真机上读作「一枚角标从圆钮右下角飘出去」，
+                // 与相邻圆钮互相压边。计划口径改为**圆心正中显示任务数**（见 `glyph`），
+                // 数字与环在同一视觉重心上，不再需要角标。
             }
             .frame(width: Self.diameter, height: Self.diameter)
             .scaleEffect(flashScale)
@@ -106,6 +119,14 @@ struct FFTaskRingButton: View {
         .accessibilityLabel(helpText)
         .onChange(of: state) { _, newValue in
             if case .finished = newValue { playFinishedFlash() }
+            // **W9B2-3.7**：运行态切到不确定进度时，必须在这里补触发旋转 ——
+            // 旧实现只在 .onAppear 调 startIndeterminateSpin()，启动时 99% 处于
+            // .idle，后续 state 变到 .running(_, _, indeterminate: true) 时圆环不会转！
+            if case .running(_, _, true) = newValue {
+                startIndeterminateSpin()
+            } else {
+                indeterminateRotation = 0
+            }
         }
         .onAppear {
             if case .running(_, _, true) = state { startIndeterminateSpin() }
@@ -114,15 +135,31 @@ struct FFTaskRingButton: View {
 
     // MARK: - 环
 
+    /// 进度环。
+    ///
+    /// Plan 10C-R3 · A4：整条环按 `ringInset`（3.5pt）向内缩 —— 30pt 钮里贴边走会与
+    /// 玻璃折射亮边叠成一圈糊边，内缩后弧线落在玻璃实心区上。
+    /// 用 `.padding(ringInset)` 而不是改 `Circle` 的 frame：`strokeBorder` 本身不带
+    /// 布局尺寸，padding 是唯一能让「描边外沿」也一起内缩的写法。
     @ViewBuilder private var ring: some View {
+        ringShape.padding(Self.ringInset)
+    }
+
+    @ViewBuilder private var ringShape: some View {
         switch state {
         case .idle:
-            Circle().strokeBorder(Color.secondary.opacity(0.28), lineWidth: 1)
+            // Plan 10C-R3 · F3：空闲态**不画任何内圈描边**。
+            //
+            // 旧实现在 30pt 玻璃圆钮里再套一枚 1pt 灰环，内缩 3.5pt 后读作
+            //「一环套一环」——真机 4× 放大图上像按钮坏了。空闲态本来就没有进度可言，
+            // 外圈的 `.glassEffect(.regular.interactive(), in: .circle)` 已经足够定界，
+            // 这里只留居中 `arrow.up.arrow.down`（13pt Medium，见 `glyph`）。
+            EmptyView()
         case .running(let progress, _, let indeterminate):
             if indeterminate {
                 Circle()
                     .trim(from: 0, to: 0.28)
-                    .stroke(Color(nsColor: FFAccent.current),
+                    .stroke(Color(nsColor: accentStore.color),
                             style: StrokeStyle(lineWidth: Self.ringWidth, lineCap: .round))
                     .rotationEffect(.degrees(indeterminateRotation))
             } else {
@@ -130,7 +167,7 @@ struct FFTaskRingButton: View {
                     Circle().strokeBorder(Color.secondary.opacity(0.22), lineWidth: Self.ringWidth)
                     Circle()
                         .trim(from: 0, to: max(0.02, min(1, progress)))
-                        .stroke(Color(nsColor: FFAccent.current),
+                        .stroke(Color(nsColor: accentStore.color),
                                 style: StrokeStyle(lineWidth: Self.ringWidth, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
@@ -145,31 +182,31 @@ struct FFTaskRingButton: View {
     @ViewBuilder private var glyph: some View {
         switch state {
         case .idle:
+            // Plan 10C-R3 · A4：空闲态居中显示 `arrow.up.arrow.down` 13pt Medium。
+            // 旧值 10pt semibold —— 30pt 钮里读作一个过小的箭头缩在正中。
             Image(systemName: "arrow.up.arrow.down")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
-        case .running:
-            EmptyView()
+        case .running(_, let count, _):
+            // Plan 10C-R3 · A4：运行态**圆心正中**显示任务数（11pt Bold 等宽数字）。
+            // 用 `.monospacedDigit()` 而不是固定 `size:`：2 位数变 1 位数时数字宽度
+            // 不跳动，圆环里的光学重心不会左右晃。
+            Text("\(count)")
+                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                .foregroundStyle(Color(nsColor: accentStore.color))
         case .finished:
             Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Self.successColor)
         case .failed:
             Image(systemName: "exclamationmark")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Self.failureColor)
         }
     }
 
-    private func countBadge(_ count: Int) -> some View {
-        Text("\(count)")
-            .font(.system(size: 8, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 2)
-            .frame(minWidth: 11, minHeight: 11)
-            .background(Capsule().fill(Color(nsColor: FFAccent.current)))
-            .offset(x: 8, y: 8)
-    }
+    // Plan 10C-R3 · A4：`countBadge(_:)` 已删除 —— 任务数移入圆心（见 `glyph` 的
+    // `.running(_, let count, _)` 分支）。不再有「右下角外飘 8pt」的角标。
 
     // MARK: - 动效
 

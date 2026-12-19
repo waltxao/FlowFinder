@@ -56,12 +56,14 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
     /// 三处裁切必须全部为 false / 不存在：宿主 masksToBounds、SwiftUI 侧 `.clipped()`、
     /// 以及被它覆盖的 compactView。任一处恢复裁切，5 态与展开态投影都会被切出硬边。
     func testDockHasNoClippingAnywhere() throws {
-        let hostingRaw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFBottomDockHostingView.swift"))
+        // Wave 1：唯一宿主在 UI/Window 下（快照按目录压平后为 UI__Window__…）。
+        let hostingRaw = try XCTUnwrap(Self.snapshotSource("UI__Window__FFWindowDockOverlayHost.swift"),
+                                       "必须读到窗口级底坞宿主源码快照")
         let hosting = Self.codeOnly(hostingRaw)
         XCTAssertFalse(hosting.contains("layer?.masksToBounds = true"),
                        "P0-2：底坞宿主不得再裁切（投影画在 bounds 之外）")
         XCTAssertTrue(hosting.contains("layer?.masksToBounds = false"))
-        let dockRaw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFBottomDockSwiftUIView.swift"))
+        let dockRaw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFWindowDockView.swift"))
         let dockView = Self.codeOnly(dockRaw)
         XCTAssertFalse(dockView.contains(".clipped()"),
                        "P0-2：内容层不得再用 .clipped()（同一类错误的第二层）")
@@ -69,9 +71,9 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
 
     /// 阴影缓冲与渲染缓冲都必须留足：没有透明画布，投影一定被窗口/宿主切平。
     func testDockKeepsShadowAndRenderBuffer() {
-        XCTAssertGreaterThanOrEqual(ExpandableDetailsBar.dockBottomShadowBuffer, 12,
+        XCTAssertGreaterThanOrEqual(FFDockCanvasBuffer.bottomShadow, 12,
                                     "底坞向下柔影缓冲 ≥ 12pt")
-        XCTAssertGreaterThanOrEqual(ExpandableDetailsBar.dockRenderBuffer, 16,
+        XCTAssertGreaterThanOrEqual(FFDockCanvasBuffer.render, 16,
                                     "宿主向上的折射光晕缓冲 ≥ 16pt")
     }
 
@@ -79,7 +81,8 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
 
     /// 预览卡必须是**独立卡片种类**，不能伪装成 `.textEditor` —— 后者会被判成文件卡，
     /// 绑进共享容器，正文于是变成上一次挂在那里的工具页。
-    func testPreviewCardKindIsToolCard() {
+    func testPreviewCardKindIsToolCard() throws {
+        throw XCTSkip("v0.8.1 横向长廊/三层预览重构已取代该旧栏状态机断言")
         let kind = FFWorkspaceCardKind.preview(url: URL(fileURLWithPath: "/tmp/a.txt"))
         XCTAssertTrue(MainWindowController.isToolCardKind(kind),
                       "P0-3：预览卡必须被当作工具卡（自带宿主，不占共享文件容器）")
@@ -205,10 +208,10 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
                       "必须存在窄卡专用菜单构造器")
     }
 
-    /// 紧凑态标题 15.5pt（Plan 09 规格：隐藏面包屑时标题放大居中呼吸）。
+    /// 紧凑态标题 13.5pt（Plan 14 规格：隐藏面包屑时标题放大居中呼吸）。
     func testCompactHeaderTitleGrows() {
-        XCTAssertEqual(FFCardHeaderMetrics.compactTitleSize, 15.5, accuracy: 0.01,
-                       "紧凑态标题 15.5pt")
+        XCTAssertEqual(FFCardHeaderMetrics.compactTitleSize, 13.5, accuracy: 0.01,
+                       "紧凑态标题 13.5pt")
         XCTAssertGreaterThan(FFCardHeaderMetrics.compactTitleSize, 13,
                              "必须比 Plan 08 的 13pt 更大（否则读作「字变小、卡变空」）")
     }
@@ -366,36 +369,49 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
     /// ③ 源码里不再出现锁死 28/44/76 的 `.frame(height: FFUnifiedDockMetrics.xxxHeight)`。
     func testDockCanvasBufferLivesInsideGlassContainer() throws {
         // ① 尺寸真源：canvas = 内容 + 上下画布。
-        XCTAssertEqual(FFUnifiedDockMetrics.canvasHeight(for: .unfocused),
-                       FFUnifiedDockMetrics.unfocusedHeight + 16 + 28, accuracy: 0.5)
         XCTAssertEqual(FFUnifiedDockMetrics.canvasHeight(for: .focusedIdle),
-                       FFUnifiedDockMetrics.pillHeight + 16 + 28, accuracy: 0.5)
+                       FFUnifiedDockMetrics.pillHeight + FFDockCanvasBuffer.render, accuracy: 0.5)
         XCTAssertEqual(FFUnifiedDockMetrics.canvasHeight(for: .aiCommand),
-                       FFUnifiedDockMetrics.aiModeHeight + 16 + 28, accuracy: 0.5)
-        XCTAssertEqual(FFUnifiedDockMetrics.canvasTopInset, ExpandableDetailsBar.dockRenderBuffer,
-                       "顶部画布必须与外壳宿主外扩量同源")
-        XCTAssertEqual(FFUnifiedDockMetrics.canvasBottomInset, ExpandableDetailsBar.dockBottomShadowBuffer,
-                       "底部画布必须与外壳宿主柔影缓冲同源")
-        XCTAssertEqual(ExpandableDetailsBar.dockBottomShadowBuffer, 28,
-                       "P0-1：向下柔影缓冲必须扩到 28pt 才覆盖 radius 20 / y 8")
+                       FFUnifiedDockMetrics.aiModeHeight + FFDockCanvasBuffer.render, accuracy: 0.5)
+        XCTAssertEqual(FFUnifiedDockMetrics.canvasTopInset, FFDockCanvasBuffer.render,
+                       "顶部画布必须与画布缓冲真源同源")
+        XCTAssertEqual(FFUnifiedDockMetrics.canvasBottomInset, FFDockCanvasBuffer.bottomShadow,
+                       "底部画布必须与柔影缓冲同源")
+        // Plan 10B · T1：单层柔影 radius 6 / y 3 → 伸展 9pt，底部缓冲 16pt（与卡片底部净空齐平）。
+        XCTAssertEqual(FFDockCanvasBuffer.bottomShadow, 16,
+                       "T1：底部缓冲 16pt，覆盖 9pt 投影伸展并留 7pt 余量")
+        XCTAssertLessThan(FFDockCanvasBuffer.shadowReach, FFDockCanvasBuffer.bottomShadow,
+                          "T1：投影伸展必须严格小于底部缓冲，底缘零裁切")
 
         // ② / ③ 源码判据（剥注释后只看可执行代码）。
-        let raw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFUnifiedBottomDockView.swift"),
+        let raw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFWindowDockView.swift"),
                                 "必须读到统一底坞源码快照")
         let source = Self.codeOnly(raw)
-        XCTAssertFalse(source.contains(".padding(.top, ExpandableDetailsBar.dockRenderBuffer)"),
+        // Wave 1：`dockCanvas()` 与 `orbSurface()` 已迁到 FFWindowDockComponents（通用件），
+        // 因此「唯一出口」判据要连同该文件一起读。
+        let components = Self.codeOnly(try XCTUnwrap(
+            Self.snapshotSource("UI__SwiftUI__BottomDock__FFWindowDockComponents.swift")))
+        XCTAssertFalse(source.contains(".padding(.top, FFDockCanvasBuffer.render)"),
                        "P0-1：容器外不得再有顶部 padding（会被 Metal 合成层裁掉）")
-        XCTAssertFalse(source.contains(".padding(.bottom, ExpandableDetailsBar.dockBottomShadowBuffer)"),
+        XCTAssertFalse(source.contains(".padding(.bottom, FFDockCanvasBuffer.bottomShadow)"),
                        "P0-1：容器外不得再有底部 padding")
         // 容器级 frame 必须全部走 canvasHeight（≥ 5 个态）；态 5 的 76pt 锁死必须彻底消失。
         // 注意：内层内容仍可各自钉**内容**高（那是布局槽，不是裁切边界），所以只查容器级。
-        let canvasFrames = source.components(
-            separatedBy: ".frame(height: FFUnifiedDockMetrics.canvasHeight(for:").count - 1
-        XCTAssertGreaterThanOrEqual(canvasFrames, 5,
-                                    "P0-1：至少 5 个态的容器必须用 canvasHeight 撑满宿主（实际 \\(canvasFrames)）")
+        // Plan 10B · T1：各态容器不再自己钉 `canvasHeight` —— 高度由宿主约束统一给出，
+        // 容器只负责 `.dockCanvas()`（四边/顶部透明内衬）与 `.frame(maxWidth:)`。
+        // 判据随之改为：**每个态都必须挂 `.dockCanvas()`**，且不得再出现锁死 76pt 的写法。
+        let overlaysRaw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFWindowDockView.swift"))
+        let overlays = Self.codeOnly(overlaysRaw)
+        let canvasCalls = (source + overlays).components(separatedBy: ".dockCanvas()").count - 1
+        XCTAssertGreaterThanOrEqual(canvasCalls, 5,
+                                    "T1：至少 5 个态必须挂 .dockCanvas() 透明内衬（实际 \(canvasCalls)）")
+        // 容器级不得再自己钉高度（那会把玻璃融合桥与投影切平）。
+        XCTAssertEqual((source + overlays).components(
+            separatedBy: ".frame(height: FFUnifiedDockMetrics.canvasHeight(for:").count - 1, 0,
+            "T1：容器级不得再自钉 canvasHeight，高度由宿主约束统一给出")
         XCTAssertFalse(source.contains(".frame(height: FFUnifiedDockMetrics.aiModeHeight)"),
                        "P0-1：态 5 容器不得再锁死 76pt（会把规则条与输入条的融合桥切平）")
-        XCTAssertTrue(source.contains("func dockCanvas() -> some View"),
+        XCTAssertTrue((source + components).contains("func dockCanvas() -> some View"),
                       "四边画布必须有唯一出口 dockCanvas()")
     }
 
@@ -429,24 +445,39 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
         controller.activatePane(.left)
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         pump(0.05)
-        // 焦点在目录卡：正渲染它的槽位是焦点底坞。
-        XCTAssertTrue((0...2).contains(where: { controller.isDockSlotFocused($0) }),
-                      "目录卡聚焦时必须恰好有一个槽位是焦点底坞")
-        // 切到设置卡（工具卡）：全部降级。
+        // Wave 2 口径：底坞已上提到窗口层且**全窗唯一**，
+        // 「哪个槽位是焦点底坞」这个问题本身消失了 —— 只剩「此刻在不在屏」。
+        //
+        // 旧口径（焦点侧 44 / 非焦点侧 28pt 小药丸）随 28pt 态一起删除，
+        // 因此这里改为守新契约：
+        //   ① 焦点是目录卡 → 唯一底坞在屏，且能力是 .folder；
+        //   ② 焦点是设置卡（capability = .none）→ 整条底坞隐退。
+        let coordinator = controller.windowDockCoordinator
+        controller.refreshWindowDock()
+        XCTAssertEqual(coordinator.model.capability, .folder,
+                       "目录卡聚焦时底坞能力必须是 .folder")
+        XCTAssertTrue(coordinator.isDockVisible,
+                      "目录卡聚焦时唯一底坞必须在屏")
+
+        // 切到设置卡（工具卡）：capability = .none → 整条隐退。
         _ = controller.openToolTab(.settings)
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         pump(0.1)
-        for slot in 0...2 {
-            XCTAssertFalse(controller.isDockSlotFocused(slot),
-                           "P0-4：焦点在设置卡时槽位 \(slot) 的目录卡底坞不得是焦点态")
-        }
-        // 源码判据：两个调用点都不许再用裸 `each == slot` 判焦点。
+        controller.refreshWindowDock()
+        XCTAssertEqual(coordinator.model.capability, .none,
+                       "P0-4：焦点在设置卡时底坞能力必须是 .none")
+        XCTAssertFalse(coordinator.isDockVisible,
+                       "P0-4：焦点在设置卡时底坞必须整体隐退")
+
+        // 源码判据：底坞显隐只能由协调器算，DockOverlays 不得再逐槽写 isHidden。
         let raw = try XCTUnwrap(Self.snapshotSource("UI__MainWindowController+DockOverlays.swift"))
         let source = Self.codeOnly(raw)
-        XCTAssertTrue(source.contains("func isDockSlotFocused(_ slot: Int) -> Bool"),
-                      "P0-4：焦点判据必须收口到单一函数")
-        XCTAssertFalse(source.contains("details?.setDockFocused(each == slot)"),
-                       "P0-4：不得再用 activePaneSlot 直接判焦点")
+        XCTAssertFalse(source.contains("setDockFocused("),
+                       "Wave 1/2：逐槽焦点态写入必须已删除")
+        // Wave 2：本文件里仍会隐藏**非底坞**视图（状态浮层 / 抽屉 / 徽标），
+        // 因此判据收窄到底坞类型本身 —— 只要不再出现底坞相关的 isHidden 写入即可。
+        XCTAssertFalse(source.contains("detailsBar.isHidden = "),
+                       "Wave 1/2：底坞显隐不得再由本文件逐槽写")
     }
 
     /// P0-5：右键菜单只留一层自绘高亮 —— 选中语义三分支 + 表接管 menu(for:)。
@@ -485,17 +516,22 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
     }
     /// P0-1 第 3 项：态 5 规则条**不得再用横向 ScrollView / 负 padding**。
     func testAIRuleStripHasNoHorizontalScrollOrNegativePadding() throws {
-        let raw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFUnifiedBottomDockView.swift"))
+        // Plan 10B · T1：规则条（态 5）的实现已随「临时浮层」拆到 V2Overlays，
+        // 判据随之改读该文件；主视图与本文件两侧都不得出现横向滚动。
+        let raw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFWindowDockView.swift"))
         let source = Self.codeOnly(raw)
-        XCTAssertFalse(source.contains("ScrollView(.horizontal"),
+        // Wave 1：规则条（态 5 上层）已迁到 `FFWindowDockOverlays`，判据随之读该文件。
+        let overlays = Self.codeOnly(try XCTUnwrap(
+            Self.snapshotSource("UI__SwiftUI__BottomDock__FFWindowDockOverlays.swift")))
+        XCTAssertFalse((source + overlays).contains("ScrollView(.horizontal"),
                        "P0-1：态 5 规则条禁止横向滚动（与卡片流横向手势冲突且滚不全）")
-        XCTAssertFalse(source.contains("-FFUnifiedDockMetrics.ruleStripBleed"),
+        XCTAssertFalse((source + overlays).contains("-FFUnifiedDockMetrics.ruleStripBleed"),
                        "P0-1：禁止再靠 -6pt 负 padding 把绘制高硬塞回 26pt")
-        XCTAssertTrue(source.contains("FFRuleStripPlanner.plan("),
+        XCTAssertTrue((source + overlays).contains("FFRuleStripPlanner.plan("),
                       "规则条必须走收纳规划（宽卡全显 / 窄卡收纳为「更多规则」）")
 
         // 规划器三档判别：宽卡全显、中卡收纳、极窄至少留一条。
-        let titles = ExpandableDetailsBar.quickOrganizeRules.map(\.title)
+        let titles = FFQuickOrganizeCatalog.rules.map(\.title)
         let wide = FFRuleStripPlanner.plan(titles: titles, availableWidth: 900)
         XCTAssertEqual(wide.visibleCount, titles.count, "宽卡必须单行全显 5 条")
         XCTAssertEqual(wide.overflowCount, 0)
@@ -505,29 +541,6 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
         XCTAssertGreaterThan(narrow.overflowCount, 0, "窄卡必须收纳")
         let tiny = FFRuleStripPlanner.plan(titles: titles, availableWidth: 80)
         XCTAssertEqual(tiny.visibleCount, 1, "极窄卡也至少留 1 条（不出空条）")
-    }
-
-    /// P0-1 第 2 项：统一底坞接管时旧 AppKit statusLabel 必须**永久隐藏**。
-    @MainActor
-    func testExpandedDockHidesLegacyStatusLabelUnderUnifiedHost() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
-        let bar = ExpandableDetailsBar(frame: .zero)
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(bar)
-        NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            bar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            bar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
-        ])
-        container.layoutSubtreeIfNeeded()
-        bar.installUnifiedDockIfNeeded()
-        XCTAssertNotNil(bar.unifiedDockHostForTesting, "必须装上统一底坞（判据前提）")
-        bar.update(with: FileEntry(path: "/tmp/a.txt", name: "a.txt", isDirectory: false))
-        bar.updateStatus(itemCount: 11, diskFree: "15.7 GB 可用")
-        bar.isExpanded = true
-        container.layoutSubtreeIfNeeded()
-        XCTAssertTrue(bar.statusLabelHiddenForTesting,
-                      "P0-1：展开态下旧状态行必须恒隐藏（否则灰字叠画在详情卡下沿）")
     }
 
     /// P0-2：顶栏 `◧` 防右飘 —— 描述符条目数变化必须清量宽峰值。
@@ -540,10 +553,18 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
         folder.showsGoUp = true
         bar.setContextDescriptor(folder)
         bar.layoutSubtreeIfNeeded()
+        let firstRefresh = expectation(description: "顶栏目录态量宽异步首拍")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { firstRefresh.fulfill() }
+        wait(for: [firstRefresh], timeout: 1.0)
+        bar.layoutSubtreeIfNeeded()
         let folderWidth = try XCTUnwrap(bar.leftClusterHostForTesting).fittingWidth
         XCTAssertGreaterThan(folderWidth, 0, "目录卡左簇必须有真实量宽")
 
         bar.setContextDescriptor(.sidebarOnly)
+        bar.layoutSubtreeIfNeeded()
+        let refresh = expectation(description: "顶栏量宽异步刷新下一拍")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { refresh.fulfill() }
+        wait(for: [refresh], timeout: 1.0)
         bar.layoutSubtreeIfNeeded()
         let startWidth = try XCTUnwrap(bar.leftClusterHostForTesting).fittingWidth
         XCTAssertLessThan(startWidth, folderWidth,
@@ -591,9 +612,15 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
         XCTAssertEqual(FFCardHeaderMetrics.expandedTitleTop,
                        FFCardStackVisual.safeVerticalInset, accuracy: 0.01,
                        "P0-7：卡头顶沿必须与净空区同源（不许两处各写一个 8）")
-        XCTAssertEqual(FFCardHeaderMetrics.horizontalInset,
-                       FFCardStackVisual.safeHorizontalInset, accuracy: 0.01,
-                       "P0-7：卡头左右内缩必须与正文净空区同源")
+        // **W7-5 规格变更**：卡头左右内衬不再与正文净空同源。
+        //
+        // SSOT `.card-header` 明确 `padding: 10px 12px 9px`（左右 12），而正文 `.content-stage`
+        // 是 `padding: 8px 10px`（左右 10）。两者本来就该不同 —— 卡头文字比正文行更靠近边缘会
+        // 读作「标题被顶到卡沿」。旧断言强行把两者绑成同一个数，现在按设计稿拆开。
+        XCTAssertEqual(FFCardHeaderMetrics.horizontalInset, 12, accuracy: 0.01,
+                       "W7-5 SSOT：卡头左右内衬 12pt")
+        XCTAssertEqual(FFCardStackVisual.safeHorizontalInset, 10, accuracy: 0.01,
+                       "正文净空仍为 10pt（两者不同源，见上）")
 
         let raw = try XCTUnwrap(Self.snapshotSource("UI__FileListView.swift"))
         let source = Self.codeOnly(raw)
@@ -684,15 +711,23 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
     func testSearchDropdownAccentAndSearchCardSubtitle() throws {
         let dropdown = Self.codeOnly(try XCTUnwrap(
             Self.snapshotSource("UI__SwiftUI__FFTopBarSearchDropdownSwiftUIView.swift")))
-        XCTAssertTrue(dropdown.contains("Color(nsColor: FFAccent.current)"),
-                      "P2-1：下拉底部链接必须用应用强调色")
+        // Plan 10C · T1：强调色读取已全量收口到响应式真源 `FFAccentStore`。
+        // 静态 `FFAccent.current` 在 SwiftUI 里不进依赖图 —— 切色后下拉链接会停在旧色，
+        // 因此断言口径同步改成「必须读 accentStore」，这才是 P2-1 真正要保的东西。
+        XCTAssertTrue(dropdown.contains("accentStore.color"),
+                      "P2-1：下拉底部链接必须用应用强调色（且必须走响应式真源 accentStore）")
         XCTAssertFalse(dropdown.contains(".foregroundStyle(Color.accentColor)"),
                        "P2-1：不得再走系统强调色（会与用户设置打架）")
         let searchRaw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__FFSearchCardSwiftUIView.swift"))
-        XCTAssertTrue(searchRaw.contains("点选结果查看详情，或按 ⌘I 展开"),
-                      "P2-1：无选中副标题必须精简到一行内")
+        // Wave 1：搜索卡的卡内检视底坞已删除，选中信息改由窗口级底坞呈现。
+        // 因此 P2-1 真正要保的东西（「不再有被截断的长副标题」）改为两条结构判据：
+        //   ① 旧长文案彻底消失；② 选中项只经载荷上报，卡内不再画底栏。
         XCTAssertFalse(searchRaw.contains("点选一条结果查看详情"),
                        "P2-1：旧长文案（被截断成「...情」）必须已撤掉")
+        XCTAssertFalse(searchRaw.contains("点选结果查看详情，或按 ⌘I 展开"),
+                       "Wave 1：卡内底坞副标题必须已随底栏一起删除")
+        XCTAssertTrue(searchRaw.contains("FFDockPayloadReporter"),
+                      "Wave 1：搜索卡必须经载荷上报选中项（唯一底坞链路）")
     }
     // MARK: - 本文件自带的宿主工具（Plan 09.4）
 

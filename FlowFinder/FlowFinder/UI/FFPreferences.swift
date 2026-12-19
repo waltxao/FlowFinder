@@ -19,6 +19,40 @@ extension Defaults.Keys {
     /// 本键是 App 侧快速读取的镜像（ThemeManager.saveMode 同时写两处）。
     static let appearanceMode = Key<Int>(FFUserDefaultsKeys.themeMode) { 3 }
 
+    // MARK: - 顶栏自定义（Plan 14+ · 第四批清理）
+
+    // B4-1：已退役的 `pinnedTopBarSettings`（Wave 5 旧顶栏 Pin 列表）与
+    // FFTopBarCoreItem.columnCount / ""columns"" 旧默认项已清理；现行真源只有下方
+    // topBarCustomOrder / topBarMoreOrder（FFTopBarCustomItem）。
+
+    /// 用户手动收进「更多」面板的顶栏内置按钮（旧 Plan 14 兼容键，默认空 = 全常驻）。
+    static let hiddenTopBarCoreItems = Key<[String]>("hiddenTopBarCoreItems") { [] }
+
+    /// 01 顶栏右侧统一自定义有序列表（`FFTopBarCustomItem.rawValue` 数组，方案 1 默认：总览 + 插件）。
+    static let topBarCustomOrder = Key<[String]>("topbar_custom_order") {
+        FFTopBarCustomItem.defaultTopBarOrder
+    }
+
+    /// 01 「更多 (⋯)」面板统一自定义有序列表（与 `topBarCustomOrder` 严格互斥，选项 A 仅含全局项与收纳工具）。
+    static let topBarMoreOrder = Key<[String]>("topbar_more_order") {
+        FFTopBarCustomItem.defaultMoreOrder
+    }
+
+    // MARK: - 侧栏分区（Wave 5 · W5-2）
+
+    /// 已折叠的侧栏分区（`favorites` / `places` / `tags` / `smartFolders`）。
+    static let sidebarCollapsedSections = Key<[String]>("sidebarCollapsedSections") { [] }
+    /// 已隐藏的侧栏分区（设置页可开关）。
+    static let sidebarHiddenSections = Key<[String]>("sidebarHiddenSections") { [] }
+
+    // MARK: - 卡片轨道（Wave 8 · W8-2）
+
+    /// 用户显式选择的栏数（1…4，默认 1 = 单栏）。
+    ///
+    /// **W8-2**：取代旧的 `singlePaneMode` 布尔 —— 布尔只能表达「1 栏 / 2 栏」，
+    /// 而 W8-1 的 4 槽容器池要求 1/2/3/4 都能表达且可持久化。
+    static let deckTargetColumns = Key<Int>("deckTargetColumns") { 1 }
+
     // MARK: - 文件显示
 
     static let showHiddenFiles = Key<Bool>(FFUserDefaultsKeys.showHiddenFiles) { false }
@@ -140,6 +174,168 @@ extension Defaults.Keys {
     }
 }
 
+// MARK: - Plan 14+：可收进「更多」与拖回顶栏的内置按钮
+
+/// 顶栏右侧允许收进「更多」或从「更多」拖回的内置按钮。
+enum FFTopBarCoreItem: String, CaseIterable, Identifiable {
+    case overview
+    case plugins
+    // B4-1：已退役的 `columnCount`（分栏数切换由现行 FFTopBarCustomItem 体系接管）已移除。
+
+    var id: String { rawValue }
+
+    /// 带前缀的拖拽令牌，避免与 `FFQuickPopoverItem.rawValue` 冲突。
+    var dragToken: String { "core:\(rawValue)" }
+
+    static func fromDragToken(_ token: String) -> FFTopBarCoreItem? {
+        guard token.hasPrefix("core:") else { return nil }
+        return FFTopBarCoreItem(rawValue: String(token.dropFirst(5)))
+    }
+
+    var title: String {
+        switch self {
+        case .overview: return "全部卡片总览"
+        case .plugins: return "插件中心"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .overview: return "macwindow.on.rectangle"
+        case .plugins: return "square.3.layers.3d"
+        }
+    }
+}
+
+// MARK: - 01 顶栏右侧与「更多 (⋯)」统一互斥自定义模型
+
+/// 顶栏右侧与「更多 (⋯)」面板共享的唯一可自定义项集合（与锚点 搜索 / 任务环 / 更多 分离）。
+///
+/// 硬规则：
+/// 1. 互斥单处存在：一项要么在 `topBarCustomOrder`，要么在 `topBarMoreOrder`，绝不两处重复；
+/// 2. 彻底解耦（选项 A）：仅收录全局工具与全局设置，不包含目录专属视图设置；
+/// 3. 方案 1 默认：顶栏常驻 `[overview, plugins]`，「更多」内 `[appearance, uiSizeLevel, confirmDelete]`
+///    （P2-3 起 `search` 亦归入「更多」候选项；旧 `columns` 默认项已随 B4-1 清理）。
+enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
+    case overview
+    case plugins
+    /// P2-3：全局搜索（⌘⇧F）补入顶栏 / 「更多」可自定义列表与设置页清单。
+    case search
+    case appearance
+    case uiSizeLevel
+    case confirmDelete
+
+    var id: String { rawValue }
+
+    /// 统一拖拽令牌（前缀 `tb01:` 防与其它拖拽类型冲突）。
+    var dragToken: String { "tb01:\(rawValue)" }
+
+    static func fromDragToken(_ token: String) -> FFTopBarCustomItem? {
+        guard token.hasPrefix("tb01:") else { return nil }
+        return FFTopBarCustomItem(rawValue: String(token.dropFirst(5)))
+    }
+
+    var title: String {
+        switch self {
+        case .overview: return "全部卡片总览"
+        case .plugins: return "插件中心"
+        case .search: return "全局搜索"
+        case .appearance: return "外观"
+        case .uiSizeLevel: return "字号"
+        case .confirmDelete: return "删除前确认"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .overview: return "macwindow.on.rectangle"
+        case .plugins: return "square.3.layers.3d"
+        case .search: return "magnifyingglass"
+        case .appearance: return "circle.lefthalf.filled"
+        case .uiSizeLevel: return "textformat.size"
+        case .confirmDelete: return "shield.lefthalf.filled"
+        }
+    }
+
+    /// 方案 1 出厂默认顶栏常驻项（搜索 / 任务环 / 更多为固定锚点，不在此表）。
+    static let defaultTopBarOrder: [String] = [
+        Self.overview.rawValue,
+        Self.plugins.rawValue,
+    ]
+
+    /// 方案 1 + 选项 A 出厂默认「更多」面板项。
+    /// P2-3：`search`（全局搜索）未列在顶栏常驻默认里，由 normalized 归入「更多」面板，
+    /// 用户可在设置页/「更多」浮层里把它拖到顶栏右侧成为独立圆钮。
+    static let defaultMoreOrder: [String] = [
+        Self.appearance.rawValue,
+        Self.uiSizeLevel.rawValue,
+        Self.confirmDelete.rawValue,
+    ]
+
+    /// 规范化两个列表：去重、过滤非法值、保证严格互斥且全集无遗漏。
+    static func normalized(topBar: [String], more: [String]) -> (topBar: [String], more: [String]) {
+        var seen = Set<String>()
+        var cleanTop: [String] = []
+        for raw in topBar where Self(rawValue: raw) != nil && !seen.contains(raw) {
+            seen.insert(raw)
+            cleanTop.append(raw)
+        }
+        var cleanMore: [String] = []
+        for raw in more where Self(rawValue: raw) != nil && !seen.contains(raw) {
+            seen.insert(raw)
+            cleanMore.append(raw)
+        }
+        for item in Self.allCases where !seen.contains(item.rawValue) {
+            seen.insert(item.rawValue)
+            cleanMore.append(item.rawValue)
+        }
+        return (cleanTop, cleanMore)
+    }
+
+    /// 移至顶栏（或顶栏内重排）：严格互斥，先从两侧移除再插入目标位置。
+    static func moveToTopBar(
+        _ id: String,
+        before target: String?,
+        topBar: [String],
+        more: [String]
+    ) -> (topBar: [String], more: [String]) {
+        guard Self(rawValue: id) != nil else { return normalized(topBar: topBar, more: more) }
+        var state = normalized(topBar: topBar, more: more)
+        state.topBar.removeAll { $0 == id }
+        state.more.removeAll { $0 == id }
+        if let target, let idx = state.topBar.firstIndex(of: target) {
+            state.topBar.insert(id, at: idx)
+        } else {
+            state.topBar.append(id)
+        }
+        return state
+    }
+
+    /// 移至「更多」（或「更多」内重排）：严格互斥，先从两侧移除再插入目标位置。
+    static func moveToMore(
+        _ id: String,
+        before target: String?,
+        topBar: [String],
+        more: [String]
+    ) -> (topBar: [String], more: [String]) {
+        guard Self(rawValue: id) != nil else { return normalized(topBar: topBar, more: more) }
+        var state = normalized(topBar: topBar, more: more)
+        state.topBar.removeAll { $0 == id }
+        state.more.removeAll { $0 == id }
+        if let target, let idx = state.more.firstIndex(of: target) {
+            state.more.insert(id, at: idx)
+        } else {
+            state.more.append(id)
+        }
+        return state
+    }
+
+    /// 恢复方案 1 出厂默认布局。
+    static func resetToDefaults() -> (topBar: [String], more: [String]) {
+        (defaultTopBarOrder, defaultMoreOrder)
+    }
+}
+
 // MARK: - P02-4：顶栏 ⚙️ 快捷菜单的可配置项
 
 /// 顶栏齿轮弹出的快捷 Popover 里能放哪些开关。
@@ -172,6 +368,22 @@ enum FFQuickPopoverItem: String, CaseIterable, Identifiable {
         case .showSystemFiles: return "显示系统文件"
         case .gridIconSize: return "网格图标大小"
         case .uiSizeLevel: return "全局字号档位"
+        }
+    }
+
+    /// 该项的 SF Symbol（快捷面板 / 顶栏常驻圆钮共用）。
+    var symbol: String {
+        switch self {
+        case .appearance: return "circle.lefthalf.filled"
+        case .paneMode: return "rectangle.split.2x1"
+        case .showHiddenFiles: return "eye"
+        case .showFileExtensions: return "doc.badge.gearshape"
+        case .folderFirstSort: return "folder.badge.minus"
+        case .listDensity: return "line.3.horizontal.decrease"
+        case .showFileTags: return "tag"
+        case .showSystemFiles: return "gearshape.2"
+        case .gridIconSize: return "square.grid.2x2"
+        case .uiSizeLevel: return "textformat.size"
         }
     }
 

@@ -183,13 +183,13 @@ final class FFN06DockTaskAppearanceTests: XCTestCase {
     /// 而「拷贝」占的是 `square.on.square`。R00b 定稿改为 `arrow.up.right`（导出/移动到
     /// 的通用语汇），本条随之改判据 —— 断言仍是「不能与拷贝撞形、不再是 arrow.right」。
     func testBottomDockMoveToIconDisambiguatesFromCopy() {
-        let moveTo = FFBottomDockSwiftUIView.symbol(for: .moveTo)
-        let copy = FFBottomDockSwiftUIView.symbol(for: .copy)
+        let moveTo = FFDockActionCatalog.symbol(for: .moveTo)
+        let copy = FFDockActionCatalog.symbol(for: .copy)
         XCTAssertEqual(moveTo, "arrow.up.right", "移动到用右上箭头（与带 + 的文件夹区分，也与拷贝区分）")
         XCTAssertNotEqual(moveTo, "arrow.right", "三栏之后水平右箭头暗示失效")
         XCTAssertNotEqual(moveTo, "folder.badge.plus", "带 + 的文件夹会与新建文件夹撞形")
         XCTAssertNotEqual(moveTo, copy, "移动到与拷贝不能撞图标")
-        XCTAssertEqual(FFBottomDockSwiftUIView.title(for: .moveTo), "移动到…")
+        XCTAssertEqual(FFDockActionCatalog.title(for: .moveTo), "移动到…")
     }
 
     // MARK: - ⑥ Popover ↔ 设置卡双向同步

@@ -30,13 +30,15 @@ final class FFPillButton: NSView, FFRegionAware {
 
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
-    private var isHovered = false { didSet { needsDisplay = true } }
-    private var isPressed = false { didSet { needsDisplay = true } }
+    private var isHovered = false { didSet { needsDisplay = true; refreshGlassFeedback() } }
+    private var isPressed = false { didSet { needsDisplay = true; refreshGlassFeedback() } }
     private var trackingArea: NSTrackingArea?
     /// macOS 26+ 液态玻璃背景（替代自绘胶囊底色）
     private var glassBackgroundView: NSView?
     /// macOS 26+ 选中态 tint 层（叠在玻璃背景上）
     private var glassTintLayer: CALayer?
+    /// macOS 26+ 独立的悬停/按压玻璃叠加层（labelColor 0.06 / 0.12）
+    private var glassFeedbackLayer: CALayer?
 
     init(title: String, icon: FFIconName, height: CGFloat = 20) {
         super.init(frame: .zero)
@@ -96,7 +98,6 @@ final class FFPillButton: NSView, FFRegionAware {
         glassView.wantsLayer = true
         glassView.layer?.masksToBounds = true
         glassView.translatesAutoresizingMaskIntoConstraints = false
-        glassView.appearance = NSApp.appearance
         // 置于最底层：用 positioned:.below 而不是「先移除再加回」。
         //
         // 真机取证（2026-11-25，AI 输入条的「快捷整理」药丸）：removeFromSuperview()
@@ -113,6 +114,7 @@ final class FFPillButton: NSView, FFRegionAware {
             glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         glassBackgroundView = glassView
+        refreshGlassFeedback()
     }
 
     /// 药丸宽度由「图标 + 间距 + 文字 + 内边距」决定。
@@ -133,6 +135,16 @@ final class FFPillButton: NSView, FFRegionAware {
     var labelFrameForTesting: NSRect { label.frame }
     var iconLeadingForTesting: CGFloat { iconView.frame.minX }
     var labelLeadingForTesting: CGFloat { label.frame.minX }
+    var glassFeedbackLayerForTesting: CALayer? { glassFeedbackLayer }
+    var isGlassFeedbackVisibleForTesting: Bool {
+        guard let glassFeedbackLayer else { return false }
+        return !glassFeedbackLayer.isHidden && (glassFeedbackLayer.opacity > 0.01)
+    }
+    var glassFeedbackAlphaForTesting: CGFloat {
+        guard let color = glassFeedbackLayer?.backgroundColor,
+              let c = NSColor(cgColor: color) else { return 0 }
+        return c.alphaComponent
+    }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -175,14 +187,44 @@ final class FFPillButton: NSView, FFRegionAware {
                 glassView.layer?.addSublayer(tint)
                 glassTintLayer = tint
             }
+            refreshGlassFeedback()
         }
+    }
+
+    /// macOS 26+ 悬停/按压反馈：独立单层，不复用选中 tint，避免状态互相覆盖。
+    @available(macOS 26.0, *)
+    private func refreshGlassFeedback() {
+        guard let glassView = glassBackgroundView as? NSGlassEffectView else { return }
+        let actions = ScopedCAActionDisabler()
+        defer { actions.commit() }
+        let layer: CALayer
+        if let existing = glassFeedbackLayer {
+            layer = existing
+        } else {
+            let created = CALayer()
+            glassView.layer?.addSublayer(created)
+            glassFeedbackLayer = created
+            layer = created
+        }
+        layer.frame = glassView.bounds
+        layer.ff_applyContinuousCorner(max(0, glassView.bounds.height / 2))
+        let color: NSColor
+        if isPressed {
+            color = NSColor.labelColor.withAlphaComponent(0.12)
+        } else if isHovered {
+            color = NSColor.labelColor.withAlphaComponent(0.06)
+        } else {
+            color = .clear
+        }
+        layer.backgroundColor = color.cgColor
+        layer.isHidden = !(isHovered || isPressed)
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: bounds,
-                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
@@ -243,6 +285,8 @@ final class FFPillButton: NSView, FFRegionAware {
             glassView.cornerRadius = bounds.height / 2
             glassTintLayer?.ff_applyContinuousCorner(bounds.height / 2)
             glassTintLayer?.frame = glassView.bounds
+            glassFeedbackLayer?.frame = glassView.bounds
+            glassFeedbackLayer?.ff_applyContinuousCorner(max(0, bounds.height / 2))
         }
     }
 }

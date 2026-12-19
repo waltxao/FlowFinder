@@ -57,9 +57,15 @@ final class FFPaneTitleHeaderView: NSView {
         hero.configure(directoryName: currentTitle, itemCount: currentCount, breadcrumb: text)
     }
 
-    /// 任务 9：列表滚动触发两态（下滚收起 32 / 回顶展开 56）。
+    /// 任务 9：列表滚动触发两态（下滚收起 34 / 回顶展开 46）。
+    ///
+    /// Plan 10C · T6：收起动画必须尊重「减弱动态效果」——
+    /// 旧实现无条件 `animated: true`，开着降动效的用户每次滚过 16pt 都会看到
+    /// 一次 0.2s 的高度过渡（与卡片头的 `headerCompactDuration` 同一口径：
+    /// `FFAccessibilityDisplay.reduceMotion` 为真时直接落值）。
+    /// 两态高度与过渡时长仍完全由 `FFR1HeroMetrics` 唯一真源给出，本类不写数字。
     func setCollapsed(_ collapsed: Bool) {
-        hero.setCollapsed(collapsed, animated: true)
+        hero.setCollapsed(collapsed, animated: !FFAccessibilityDisplay.reduceMotion)
     }
 
     var titleForTesting: String { hero.titleForTesting }

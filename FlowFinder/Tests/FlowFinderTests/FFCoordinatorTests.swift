@@ -3,6 +3,8 @@ import XCTest
 
 @testable import FlowFinder
 
+/// Wave 2：整类 `@MainActor`（`setUp`/`tearDown` 要在主线程释放预览页等 AppKit 单例）。
+@MainActor
 final class FFCoordinatorTests: XCTestCase {
     override func setUp() {
         super.setUp()

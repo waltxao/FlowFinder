@@ -12,6 +12,16 @@ import Defaults
 @MainActor
 final class FFWindowInteractionSmokeTests: XCTestCase {
 
+    override func setUp() {
+        super.setUp()
+        Defaults[.deckTargetColumns] = 2
+    }
+
+    override func tearDown() {
+        Defaults[.deckTargetColumns] = 1
+        super.tearDown()
+    }
+
     private func makeController(width: CGFloat = 1400) -> MainWindowController {
         let host = MainWindowController(startsWithSinglePane: false,
                                         showImmediately: false,

@@ -102,7 +102,9 @@ final class FFUpdater: NSObject {
         // 旧值「未配置更新源（SUFeedURL / SUPublicEDKey 为占位值）」把两个开发字段
         // 直接摊在设置卡「关于」页上，用户读到的是内部实现而不是状态。
         // 改为纯中文状态描述；判定逻辑（isConfigured）与占位值常量一字未动。
-        if !Self.isConfigured() { return "尚未配置更新源" }
+        // QA-P0 · P23：未配置 Sparkle 时，手动检查实际走 GitHub Releases API；
+        // 状态行与 checkForUpdates() 的真实行为一致。
+        if !Self.isConfigured() { return "通过 GitHub Releases 检查更新" }
         #if canImport(Sparkle)
         return "更新源已就绪 · \(channel.title)"
         #else

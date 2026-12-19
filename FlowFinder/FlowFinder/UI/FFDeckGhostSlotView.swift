@@ -2,7 +2,7 @@ import AppKit
 
 /// N04（2026-12-02）：Ghost Drop Slot —— 拖拽时原槽位的「虚位以待」占位。
 ///
-/// 设计稿口径：14pt 连续圆角、0.06 主色填充、1.5pt 虚线描边、居中提示「松手放置到此槽位」。
+/// 02 终极返工：14pt 连续圆角、0.06 主色填充、1.5pt 虚线描边；仅保留纯视觉虚线槽。
 /// 它只在拖拽抬起后出现，松手 / Esc / 失焦立刻收起 —— 是「卡片离开原位」的唯一视觉凭据，
 /// 没有它，用户看到的是「卡被拿走了，底下空了一块」这种无解释的空洞。
 ///
@@ -23,7 +23,6 @@ final class FFDeckGhostSlotView: NSView {
     static let strokeAlpha: CGFloat = 0.55
 
     private let shape = CAShapeLayer()
-    private let hint = NSTextField(labelWithString: "松手放到这里")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -51,17 +50,6 @@ final class FFDeckGhostSlotView: NSView {
         shape.lineJoin = .round
         layer?.addSublayer(shape)
 
-        hint.translatesAutoresizingMaskIntoConstraints = false
-        hint.font = FFDesign.Font.system(11, weight: .medium)
-        hint.alignment = .center
-        hint.textColor = .secondaryLabelColor
-        addSubview(hint)
-        NSLayoutConstraint.activate([
-            hint.centerXAnchor.constraint(equalTo: centerXAnchor),
-            hint.centerYAnchor.constraint(equalTo: centerYAnchor),
-            hint.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8),
-            hint.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8)
-        ])
     }
 
     /// 跟随拖拽实时刷新几何与配色（外观切换时也由舞台在 layout 里重调）。
@@ -74,7 +62,6 @@ final class FFDeckGhostSlotView: NSView {
         shape.path = FFContinuousCornerPath.cgPath(in: bounds, cornerRadius: Self.cornerRadius)
         shape.fillColor = ffLayerColor(accent.withAlphaComponent(Self.fillAlpha), in: appearance)
         shape.strokeColor = ffLayerColor(accent.withAlphaComponent(Self.strokeAlpha), in: appearance)
-        hint.textColor = accent.blended(withFraction: 0.25, of: .labelColor) ?? accent
         CATransaction.commit()
     }
 
@@ -111,5 +98,4 @@ final class FFDeckGhostSlotView: NSView {
     var ghostPathForTesting: CGPath? { shape.path }
     var ghostDashPatternForTesting: [NSNumber] { shape.lineDashPattern ?? [] }
     var ghostStrokeWidthForTesting: CGFloat { shape.lineWidth }
-    var ghostHintTextForTesting: String { hint.stringValue }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// v0.8.1 Task 1.2 · 工作区卡片视图与平面阴影分层堆叠视觉（架构文档 §7.2 / 设计系统 3. MULTI-CARD DECK）。
 ///
@@ -18,7 +19,11 @@ public enum FFCardStackVisual {
     /// 最多渲染三层底层卡。
     public static let depthCount: Int = 3
     /// 卡片圆角。
-    public static let cornerRadius: CGFloat = 14
+    ///
+    /// Wave 3 · W3-2.1（SSOT `v0.8.1-folder-card-final-ssot-1209`）：14 → **16**。
+    /// 终稿把卡片壳再放大 2pt，与内部纸面（14）拉开一层同心差；两处同族曲线叠放时，
+    /// 差值为 0 会让内层描边贴着外层圆角走，真机上读作「一条叠影」。
+    public static let cornerRadius: CGFloat = 16
 
     // MARK: - M3（Plan 09）· 四边绝对安全留白
 
@@ -76,8 +81,8 @@ public enum FFCardStackVisual {
 /// 因此每一项都能在单测里逐档钉死，不依赖真机肉眼。
 enum FFCardSurface {
 
-    /// 圆角（设计系统 `--card-*` 统一 14）。
-    static let cornerRadius: CGFloat = 14
+    /// 圆角（Wave 3 · W3-2.1 起设计系统 `--card-*` 统一 **16**，见卡片终稿 SSOT）。
+    static let cornerRadius: CGFloat = 16
     /// 顶部玻璃高光线高度（设计系统 `inset 0 1px 0`）。
     static let topHighlightHeight: CGFloat = 1
 
@@ -176,14 +181,6 @@ enum FFCardSurface {
         return NSColor.clear
     }
 
-    /// H03（2026-12-01）：卡片内容区底部羽化层高度。
-    ///
-    /// **J02（2026-12-01）已退役**：设计稿 §「2026-12-01 修订」明确要求撤销 64pt 纯白羽化遮罩，
-    /// 让彩色缩略图与文件列表直接流经原生 Liquid Glass 下方，才能看到真实的光学折射。
-    /// 该层现在恒为全透明（见 `FFBottomFadeView.disableFade()`），高度常量保留只为兼容
-    /// 既有约束与抬升逻辑，不再参与任何视觉表达。
-    static let bottomFadeHeight: CGFloat = 64
-
     /// 浅色阴影是深蓝灰而不是纯黑（纯黑在浅色画布上会硬切）。
     static func shadowColor(isDark: Bool) -> NSColor {
         isDark ? .black : FFDesign.Color.srgb(0.059, 0.090, 0.165, alpha: 1)
@@ -277,153 +274,31 @@ final class FFHitTransparentView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// D02：卡片底部主色光晕层（对应设计系统 `--glow-focus-bottom`）。
-
-/// 规范原文是**径向**渐变：`radial-gradient(76% 42% at 50% 100%, accent, cyan 52%, transparent 82%)`
-/// —— 中心和底部中点对齐、横向铺满 76% 卡宽、向上收束。早先写成竖直 linear 渐变，
-/// 真机上是一条横贯卡底的通栏色带，看起来像「卡片底色没上满」而不是光晕。
-/// 这里用 `CAGradientLayer.type = .radial` 复刻：中心 (0.5, 0) 即卡底中点（macOS 层原点在左下），
-/// 椭圆半径 = (0.76, 1.0)（横向 76% 卡宽，纵向吃满 64pt 光晕带）。
-/// 三停靠点复刻规范的 0 / 52% / 100%：主色 0.16 → 0.055 → 0，避免两停靠点线性衰减出的硬边。
-/// 永不吃鼠标事件。
-final class FFGlowView: NSView {
-    private let gradient = CAGradientLayer()
-
+/// Plan 10B-Fix · T3：卡片顶层的**无裁切浮层**。
+///
+/// 与 `FFHitTransparentView` 的区别就是一行：它不是恒 nil —— 空白处穿透（事件落到
+/// 下面的文件列表），但只要点在真实子视图（底坞药丸 / AI 球 / 展开大卡）上就正常派发。
+/// 这正是「底坞能拖出卡片边缘、又不挡住整片列表」的唯一自洽解。
+final class FFOverlayPassThroughView: NSView {
     override var isOpaque: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer = gradient
-        gradient.type = .radial
-        // 中心在卡底中点：y=0 是底（层坐标不翻转）。
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        // 终点 = 中心 + 半径：横向 76% 卡宽、纵向 100% 光晕带高。
-        gradient.endPoint = CGPoint(x: 1.26, y: 1.0)
-        gradient.locations = [0, 0.52, 1]
+        layer?.backgroundColor = NSColor.clear.cgColor
+        // 硬不变量：浮层绝不裁切自己的子视图 —— 投影是画在子视图矩形之外的像素。
+        layer?.masksToBounds = false
+        clipsToBounds = false
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("FFGlowView 不支持 IB 初始化")
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("FFOverlayPassThroughView 不支持 IB 初始化") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        // 只命中自己 = 点在空白处 → 穿透到下层列表。
+        return hit === self ? nil : hit
     }
-
-    /// 供测试：光晕峰值颜色（径向渐变的中心，即贴底中点）。
-    var glowPeakColorForTesting: CGColor? {
-        (gradient.colors as? [CGColor])?.first
-    }
-
-    /// 供测试：是否径向渐变、且中心落在卡底中点。
-    var glowIsRadialAtBottomCenter: Bool {
-        gradient.type == .radial
-            && abs(gradient.startPoint.x - 0.5) < 0.001
-            && gradient.startPoint.y < 0.001
-    }
-
-    /// 供测试：外沿必须收成全透明，否则就是给卡片糊了一块色。
-    var glowFadesOutward: Bool {
-        guard let colors = gradient.colors as? [CGColor], colors.count == 3,
-              let outer = NSColor(cgColor: colors[2]) else { return false }
-        return outer.alphaComponent == 0
-    }
-
-    func setGlowColor(_ color: NSColor, in appearance: NSAppearance) {
-        var peak = color.cgColor
-        var mid = color.withAlphaComponent(color.alphaComponent * 0.34).cgColor
-        var outer = color.withAlphaComponent(0).cgColor
-        appearance.performAsCurrentDrawingAppearance {
-            peak = color.cgColor
-            mid = color.withAlphaComponent(color.alphaComponent * 0.34).cgColor
-            outer = color.withAlphaComponent(0).cgColor
-        }
-        gradient.colors = [peak, mid, outer]
-    }
-}
-
-/// H03（2026-12-01）：卡片内容区底部羽化层。
-///
-/// 只做一件事：把「卡片底色」从底部往上渐隐成透明，压住滚动到底的最后一行文字。
-/// 用卡片自己的底色（而非白/黑）着色，深浅两态都不会出现色带。永不吃鼠标事件。
-///
-/// **J02（2026-12-01）已退役为透明层**：设计稿要求彩色缩略图与文件列表直接流经原生
-/// Liquid Glass 下方呈现真实折射，64pt 实底遮罩会把滚过底坞的内容提前涂白。
-/// 视图与约束全部保留（`installBottomFade` 的 z 序仍是 H07 修复底坞被刷白的关键），
-/// 但渐变恒为全透明 —— 相当于「层在、画不出来」。
-final class FFBottomFadeView: NSView {
-    private let gradient = CAGradientLayer()
-
-    override var isOpaque: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer = gradient
-        gradient.type = .axial
-        // 层坐标不翻转：y=0 是底部。底部 32% 实色，往上收成全透明。
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        gradient.locations = [0, 0.68, 1]
-        // J02：默认就是全透明，避免首帧（applyAppearance 之前）闪一下实底。
-        let clear = NSColor.clear.cgColor
-        gradient.colors = [clear, clear, clear]
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("FFBottomFadeView 不支持 IB 初始化")
-    }
-
-    /// 供测试：羽化层渐变的三停靠点（底实色 → 中段 → 顶部全透明）。
-    var fadeColorsForTesting: [CGColor] {
-        (gradient.colors as? [CGColor]) ?? []
-    }
-
-    /// 供测试：底部实色、顶部收成全透明。
-    var fadeIsVerticalBottomOpaque: Bool {
-        gradient.type == .axial
-            && abs(gradient.startPoint.y) < 0.001
-            && abs(gradient.endPoint.y - 1) < 0.001
-            && gradient.locations?.count == 3
-            && (NSColor(cgColor: fadeColorsForTesting.last ?? NSColor.clear.cgColor)?.alphaComponent ?? 1) == 0
-    }
-
-    /// J02：退役羽化层 —— 渐变整体清成透明，层仍在、不再画任何颜色。
-    func disableFade() {
-        let clear = NSColor.clear.cgColor
-        gradient.colors = [clear, clear, clear]
-    }
-
-    /// 供测试：羽化层是否已退役为全透明（J02 规格）。
-    var fadeIsRetiredTransparent: Bool {
-        let colors = fadeColorsForTesting
-        guard colors.count == 3 else { return false }
-        return colors.allSatisfy { (NSColor(cgColor: $0)?.alphaComponent ?? 1) <= 0.001 }
-    }
-
-    func setFadeColor(_ color: NSColor, in appearance: NSAppearance) {
-        // 底端用不透明版本：卡片底色本身带 0.90–0.96 的透明度，直接拿它做遮罩
-        // 只能压掉 96%，漏字仍会透出来；不透明同色叠在卡片底色上观感完全一致。
-        var bottom = color.withAlphaComponent(1).cgColor
-        var mid = color.withAlphaComponent(1).cgColor
-        var top = color.withAlphaComponent(0).cgColor
-        appearance.performAsCurrentDrawingAppearance {
-            bottom = color.withAlphaComponent(1).cgColor
-            mid = color.withAlphaComponent(1).cgColor
-            top = color.withAlphaComponent(0).cgColor
-        }
-        gradient.colors = [bottom, mid, top]
-    }
-}
-
-/// H07（2026-12-01）：卡片底部羽化层的落点锚点。
-///
-/// 真机缺陷：羽化层挂在卡片 `clipContainer` 顶层时，它会把**整条底坞**（态 1 小药丸 /
-/// 态 3 主药丸）一起刷成卡片底色 —— 底坞在卡片内容宿主内部深处，羽化层是它的上一层兄弟。
-/// 面板容器把「底坞宿主」暴露出来，卡片据此把羽化层插到**底坞之下、列表之上**：
-/// 漏字照样被柔化，底坞不再被盖。
-protocol FFBottomFadeAnchorProviding: AnyObject {
-    /// 羽化层必须落在它的**下面**；返回 nil 表示此刻没有可用的锚点。
-    var bottomFadeAnchorView: NSView? { get }
 }
 
 /// 一张工作区卡片的身份与标题（卡片流的最小数据单元）。
@@ -460,21 +335,40 @@ private func ffResolvedCGColor(_ color: NSColor, in appearance: NSAppearance?) -
 
 /// D05（2026-11-27）· 卡头双态度量（计划原文：展开 52pt，滚动过 16pt 收起为 36pt）。
 enum FFCardHeaderMetrics {
-    /// 展开态头高。E00：52 → 58 —— 52pt 里塞「17pt 标题 + 18pt 面包屑」会贴到边，
-    /// 真机上标题下沿与路径栏上沿只差 1pt，视觉上像被压扁。
-    static let expandedHeight: CGFloat = 58
-    /// 紧凑态头高。
-    static let compactHeight: CGFloat = 36
-    /// 展开态大号标题字号（17 semibold）。
-    static let expandedTitleSize: CGFloat = 17
+    /// 展开态头高。
+    /// **W7-5（SSOT `.card-header`）**：58 → **62**。
+    /// SSOT 的口径是 `padding: 10 12 9` + 标题行 28（含 18pt 标题）+ 行间 5 + 面包屑行 20
+    /// = 10 + 28 + 5 + 20 + 9 ≈ **62**。
+    /// 58pt 是为旧的「17pt 标题 + 18pt 面包屑」算的；本轮标题与面包屑都变大，
+    /// 不跟着涨会让两行贴在一起（58 里只剩 1pt 缝）。
+    static let expandedHeight: CGFloat = 62
+    /// 紧凑态头高 —— **Plan 10C · T6 由 36 提到 42**。
+    ///
+    /// 为什么必须跟着簇高一起涨：滚屏收起后卡头里仍然占着 26pt 的三组玻璃簇
+    /// （`Cluster.height`）。36pt 头里 26pt 的钮上下只剩 (36−26)/2 = **5pt**，
+    /// 小于四边净空区 8pt（`FFCardStackVisual.safeVerticalInset`）—— 真机上收起态
+    /// 的圆钮会贴住卡片上下沿，与展开态「到处留 8pt」的节奏断裂。
+    /// 42pt 给出 (42−26)/2 = 8pt，恰好回到同一条净空线，且与工具卡单行头
+    /// （`specialHeight = 42`）同高 —— 双栏并排时两种卡头的顶线一致。
+    ///
+    /// 既有断言影响：`FFCardDragV081Tests` 有 5 处「紧凑态 36pt」的硬断言。
+    /// 本条属于**规格变更**而非回退，主控统一改断言（见报告 ④）。
+    static let compactHeight: CGFloat = 42
+    /// 展开态大号标题字号。
+    /// **W7-5（SSOT `.f-title` 18px / 700）**：17 semibold → **18 bold**。
+    /// 终稿的卡头标题是这一屏里最强的一层信息，17 semibold 与正文层级拉不开。
+    static let expandedTitleSize: CGFloat = 18
     /// 紧凑态标题字号。
     ///
     /// M4（Plan 09）：13 → **15.5**。设计稿要求「滚动进入紧凑态隐藏面包屑时，
     /// 标题由 13.5pt → 15.5pt 丝滑放大居中呼吸」—— 36pt 单行头里 13pt 标题四周
     /// 全是空档，读作「字变小了、卡变空了」；改成 15.5 后紧凑态反而是标题最清楚的
-    static let compactTitleSize: CGFloat = 15.5
+    /// **W9-5.7**：13.5（原 15.5）—— 与工具卡的 13.5pt 齐平，紧凑态不再比工具卡大一号。
+    static let compactTitleSize: CGFloat = 13.5
     /// 面包屑行高。
-    static let breadcrumbHeight: CGFloat = 18
+    /// **W7-5（SSOT `.bc-wrap` height 20px）**：18 → **20**。
+    /// 18pt 时 11.5pt 路径文字上下只剩 3pt，与标题行贴得过紧，读作「两行挤在一起」。
+    static let breadcrumbHeight: CGFloat = 20
     /// 展开态标题距顶 —— **与四边净空区同源**（Plan 09.4 · P0-7）。
     ///
     /// 旧值是硬写的 8，和 `FFCardStackVisual.safeVerticalInset` 只是恰好相等；
@@ -487,8 +381,9 @@ enum FFCardHeaderMetrics {
     static let compactIconSize: CGFloat = 13
     /// E00：面包屑距标题下沿。
     static let breadcrumbTop: CGFloat = 4
-    /// E00：卡头左右内边距。
-    static let horizontalInset: CGFloat = 10
+    /// 卡头左右内边距。
+    /// **W7-5（SSOT `.card-header padding: 10px 12px 9px`）**：10 → **12**。
+    static let horizontalInset: CGFloat = 12
 
     // MARK: - Q01（2026-12-03）· 特殊卡单行卡头
 
@@ -506,6 +401,61 @@ enum FFCardHeaderMetrics {
     static let specialIconSize: CGFloat = 15
     /// 特殊卡副状态字号（11.5）。
     static let specialSubtitleSize: CGFloat = 11.5
+
+    // MARK: - Plan 10C · T6 · 卡头三玻璃簇的统一度量
+
+    /// 卡头右上角**三组玻璃簇**的统一尺寸（Plan 10C · T6 方案 B）。
+    ///
+    /// 三簇的语义边界（保持既有按钮实例与顺序不变 —— 7 个测试类逐条钉着它们）：
+    /// ① 簇 A「新建 / 终端」：文件夹操作簇（新建 / 详细信息 / 分享）+ 终端钮；
+    /// ② 簇 B「视图切换」：视图切换钮（分组依据钮同行）；
+    /// ③ 簇 C「更多」：更多钮 + 插件拼图钮。
+    ///
+    /// 为什么把度量单列一份：这三簇此前各自写了 24 / 28 / 22 三个高度与 12 / 15 两个
+    /// 图标字号，同一行里图标大小不一、玻璃胶囊高度不一，真机读作「一堆大小不一的圆片
+    /// 拼在一起」。T6 只做**收敛**：一组图标字号、一组簇高、一组内距。
+    enum Cluster {
+        /// 三簇内图标统一 13pt（旧实现 12 / 15 混用）。
+        static let iconPointSize: CGFloat = 13
+        /// 三簇图标的**局部**字重 .semibold（Plan 10C · T6 原文）。
+        ///
+        /// 为什么是「局部」而不是改全局：`FFIcon.defaultSymbolWeight`（.medium）是全仓
+        /// 唯一真源，被 `FFPlan10BBottomDockAndPolishTests.testIconWeightContractIsMedium`
+        /// 钉死。卡头这三簇只画 13pt、且叠在玻璃材质上，笔画需要更实一档 ——
+        /// 这属于**这一处**的表现需求，不该把顶栏 / 侧栏 / 列表图标一起加粗。
+        /// 因此由 `clusterIcon(_:)` 在已解析的图标上再套一层 symbol configuration。
+        /// **P14-B2（新需求 #2）**：移除卡头液态玻璃壳后，图标升级为 `.bold` 粗线性图标，
+        /// 保证在无玻璃背板的纯卡片纸面上拥有清晰扎实的笔画存在感。
+        static let iconWeight: NSFont.Weight = .bold
+
+        /// 三簇统一图标：13pt + .semibold + 模板图（自动跟随 tint / 深浅色）。
+        ///
+        /// 实现说明：`FFIcon.template` 固定用全局 .medium 字重，所以这里在它产出的
+        /// 模板图上再套一层 `NSImage.SymbolConfiguration` 覆盖字重 —— 模板标志与
+        /// 语义映射（`FFIconResolver`）仍走唯一真源，只有本处的字重被局部覆盖。
+        static func clusterIcon(_ name: FFIconName) -> NSImage {
+            let base = FFIcon.template(name, size: iconPointSize)
+            let config = NSImage.SymbolConfiguration(pointSize: iconPointSize, weight: iconWeight)
+            guard let weighted = base.withSymbolConfiguration(config) else { return base }
+            weighted.isTemplate = true
+            return weighted
+        }
+        /// 玻璃簇高 26pt（旧：四钮簇 24 / 插件簇 28）。
+        static let height: CGFloat = 26
+        /// 簇内按钮边长（= 簇高，图标在正圆钮里居中）。
+        static let buttonSide: CGFloat = 26
+        /// 簇内按钮间距。
+        static let spacing: CGFloat = 2
+        /// 玻璃胶囊相对按钮组左右各外扩的量（胶囊端头留出呼吸）。
+        ///
+        /// 必须保持 4：簇的右锚是 `headerBar.trailing − 14`，减掉这 4pt 后玻璃右沿
+        /// 恰好落在 −10，与左侧 `horizontalInset`(10) 严格镜像 —— 这是 S03 定下的
+        /// 对称契约（`FFLiquidGlassCardsSmokeTests` 逐点断言）。改成 2 会让胶囊右沿
+        /// 退到 −12，与左侧内缩不再镜像。
+        static let capsuleBleed: CGFloat = 4
+        /// 簇与簇之间的间距（四钮簇 ↔ 操作簇 ↔ 插件簇）。
+        static let interClusterSpacing: CGFloat = 6
+    }
 }
 
 /// Q01（2026-12-03）：卡头两态。
@@ -527,6 +477,23 @@ enum FFCardHeaderMode: Equatable {
     }
 }
 
+/// **W6-0A.7**：卡头容器子类 —— 在 `layout()` **之后**驱动装饰层重排。
+///
+/// 为什么必须在这一层：`layoutHeaderDecorations()` 要读 `iconView.frame` 与
+/// `subtitleLabel.frame`，而这两个 frame 由 `headerBar` 内部的 Auto Layout 决定。
+/// 只有在 `headerBar.layout()` 返回之后，它们才是这一帧的最终值。
+/// 在外部 `applyHeaderState` 里调用时 Auto Layout 尚未收敛，读到的永远是旧值 ——
+/// 这正是「面包屑背后漂着两块幽灵色块」的根因。
+final class FFCardHeaderBarView: NSView {
+    /// 布局收敛回调（由卡片绑定到 `layoutHeaderDecorations`）。
+    var onDidLayout: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        onDidLayout?()
+    }
+}
+
 final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     /// P01（2026-12-03）：卡片本体（含卡头、正文、SwiftUI 工具卡）恒属 .panel，
@@ -538,7 +505,45 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     /// R1/T2：内层裁切壳。圆角 + masksToBounds 只在它身上，外层只画阴影。
     private let clipContainer = NSView()
-    private let headerBar = NSView()
+    /// Plan 10B-Fix · T3：**无裁切浮层**（与 `clipContainer` 同帧、尺寸一致，但 `masksToBounds = false`）。
+    ///
+    /// 为什么必须多这一层：`clipContainer` 的 `masksToBounds = true` 是圆角纸面的唯一实现，
+    /// 但它同时会把**任何伸出卡片矩形的像素**一刀切平 —— 底坞药丸的 L3 投影、AI 球的上浮、
+    /// 展开大卡的外沿阴影全部首当其冲（真机 4× 放大就是一条笔直硬线）。
+    /// 圆角裁切只应约束「滚动内容」，不该约束「浮在纸面上的悬浮件」。
+    ///
+    /// 硬不变量：
+    /// ① `masksToBounds = false`，且**空白处不吃事件**（`FFOverlayPassThroughView.hitTest`
+    ///    只返回真正的子视图）；
+    /// ② 铺满整张卡（与 `clipContainer` 同四边约束），因此底坞的 AppKit 约束坐标完全不变；
+    /// ③ 挂载顺序在 `clipContainer` 之上，但**在卡头之下**不需要 —— 卡头本身在 clipContainer 里，
+    ///    浮层只有底坞与终端抽屉这类「必须溢出」的件。
+    let overlayLayer = FFOverlayPassThroughView()
+
+    /// Wave 4A · W4A-1.2：**卡片级弹窗叠加层**。
+    ///
+    /// 与 `overlayLayer` 的关键差别：这一层**必须被卡片圆角裁切**。
+    /// 卡片级弹窗的作用域铁律是「Scrim 只覆盖本卡 16pt 圆角内、对侧卡片与侧栏 100% 清晰」，
+    /// 一旦 Scrim 能溢出卡片矩形，那条边界就没了 —— 用户会以为整个窗口都被模态锁住。
+    /// 因此它挂在 `clipContainer`（`masksToBounds = true`）里，而不是 `overlayLayer` 里。
+    ///
+    /// 层级：`clipContainer` 的最后一个 subview（高于 `contentHost` / 卡头 / 占位标签）。
+    /// 空白穿透：`FFOverlayPassThroughView.hitTest` 只返回真正的子视图 ——
+    /// 没有弹窗时这一层是空的，点击必须照常落到列表上。
+    let cardDialogOverlayView = FFOverlayPassThroughView()
+    /// 浮层里的内容宿主：与 `contentHost` 四边同帧，但**外层浮层不裁切**。
+    ///
+    /// 底坞 / 终端抽屉由 `FFDeckContentHandoff` 搬进这里，投影因此可以溢出卡片矩形。
+    /// 它同样是穿透型：工具卡（SwiftUI 页挂在 `contentHost` 上）时这里是空的，
+    /// 空白命中必须返回 nil，否则整张工具卡都会被这层空壳挡住（点了没反应）。
+    private let overlayContentView = FFOverlayPassThroughView()
+    /// **W6-0A.7**：卡头容器改为会「布局收敛后回调」的子类。
+    ///
+    /// 旧实现在 `applyHeaderState` / `layout()` 里调 `layoutHeaderDecorations()`，此时
+    /// `headerBar` 内部的 Auto Layout **尚未收敛** —— `iconView.frame.minY` 读到的是旧高度，
+    /// 两枚裸 `CALayer`（淡紫徽标 + 淡灰胶囊）就被摆到错误位置，
+    /// 真机上表现为「面包屑 Iris-Data / > Download 背后漂着两块幽灵色块」。
+    private let headerBar = FFCardHeaderBarView()
     /// M4（Plan 09）· 卡头与正文之间的**呼吸感微渐隐分割线**。
     ///
     /// 设计稿要求：分割线两端渐隐（不是一条等宽的实线），且列表滚动时自然浮出
@@ -561,17 +566,17 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     private let contentHost = NSView()
     /// 空壳卡的占位说明（没被真实内容接管时显示，避免「一张空白卡片」）。
     private let placeholderLabel = NSTextField(labelWithString: "")
-    /// P0：顶部 1pt 玻璃高光线（设计系统 `inset 0 1px 0`）。纯装饰，不参与命中测试。
-    private let topHighlightLine = FFHitTransparentView()
-    /// D02：焦点卡底部主色光晕（只在顶卡可见，命中穿透）。
-    private let focusGlowView = FFGlowView()
 
     // MARK: - N02 · 四层光学材质（2026-12-02）
 
     /// Layer 0-a：贴地 Contact 影（定边界）。外层 layer 画 Ambient（定高度），
     /// 这一层补「卡片真的落在画布上」的那条硬边；两者都显式 shadowPath。
     private let contactShadowLayer = CALayer()
-    /// Layer 0-b：焦点外散射主色 Aura。只有「焦点 + 窗口是 key + 未开增强对比」才点亮。
+    /// Layer 0-b：焦点外散射主色 Aura。
+    ///
+    /// **Plan 10B-Fix · T2 起恒为关闭**（`FFCardOptics.aura` 返回 nil）：浅色白纸上那圈
+    /// 主色外散射读作「脏黄 / 脏蓝雾」。图层保留是因为 `shadowPathsForTesting` 仍按三层
+    /// 逐条断言 shadowPath 同形（结构契约），但 `shadowOpacity` 恒为 0，不占任何像素。
     private let focusAuraLayer = CALayer()
     /// Layer 0：方向 A 微冷磨砂背板（R01，2026-12-03，Plan 05）。
     ///
@@ -608,6 +613,10 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 挂点在插件簇与四钮簇之间 —— 四钮簇的成员与顺序被 7 个测试类逐条断言，
     /// 本轮不重排它们，只把操作簇作为**新增的独立组**接进同一行。
     private let folderOpsCluster = FFCardFolderOpsCluster()
+    /// 预览卡卡头：一键交给系统默认软件打开（不关闭预览卡）。
+    private var previewDefaultAppButton: NSButton?
+    var onOpenPreviewWithDefaultApp: (() -> Void)?
+    var previewDefaultAppButtonForTesting: NSButton? { previewDefaultAppButton }
     /// S03（2026-12-04，Plan 06）测试钩子：四钮玻璃胶囊在卡头坐标系里的 frame。
     /// 供断言「未锁定时右沿落在 -10pt，与左侧 10pt 内缩镜像」。
     var headerClusterFrameForTesting: CGRect { headerCluster.frame }
@@ -628,25 +637,14 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// Layer 2：1pt 连续内描边（CAGradientLayer + CAShapeLayer 蒙版），替代旧 1px 直线高光。
     private let specularRimLayer = CAGradientLayer()
     private let specularRimMask = CAShapeLayer()
+    private var cachedShadowPath: CGPath?
+    private var cachedRimPath: CGPath?
+    private var lastOpticsBounds: NSRect = .zero
+    private var lastOpticsCornerRadius: CGFloat = -1
+    private var lastRimBounds: NSRect = .zero
     /// 窗口是否处于 key 状态（失焦时整卡光学衰减 ~40%，Aura 关闭）。
     private var windowIsKey = true
     private var windowObservers: [NSObjectProtocol] = []
-    /// H03：内容区底部羽化层（压住滚动到底时漏出的最后一行文字）。
-    private let bottomFadeView = FFBottomFadeView()
-    /// H07：羽化层当前挂在哪个宿主上（裸卡片 = clipContainer；接管的卡片 = 面板容器）。
-    private weak var bottomFadeHost: NSView?
-    /// H07 残留①：羽化层的底边约束（终端抽屉抬起底坞时必须同步抬起它）。
-    private var bottomFadeBottomConstraint: NSLayoutConstraint?
-
-    /// H07 残留①：羽化层随终端抽屉抬起的高度。
-    ///
-    /// 终端抽屉打开后底坞整体上移 `terminalDrawerHeight`（136pt），羽化层如果仍贴卡底，
-    /// 底坞与终端顶栏之间会露出半行日期文字。这里直接取契约常量，和底坞抬升同源。
-    static func bottomFadeLift(terminalOpen: Bool) -> CGFloat {
-        terminalOpen ? FFDockLayoutContract.terminalDrawerHeight : 0
-    }
-    /// H07：羽化层自己的四条约束（换宿主时必须整体重挂）。
-    private var bottomFadeConstraints: [NSLayoutConstraint] = []
 
     // MARK: - D05 · 卡头双态（大号标题 + 可点击面包屑路径栏）
 
@@ -690,19 +688,19 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     /// H04：内置终端开关（SF `terminal`）。此前全界面没有任何终端可见入口 ——
     /// 功能一直在（⌘' 与菜单可开），但用户根本不知道它存在。
-    let terminalButton = NSButton()
+    let terminalButton: NSButton = FFCapsuleIconButton(frame: .zero)
     /// 列表 / 网格切换（square.grid.2x2 ↔ list.bullet）。
-    let viewModeButton = NSButton()
+    let viewModeButton: NSButton = FFCapsuleIconButton(frame: .zero)
     /// 更多目录操作菜单（ellipsis）。
-    let moreButton = NSButton()
+    let moreButton: NSButton = FFCapsuleIconButton(frame: .zero)
     /// Q01（2026-12-03）：分组依据重新独立成钮（插在终端与视图切换之间）。
     ///
     /// J01 曾把它塞进「更多」子菜单，代价是「当前按什么分组」在卡头上完全不可见 ——
     /// 用户看到分组标题却找不到开关，还得先点开菜单才知道自己开过。计划 Q01 把它恢复为
     /// 常驻钮：非「无」时整枚钮染强调色，一眼可读当前状态。
-    let groupByButton = NSButton()
+    let groupByButton: NSButton = FFCapsuleIconButton(frame: .zero)
     /// Q01：特殊卡（非目录卡）的单行卡头右上角关闭钮。目录卡沿用顶栏药丸关闭，不重复。
-    private let closeButton = NSButton()
+    private let closeButton: NSButton = FFCapsuleIconButton(frame: .zero)
     /// Q04（2026-12-03）：四枚目录钮的容器。
     ///
     /// 为什么要把它们包起来：内置终端是可停用插件，停用后 `terminalButton` 必须整体消失；
@@ -747,8 +745,33 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         }
     }
 
+    /// Plan 10C · T8：当前工具卡正文已完成边饰归一的 `tagID`（幂等键）。
+    private var normalizedChromeTag: String?
+    /// Plan 10C · T8：是否已排入一次异步补扫（合并同一轮里的多次挂载）。
+    private var chromeWalkScheduled = false
+
     /// 内容宿主：调用方把真实内容视图加进来。
+    ///
+    /// Plan 10C · T3：**回到受圆角裁切的 `contentHost`**。
+    ///
+    /// 旧实现（10B-Fix）把它指向无裁切浮层里的 `overlayContentView`，好让底坞投影溢出 ——
+    /// 代价是整个操作区容器（工具栏 + 文件列表）一起脱出圆角裁切，列表行从卡片圆角外面
+    /// 透出来（真机 4× 放大就是「列表戳出卡角」）。
+    ///
+    /// 现在的分层（与 AGENTS.md §2.3 一致）：
+    ///   · **内容**（文件列表 / 工具页 / 工具栏）→ 本属性 → `contentHost`（在 `clipContainer` 内，受裁切）；
+    ///   · **悬浮底坞宿主** → `dockOverlayContentView`（无裁切，投影自由溢出），
+    ///     由 `FFDockOverlayRelocation` 单独搬过去；左右卡与新建目录卡走 100% 同一套链路。
     var contentView: NSView { contentHost }
+
+    /// 真正被圆角裁切壳约束的内容宿主（工具卡 / 列表内容都走这里）。
+    var clippedContentView: NSView { contentHost }
+
+    /// 卡片顶层的**无裁切浮层**内容宿主 —— **只挂载悬浮底坞宿主**（Plan 10C · T3）。
+    ///
+    /// 为什么不能把内容也放进来：浮层铺满整卡，内容一旦进来就不再受圆角裁切；
+    /// 而底坞的投影画在子视图矩形之外，只有它在无裁切层里才不会被切成硬直线。
+    var dockOverlayContentView: NSView { overlayContentView }
 
     var isFocused: Bool = false { didSet { applyAppearance() } }
     var isLocked: Bool = false { didSet { applyAppearance() } }
@@ -764,15 +787,14 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         didSet {
             guard oldValue != isTerminalOpen else { return }
             updateTerminalIcon()
-            // H07 残留①：底坞被终端抽屉抬起时，羽化层必须同步抬起，否则两者之间漏字。
-            bottomFadeBottomConstraint?.constant = -Self.bottomFadeLift(terminalOpen: isTerminalOpen)
             needsLayout = true
         }
     }
 
     private func updateViewModeIcon() {
         let name: FFIconName = viewMode == .list ? .grid2x2 : .list
-        viewModeButton.image = FFIcon.template(name, size: 12)
+        // Plan 10C · T6：视图切换钮与同簇其它钮同字号、同字重（13pt / .semibold）。
+        viewModeButton.image = FFCardHeaderMetrics.Cluster.clusterIcon(name)
         viewModeButton.toolTip = viewMode == .list ? "切换到图标视图" : "切换到列表视图"
     }
 
@@ -787,7 +809,15 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         guard subtitleLabel.stringValue != subtitle else { return }
         subtitleLabel.stringValue = subtitle
         subtitleLabel.isHidden = subtitle.isEmpty
-        superview?.layoutSubtreeIfNeeded()
+        superview?.needsLayout = true
+    }
+
+    /// P1-11：异步加载完成后回写卡头最新主标题（不重建整张卡、不动正文容器）。
+    /// 与 `applyLiveSubtitle` 配对：内容属于哪个活会话，卡头就写哪个会话的标题与项数。
+    func applyLiveTitle(_ title: String) {
+        guard titleLabel.stringValue != title else { return }
+        titleLabel.stringValue = title
+        superview?.needsLayout = true
     }
 
     /// 供测试读取。
@@ -825,6 +855,16 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     /// R1/T2 测试钩子：内层裁切壳（圆角 + masksToBounds 只挂在它身上）。
     var clipContainerForTesting: NSView? { clipContainer }
+    /// Plan 10B-Fix · T3 测试钩子：顶层无裁切浮层（底坞宿主挂这里）。
+    var overlayLayerForTesting: NSView { overlayLayer }
+    /// Plan 10B-Fix · T3 测试钩子：浮层里的内容宿主（接管容器的真实父视图）。
+    var overlayContentViewForTesting: NSView { overlayContentView }
+    /// Plan 10B-Fix · T3 测试钩子：浮层绝不裁切（底缘投影的唯一边界条件）。
+    var overlayClipsForTesting: Bool { overlayLayer.layer?.masksToBounds ?? true }
+    /// Plan 10B-Fix · T3 测试钩子：浮层空白处必须穿透（`nil` = 事件落到下层列表）。
+    func overlayHitTestAtBlankPointForTesting() -> NSView? {
+        overlayLayer.hitTest(NSPoint(x: overlayLayer.bounds.midX, y: overlayLayer.bounds.midY))
+    }
 
     // MARK: - 卡头拖拽（v0.8.1 Task 1.3）
 
@@ -833,6 +873,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     var onHeaderDragBegan: ((NSPoint) -> Void)?
     var onHeaderDragMoved: ((NSPoint) -> Void)?
     var onHeaderDragEnded: ((NSPoint) -> Void)?
+    /// 023：卡片悬停双向呼应 / 跨窗 lifted-origin。
+    var onHoverChanged: ((UUID, Bool) -> Void)?
+    private var hoverTrackingArea: NSTrackingArea?
+    private(set) var isLinkedLiftOrigin = false
+    private(set) var isExternalHovered = false
     private var headerDragging = false
     /// P1：这一次按住是否真的拖动过（>= 拖拽阈值）。
     /// 没有它就分不清「点一下卡头」与「拖起来又放回」——松手会被当成拖拽结束直接 return，
@@ -917,6 +962,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         headerBar.wantsLayer = true
+        // **W6-0A.7**：把「布局收敛后」的回调接到装饰层重排 —— 这才是正确时机。
+        headerBar.onDidLayout = { [weak self] in self?.layoutHeaderDecorations() }
         // T00c（Plan 07）· 卡头必须自己裁切。
         //
         // 真机缺陷：标题缩小到 36pt 的过渡期里，按 58pt 坐标摆放的图标徽标 / 项数胶囊 /
@@ -935,7 +982,9 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         headerBar.addSubview(iconView)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = FFDesign.Font.system(FFCardHeaderMetrics.expandedTitleSize, weight: .semibold)
+        // **W9-5.7**：展开态标题 18pt **Bold**（1209 SSOT `.f-title` 700）。
+        // 旧 `semibold` 与正文层级拉不开，卡头读不出「这是一张卡的标题」。
+        titleLabel.font = FFDesign.Font.system(FFCardHeaderMetrics.expandedTitleSize, weight: .bold)
         titleLabel.lineBreakMode = .byTruncatingTail
         // M4（Plan 09）：单击标题 → 原地重命名（与访达一致）。
         // 用 gesture 而不是可编辑 NSTextField：标题在 99% 时间里必须是「标签」，
@@ -966,24 +1015,16 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         lockBadge.isHidden = true
         headerBar.addSubview(lockBadge)
 
-        // P03-2（2026-12-03）：旧直线高光**永不参与绘制**。
-        // 卡片顶部现在是 N02 的 `specularRimLayer` —— 沿羊角螺线连续曲率画的一圈 1pt
-        // 内描边高光，肩部弧线自然收束；而这条 1pt 直线横在 14pt 圆角顶端，
-        // 在两侧肩部会直接切出两条生硬的直线断头，真机上读作「卡片被贴了一条胶带」。
-        // 保留属性与约束（旧测试仍引用 `topHighlightForTesting`），只隐藏 + 清色。
-        topHighlightLine.translatesAutoresizingMaskIntoConstraints = false
-        topHighlightLine.wantsLayer = true
-        topHighlightLine.isHidden = true
-        clipContainer.addSubview(topHighlightLine)
-
         // P4：卡头无边框 SF Symbol 图标钮，24×24，间距 4。
         // H04：最左补一枚「内置终端」——此前终端只能靠 ⌘' 或菜单唤起，界面上没有入口。
         // Q01（2026-12-03）：恢复为四钮（>_ 终端 / 分组依据 / ⊞≣ 视图 / … 更多）。
         // Q04：四钮容器用原生 NSStackView —— 停用某个插件时调 setVisibilityPriority(.notVisible)
         // 就能让该钮真正退出布局（isHidden 只是不绘制，约束照算，会留一整枚空洞）。
+        // Plan 10C · T6：三组玻璃簇的统一内距（旧值 4 会让 26pt 的钮互相贴死，
+        // 玻璃胶囊里读作一整条无分隔的灰带）。
         headerCluster.orientation = .horizontal
         headerCluster.alignment = .centerY
-        headerCluster.spacing = 4
+        headerCluster.spacing = FFCardHeaderMetrics.Cluster.spacing
         headerCluster.translatesAutoresizingMaskIntoConstraints = false
         headerBar.addSubview(headerCluster)
 
@@ -997,17 +1038,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // H04（Plan 08 · M2）：胶囊本体改用 L4 组件 `FFGlassPillCapsule`（统一降透明回退 +
         // 连续曲率 + 投影），但**只取它的原生玻璃层**对外暴露给 `headerClusterGlassForTesting`，
         // 既有断言「必须是原生 NSGlassEffectView」因此零改动。
-        if #available(macOS 26.0, *) {
-            headerClusterCapsule.showsBackdrop = false
-            headerBar.addSubview(headerClusterCapsule, positioned: .below, relativeTo: headerCluster)
-            NSLayoutConstraint.activate([
-                headerClusterCapsule.leadingAnchor.constraint(equalTo: headerCluster.leadingAnchor, constant: -4),
-                headerClusterCapsule.trailingAnchor.constraint(equalTo: headerCluster.trailingAnchor, constant: 4),
-                headerClusterCapsule.centerYAnchor.constraint(equalTo: headerCluster.centerYAnchor),
-                headerClusterCapsule.heightAnchor.constraint(equalToConstant: FFCardGlassKit.capsuleGroupHeight),
-            ])
-            headerClusterGlass = headerClusterCapsule.nativeGlassForTesting ?? headerClusterCapsule
-        }
+        // **P14-B2（新需求 #2）**：移除卡片右上角按钮的液态玻璃壳，改为无底粗线性图标按钮。
+        headerClusterCapsule.showsBackdrop = false
+        headerClusterCapsule.showsGlass = false
+        headerClusterCapsule.isHidden = true
+        headerClusterGlass = nil
 
         for (button, icon, tip) in [(terminalButton, FFIconName("terminal"), "内置终端 (⌘')"),
                                     (groupByButton, FFIconName.groupBy, "分组依据"),
@@ -1016,8 +1051,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             button.isBordered = false
             button.bezelStyle = .inline
             button.imagePosition = .imageOnly
-            button.setButtonType(.momentaryChange)
-            button.image = FFIcon.template(icon, size: 12)
+            button.setButtonType(.momentaryPushIn)
+            // Plan 10C · T6：三簇图标统一 13pt + .semibold（旧值 12 与操作簇 / 插件簇
+            // 的 15 混用，同一行里图标大小不一）。字重只在**这三簇**局部覆盖，
+            // 全局唯一真源 FFIcon.defaultSymbolWeight 不动。
+            button.image = FFCardHeaderMetrics.Cluster.clusterIcon(icon)
             button.contentTintColor = .secondaryLabelColor
             button.toolTip = tip
             button.target = self
@@ -1040,7 +1078,10 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // 根因：这里只给了 `trailing` 一条约束，`centerY` / `height` 全靠 Auto Layout
         // 猜 —— 没有垂直锚点就落在 headerBar 底边 y = 0，正好骑在面包屑分割线上。
         NSLayoutConstraint.activate([
-            folderOpsCluster.trailingAnchor.constraint(equalTo: headerCluster.leadingAnchor, constant: -6),
+            // Plan 10C · T6：簇与簇间距统一走 Cluster.interClusterSpacing（6pt）。
+            folderOpsCluster.trailingAnchor.constraint(
+                equalTo: headerCluster.leadingAnchor,
+                constant: -FFCardHeaderMetrics.Cluster.interClusterSpacing),
             folderOpsCluster.centerYAnchor.constraint(equalTo: headerCluster.centerYAnchor),
             folderOpsCluster.heightAnchor.constraint(equalToConstant: FFCardFolderOpsCluster.Metrics.height),
         ])
@@ -1048,9 +1089,21 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         headerBar.addSubview(headerTrailingControls)
         NSLayoutConstraint.activate([
             // 操作簇存在时，插件簇让位到它的左侧；三者共用同一条中线。
-            headerTrailingControls.trailingAnchor.constraint(equalTo: folderOpsCluster.leadingAnchor, constant: -6),
+            //
+            // Plan 10C · T6：簇间距收敛到唯一 token（旧值 6 与上面那条各写一份）。
+            // Wave 4A · W4A-0.1：外框高度 28 → **引用 `Cluster.height`（26）**。
+            //
+            // 旧值 28 与 `FFCardPluginPillSlot.Metrics.slotHeight`（26）不一致：
+            // 插件槽自己已经钉到 26，外框还给 28 就等于「槽 26、容器 28」——
+            // 药丸在宿主里垂直居中后上下多出 1pt，与同排的文件夹操作簇、视图簇
+            // （都是 26）顶线错开，真机可见「插件药丸比旁边圆钮高出/低进一截」。
+            // 现在两处都从 `Cluster.height` 取值，单源、不可能再漂移。
+            headerTrailingControls.trailingAnchor.constraint(
+                equalTo: folderOpsCluster.leadingAnchor,
+                constant: -FFCardHeaderMetrics.Cluster.interClusterSpacing),
             headerTrailingControls.centerYAnchor.constraint(equalTo: headerCluster.centerYAnchor),
-            headerTrailingControls.heightAnchor.constraint(equalToConstant: 28),
+            headerTrailingControls.heightAnchor.constraint(
+                equalToConstant: FFCardHeaderMetrics.Cluster.height),
             headerTrailingControls.widthAnchor.constraint(greaterThanOrEqualToConstant: 0),
         ])
         headerTrailingControls.onPluginAction = { [weak self] pluginID in
@@ -1060,15 +1113,18 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             self?.onRequestManagePlugins?()
         }
         headerTrailingControls.onPinnedListChanged = { [weak self] in
-            self?.headerTrailingControls.reloadPinnedPlugins()
+            guard let self else { return }
+            self.reloadHeaderPluginSlotDeduplicatingNativeTerminal()
         }
+        deduplicateNativeTerminalInHeaderPluginSlot()
 
         // Q01：特殊卡右上角关闭钮。与目录四钮同一套极简图标钮样式，单独 addSubview。
         closeButton.isBordered = false
         closeButton.bezelStyle = .inline
         closeButton.imagePosition = .imageOnly
-        closeButton.setButtonType(.momentaryChange)
-        closeButton.image = FFIcon.template(.x, size: 12)
+        closeButton.setButtonType(.momentaryPushIn)
+        // Plan 10C · T6：特殊卡关闭钮与目录卡三簇同字号、同字重（13pt / .semibold）。
+        closeButton.image = FFCardHeaderMetrics.Cluster.clusterIcon(.x)
         closeButton.contentTintColor = .secondaryLabelColor
         closeButton.toolTip = "关闭卡片"
         closeButton.target = self
@@ -1087,11 +1143,26 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         clipContainer.addSubview(contentHost)
 
-        // D02：底部主色光晕必须压在 contentHost 之上 —— 早先它先被 addSubview，
-        // 文件列表的不透明底把它整条盖住，真机上「焦点卡有光晕」等于不存在。
-        // 由 clipContainer 的圆角裁切收边，hitTest 恒 nil 不吃事件。
-        focusGlowView.translatesAutoresizingMaskIntoConstraints = false
-        clipContainer.addSubview(focusGlowView, positioned: .above, relativeTo: contentHost)
+        // Plan 10B-Fix · T3：浮层在裁切壳**之后**加入（视觉上盖住它），四边与其同帧。
+        overlayLayer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(overlayLayer)
+        overlayContentView.translatesAutoresizingMaskIntoConstraints = false
+        overlayLayer.addSubview(overlayContentView)
+        NSLayoutConstraint.activate([
+            overlayLayer.topAnchor.constraint(equalTo: topAnchor),
+            overlayLayer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            overlayLayer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            overlayLayer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            // 与 `contentHost` 严格同帧（卡头下沿 → 卡底 −8 / 左右各 10）：
+            // 接管容器搬进来后，工具栏与列表的位置与 10B 之前逐点一致。
+            overlayContentView.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            overlayContentView.leadingAnchor.constraint(equalTo: leadingAnchor,
+                                                        constant: FFCardStackVisual.safeHorizontalInset),
+            overlayContentView.trailingAnchor.constraint(equalTo: trailingAnchor,
+                                                         constant: -FFCardStackVisual.safeHorizontalInset),
+            overlayContentView.bottomAnchor.constraint(equalTo: bottomAnchor,
+                                                       constant: -FFCardStackVisual.safeVerticalInset),
+        ])
 
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.font = FFDesign.Text.caption
@@ -1101,13 +1172,6 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         placeholderLabel.lineBreakMode = .byWordWrapping
         placeholderLabel.stringValue = "点按此卡切到该标签"
         clipContainer.addSubview(placeholderLabel, positioned: .above, relativeTo: contentHost)
-
-        // H03：底部羽化层压在光晕之上、占位文字之下 —— 它只是「卡片底色」的一段渐隐，
-        // 不能盖住「点按此卡切到该标签」这类占位提示，也不能吃任何鼠标事件。
-        // H07：宿主由 `installBottomFade(in:)` 决定 —— 卡片被面板容器接管后必须插到
-        // 底坞**之下**，否则 64pt 羽化层会把态 1/态 3 的整条底坞刷成卡片底色。
-        bottomFadeView.translatesAutoresizingMaskIntoConstraints = false
-        installBottomFade(in: clipContainer, below: nil)
 
         // N02 Layer 2：1pt 连续内描边必须压在业务内容之上、底坞之下。
         // 它没有自己的 NSView，直接作为 clipContainer 的顶层 sublayer 存在，
@@ -1119,6 +1183,17 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         specularRimMask.lineWidth = 1
         specularRimMask.strokeColor = NSColor.white.cgColor
         clipContainer.layer?.addSublayer(specularRimLayer)
+
+        // Wave 4A · W4A-1.2：卡片级弹窗叠加层 —— `clipContainer` 的最后一层，
+        // 铺满整张卡并**继承圆角裁切**（这是作用域隔离的物理保证）。
+        cardDialogOverlayView.translatesAutoresizingMaskIntoConstraints = false
+        clipContainer.addSubview(cardDialogOverlayView)
+        NSLayoutConstraint.activate([
+            cardDialogOverlayView.leadingAnchor.constraint(equalTo: clipContainer.leadingAnchor),
+            cardDialogOverlayView.trailingAnchor.constraint(equalTo: clipContainer.trailingAnchor),
+            cardDialogOverlayView.topAnchor.constraint(equalTo: clipContainer.topAnchor),
+            cardDialogOverlayView.bottomAnchor.constraint(equalTo: clipContainer.bottomAnchor),
+        ])
 
         // D05：头高与标题纵向位置都是可切换约束，必须先建好再进 activate。
         headerHeightConstraint = headerBar.heightAnchor.constraint(
@@ -1163,17 +1238,6 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             clipContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
             clipContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
             clipContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            topHighlightLine.topAnchor.constraint(equalTo: clipContainer.topAnchor),
-            topHighlightLine.leadingAnchor.constraint(equalTo: clipContainer.leadingAnchor, constant: 1),
-            topHighlightLine.trailingAnchor.constraint(equalTo: clipContainer.trailingAnchor, constant: -1),
-            topHighlightLine.heightAnchor.constraint(equalToConstant: FFCardSurface.topHighlightHeight),
-
-            focusGlowView.leadingAnchor.constraint(equalTo: clipContainer.leadingAnchor),
-            focusGlowView.trailingAnchor.constraint(equalTo: clipContainer.trailingAnchor),
-            focusGlowView.bottomAnchor.constraint(equalTo: clipContainer.bottomAnchor),
-            focusGlowView.heightAnchor.constraint(equalToConstant: FFCardSurface.focusGlowHeight),
-
 
             // Plan 09.4 · P0-7：卡头**背景**保持满宽（它要铺满卡片表面、挡住下层面板光晕），
             // 但卡头**内容**必须整体落在四边净空区内 —— 这一条由下面三件事共同保证，
@@ -1223,17 +1287,19 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             // **两者不进这张 activate 表**：同时激活就是对同一 anchor 的两条互斥约束，
             // 必触发 unsatisfiable。由 applyAppearance() 按 isLocked 二选一激活
             //（该方法在 init 末尾即被调用，中间无绘制帧）。
+            // Plan 10C · T6：四钮簇与三玻璃簇统一 26pt 高（旧值 24 比相邻的操作簇
+            // 24 / 插件簇 28 各差一档，一行里三个玻璃高度肉眼可辨）。
             headerCluster.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            headerCluster.heightAnchor.constraint(equalToConstant: 24),
+            headerCluster.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.height),
 
-            terminalButton.widthAnchor.constraint(equalToConstant: 24),
-            terminalButton.heightAnchor.constraint(equalToConstant: 24),
-            groupByButton.widthAnchor.constraint(equalToConstant: 24),
-            groupByButton.heightAnchor.constraint(equalToConstant: 24),
-            viewModeButton.widthAnchor.constraint(equalToConstant: 24),
-            viewModeButton.heightAnchor.constraint(equalToConstant: 24),
-            moreButton.widthAnchor.constraint(equalToConstant: 24),
-            moreButton.heightAnchor.constraint(equalToConstant: 24),
+            terminalButton.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            terminalButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            groupByButton.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            groupByButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            viewModeButton.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            viewModeButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            moreButton.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            moreButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
 
 
             // Q01：特殊卡关闭钮 —— 贴卡头右沿，与目录四钮同尺寸，但两者互斥显示。
@@ -1277,12 +1343,21 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     func apply(model: FFWorkspaceCardModel) {
         cardKind = model.kind
+        if cardID != model.id, cardDialogHostedCardID != nil, cardDialogHostedCardID != model.id {
+            cardDialogHosting?.removeFromSuperview()
+            cardDialogHosting = nil
+            cardDialogHostedCardID = nil
+        }
         cardID = model.id
+        // 02 终局：弹框宿主首次真正需要时懒加载，不在每张卡 apply 时急切建 SwiftUI 树。
+        ensureCardDialogHostingIfNeeded()
         titleLabel.stringValue = model.title
         subtitleLabel.stringValue = model.subtitle
         iconView.image = FFIcon.template(Self.iconName(for: model.kind),
                                          size: FFCardHeaderMetrics.expandedIconSize)
-        iconView.contentTintColor = isFocused ? FFAccent.current : .secondaryLabelColor
+        // Plan 10B · T4：卡头图标走强调色的可读前景版本（黄 `#FFD60A` 在白卡头上
+        // 只有约 1.4:1，图标会糊成一块亮黄）。底色填充仍用 `FFAccent.current`。
+        iconView.contentTintColor = isFocused ? FFAccent.readableForeground() : .secondaryLabelColor
         // P4：三枚目录操作只对真实目录卡有意义；工具卡（设置 / 查重 / 插件…）自动隐藏。
         let isFolderCard: Bool
         if case .folder(let url) = model.kind {
@@ -1294,6 +1369,25 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             isFolderCard = false
         }
         showsBreadcrumb = isFolderCard
+        if case .preview = model.kind {
+            if previewDefaultAppButton == nil {
+                let b = NSButton(title: "用默认软件打开", target: self,
+                                 action: #selector(handleOpenPreviewWithDefaultApp))
+                b.bezelStyle = .rounded
+                b.controlSize = .small
+                b.font = .systemFont(ofSize: 11, weight: .medium)
+                b.translatesAutoresizingMaskIntoConstraints = false
+                headerBar.addSubview(b)
+                NSLayoutConstraint.activate([
+                    b.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+                    b.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+                ])
+                previewDefaultAppButton = b
+            }
+            previewDefaultAppButton?.isHidden = false
+        } else {
+            previewDefaultAppButton?.isHidden = true
+        }
         // Q01：目录卡 / 特殊卡两套卡头。特殊卡固定 42pt 单行，面包屑与四枚目录钮全隐。
         headerMode = isFolderCard ? .folder : .special
         closeButton.isHidden = isFolderCard
@@ -1313,6 +1407,10 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     // MARK: - D05 · 卡头双态
 
+    @objc private func handleOpenPreviewWithDefaultApp() {
+        onOpenPreviewWithDefaultApp?()
+    }
+
     /// 滚动越过 16pt → 收起；回到顶部自动展开。由内容列表的滚动回调驱动。
     func setCompactHeader(_ compact: Bool) {
         guard isCompactHeader != compact else { return }
@@ -1324,6 +1422,113 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     /// 当前卡头档位（宽 / 中 / 窄），由卡片自身宽度决定。
     private(set) var headerTier: FFCardHeaderTier = .wide
+
+    // MARK: - 卡片级弹窗宿主（Wave 4B · W4B-0.1）
+
+    /// 卡片级弹窗 / Toast 的 SwiftUI 宿主（懒建，随卡片存活）。
+    private var cardDialogHosting: FFPassThroughHostingView<FFCardDialogOverlayView>?
+
+    /// 当前承载的 cardID（幂等：同一张卡反复 `apply` 不重建宿主）。
+    private var cardDialogHostedCardID: UUID?
+    private var dialogDemandCancellables: Set<AnyCancellable> = []
+    private var hasObservedDialogDemand = false
+
+    private func observeCardDialogDemandIfNeeded() {
+        guard !hasObservedDialogDemand else { return }
+        hasObservedDialogDemand = true
+        FFGlassDialogPresenter.shared.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.ensureCardDialogHostingIfNeeded() }
+            }
+            .store(in: &dialogDemandCancellables)
+        FFGlassToastManager.shared.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.ensureCardDialogHostingIfNeeded() }
+            }
+            .store(in: &dialogDemandCancellables)
+    }
+
+    /// 首次出现本卡作用域的弹窗 / Toast 时才挂载 SwiftUI 宿主。
+    private func ensureCardDialogHostingIfNeeded() {
+        observeCardDialogDemandIfNeeded()
+        guard let cardID else { return }
+        let presenter = FFGlassDialogPresenter.shared
+        let hasDialog = presenter.activeDialog != nil && presenter.activeScope == .card(cardID)
+        let hasCardToast = FFGlassToastManager.shared.visible.contains { $0.scope == .card(cardID) }
+        guard hasDialog || hasCardToast else { return }
+        guard clipContainer.bounds.width > 1, clipContainer.bounds.height > 1 else {
+            pendingCardDialogCardID = cardID
+            return
+        }
+        installCardDialogOverlayIfNeeded(cardID: cardID)
+        pendingCardDialogCardID = nil
+    }
+
+    /// 把 `FFCardDialogOverlayView` 挂进 `cardDialogOverlayView`（裁切容器内，继承 16pt 圆角）。
+    ///
+    /// **穿透铁律**：宿主是 `FFPassThroughHostingView`，空白处 `hitTest` 返回 nil，
+    /// 所以这张卡平时照常可点、可拖、可选文件；只有真正弹出时才吃掉那块区域。
+    private func installCardDialogOverlayIfNeeded(cardID: UUID) {
+        if let hosting = cardDialogHosting, cardDialogHostedCardID == cardID {
+            // 已挂载：**不再**重建 `rootView`。
+            //
+            // 弹体宽度夹紧读的是 `FFCardDialogOverlayView` 内部的 `GeometryReader`
+            // （真实布局宽度），不是建视图时传进来的那个快照 —— 所以卡片宽度变化
+            // 会被 SwiftUI 自己感知并重算，无需整树重建。
+            // 每次 `apply(model:)` 都赋一次 `rootView` 反而会丢掉视图状态（弹窗动画断帧）。
+            return
+        }
+        cardDialogHosting?.removeFromSuperview()
+        let hosting = FFPassThroughHostingView(rootView: makeCardDialogRoot(cardID: cardID))
+        // W4C-2：卡片级宿主按「本卡有无弹窗 / Toast」判定是否吞掉点击。
+        hosting.shouldInterceptHitTest = { [weak hosting] point in
+            guard let hosting else { return false }
+            return FFCardDialogOverlayView.shouldIntercept(
+                point: point,
+                hostBounds: hosting.bounds,
+                cardID: cardID,
+                dockHeight: 0,
+                presenter: .shared,
+                toastManager: .shared)
+        }
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        cardDialogOverlayView.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: cardDialogOverlayView.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: cardDialogOverlayView.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: cardDialogOverlayView.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: cardDialogOverlayView.bottomAnchor),
+        ])
+        cardDialogHosting = hosting
+        cardDialogHostedCardID = cardID
+    }
+
+    /// 卡片有实际尺寸后才挂载弹窗宿主（含 `layout()` 里的补挂）。
+    ///
+    /// 为什么必须延后：`apply(model:)` 发生在卡片尚未布局时（宽高都是 0）。
+    /// 此时把 `NSHostingView` 挂进零尺寸容器，SwiftUI 内部的文本/图标约束
+    /// 会与 `NSAutoresizingMaskLayoutConstraint(width == 0)` 直接冲突 ——
+    /// 真机表现为控制台每帧刷屏，界面表现为弹窗内容被压成 0 宽不可见。
+    /// 这里把「要挂的那张卡」记下来，等 `layout()` 拿到真实尺寸再补。
+    private var pendingCardDialogCardID: UUID?
+
+    private func installCardDialogOverlayDeferred(cardID: UUID) {
+        _ = cardID
+        ensureCardDialogHostingIfNeeded()
+    }
+
+    /// 构造卡片级叠加视图的根。
+    ///
+    /// W4C-2：**不再传静态 `cardWidth`** —— 弹体夹紧改由视图内部 `GeometryReader` 实时读取，
+    /// 卡片拖中缝 / 单双栏切换后立即生效。
+    private func makeCardDialogRoot(cardID: UUID) -> FFCardDialogOverlayView {
+        FFCardDialogOverlayView(presenter: .shared,
+                                toastManager: .shared,
+                                cardID: cardID,
+                                dockHeight: 0)
+    }
 
     /// 供测试：当前档位。
     var headerTierForTesting: FFCardHeaderTier { headerTier }
@@ -1363,8 +1568,18 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         viewModeButton.isHidden = !keepAll
         moreButton.isHidden = false
         // 插件药丸：宽卡完整展开，中/窄卡只留拼图钮；窄卡连拼图钮也收进「更多」菜单。
-        headerTrailingControls.isHidden = !tier.expandsPluginPill
+        // **W9B-5.2**：只在「整簇折进 ⋯」（窄档）时隐藏；中档必须保留单一插件钮。
+        // 旧写法用 `!expandsPluginPill`（中档也 false）→ 中档整个插件簇消失，与 1209 不符。
+        headerTrailingControls.isHidden = tier.foldsEverythingIntoMore
         headerTrailingControls.setCompact(!tier.expandsPluginPill)
+        // **W9-5.1（P0）**：把**整卡真实宽度**注入插件槽。
+        //
+        // 插件槽内部旧判据用 `bounds.width`（它自己的 ~70pt 宽）跟 450 比 —— 永远小于，
+        // 于是所有常驻插件图标被永久隐藏。宽度档位必须由宿主卡片决定，这里就是唯一真源。
+        headerTrailingControls.pluginSlot.hostCardWidth = width
+        // P11：原生终端钮在中/宽目录卡头可见时，插件槽不重复渲染同一枚终端。
+        // 只调轻量的显隐过滤，不在这里重建按钮（每帧 layout 都调用本函数）。
+        deduplicateNativeTerminalInHeaderPluginSlot()
         // M6（Plan 09.1）· 文件夹操作簇：宽卡三钮 / 中卡单钮 / 窄卡整簇退场（功能并进「更多」）。
         // 退场必须走 setSuppressed：isHidden 不传播到子视图，只设本层时胶囊里那 3 枚
         // 按钮仍算「可见」，窄卡的可见按钮计数会从 1 变成 4~5 枚（实测 5 枚）。
@@ -1376,10 +1591,10 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = FFMotionTokens.headerCompactDuration
                 ctx.allowsImplicitAnimation = true
-                self.layoutSubtreeIfNeeded()
+                self.needsLayout = true
             }
         } else {
-            layoutSubtreeIfNeeded()
+            self.needsLayout = true
         }
     }
 
@@ -1408,7 +1623,9 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         let apply = {
             self.headerHeightConstraint.constant = height
-            self.titleLabel.font = FFDesign.Font.system(size, weight: .semibold)
+            // **W9B-5.2**：展开态 `.bold`、紧凑态 `.semibold`（1209：18pt Bold / 13.5pt Semibold）。
+            let titleWeight: NSFont.Weight = (!special && !compact) ? .bold : .semibold
+            self.titleLabel.font = FFDesign.Font.system(size, weight: titleWeight)
             self.titleTopConstraint.isActive = !compact && !special
             self.iconWidthConstraint.constant = iconSide
             self.iconHeightConstraint.constant = iconSide
@@ -1430,7 +1647,12 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             self.titleTrailingToCloseButton.isActive = special
             self.subtitleTrailingToCloseButton.isActive = special
             // R02：连体玻璃胶囊只服务目录四钮；特殊卡用关闭钮，胶囊必须退场。
-            self.headerClusterGlass?.isHidden = special || self.isCompactHeader
+            //
+            // Plan 10C · T6 改口径：**紧凑态不再隐藏胶囊**。旧实现隐藏它是因为
+            // 36pt 头里放不下 28pt 的胶囊（上下各只剩 4pt，比净空区 8pt 还小）；
+            // 现在紧凑头 42pt、簇高 26pt，(42−26)/2 = 8pt 恰好落在净空线上，
+            // 三簇玻璃在收起态仍然完整可读 —— 这正是「平滑收敛为 42pt 紧凑头」的观感。
+            self.headerClusterGlass?.isHidden = special
             // H04（Plan 08 · M2）：插件药丸同理 —— 特殊卡、36pt 紧凑态、窄档卡头一律退场，
             // 绝不挤压右侧四钮（否则窄卡上拼图钮会把「更多」顶出右沿）。
             //
@@ -1438,18 +1660,25 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             // 若 applyHeaderState 只用「特殊 / 紧凑」两个条件重写 isHidden，就会把窄卡
             // 刚刚收掉的药丸又放回屏幕（两处所有权争夺同一属性，后写者赢）。
             let tierFoldsExtras = self.headerTier.foldsEverythingIntoMore
-            self.headerTrailingControls.isHidden = special || self.isCompactHeader || tierFoldsExtras
-            self.headerTrailingControls.setCompact(self.isCompactHeader || special || tierFoldsExtras)
+            // Plan 10C · T6：同上 —— 紧凑态 42pt 里插件拼图钮（26pt）仍有 8pt 净空，
+            // 不再整簇退场；折叠成「只留拼图钮」仍由 setCompact 表达。
+            self.headerTrailingControls.isHidden = special || tierFoldsExtras
+            self.headerTrailingControls.setCompact(special || !self.headerTier.expandsPluginPill)
             // M6（Plan 09.1）：操作簇同样只属于「目录卡 + 展开态」；特殊卡 / 36pt 紧凑态 /
             // 窄档一并退场（功能并进「更多」）。同 applyHeaderTier：退场要贯穿到两枚胶囊内
             // 的按钮（isHidden 不传播），所以走 setSuppressed 而不是写 isHidden。
-            self.folderOpsCluster.setSuppressed(special || self.isCompactHeader || tierFoldsExtras)
+            // **W9B-5.2**：42pt 紧凑态**不再**隐藏操作簇（旧值含 `isCompactHeader`）。
+            //
+            // 42pt 头里 26pt 按钮组上下仍有 8pt 净空，完全放得下；而旧写法在滚动收起后
+            // 把「新建/详情/分享」整簇抹掉，用户滚一下列表就发现卡头按钮凭空消失。
+            // 按钮形态唯一由**卡片宽度档位**决定（`tierFoldsExtras`）。
+            self.folderOpsCluster.setSuppressed(special || tierFoldsExtras)
             // T00c（Plan 07）：几何一改就**当场**重排装饰层，不等下一个 layout 周期。
             // 收起动画是 0.16s 级的隐式动画，期间 layout() 未必被调用（宽度没变、只有高度约束变），
             // 装饰层就会带着 58pt 的旧 frame 停在屏幕上越界露边。
-            self.headerBar.layoutSubtreeIfNeeded()
+            self.headerBar.needsLayout = true
             self.layoutHeaderDecorations()
-            self.superview?.layoutSubtreeIfNeeded()
+            self.superview?.needsLayout = true
         }
         guard animated else {
             apply()
@@ -1487,6 +1716,50 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         if case .folder = cardKind { isFolderCard = true } else { isFolderCard = false }
         applyHeaderButtonVisibility(isFolderCard: isFolderCard)
         applyHeaderState(animated: false)
+        // P11：终端启停会改变原生 terminalButton 是否可见，需同步重画插件槽去重结果。
+        reloadHeaderPluginSlotDeduplicatingNativeTerminal()
+    }
+
+    /// P11：当原生卡头 `terminalButton` 可见时，插件槽隐藏自己重复的终端快捷图标，
+    /// 保留其余已固定插件（及拼图收纳钮）。只影响卡头展示，不改写固定清单存储。
+    /// 在目录卡头配置 / 档位变化 / 插件启停及 Pin 列表变化时调用。
+    private func reloadHeaderPluginSlotDeduplicatingNativeTerminal() {
+        headerTrailingControls.reloadPinnedPlugins()
+        deduplicateNativeTerminalInHeaderPluginSlot()
+    }
+
+    /// 仅做过重复项过滤（不重建插件按钮）；档位/布局每帧重算时不会销毁重建正在
+    /// 响应悬停/拖拽的插件钮。
+    private func deduplicateNativeTerminalInHeaderPluginSlot() {
+        // 白名单只允许改本卡 UI 文件：不改插件槽存储/组件，直接在卡头配置/刷新后
+        // 把重复的终端副本设为 hidden + 从 NSStackView 布局中排除（notVisible）。
+        // 注意：不能把按钮从 superview/arrangedSubviews 里摘掉 —— 插件槽的私有
+        // pluginButtons 仍持有它，下一次 reloadPinnedPlugins 会对已摘除项调用
+        // removeArrangedSubview 触发 NSStackView 断言（实测崩溃）。
+        guard terminalButtonVisibleInHeader else { return }
+        let slot = headerTrailingControls.pluginSlot
+        let duplicateID = FFBuiltinPlugins.terminalID
+        func suppressDuplicate(in root: NSView) {
+            if let button = root as? FFPillPluginButton, button.pluginID == duplicateID {
+                // NSStackView 的 .notVisible + alpha 0 让按钮退出布局与绘制，但实例仍在
+                // 私有 pluginButtons 中；插件槽下一次 reload / 折叠仍可安全操作它。
+                (button.superview as? NSStackView)?.setVisibilityPriority(.notVisible, for: button)
+                button.alphaValue = 0
+                button.isHidden = true
+                button.isEnabled = false
+                return
+            }
+            for child in root.subviews { suppressDuplicate(in: child) }
+        }
+        suppressDuplicate(in: slot)
+    }
+
+    /// 原生终端钮当前可见 = 目录卡头且终端插件启用且档位显示操作钮且显式未隐藏。
+    private var terminalButtonVisibleInHeader: Bool {
+        guard !terminalButton.isHidden else { return false }
+        guard case .folder = cardKind else { return false }
+        return headerMode == .folder && headerTier.showsFolderOrbs
+            && FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.terminalID)
     }
 
     /// H04（Plan 08 · M2）：卡头插件药丸里的图标被点击。
@@ -1592,89 +1865,90 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     }
 
     /// 内容宿主是否已被真实内容接管；没有内容时显示占位说明。
-    var hasContent: Bool { !contentHost.subviews.isEmpty }
+    ///
+    /// Plan 10B-Fix · T3：接管宿主分成两处 —— 工具卡仍挂被裁切的 `contentHost`，
+    /// 文件容器（含底坞）挂无裁切浮层里的 `overlayContentView`。两处任一非空都算
+    /// 「有内容」，否则文件卡会被误判成空壳、盖上「点按此卡切到该标签」。
+    var hasContent: Bool {
+        !contentHost.subviews.isEmpty || !overlayContentView.subviews.isEmpty
+    }
     var placeholderText: String { placeholderLabel.stringValue }
     var isPlaceholderVisible: Bool { !placeholderLabel.isHidden }
 
     /// 内容接管 / 让出后必须调用（占位说明跟着显隐）。
+    ///
+    /// Plan 10B-Fix · T2：`syncBottomFadeHost()` 已随羽化层一起拆除 —— 那一层自 J02 起
+    /// 就恒为全透明，保留「换宿主」链路只是每次布局多做一轮视图树搜索。
+    ///
+    /// Plan 10C · T8：这里同时是**工具卡卡内边饰归一**的唯一挂点 —— 见
+    /// `normalizeToolCardChrome()`。所有 mount 路径（`mountSwiftUIContent` /
+    /// `mountOwnedContent` / `apply(model:)`）末尾都会走到这里，因此不需要在
+    /// 那几个文件的调用点各加一行（它们也不在本批文件边界内）。
     func refreshContentPlaceholder() {
         placeholderLabel.isHidden = hasContent
-        syncBottomFadeHost()
+        normalizeToolCardChrome()
     }
 
-    // MARK: - H07 · 底部羽化层宿主同步
-
-    /// 把羽化层挂到 `host` 上；`below` 非 nil 时插到该视图**下面**（底坞之下）。
+    /// Plan 10C · T8 · 工具卡卡内边饰归一：把「纯白底框」压回卡片纸面。
     ///
-    /// 换宿主必须整体重挂约束：旧约束是钉在旧宿主上的，直接留着会同时激活两套
-    /// 互相矛盾的锚点（Xcode 会报 unsatisfiable constraints，羽化层位置随即错乱）。
-    private func installBottomFade(in host: NSView, below sibling: NSView?) {
-        if bottomFadeView.superview !== host {
-            bottomFadeView.removeFromSuperview()
-            if let sibling, sibling.superview === host {
-                host.addSubview(bottomFadeView, positioned: .below, relativeTo: sibling)
-            } else {
-                host.addSubview(bottomFadeView)
-            }
-        } else if let sibling, sibling.superview === host,
-                  let fadeIndex = host.subviews.firstIndex(of: bottomFadeView),
-                  let siblingIndex = host.subviews.firstIndex(of: sibling),
-                  fadeIndex > siblingIndex {
-            // 已在同一宿主里但压到了锚点之上：挪回下面。
-            bottomFadeView.removeFromSuperview()
-            host.addSubview(bottomFadeView, positioned: .below, relativeTo: sibling)
+    /// 缺陷现场（预览 / 文本编辑卡）：源码区左侧的行号槽是一整条 **纯白竖框**，
+    /// 与卡片的冷调磨砂纸面 + 透明滚动区完全脱节，4× 放大就是「卡片里嵌了一块白板」。
+    ///
+    /// 根因不在预览页自己：`STTextView` 把主文本视图的 `backgroundColor`（默认 nil）
+    /// 回灌给 `gutterView.backgroundColor`，而 `STGutterView` 的 `didSet` 在收到 nil
+    /// 时会**自己塞一个 `NSVisualEffectView(material: .contentBackground)`** 当底层 ——
+    /// `.contentBackground` 在卡片里解析成近白，于是行号槽永远比纸面亮一档。
+    ///
+    /// 修法（只动绘制，不动任何视图的结构与约束）：把卡片内这一层退回透明，
+    /// 由卡片壳自己的磨砂纸面承担底色（见 `normalizeGutterMaterials`）。
+    /// 行号数字仍在（`STGutterView` 只丢背景，不丢文本），只是不再托在一块白板上。
+    ///
+    /// 边界与幂等：
+    /// · 只遍历 `clippedContentView`（工具卡正文）子树，绝不碰卡头 / 底坞 / 其它卡；
+    /// · 只改 material == .contentBackground 的那一类，其它材质一律不动；
+    /// · 按当前 `tagID` 记忆一次，同一份内容重复调用时不做第二轮遍历。
+    private func normalizeToolCardChrome() {
+        // 目录卡走 AppKit 列表，没有这条问题；跳过可以省掉每次 apply(model:) 的一次遍历。
+        guard headerMode == .special else {
+            normalizedChromeTag = nil
+            return
         }
-        bottomFadeHost = host
-        NSLayoutConstraint.deactivate(bottomFadeConstraints)
-        // H07 残留①：底边约束存成引用 —— 终端抽屉抬起底坞时它的 constant 要跟着走，
-        // 否则羽化层仍贴在卡底，底坞与终端顶栏之间会露出半行日期文字。
-        let bottom = bottomFadeView.bottomAnchor.constraint(equalTo: host.bottomAnchor)
-        bottom.constant = -Self.bottomFadeLift(terminalOpen: isTerminalOpen)
-        bottomFadeBottomConstraint = bottom
-        bottomFadeConstraints = [
-            bottomFadeView.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            bottomFadeView.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            bottom,
-            bottomFadeView.heightAnchor.constraint(equalToConstant: FFCardSurface.bottomFadeHeight),
-        ]
-        NSLayoutConstraint.activate(bottomFadeConstraints)
-    }
-
-    /// 顺着内容宿主往下找「底坞宿主」锚点；找不到就回落裸卡片的 `clipContainer`。
-    private func syncBottomFadeHost() {
-        if let anchor = Self.findBottomFadeAnchor(in: contentHost),
-           let host = anchor.superview {
-            installBottomFade(in: host, below: anchor)
-        } else if bottomFadeHost !== clipContainer {
-            installBottomFade(in: clipContainer, below: nil)
+        // ① 同步一遍：内容已经装好的情形（重复挂载、换文件后重建编辑器）当场就干净。
+        let tag = clippedContentView.identifier?.rawValue
+        if tag != normalizedChromeTag {
+            normalizedChromeTag = tag
+            Self.normalizeGutterMaterials(in: clippedContentView)
+        }
+        // ② 异步再补一遍：STTextView 的 gutter 是在**第一次布局**时才把内部的
+        // `NSVisualEffectView` 插进子树的，挂载那一刻还不存在。这里用
+        // `chromeWalkScheduled` 合并同一轮里的多次调用，避免重复遍历。
+        guard !chromeWalkScheduled else { return }
+        chromeWalkScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.chromeWalkScheduled = false
+            guard self.headerMode == .special else { return }
+            Self.normalizeGutterMaterials(in: self.clippedContentView)
         }
     }
 
-    private static func findBottomFadeAnchor(in root: NSView) -> NSView? {
-        if let provider = root as? FFBottomFadeAnchorProviding,
-           let anchor = provider.bottomFadeAnchorView {
-            return anchor
+    /// 把子树里那个「纯白底框」直接退场，让卡片纸面自己当底。
+    ///
+    /// 为什么是**隐藏**而不是换材质：卡片壳本身已经是一层 `NSVisualEffectView`
+    /// 磨砂（`cardFrostedBackdrop`），再在行号槽里挂第二层材质就是 Apple HIG 明令
+    /// 禁止的「磨砂叠磨砂」——采两次会把行号槽压成一团比纸面更灰的雾。
+    /// 直接把这一层退场，行号槽 100% 透明，透上来的正是卡片那层磨砂纸面 ——
+    /// 这才是 T8 要求的「统一透明磨砂」。
+    ///
+    /// 静态实现便于单测直接构造一棵假子树调用，不依赖 `FFWorkspaceCardView` 的生命周期。
+    static func normalizeGutterMaterials(in root: NSView) {
+        if let effect = root as? NSVisualEffectView, effect.material == .contentBackground {
+            effect.isHidden = true
+            effect.layer?.backgroundColor = NSColor.clear.cgColor
         }
-        for child in root.subviews {
-            if let found = findBottomFadeAnchor(in: child) { return found }
+        for subview in root.subviews {
+            normalizeGutterMaterials(in: subview)
         }
-        return nil
-    }
-
-    /// 供测试：羽化层当前宿主与层级判定（必须在底坞锚点之下）。
-    var bottomFadeHostForTesting: NSView? { bottomFadeView.superview }
-
-    /// 供测试：羽化层底边约束的常量（H07 残留①：终端抽屉打开时必须是 −136）。
-    var bottomFadeBottomOffsetForTesting: CGFloat? { bottomFadeBottomConstraint?.constant }
-    var bottomFadeIsBelowDockAnchorForTesting: Bool {
-        guard let host = bottomFadeView.superview,
-              let anchor = Self.findBottomFadeAnchor(in: contentHost),
-              anchor.superview === host,
-              let fadeIndex = host.subviews.firstIndex(of: bottomFadeView),
-              let anchorIndex = host.subviews.firstIndex(of: anchor) else {
-            return false
-        }
-        return fadeIndex < anchorIndex
     }
 
     static func iconName(for kind: FFWorkspaceCardKind) -> FFIconName {
@@ -1701,14 +1975,22 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 三枚目录钮 + 面包屑：命中即让子控件自己吃事件，绝不启动卡头拖拽。
     /// F07：探针测试直接调它验右卡卡头命中（不再是 private，唯二调用方是本类与测试）。
     func headerControlHit(windowPoint: NSPoint) -> Bool {
-        let controls: [NSView] = [terminalButton, groupByButton, viewModeButton, moreButton,
-                                  closeButton, breadcrumbBar]
+        // **W8-5**：白名单必须覆盖**全部**卡头可点控件，否则点它们会误触发卡头拖拽。
+        //
+        // 旧清单漏了两簇：`folderOpsCluster`（新建 / 简介 / 分享）与
+        // `headerTrailingControls`（视图切换 / 分组 / 更多）—— 点击这些按钮时
+        // `mouseDown` 判不出「这是控件」，于是进了拖拽分支，按钮既没响应、卡还被抬起。
+        let controls: [NSView] = [titleLabel, terminalButton, groupByButton, viewModeButton, moreButton,
+                                  closeButton, breadcrumbBar,
+                                  folderOpsCluster, headerTrailingControls]
         for control in controls where !control.isHidden {
             // H04：直接用窗口坐标比较。旧实现先把点换算进 headerBar 再比子控件 frame，
             // 一旦卡头尚未完成布局（无窗口/约束首帧）就会把整张卡误判成控件、卡身拖不动。
             let frameInWindow = control.convert(control.bounds, to: nil)
             if frameInWindow.contains(windowPoint) { return true }
         }
+        if let button = previewDefaultAppButton, !button.isHidden,
+           button.convert(button.bounds, to: nil).contains(windowPoint) { return true }
         return false
     }
 
@@ -1781,6 +2063,15 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     override func mouseDown(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
+        // **W5-0B.1**：**只要本卡不是焦点卡，任何鼠标按下都先切焦点**。
+        //
+        // 旧实现只在「点卡身空白区」那条分支调 `onSelect?()`：点卡头按钮、点面包屑、
+        // 开始拖卡头时直接 `return`，焦点纹丝不动。于是用户在 B 卡头上点齿轮，
+        // 打开的却是 A 卡的设置——因为焦点还在 A。
+        //
+        // 这里在方法**最开头**统一处理（先于任何分支判定），并且不改变原有事件流向：
+        // 切焦点只是状态更新，按钮点击 / 拖拽 / 右键菜单照常继续。
+        if !isFocused { onSelect?() }
         // F03 真缺陷修复：旧实现把**自身坐标**（convert from: nil）喂给 `self.hitTest`，
         // 而 hitTest 要的是**父视图坐标** —— 右卡（frame.minX > 0）命中判定整体错位，
         // 卡头按钮与面包屑被卡头拖拽吞掉。改为按 headerBar 坐标逐个查真实子控件。
@@ -1794,7 +2085,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             return
         }
         guard local.y >= bounds.height - headerHeight else {
-            onSelect?()
+            // 焦点已在方法开头统一处理，这里不再重复调 `onSelect?()`。
             super.mouseDown(with: event)
             return
         }
@@ -1820,8 +2111,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         headerDragging = false
         onHeaderDragEnded?(event.locationInWindow)
         // P1：没拖起来就是「点了一下卡头」——必须切到这张卡。
+        //
+        // **W5-0B.1**：`mouseDown` 已对「非焦点卡」统一调过一次 `onSelect?()`；
+        // 这里只在**已聚焦**时补（否则同一次点击会切两次焦点，等值但会触发两轮重排）。
         if !headerDragMoved {
-            onSelect?()
+            if isFocused { onSelect?() }
             // T00b（Plan 07）：紧凑态单击卡头 = 手动唤出面包屑路径条。
             // 为什么卡片自己先展开再回调：用户点的是「我想看路径」，任何一帧的延迟都是卡顿感；
             // 同时回调外壳复位状态机，否则下一次滚动采样会立刻把它重新收起来。
@@ -1847,18 +2141,20 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         super.layout()
         layer?.masksToBounds = false
         // G03B：卡片宽高随窗口变化，shadowPath 必须跟着重算（否则投影停在旧几何上）。
-        layer?.shadowPath = FFContinuousCornerPath.cgPath(in: bounds,
-                                                          cornerRadius: FFCardSurface.cornerRadius)
+        let paths = refreshOpticsPathsIfNeeded()
+        layer?.shadowPath = paths.shadow
         layoutOpticsLayers()
         layoutHeaderDecorations()
         // M4（Plan 09）：卡头三档渐进收纳由**卡片自身宽度**驱动。
         // 放这里而不是 `apply(model:)`：宽度要等 Auto Layout 求解完才成立；
         // 而卡片在三栏 / 侧栏展开 / 窗口缩放时宽度都在变，必须每次布局都重判。
         applyHeaderTier(forWidth: bounds.width)
-        // H07：面板容器搬走时羽化层会跟着离开本卡（它挂在容器里），必须拉回来；
-        // 反之容器搬进来时 refreshContentPlaceholder 会把它插到底坞之下。
-        if let host = bottomFadeHost, !Self.isDescendant(host, of: contentHost) {
-            syncBottomFadeHost()
+
+        // W4B-0.1：卡片拿到真实尺寸后补挂弹窗宿主（`apply(model:)` 时宽高通常还是 0）。
+        if let pending = pendingCardDialogCardID, bounds.width > 1, bounds.height > 1 {
+            ensureCardDialogHostingIfNeeded()
+            pendingCardDialogCardID = nil
+            _ = pending
         }
     }
 
@@ -1918,6 +2214,17 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     private func layoutHeaderDecorations() {
         guard bounds.width > 1, bounds.height > 1 else { return }
+        // **W6-0A.7**：帧内收敛校验 —— 任何一层没收敛就直接返回，
+        // 宁可这一帧不画装饰，也绝不让色块飘在错误坐标上（一次错位就是一次幽灵）。
+        let iconFrameRaw = iconView.frame
+        let subtitleFrameRaw = subtitleLabel.frame
+        guard iconFrameRaw.width > 1, iconFrameRaw.maxY <= headerBar.bounds.height + 0.5,
+              subtitleFrameRaw.width > 1 || subtitleLabel.isHidden else {
+            iconBadgeLayer.isHidden = true
+            subtitlePillLayer.isHidden = true
+            headerActivePillLayer.isHidden = true
+            return
+        }
         let isDark = FFCardSurface.isDark(effectiveAppearance)
         var traits = FFCardOptics.Traits(isDark: isDark, isFocused: isFocused, isLifted: isLifted)
         FFAccessibilityDisplay.apply(to: &traits)
@@ -1938,19 +2245,21 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         if hide { headerActivePillLayer.isHidden = true }
         guard !hide else { return }
         // 图标徽标：22×22 居中对齐图标视觉中心（设计稿 2A 的圆角 6pt 连续曲率）。
-        let badgeSide: CGFloat = 22
+        // **W9-5.7**：图标徽章 22 → **24**（1209 SSOT 展开态 `24×24 r=7`）。
+        let badgeSide: CGFloat = 24
         let badgeRect = CGRect(x: (iconFrame.midX - badgeSide / 2).rounded(),
                                y: (iconFrame.midY - badgeSide / 2).rounded(),
                                width: badgeSide,
                                height: badgeSide)
         iconBadgeLayer.frame = badgeRect
-        iconBadgeLayer.ff_applyContinuousCorner(6)
+        // **W9-5.7**：徽章圆角 6 → 7（随 24×24 同步）。
+        iconBadgeLayer.ff_applyContinuousCorner(7)
         iconBadgeLayer.backgroundColor = ffResolvedCGColor(
             FFAccent.current.withAlphaComponent(isFocused ? 0.14 : 0.085), in: effectiveAppearance)
-        // 项数胶囊：包住副标题文字，左右各 6pt、上下各 2pt，全圆角（高 ≤ 18 时读作胶囊）。
+        // 项数胶囊：包住副标题文字，左 6pt、右 8pt、上下各 2pt，全圆角（避免中文末字贴右缘）。
         let pillRect = CGRect(x: subtitleFrame.minX - 6,
                               y: subtitleFrame.minY - 2,
-                              width: subtitleFrame.width + 12,
+                              width: subtitleFrame.width + 14,
                               height: subtitleFrame.height + 4)
         subtitlePillLayer.frame = pillRect
         subtitlePillLayer.ff_applyContinuousCorner(pillRect.height / 2)
@@ -1996,7 +2305,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // 留着只会让纸面对比度不足；此时纸面梯度经 `sheenColors` 已压回 alpha = 1.0。
         cardFrostedBackdrop.isHidden = traits.reduceTransparency
 
-        let shadowPath = FFCardOptics.shadowPath(in: bounds)
+        let paths = refreshOpticsPathsIfNeeded()
+        let shadowPath = paths.shadow
         contactShadowLayer.frame = bounds
         contactShadowLayer.shadowPath = shadowPath
         focusAuraLayer.frame = bounds
@@ -2014,7 +2324,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         specularRimLayer.colors = stops.map { ffResolvedCGColor($0.1, in: effectiveAppearance) }
         specularRimLayer.locations = stops.map { NSNumber(value: Double($0.0)) }
         specularRimMask.frame = clipContainer.bounds
-        specularRimMask.path = FFCardOptics.rimPath(in: clipContainer.bounds)
+        specularRimMask.path = paths.rim
         specularRimMask.lineWidth = 1
 
         // z 序铁律：sheen < 业务内容 < rim。重新 addSublayer 是唯一能保证 rim
@@ -2024,15 +2334,50 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             if surfaceSheenLayer.superlayer !== host {
                 host.insertSublayer(surfaceSheenLayer, at: 0)
             }
-            specularRimLayer.removeFromSuperlayer()
-            host.addSublayer(specularRimLayer)
+            if specularRimLayer.superlayer !== host || host.sublayers?.last !== specularRimLayer {
+                host.addSublayer(specularRimLayer)
+            }
         }
+    }
+
+    /// 尺寸与圆角未变时复用缓存 CGPath，零重建、零 removeFromSuperlayer()。
+    private func refreshOpticsPathsIfNeeded() -> (shadow: CGPath, rim: CGPath) {
+        let radius = FFCardSurface.cornerRadius
+        let boundsChanged = abs(bounds.width - lastOpticsBounds.width) > 0.01
+            || abs(bounds.height - lastOpticsBounds.height) > 0.01
+            || abs(bounds.minX - lastOpticsBounds.minX) > 0.01
+            || abs(bounds.minY - lastOpticsBounds.minY) > 0.01
+            || abs(radius - lastOpticsCornerRadius) > 0.01
+        if boundsChanged || cachedShadowPath == nil {
+            cachedShadowPath = FFCardOptics.shadowPath(in: bounds)
+            lastOpticsBounds = bounds
+            lastOpticsCornerRadius = radius
+        }
+        let rimBounds = clipContainer.bounds
+        let rimChanged = abs(rimBounds.width - lastRimBounds.width) > 0.01
+            || abs(rimBounds.height - lastRimBounds.height) > 0.01
+            || cachedRimPath == nil
+        if rimChanged {
+            cachedRimPath = FFCardOptics.rimPath(in: rimBounds)
+            lastRimBounds = rimBounds
+        }
+        let shadow = cachedShadowPath ?? FFCardOptics.shadowPath(in: bounds)
+        let rim = cachedRimPath ?? FFCardOptics.rimPath(in: rimBounds)
+        return (shadow, rim)
     }
 
     /// N02：窗口 key 状态监听。失焦时整卡光学衰减约 40%、Aura 关闭，
     /// 这样多窗口并排时才看得出哪一扇是当前在操作的。
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if hoverTrackingArea == nil {
+            let area = NSTrackingArea(rect: .zero,
+                                      options: [.inVisibleRect, .activeInActiveApp,
+                                                .mouseEnteredAndExited],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hoverTrackingArea = area
+        }
         uninstallWindowObservers()
         let center = NotificationCenter.default
         // Q04：内置插件开关广播 —— 卡头 `>_` 钮随终端插件启停即时显隐。
@@ -2046,7 +2391,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         windowObservers.append(center.addObserver(
             forName: .ffCardHeaderPinnedPluginsDidChange, object: nil, queue: .main
         ) { [weak self] _ in
-            self?.headerTrailingControls.reloadPinnedPlugins()
+            self?.reloadHeaderPluginSlotDeduplicatingNativeTerminal()
         })
         guard let window else {
             windowIsKey = true
@@ -2074,19 +2419,55 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         uninstallWindowObservers()
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        if let cardID { onHoverChanged?(cardID, true) }
+    }
+    override func mouseExited(with event: NSEvent) {
+        if let cardID { onHoverChanged?(cardID, false) }
+    }
+
+    /// 拖起瞬间进入虚线低透明占位（023）。
+    func setLinkedLiftOrigin(_ lifted: Bool) {
+        guard isLinkedLiftOrigin != lifted else { return }
+        isLinkedLiftOrigin = lifted
+        alphaValue = lifted ? 0.28 : 1
+        let actions = ScopedCAActionDisabler()
+        if lifted {
+            layer?.borderWidth = 1
+            layer?.borderColor = ffResolvedCGColor(
+                FFAccent.current.withAlphaComponent(0.55), in: effectiveAppearance)
+        } else {
+            layer?.borderWidth = 1
+            layer?.borderColor = ffResolvedCGColor(
+                FFCardOptics.border(FFCardOptics.Traits(isDark: FFCardSurface.isDark(effectiveAppearance),
+                                                         isFocused: isFocused),
+                                    accent: FFAccent.current).color,
+                in: effectiveAppearance)
+        }
+        actions.commit()
+    }
+
+    func setExternalHoverHighlight(_ hovered: Bool) {
+        guard isExternalHovered != hovered else { return }
+        isExternalHovered = hovered
+        if !isLinkedLiftOrigin {
+            layer?.borderWidth = hovered ? 1.5 : 1
+            if hovered {
+                layer?.borderColor = ffResolvedCGColor(
+                    FFAccent.current.withAlphaComponent(0.70), in: effectiveAppearance)
+            } else {
+                applyAppearance()
+            }
+        }
+    }
+
+    var isLinkedLiftOriginForTesting: Bool { isLinkedLiftOrigin }
+    var isExternalHoveredForTesting: Bool { isExternalHovered }
+
     private func uninstallWindowObservers() {
         let center = NotificationCenter.default
         windowObservers.forEach { center.removeObserver($0) }
         windowObservers.removeAll()
-    }
-
-    private static func isDescendant(_ view: NSView, of ancestor: NSView) -> Bool {
-        var cursor: NSView? = view
-        while let node = cursor {
-            if node === ancestor { return true }
-            cursor = node.superview
-        }
-        return false
     }
 
     /// R1 真机缺陷：`CGColor` 是在赋值的**那一刻**按当时外观解析出来的死值，
@@ -2124,7 +2505,13 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
         defer { CATransaction.commit() }
 
-        let borderSpec = FFCardOptics.border(traits, accent: accent)
+        // Plan 10C · T2：焦点描边必须走**可读前景**色 —— 裸 `accent` 在黄/粉下
+        // 对比度不足（黄在白纸上裸色只有 1.4:1），焦点框会读作「没有框」。
+        let borderSpec = FFCardOptics.border(traits,
+                                             accent: FFAccent.readableForeground(
+                                                from: accent,
+                                                for: effectiveAppearance,
+                                                minContrast: 3.0))
         layer.borderWidth = borderSpec.width
         layer.borderColor = ffResolvedCGColor(borderSpec.color, in: effectiveAppearance)
 
@@ -2138,10 +2525,6 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             ?? FFCardSurface.background(focused: isFocused, isDark: isDark)
         clipContainer.layer?.backgroundColor = ffResolvedCGColor(paperTop, in: effectiveAppearance)
 
-        // P03-2（2026-12-03）：直线高光已退役，颜色恒清空 —— 只留 specularRimLayer 一道环。
-        topHighlightLine.isHidden = true
-        topHighlightLine.layer?.backgroundColor = NSColor.clear.cgColor
-
         // 阴影画在外层（masksToBounds == false），圆角裁切由内层 clipContainer 负责。
         //
         // N02（2026-12-02）：三层影拆开各管一件事 ——
@@ -2150,7 +2533,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         //   · focusAuraLayer     → Aura（焦点 + 窗口 key 时的主色外散射，非焦点恒关）
         // 三层都必须显式 shadowPath：不给路径时 CoreAnimation 每帧按图层内容算 alpha
         // 通道做投影，卡片里滚动长列表时是明显掉帧源。
-        let shadowPath = FFCardOptics.shadowPath(in: bounds)
+        let shadowPath = refreshOpticsPathsIfNeeded().shadow
         let ambient = FFCardOptics.ambient(traits)
         layer.shadowColor = ffResolvedCGColor(ambient.color, in: effectiveAppearance)
         layer.shadowOpacity = ambient.opacity
@@ -2179,16 +2562,6 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         layoutOpticsLayers()
 
-        // D02：主色光晕只在焦点卡出现 —— 非焦点卡与底层卡同屏时不该再发光。
-        focusGlowView.isHidden = !isFocused
-        focusGlowView.setGlowColor(
-            FFCardSurface.focusGlowColor(isDark: isDark, accent: FFAccent.current),
-            in: effectiveAppearance)
-
-        // J02：底部 64pt 实底羽化层已退役（设计稿要求内容直接流经玻璃下方），
-        // 每次外观刷新都钉回全透明，防止任何旧路径把它重新染成实色。
-        bottomFadeView.disableFade()
-
         lockBadge.isHidden = !isLocked
         // S03：锁标显隐切换的同时换锚 —— 未锁定贴右沿（-14），锁定让位锁标（-10）。
         // 放在 applyAppearance 里而不是 init：isLocked 的唯一写入口就是它的 didSet。
@@ -2209,7 +2582,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             headerClusterTrailingLocked.isActive = false
             headerClusterTrailingUnlocked.isActive = true
         }
-        iconView.contentTintColor = isFocused ? FFAccent.current : .secondaryLabelColor
+        // Plan 10B · T4：同上 —— 卡头图标一律走可读前景版本。
+        iconView.contentTintColor = isFocused ? FFAccent.readableForeground() : .secondaryLabelColor
         titleLabel.textColor = isFocused ? .labelColor : .secondaryLabelColor
 
         // H02 执行③（2026-12-01）：卡头恒为纯净纸面底色 —— 焦点区分只靠 1pt 强调描边、
@@ -2231,8 +2605,9 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // 显式赋值会覆盖继承链，把胶囊钉死在「赋值当刻」的外观上：浅→深切换时
         // applyAppearance 先于本卡拿到新外观执行，胶囊就被永久钉成 aqua，
         // 真机表现是「窗口深色、卡头胶囊仍是浅色玻璃」。交给视图树继承即可。
-        headerClusterGlass?.isHidden = traits.reduceTransparency
-            || headerMode == .special || isCompactHeader
+        // Plan 10C · T6：紧凑态保留胶囊（42pt 头 + 26pt 簇，上下各 8pt 净空），
+        // 只剩「降透明」与「特殊卡」两个退场条件。
+        headerClusterGlass?.isHidden = traits.reduceTransparency || headerMode == .special
     }
 
     /// 主题切换时由外部显式调用。
@@ -2258,14 +2633,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     }
 
     /// 供测试：顶部高光线是否已挂上并着色。
-    var topHighlightForTesting: NSView { topHighlightLine }
     var clipContainerForTestingRadius: CGFloat { clipContainer.layer?.cornerRadius ?? -1 }
     /// 供测试：卡片真实底色落在内层裁切壳上（外层只画阴影，是透明的）。
     var cardBackgroundForTesting: CGColor? { clipContainer.layer?.backgroundColor }
     /// 供测试：底部主色光晕层（D02）。
-    var focusGlowForTesting: FFGlowView { focusGlowView }
     /// 供测试（H03）：底部羽化层必须存在、竖直、底实色顶透明，且位于光晕之上。
-    var bottomFadeForTesting: FFBottomFadeView { bottomFadeView }
     /// 供测试（H02 执行③ + H07 残留②）：卡头底色必须是不透明的卡片表面色。
     var headerBackgroundForTesting: CGColor? { headerBar.layer?.backgroundColor }
     /// 供测试：红线 3 —— 卡头永远不存在独立拆窗按钮（恒 nil，保留断言入口）。
@@ -2276,6 +2648,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     var contactShadowLayerForTesting: CALayer { contactShadowLayer }
     var ambientIsOuterLayerForTesting: Bool { layer?.shadowPath != nil }
     var focusAuraLayerForTesting: CALayer { focusAuraLayer }
+    /// 供测试：外层 Ambient 影不透明度（Plan 10B-Fix · T2 起它是唯一的「高度」语言）。
+    var ambientShadowOpacityForTesting: Float { layer?.shadowOpacity ?? 0 }
     var surfaceSheenLayerForTesting: CAGradientLayer { surfaceSheenLayer }
     var specularRimLayerForTesting: CAGradientLayer { specularRimLayer }
     var specularRimMaskForTesting: CAShapeLayer { specularRimMask }
@@ -2304,70 +2678,74 @@ extension FFWorkspaceCardView: BreadcrumbBarDelegate {
 /// 刻意不做命中测试（`hitTest` 恒 nil）：点击落点由上层「单步切换热区」独占，
 /// 这样底层卡永远不会抢走可见卡的鼠标事件。
 final class FFUnderCardView: NSView {
-
     let depth: Int
-    private let headerLabel = NSTextField(labelWithString: "")
-    private let iconView = NSImageView()
-    /// P0：顶部 1pt 微高光线。
-    private let topLine = FFHitTransparentView()
-    /// D02：朝顶层卡那一侧的内沿压边阴影（8pt 渐隐）。
-    private let innerEdge = CAGradientLayer()
-    /// 顶层卡在这一侧：左堆叠卡是 `.right`，右堆叠卡是 `.left`。
     enum FacingEdge { case left, right }
     var facingEdge: FacingEdge = .right { didSet { applySurface(); needsLayout = true } }
-    /// 供测试：内沿压边是否已着色、宽度是否为 8pt。
-    var innerEdgeColorForTesting: CGColor? { (innerEdge.colors as? [CGColor])?.last }
-    var innerEdgeWidthForTesting: CGFloat { innerEdge.frame.width }
+    private let innerEdge = CAGradientLayer()
+    private let topHighlightStub = NSView()
+    private var storedTitle: String = ""
     private(set) var isHovering: Bool = false
 
-    var titleText: String { headerLabel.stringValue }
+    var innerEdgeColorForTesting: CGColor? { (innerEdge.colors as? [CGColor])?.last }
+    var innerEdgeWidthForTesting: CGFloat { innerEdge.frame.width }
+    var hasSnapshotImageForTesting: Bool { false }
+    var isShowingColdPreviewForTesting: Bool { false }
+    var titleText: String { storedTitle }
+    var topHighlightForTesting: NSView { topHighlightStub }
 
     init(depth: Int) {
         self.depth = depth
         super.init(frame: .zero)
-        setupUI()
+        topHighlightStub.wantsLayer = true
+        topHighlightStub.isHidden = true
+        topHighlightStub.layer?.backgroundColor = NSColor.clear.cgColor
+        setupPureLayers()
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// 同可见卡：layer 颜色按当前外观解析，外观切换时重刷。
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applySurface()
     }
 
-    /// 主题切换时由外部点名刷新（底层卡同样不保证收到自动回调）。
     func refreshUnderAppearanceForTheme() { applySurface() }
 
-    /// P0：底层卡的深浅双轨底色 + 递减阴影。
-    ///
-    /// 底层卡不能只是「同一张卡缩小」——它必须越深越暗（深色）或越深越灰白（浅色），
-    /// 否则三层堆叠会糊成一块，看不出「后面还有卡片」。
+    /// 仅保留极简 layer-backed 壳层 API；快照/冷预览均已退役。
+    func apply(model: FFWorkspaceCardModel,
+               snapshot: CGImage?,
+               coldEntries: [FFCardSnapshotCache.ColdEntry]?) {
+        _ = snapshot; _ = coldEntries
+        storedTitle = model.title
+    }
+
+    func apply(title: String) { storedTitle = title }
+
+    private func setupPureLayers() {
+        wantsLayer = true
+        layer?.ff_applyContinuousCorner(FFCardStackVisual.cornerRadius)
+        layer?.masksToBounds = false
+        layer?.borderWidth = 0.5
+        applySurface()
+        applyDepth()
+    }
+
     private func applySurface() {
         wantsLayer = true
         layer?.masksToBounds = false
         guard let layer else { return }
         let isDark = FFCardSurface.isDark(effectiveAppearance)
-        layer.borderColor = ffResolvedCGColor(
-            FFCardSurface.underBorderColor(isDark: isDark), in: effectiveAppearance)
         layer.backgroundColor = ffResolvedCGColor(
             FFCardSurface.underBackground(depth: depth, isDark: isDark), in: effectiveAppearance)
         layer.shadowColor = ffResolvedCGColor(FFCardSurface.shadowColor(isDark: isDark), in: effectiveAppearance)
         layer.shadowOpacity = FFCardSurface.underShadowOpacity(depth: depth, isDark: isDark)
         layer.shadowRadius = isDark ? 18 : 10
         layer.shadowOffset = CGSize(width: 0, height: isDark ? -6 : -2)
-        topLine.layer?.backgroundColor = ffResolvedCGColor(
-            FFCardSurface.underTopHighlight(isDark: isDark), in: effectiveAppearance)
-
-        // D02：朝顶层卡那一侧压一条 8pt 渐隐边。顶层卡阴影半径 18–26pt、边缘发散，
-        // 光靠它分不出「压在谁身上」；这条硬渐变才给出接触感。
-        wantsLayer = true
         if innerEdge.superlayer == nil { layer.addSublayer(innerEdge) }
+        let actions = ScopedCAActionDisabler()
         let edge = FFCardSurface.underInnerEdgeColor(isDark: isDark)
         var deep = edge.cgColor
         var clear = edge.withAlphaComponent(0).cgColor
@@ -2375,7 +2753,6 @@ final class FFUnderCardView: NSView {
             deep = edge.cgColor
             clear = edge.withAlphaComponent(0).cgColor
         }
-        // 深端永远贴顶层卡那一侧：左侧堆叠卡深端在右，右侧堆叠卡深端在左。
         if facingEdge == .right {
             innerEdge.startPoint = CGPoint(x: 1, y: 0.5)
             innerEdge.endPoint = CGPoint(x: 0, y: 0.5)
@@ -2385,84 +2762,20 @@ final class FFUnderCardView: NSView {
         }
         innerEdge.colors = [deep, clear]
         innerEdge.locations = [0, 1]
+        actions.commit()
         needsLayout = true
     }
 
-    /// 内沿压边的几何：贴着 facingEdge 那一侧，宽 8pt，上下各留圆角高度避免溢出边角。
     override func layout() {
         super.layout()
         guard innerEdge.superlayer != nil else { return }
+        let actions = ScopedCAActionDisabler()
         let w = FFCardSurface.underInnerEdgeWidth
         let inset = FFCardStackVisual.cornerRadius
         let x = facingEdge == .right ? bounds.width - w : 0
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         innerEdge.frame = CGRect(x: x, y: inset, width: w, height: max(0, bounds.height - inset * 2))
-        CATransaction.commit()
-        // R00e：高度变化后居中平移必须重算，否则窗口一拉高底卡又贴回底边（顶部塌陷复现）。
+        actions.commit()
         applyDepth()
-    }
-
-    /// 供测试：底层卡顶部微高光线。
-    var topHighlightForTesting: NSView { topLine }
-
-    private func setupUI() {
-        // R1/T2：底层卡同样不能 masksToBounds（否则阴影被裁光）。
-        // 圆角靠 cornerRadius + 不透明的背景色即可，卡片本身没有越界子视图。
-        wantsLayer = true
-        layer?.ff_applyContinuousCorner(FFCardStackVisual.cornerRadius)
-        layer?.masksToBounds = false
-        layer?.borderWidth = 0.5
-        applySurface()
-
-        topLine.translatesAutoresizingMaskIntoConstraints = false
-        topLine.wantsLayer = true
-        // B07（Plan 08 · M4）：底层卡的 1pt **直线**顶部高光退役。
-        // 它压在 14pt 连续曲率圆角上、两端还会穿出圆角（masksToBounds == false），
-        // 真机读作「卡片顶边有几像素没对齐的白边」。层间区分改由
-        // underBackground 阶梯 + underInnerEdgeWidth 压边阴影 + 外描边承担。
-        topLine.isHidden = true
-        topLine.layer?.backgroundColor = NSColor.clear.cgColor
-        addSubview(topLine)
-
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.image = FFIcon.template(.folder, size: 12)
-        iconView.contentTintColor = .tertiaryLabelColor
-        // M8（Plan 09.1）· 露边只有 12 / 18 / 24pt 宽，装不下「12pt 图标 + 6pt 间距 + 文字」。
-        // 旧实现把两者都画上去，结果 12pt 露边里只剩图标左半截、文字被顶层卡腰斩成
-        // 一条像素 —— 真机上读作「卡片边缘有几颗碎点」。露边卡的职责只是**存在感**
-        // （一条渐深的纸边 + 内沿压边阴影），不承担任何信息，因此隐藏这两层。
-        // 属性与约束全部保留（既有测试仍读 `headerLabel` / `titleText`），只退出绘制。
-        iconView.isHidden = true
-        addSubview(iconView)
-
-        headerLabel.translatesAutoresizingMaskIntoConstraints = false
-        headerLabel.font = FFDesign.Text.captionEmphasis
-        headerLabel.textColor = .secondaryLabelColor
-        headerLabel.lineBreakMode = .byTruncatingTail
-        headerLabel.isHidden = true
-        addSubview(headerLabel)
-
-        NSLayoutConstraint.activate([
-            topLine.topAnchor.constraint(equalTo: topAnchor),
-            topLine.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-            topLine.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            topLine.heightAnchor.constraint(equalToConstant: FFCardSurface.topHighlightHeight),
-
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            iconView.widthAnchor.constraint(equalToConstant: 12),
-            iconView.heightAnchor.constraint(equalToConstant: 12),
-
-            headerLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
-            headerLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10)
-        ])
-        applyDepth()
-    }
-
-    func apply(title: String) {
-        headerLabel.stringValue = title
     }
 
     func setHovering(_ hovering: Bool) {
@@ -2471,27 +2784,23 @@ final class FFUnderCardView: NSView {
         applyDepth()
     }
 
-    /// 唯一写入 layer 变换的地方：只做 scaleY，rotate 恒 0。
+    /// 单一 8*depth 内缩由舞台 frame 表达；本节点只维护单层 alphaValue 与边框，零额外缩放/降透。
     func applyDepth() {
         wantsLayer = true
-        // R1/T2：底层卡同样不得裁阴影（layer 惰性创建，这里兜一次）。
         layer?.masksToBounds = false
-        guard let layer else { return }
-        // R00e（2026-12-03，Plan 05）：NSView 的 CALayer 默认 anchorPoint 是 (0,0)（左下角），
-        // 直接 scaleY 会让底边齐平、顶边塌陷。这里在纯值函数 `FFCardStackVisual.transform`
-        // 之上叠加一次垂直居中平移（m42），既保住「只有 y 分量缩放」的既有断言，
-        // 又让缩放后的上下留白严格对称。
-        var t = FFCardStackVisual.transform(depth: depth, hovering: isHovering)
-        t.m42 = bounds.height * (1 - t.m22) * 0.5
-        layer.transform = t
-        layer.opacity = Float(FFCardStackVisual.opacity(depth: depth))
-        layer.borderColor = ffResolvedCGColor(
-            isHovering ? FFAccent.current.withAlphaComponent(0.65)
-                       : FFCardSurface.underBorderColor(isDark: FFCardSurface.isDark(effectiveAppearance)),
-            in: effectiveAppearance)
+        let actions = ScopedCAActionDisabler()
+        layer?.transform = CATransform3DIdentity
+        // P1-3：悬停态旧实现用 FFAccent.current@0.65 —— 在侧边叠边上是一条刺眼蓝竖线，
+        // 抢过前景卡注意力。图 A 定案改为克制的纸面微亮边框（中性白提亮，不再引入强调色）：
+        // 浅色 white@0.70 / 深色 white@0.22；非悬停仍走底层卡外描边单一真源。
+        let isDark = FFCardSurface.isDark(effectiveAppearance)
+        let borderColor: NSColor = isHovering
+            ? (isDark ? NSColor.white.withAlphaComponent(0.22) : NSColor.white.withAlphaComponent(0.70))
+            : FFCardSurface.underBorderColor(isDark: isDark)
+        layer?.borderColor = ffResolvedCGColor(borderColor, in: effectiveAppearance)
+        actions.commit()
     }
 
-    /// 供测试：当前 layer 变换是否含 3D 透视 / 旋转。
     var hasPerspective: Bool {
         guard let t = layer?.transform else { return false }
         return FFCardStackVisual.hasPerspective(t)

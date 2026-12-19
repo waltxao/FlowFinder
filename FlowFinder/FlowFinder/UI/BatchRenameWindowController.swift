@@ -113,7 +113,16 @@ public class BatchRenameWindowController: NSWindowController {
     // MARK: - E05 · SwiftUI 内容层状态
 
     /// SwiftUI 宿主（contentView 已被它接管）。
-    private var swiftUIHost: NSHostingView<FFBatchRenameSwiftUIView>?
+    ///
+    /// Plan 10C-R3 · D1：类型固定为「读盒子的视图」，只在 installSwiftUIContent() 建一次。
+    private var swiftUIHost: NSHostingView<FFHostingBoxView<FFBatchRenameSwiftUIView>>?
+    /// 批量重命名表单的持久内容盒（刷新唯一通路）。
+    private let swiftUIBox = FFHostingContentBox<FFBatchRenameSwiftUIView>(
+        FFBatchRenameSwiftUIView(draft: .constant(FFBatchRenameDraft()),
+                                 rows: [],
+                                 onlyConflicts: .constant(false),
+                                 onCancel: {},
+                                 onConfirm: {}))
     /// 当前草稿（规则 + 前缀/后缀/起始/步长/大小写）。
     fileprivate var swiftUIDraft = FFBatchRenameDraft()
     /// 只显示冲突行。
@@ -160,13 +169,35 @@ public class BatchRenameWindowController: NSWindowController {
         // 任务 F11-2: 实体窗口背景（v0.6.7）
         window.isOpaque = true
         window.backgroundColor = NSColor.windowBackgroundColor
-        window.minSize = NSSize(width: 560, height: 480)
+        // P1-1：内容 minWidth 为 620，窗口最小宽统一抬到 640（留出左右边距），
+        // 旧值 560 会把 SwiftUI 内容左右各裁掉约 30pt。
+        window.minSize = NSSize(width: 640, height: 480)
         window.center()
         window.setFrameAutosaveName("BatchRenameWindow")
         self.init(window: window)
+        // P1-1：setFrameAutosaveName 可能恢复历史窄窗偏好（如 560），恢复后立即夹紧到 ≥640。
+        clampRestoredFrameWidthToMinimum()
         setupUI()
         // 首帧就把 SwiftUI 内容装好：showWindow 才不会被旧 AppKit 表单闪一下。
         installSwiftUIContent()
+    }
+
+    /// P1-1：把（autosave 恢复或历史偏好带来的）过窄窗口宽度夹紧到最小宽度 640，
+    /// 同时保持窗口落在屏幕可见区内（向右越界时左移，而不是把宽度再缩回去）。
+    private func clampRestoredFrameWidthToMinimum() {
+        guard let window else { return }
+        let minimumWidth = max(640, window.minSize.width)
+        guard window.frame.width < minimumWidth - 0.5 else { return }
+        var frame = window.frame
+        frame.size.width = minimumWidth
+        if let screen = window.screen ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            if frame.maxX > visible.maxX {
+                frame.origin.x = max(visible.minX, visible.maxX - frame.width)
+            }
+            if frame.minX < visible.minX { frame.origin.x = visible.minX }
+        }
+        window.setFrame(frame, display: false)
     }
 
     required init?(coder: NSCoder) {
@@ -451,14 +482,22 @@ public class BatchRenameWindowController: NSWindowController {
         window?.title = ignoredFolders > 0
             ? "批量重命名（已忽略 \(ignoredFolders) 个文件夹）"
             : "批量重命名"
+        // P1-1：混合选择（文件夹 + 文件）时批量重命名只支持纯文件集合 —— 提前给出明确提示，
+        // 不再让用户以为文件夹也会被一起改名。
+        if ignoredFolders > 0, fileCount > 0 {
+            FFGlassToast.show(kind: .info,
+                              title: "批量重命名仅处理文件",
+                              message: "已忽略选中的 \(ignoredFolders) 个文件夹，只对 \(fileCount) 个文件重命名。",
+                              scope: .window)
+        }
         guard !files.isEmpty else {
-            if let window {
-                let alert = NSAlert()
-                alert.messageText = "批量重命名"
-                alert.informativeText = "所选项目中没有文件。批量重命名只处理文件，文件夹不会被改名。"
-                alert.addButton(withTitle: "好")
-                alert.beginSheetModal(for: window)
-            }
+            // Wave 4A · W4A-2.2：独立窗内没有卡片作用域，走窗口级 Toast。
+            // 直接开窗再弹模态的旧实现会让用户看到「一个空窗 + 一个提示框」，
+            // 提示关掉后窗口还开着 —— 那条路径本身就多余。
+            FFGlassToast.show(kind: .info,
+                                            title: "批量重命名",
+                                            message: "所选项目中没有文件。批量重命名只处理文件，文件夹不会被改名。",
+                                            scope: .window)
             return
         }
         computeExistingNames()
@@ -466,8 +505,10 @@ public class BatchRenameWindowController: NSWindowController {
         // E05：内容层换成 SwiftUI 玻璃 Sheet（外壳与撤销链不动）。
         installSwiftUIContent()
         refreshSwiftUIPreview()
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
+        // P1-1：每次展示前再夹紧一次（防止测试/历史偏好/恢复路径把宽度改回 <640）。
+        clampRestoredFrameWidthToMinimum()
+        // **W9-0.3**：统一离屏收口。
+        if let win = window { MainWindowController.presentWindowRespectingTestMode(win) }
     }
 
     /// 收集每个所选目录的现有文件名，用于冲突检测。
@@ -794,24 +835,21 @@ public class BatchRenameWindowController: NSWindowController {
     // MARK: - Helpers
 
     private func showError(error: Error) {
-        let alert = NSAlert()
-        alert.messageText = "批量重命名失败"
-        alert.informativeText = error.localizedDescription
-        alert.alertStyle = .critical
-        alert.addButton(withTitle: "好")
-        if let window = window { alert.beginSheetModal(for: window) { _ in } }
+        FFGlassToast.show(kind: .error,
+                                        title: "批量重命名失败",
+                                        message: error.localizedDescription,
+                                        scope: .window)
     }
 
     private func showPartialFailure(success: Int, total: Int) {
-        let alert = NSAlert()
-        alert.messageText = "部分文件重命名失败"
-        alert.informativeText = "成功 \(success) / 总计 \(total)。失败项可能因权限不足或路径无效。可通过 ⌘Z 撤销已成功的重命名。"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "关闭")
-        if let window = window {
-            alert.beginSheetModal(for: window) { [weak self] _ in
-                self?.close()
-            }
+        FFGlassToast.show(
+            kind: .warning,
+            title: "部分文件重命名失败",
+            message: "成功 \(success) / 总计 \(total)。可通过 ⌘Z 撤销已成功的重命名。",
+            scope: .window,
+            actionTitle: "完成"
+        ) { [weak self] in
+            self?.close()
         }
     }
 }
@@ -908,11 +946,19 @@ extension BatchRenameWindowController {
     /// 换壳不换骨架，才不会把「⌘Z 一次撤销整批」这条真能力弄丢。
     func installSwiftUIContent() {
         guard let window else { return }
-        let host = NSHostingView(rootView: makeSwiftUIView())
+        // Plan 10C-R3 · D1：宿主只在装壳时构造一次，根视图固定为「读盒子的视图」。
+        // 之后 syncSwiftUIFromAppKit() / refreshSwiftUIPreview() 只写 swiftUIBox.content。
+        swiftUIBox.content = makeSwiftUIView()
+        let host = NSHostingView(rootView: FFHostingBoxView(box: swiftUIBox))
         host.sizingOptions = []
         host.safeAreaRegions = []
         window.contentView = host
         swiftUIHost = host
+    }
+
+    /// Plan 10C-R3 · D1：刷新 SwiftUI 表单的唯一出口（零 `rootView` 赋值）。
+    private func syncSwiftUIContent() {
+        swiftUIBox.content = makeSwiftUIView()
     }
 
     private func makeSwiftUIView() -> FFBatchRenameSwiftUIView {
@@ -965,14 +1011,14 @@ extension BatchRenameWindowController {
         }
         swiftUIDraft = draft
         swiftUIRows = draft.preview(entries: files, existingNames: existingNamesByDir)
-        swiftUIHost?.rootView = makeSwiftUIView()
+        syncSwiftUIContent()
     }
 
     /// 重算预览并把结果推给 SwiftUI（真源仍在上面的 `previewNames` / `conflictReasons`）。
     func refreshSwiftUIPreview() {
         guard let files0 = swiftUIFiles as [FileEntry]?, !files0.isEmpty else {
             swiftUIRows = []
-            swiftUIHost?.rootView = makeSwiftUIView()
+            syncSwiftUIContent()
             return
         }
         let dirs = Set(files0.map { ($0.path as NSString).deletingLastPathComponent })
@@ -983,6 +1029,6 @@ extension BatchRenameWindowController {
             existing[dir] = Set(names).subtracting(renaming)
         }
         swiftUIRows = swiftUIDraft.preview(entries: files0, existingNames: existing)
-        swiftUIHost?.rootView = makeSwiftUIView()
+        syncSwiftUIContent()
     }
 }

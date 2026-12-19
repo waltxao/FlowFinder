@@ -50,24 +50,41 @@ check_zero() {
 }
 
 echo "静态规范扫描（${SRC}）"
+# W4B-0.15：Gate 1/2/3 改为**递归**扫描。
+#
+# 旧写法只匹配顶层的三十来个文件，`UI/SwiftUI/`、`UI/Window/`、
+# `UI/Components/`、`UI/Controls/` 这几棵大子树全在盲区里 —— 门禁一直报 PASS，
+# 而它们才是字体/图标/颜色字面量最密集的地方。
+FF_ALL_SWIFT=()
+while IFS= read -r f; do FF_ALL_SWIFT+=("$f"); done < <(find "$UI" -name "*.swift" -type f 2>/dev/null)
+
 # 1) 裸字体
-bare_font=$(grep -o "NSFont\.systemFont(ofSize:" "$UI"/*.swift 2>/dev/null \
-  | grep -v "DesignTokens.swift" | wc -l | tr -d " ")
+bare_font=0
+if [ ${#FF_ALL_SWIFT[@]} -gt 0 ]; then
+  bare_font=$(grep -o "NSFont\.systemFont(ofSize:" "${FF_ALL_SWIFT[@]}" 2>/dev/null \
+    | grep -v "DesignTokens.swift" | wc -l | tr -d " ")
+fi
 check_zero "裸 NSFont.systemFont(ofSize:" "$bare_font" \
-  "$(grep -n "NSFont\.systemFont(ofSize:" "$UI"/*.swift 2>/dev/null | grep -v DesignTokens.swift | head -10)"
+  "$([ ${#FF_ALL_SWIFT[@]} -gt 0 ] && grep -n "NSFont\.systemFont(ofSize:" "${FF_ALL_SWIFT[@]}" 2>/dev/null | grep -v DesignTokens.swift | head -10)"
 
 # 2) 裸 systemSymbolName
-symbol_files=$(grep -l "systemSymbolName:" "$UI"/*.swift 2>/dev/null \
-  | xargs -n1 basename 2>/dev/null \
-  | grep -v -E "^(FFIcon|FFStandardLocationIcon|FFIconInk)\.swift$" | wc -l | tr -d " ")
+symbol_files=0
+if [ ${#FF_ALL_SWIFT[@]} -gt 0 ]; then
+  symbol_files=$(grep -l "systemSymbolName:" "${FF_ALL_SWIFT[@]}" 2>/dev/null \
+    | xargs -n1 basename 2>/dev/null \
+    | grep -v -E "^(FFIcon|FFStandardLocationIcon|FFIconInk)\.swift$" | wc -l | tr -d " ")
+fi
 check_zero "非图标层的 systemSymbolName: 文件数" "$symbol_files" \
-  "$(grep -l "systemSymbolName:" "$UI"/*.swift 2>/dev/null | xargs -n1 basename 2>/dev/null | grep -v -E "^(FFIcon|FFStandardLocationIcon|FFIconInk)\.swift$")"
+  "$([ ${#FF_ALL_SWIFT[@]} -gt 0 ] && grep -l "systemSymbolName:" "${FF_ALL_SWIFT[@]}" 2>/dev/null | xargs -n1 basename 2>/dev/null | grep -v -E "^(FFIcon|FFStandardLocationIcon|FFIconInk)\.swift$")"
 
 # 3) 裸颜色字面量
-bare_color=$(grep -o -E "NSColor\((srgbRed|red):" "$UI"/*.swift 2>/dev/null \
-  | grep -v "DesignTokens.swift" | wc -l | tr -d " ")
+bare_color=0
+if [ ${#FF_ALL_SWIFT[@]} -gt 0 ]; then
+  bare_color=$(grep -o -E "NSColor\((srgbRed|red):" "${FF_ALL_SWIFT[@]}" 2>/dev/null \
+    | grep -v "DesignTokens.swift" | wc -l | tr -d " ")
+fi
 check_zero "裸 NSColor(srgbRed:/red: 字面量" "$bare_color" \
-  "$(grep -n -E "NSColor\((srgbRed|red):" "$UI"/*.swift 2>/dev/null | grep -v DesignTokens.swift | head -10)"
+  "$([ ${#FF_ALL_SWIFT[@]} -gt 0 ] && grep -n -E "NSColor\((srgbRed|red):" "${FF_ALL_SWIFT[@]}" 2>/dev/null | grep -v DesignTokens.swift | head -10)"
 
 # 3b) 生产代码 Emoji（R1/T8 + P0-5 2026-12-03 加固，Plan 10A 修假绿）
 #
@@ -175,6 +192,10 @@ gate_scan 13 "非白名单 SwiftUI NSWorkspace.shared.icon( 同步调用"
 gate_scan 14 "非白名单 hosting.rootView = 刷新"
 gate_scan 15 "新建源码文件 > 500 行"
 gate_scan 16 "测试裸写未隔离 TagCatalog.shared"
+# Wave 4A · W4A-3.3：生产代码 NSAlert 清零（弹窗体系唯一化）。
+gate_scan 17 "生产代码 NSAlert( 使用"
+# Wave 4B · W4B-1.3：旧 Sheet 壳清零（FFModalSheet / FFChoiceSheet 必须双 0）。
+gate_scan 18 "生产代码 FFModalSheet / FFChoiceSheet 残留"
 
 echo
 if [ "$fail" -eq 0 ]; then

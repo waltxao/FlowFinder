@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// 药丸的视觉形态：普通 / 焦点 / 悬停 / 拖文件悬停。
 enum FFPillVisualState {
@@ -8,192 +9,460 @@ enum FFPillVisualState {
 
 /// 单枚药丸（SwiftUI）。
 ///
-/// 只有 `focused` 与 `dropHovered` 会给玻璃上色（accent 30% / 绿 55% tint），
-/// 其余靠 `glassEffect` 本身的材质表达，避免每个状态都叠一层硬描边。
+/// R1：普通药丸采用零实时折射开销的轻量原生半透明材质，只给焦点 / 悬停 / 投放态
+/// 加颜色与柔边。最多一枚焦点药丸使用强调色高光，不再将整排药丸放进
+/// GlassEffectContainer 计算实时融合。
 struct FFPillChipView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    @Environment(\.colorScheme) private var colorScheme
     let spec: FFPillSpec
     let compact: Bool
     let state: FFPillVisualState
     let showsClose: Bool
-    /// F02：按下态微缩反馈（0.97）。
+    var dotDiameter: CGFloat = FFPillRailMath.compactDiameter
+    /// 仅当前鼠标实际悬停在该药丸上时才为 true（由局部轻量观察子视图写入）。
+    var isHovered: Bool = false
+    /// R3：实际绘制宽。56–83pt 的窄胶囊用紧凑但可读的间距，保证图标、完整字形与 × 不互挤。
+    var capsuleWidth: CGFloat = .greatestFiniteMagnitude
+    /// F02：按下态微缩反馈（0.97），仅保留 0.10s 按下反馈动画。
     var isPressed: Bool = false
+    /// 021：28..<48pt 连续中间态（padding 5 / gap 3，辅助图标淡出）。
+    var tightCapsule: Bool = false
 
     var onTap: () -> Void = {}
     var onClose: () -> Void = {}
+    /// Wave 3 · W3-3.1：锁定态那枚 `lock.fill` 的点击 —— 直接解锁。
+    ///
+    /// 与 `onClose` 分开是因为语义不同：关闭是「移除这张卡」，
+    /// 解锁是「解除固定但保留卡片」。混用一个闭包会让锁标点下去把卡关掉。
+    var onToggleLock: () -> Void = {}
 
-    private var accent: Color { Color(nsColor: FFAccent.current) }
+    /// W9B2-3.4：药丸右端 `lock.fill` / `xmark` 的悬停圆底反馈（两枚互斥，共用一个状态）。
+    @State private var hoveringAction = false
+
+    private var accent: Color { Color(nsColor: accentStore.color) }
+    private var isDark: Bool { colorScheme == .dark }
 
     private var shape: AnyShape {
         compact ? AnyShape(Circle()) : AnyShape(Capsule())
     }
 
+    /// 圆点态（24pt 及更小缩轨）：未聚焦恒显图标；已聚焦圆点「再次悬停」时图标直接变
+    /// ×（锁卡变锁标），再点即关闭 / 解锁。非圆点胶囊始终由 `showsClose` 保留 ×。
+    private var isDotCompact: Bool { compact }
+    private var usesDenseCapsule: Bool { tightCapsule || (!compact && capsuleWidth < 84) }
+    private var contentSpacing: CGFloat { tightCapsule ? 3 : (usesDenseCapsule ? 2 : FFPillRailMath.titleGap) }
+    private var leadingPad: CGFloat { usesDenseCapsule ? 5 : FFPillRailMath.horizontalPadding }
+    private var trailingPad: CGFloat { (tightCapsule || usesDenseCapsule) ? 5 : FFPillRailMath.horizontalPadding }
+    private var actionWidth: CGFloat { usesDenseCapsule ? 12 : FFPillRailMath.closeHitSize }
+    private var actionLeadingAdjust: CGFloat {
+        usesDenseCapsule ? 1 - contentSpacing : FFPillRailMath.closeGap - FFPillRailMath.titleGap
+    }
+    /// 021：聚焦圆点常显 ×/锁；非聚焦即使悬停也只显示自身卡片图标。
+    private var showsFocusedActionGlyph: Bool { compact && spec.isFocused }
+    private var isFocusedActionHovered: Bool { compact && spec.isFocused && isHovered }
+    private var compactIconDimension: CGFloat { max(9, min(13.5, dotDiameter * 0.56)) }
+    private var dotHoverTint: Color? {
+        guard isFocusedActionHovered else { return nil }
+        return spec.isLocked ? Color.orange : Color.red
+    }
+
+    // 021：确定性子视图测试钩子（不依赖 SwiftUI 实时渲染）。
+    var showsFocusedActionGlyphForTesting: Bool { showsFocusedActionGlyph }
+    var compactGlyphNameForTesting: String { compactGlyphName }
+    var usesDenseCapsuleForTesting: Bool { usesDenseCapsule }
+    var isFocusedActionHoveredForTesting: Bool { isFocusedActionHovered }
+
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: FFPillRailMath.titleGap) {
-                // D00（2026-11-27）：SF Symbol 的墨迹宽（15–18pt）远大于名义字号 12，
-                // 不给固定槽位它就会把短标题「设置」挤成「…」。槽宽与
-                // `FFPillRailMath.iconSlot` 同一常量，宽度公式与实际排版才对齐。
-                Image(systemName: FFIconResolver.symbol(for: spec.icon))
-                    .font(.system(size: FFPillRailMath.iconSize, weight: .medium))
-                    .foregroundStyle(spec.isFocused ? accent : Color.secondary)
-                    .frame(width: FFPillRailMath.iconSlot, height: FFPillRailMath.iconSlot)
-                if !compact {
-                    Text(spec.title)
-                        .font(.system(size: FFPillRailMath.titleFontSize, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .foregroundStyle(spec.isFocused ? Color.primary : Color.secondary)
-                    if spec.isLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: FFPillRailMath.lockSize, weight: .semibold))
-                            .foregroundStyle(Color.orange)
-                    }
-                    if showsClose {
-                        Button(action: onClose) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(Color.secondary)
-                                .frame(width: FFPillRailMath.closeHitSize,
-                                       height: FFPillRailMath.closeHitSize)
-                                .contentShape(Rectangle())
+            Group {
+                if isDotCompact {
+                    compactDotGlyph
+                } else {
+                    HStack(spacing: contentSpacing) {
+                        Image(systemName: FFIconResolver.symbol(for: spec.icon))
+                            .font(.system(size: FFPillRailMath.iconSize, weight: .semibold))
+                            .foregroundStyle(spec.isFocused
+                                             ? Color(nsColor: accentStore.readableForeground())
+                                             : Color.secondary)
+                            .frame(width: FFPillRailMath.iconSlot, height: FFPillRailMath.iconSlot)
+                        Text(spec.title)
+                            .font(.system(size: FFPillRailMath.titleFontSize, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(spec.isFocused ? Color.primary : Color.secondary)
+                        if spec.isLocked {
+                            Button(action: onToggleLock) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: FFPillRailMath.lockSize, weight: .semibold))
+                                    .foregroundStyle(Color.orange)
+                                    .frame(width: actionWidth,
+                                           height: FFPillRailMath.closeHitSize)
+                                    .contentShape(Rectangle())
+                                    .background(Circle().fill(hoveringAction ? Color.primary.opacity(0.12) : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hoveringAction = $0 }
+                            .help("解锁此卡片")
+                            .accessibilityLabel("解锁此卡片")
+                            .padding(.leading, actionLeadingAdjust)
+                            .opacity(tightCapsule ? 0 : 1)
+                            .allowsHitTesting(!tightCapsule)
+                        } else if showsClose {
+                            Button(action: onClose) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(hoveringAction ? Color.primary : Color.secondary)
+                                    .frame(width: actionWidth,
+                                           height: FFPillRailMath.closeHitSize)
+                                    .contentShape(Rectangle())
+                                    .background(Circle().fill(hoveringAction ? Color.primary.opacity(0.12) : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hoveringAction = $0 }
+                            .help("关闭此卡片")
+                            .padding(.leading, actionLeadingAdjust)
+                            .opacity(tightCapsule ? 0 : 1)
+                            .allowsHitTesting(!tightCapsule)
                         }
-                        .buttonStyle(.plain)
-                        .help("关闭此卡片")
-                        // F02：宽度真源只给关闭钮留 closeGap(3)，而 HStack 的统一 spacing 是
-                        // titleGap(5)；差这 2pt 就会把标题挤成「t…」。这里补回负间距，
-                        // 让 SwiftUI 的实际排版与 FFPillRailMath.pillWidth 逐点一致。
-                        .padding(.leading, FFPillRailMath.closeGap - FFPillRailMath.titleGap)
                     }
                 }
             }
             .lineLimit(1)
-            .padding(.leading, FFPillRailMath.horizontalPadding)
-            .padding(.trailing, compact ? FFPillRailMath.horizontalPadding : FFPillRailMath.closeTrailingInset)
+            .padding(.leading, isDotCompact ? 0 : leadingPad)
+            .padding(.trailing, isDotCompact ? 0 : trailingPad)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(shape)
         }
         .scaleEffect(isPressed ? 0.97 : 1.0)
         .animation(.easeOut(duration: 0.10), value: isPressed)
+        .animation(.easeOut(duration: 0.12), value: tightCapsule)
         .buttonStyle(.plain)
         .tint(spec.isFocused ? accent : Color.secondary)
-        .glassEffect(glass, in: shape)
-        .help(spec.title)
+        .background(shape.fill(fillColor))
+        .overlay {
+            shape.stroke(borderColor, lineWidth: borderWidth)
+                .allowsHitTesting(false)
+        }
     }
 
-    private var glass: Glass {
+    /// R1：原生轻量半透明底，不再挂实时交互液态玻璃。
+    private var fillColor: Color {
         switch state {
         case .dropHovered:
-            return .regular.tint(Color.green.opacity(0.55)).interactive()
+            return Color.green.opacity(isDark ? 0.24 : 0.18)
         case .focused:
-            return .regular.tint(accent.opacity(0.30)).interactive()
-        default:
-            return .regular.interactive()
+            if let dotHoverTint { return dotHoverTint.opacity(isDark ? 0.20 : 0.14) }
+            return accent.opacity(isDark ? 0.22 : 0.16)
+        case .hovered:
+            return isDark ? Color.white.opacity(0.14) : Color.primary.opacity(0.10)
+        case .normal:
+            return isDark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055)
         }
+    }
+
+    private var borderColor: Color {
+        switch state {
+        case .dropHovered:
+            return Color.green.opacity(0.62)
+        case .focused:
+            if let dotHoverTint { return dotHoverTint.opacity(0.60) }
+            return accent.opacity(isDark ? 0.62 : 0.48)
+        case .hovered:
+            return isDark ? Color.white.opacity(0.18) : Color.primary.opacity(0.12)
+        case .normal:
+            return isDark ? Color.white.opacity(0.10) : Color.primary.opacity(0.08)
+        }
+    }
+
+    private var borderWidth: CGFloat {
+        switch state {
+        case .focused, .dropHovered: return 1
+        case .hovered: return 0.75
+        case .normal: return 0.5
+        }
+    }
+
+    /// 圆点 glyph 单独封成小属性，显式字体权重满足静态契约，同时避免大 body 类型推断超时。
+    @ViewBuilder
+    private var compactDotGlyph: some View {
+        Image(systemName: compactGlyphName)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: compactIconDimension, height: compactIconDimension)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(compactGlyphColor)
+            .accessibilityHidden(true)
+    }
+
+    private var compactGlyphName: String {
+        if showsFocusedActionGlyph { return spec.isLocked ? "lock.fill" : "xmark" }
+        return FFIconResolver.symbol(for: spec.icon)
+    }
+
+    private var compactGlyphColor: Color {
+        if let dotHoverTint { return dotHoverTint }
+        if showsFocusedActionGlyph {
+            return Color(nsColor: accentStore.readableForeground())
+        }
+        return spec.isFocused ? Color(nsColor: accentStore.readableForeground()) : Color.secondary
+    }
+}
+
+/// R1：每枚药丸独立的轻量悬停观察边界。
+/// 只把 hoverState 中「与自身 id 对应」的 Bool 变化落到本视图的局部 @State；
+/// 根视图 FFPillRailSwiftUIView 不订阅 hoverState，因此划过 25 枚药丸时为 0 次根 body
+/// 重算、0 次 FFPillRailLayout.compute。
+private struct FFPillRailHoverBoundChip: View {
+    let spec: FFPillSpec
+    let compact: Bool
+    let tightCapsule: Bool
+    let baseState: FFPillVisualState
+    let capsuleWidth: CGFloat
+    let dotDiameter: CGFloat
+    let isPressed: Bool
+    let hoverState: FFPillRailHoverState
+    let onSelectPill: (String) -> Void
+    let onClosePill: (String) -> Void
+    let onToggleLock: (String) -> Void
+
+    @State private var isHovered = false
+    @State private var isBindingCardHovered = false
+
+    private var effectiveState: FFPillVisualState {
+        if baseState == .dropHovered { return .dropHovered }
+        if spec.isFocused { return .focused }
+        if isHovered || isBindingCardHovered { return .hovered }
+        return .normal
+    }
+
+    var body: some View {
+        FFPillChipView(spec: spec,
+                       compact: compact,
+                       state: effectiveState,
+                       showsClose: spec.canClose && (spec.isFocused || isHovered),
+                       dotDiameter: dotDiameter,
+                       isHovered: isHovered,
+                       capsuleWidth: capsuleWidth,
+                       isPressed: isPressed,
+                       tightCapsule: tightCapsule,
+                       onTap: { onSelectPill(spec.id) },
+                       onClose: { onClosePill(spec.id) },
+                       onToggleLock: { onToggleLock(spec.id) })
+            .onReceive(hoverState.$hoveredID
+                .map { $0 == spec.id }
+                .removeDuplicates()) { inside in
+                isHovered = inside
+            }
+            .onReceive(hoverState.$externalID
+                .map { $0 == spec.id }
+                .removeDuplicates()) { inside in
+                isBindingCardHovered = inside
+            }
     }
 }
 
 /// 药丸指示条的 SwiftUI 主体。
 ///
-/// 三件要表达的东西：① 所有可见卡的药丸被一个共享玻璃外框包住；
-/// ② 相邻药丸的玻璃自动融合；③ 末尾常驻 ⊕ 新建钮。
-///
-/// **关键实现约束（踩过坑）**：药丸必须放在 `GlassEffectContainer` 里的 `HStack`
-/// 自然排版，玻璃才会融合；绝不能给容器内的子视图逐个加 `.offset` ——
-/// 容器会自行重排子视图，offset 被二次叠加，表现为药丸上下分离。
-/// 外框与 ⊕ 不在容器内，可以安全用 offset 绝对定位。
+/// R1：普通药丸为轻量原生半透明控件，不再使用 GlassEffectContainer 做整排实时融合。
+/// 悬停状态只由局部子视图观察；顶层只读取几何属性。
 struct FFPillRailSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    /// Plan 10B-Fix · T4：可见视口外框要按外观选底与描边（深浅两态辨识度都 ≥3:1）。
+    @Environment(\.colorScheme) private var colorScheme
+    private var isDark: Bool { colorScheme == .dark }
+    /// 02-A：所有运行时悬停零横向位移；保留旧形参只为布局纯函数兼容。
+    private var expandedPillID: String? { nil }
+
     let pills: [FFPillSpec]
     let compact: Bool
     let railHeight: CGFloat
     let scrollOffset: CGFloat
-    let hoveredPillID: String?
+    /// R1：只作为普通引用透传给局部子视图，顶层不订阅，不触发根视图重算。
+    let hoverState: FFPillRailHoverState
     let dropHoverPillID: String?
     /// F02：正在被拖拽的药丸 id（本体隐身，改由 ghost 跟随光标）。
     var draggedPillID: String? = nil
     /// F02：被拖药丸相对原位的实时位移。
-    var draggedPillOffset: CGSize = .zero
     /// F02：拖拽中的插入位（其他药丸据此让位并画强调色插入线）。
     var dragInsertionIndex: Int? = nil
     /// F02：按下态药丸 id（0.97 微缩反馈）。
     var pressedPillID: String? = nil
+    /// 10C-R2 · 1.1：轨道可用宽度。0 = 不收缩（旧行为，单测/装配期）。
+    var availableWidth: CGFloat = 0
+    var lockedPillWidths: [String: CGFloat]? = nil
+    var dotDiameter: CGFloat = FFPillRailMath.compactDiameter
+    var dotGap: CGFloat = FFPillRailMath.pillGap
+    var showsAddButton: Bool = true
+    var tightCapsule: Bool = false
+    var liftedOriginPillID: String? = nil
+    var pillGhostIndex: Int? = nil
+    var linkedDragPillID: String? = nil
+    var linkedDragOffsetX: CGFloat = 0
+    var linkedPillTargetIndex: Int? = nil
+    var linkedInsertionIndex: Int? = nil
 
     var onSelectPill: (String) -> Void = { _ in }
     var onClosePill: (String) -> Void = { _ in }
-    var onHoverPill: (String?) -> Void = { _ in }
+    /// Wave 3 · W3-3.1：点锁定药丸上的 `lock.fill` → 解锁（保留卡片，只解固定）。
+    var onToggleLock: (String) -> Void = { _ in }
     var onAddCard: () -> Void = {}
 
-    private var accent: Color { Color(nsColor: FFAccent.current) }
+    private var accent: Color { Color(nsColor: accentStore.color) }
 
     private var pillHeight: CGFloat {
-        compact ? FFPillRailMath.compactDiameter : FFPillRailMath.pillHeight
+        compact ? dotDiameter : FFPillRailMath.pillHeight
+    }
+
+    private var effectiveGap: CGFloat { compact ? dotGap : FFPillRailMath.pillGap }
+
+    /// 仅几何字段的等价比较，供固定宿主在无变化时短路刷新。
+    func geometryEquals(_ other: FFPillRailSwiftUIView) -> Bool {
+        guard pills == other.pills, compact == other.compact,
+              railHeight == other.railHeight, scrollOffset == other.scrollOffset,
+              tightCapsule == other.tightCapsule,
+              liftedOriginPillID == other.liftedOriginPillID,
+              pillGhostIndex == other.pillGhostIndex,
+              linkedDragPillID == other.linkedDragPillID,
+              linkedPillTargetIndex == other.linkedPillTargetIndex,
+              linkedInsertionIndex == other.linkedInsertionIndex,
+              dropHoverPillID == other.dropHoverPillID,
+              draggedPillID == other.draggedPillID,
+              dragInsertionIndex == other.dragInsertionIndex,
+              pressedPillID == other.pressedPillID else { return false }
+        return abs(availableWidth - other.availableWidth) < 0.25
+            && abs(dotDiameter - other.dotDiameter) < 0.25
+            && abs(dotGap - other.dotGap) < 0.25
+            && abs(linkedDragOffsetX - other.linkedDragOffsetX) < 0.25
+            && showsAddButton == other.showsAddButton
+            && lockedWidthsSignature == other.lockedWidthsSignature
+    }
+
+    var lockedWidthsSignature: String {
+        guard let lockedPillWidths, !lockedPillWidths.isEmpty else { return "-" }
+        return lockedPillWidths.keys.sorted().map { key in
+            "\(key):\(Int(((lockedPillWidths[key] ?? 0) * 2).rounded()))"
+        }.joined(separator: ",")
     }
 
     private var layout: FFPillRailLayout {
         FFPillRailLayout.compute(pills: pills,
                                  compact: compact,
                                  railHeight: railHeight,
-                                 scrollOffset: scrollOffset)
+                                 scrollOffset: scrollOffset,
+                                 availableWidth: availableWidth,
+                                 expandedPillID: expandedPillID,
+                                 lockedPillWidths: lockedPillWidths,
+                                 dotDiameter: dotDiameter,
+                                 dotGap: dotGap,
+                                 showsAddButton: showsAddButton)
     }
 
-    /// M3（Plan 09.1）· 玻璃画布余量：取 `glassBleed` 与「轨道自身余量」的小值。
-    ///
-    /// 轨道高 30pt、药丸 24pt，双行之间只剩 3pt —— 硬写 6pt 会把容器撑出宿主。
-    /// 取小值保证「画布始终落在轨道内」，任何窗口高度下都不会反向切边。
+    /// 命中层与宿主共用的**同一份**绘制几何。
+    var resolvedLayout: FFPillRailLayout { layout }
+
     private var bleed: CGFloat {
         max(0, min(FFPillRailMath.glassBleed, (railHeight - pillHeight) / 2))
     }
 
     var body: some View {
-        let frames = layout.pillFrames
+        // 单次求解，复用同一份几何给外框 / 列表 / ⊕，避免 body 内重复调用 compute。
+        let computedLayout = layout
+        let frames = computedLayout.pillFrames
         ZStack(alignment: .topLeading) {
-            // 分段外框：每段只框住连续可见的一组药丸。隐藏药丸是硬边界，
-            // 绝不允许一段外框横跨过去（用户 2026-11-27 指出「吞入 3+ 枚」）。
-            ForEach(Array(layout.viewportFrames.enumerated()), id: \.offset) { _, viewport in
+            // 1.4：锁定卡左置独立分框。
+            ForEach(Array(computedLayout.lockedGroupFrames.enumerated()), id: \.offset) { _, locked in
                 Capsule()
-                    .fill(accent.opacity(0.10))
-                    .overlay(Capsule().strokeBorder(accent.opacity(0.28),
-                                                   lineWidth: FFPillRailMath.viewportBorderWidth))
+                    .fill(isDark
+                          ? Color.orange.opacity(0.10)
+                          : Color.orange.opacity(0.08))
+                    .overlay(
+                        Capsule().strokeBorder(Color.orange.opacity(isDark ? 0.45 : 0.38),
+                                                lineWidth: FFPillRailMath.viewportBorderWidth)
+                    )
+                    .frame(width: locked.width, height: locked.height)
+                    .offset(x: locked.minX, y: locked.minY)
+            }
+
+            // 分段外框：每段只框住连续可见的一组药丸。
+            ForEach(Array(computedLayout.viewportFrames.enumerated()), id: \.offset) { _, viewport in
+                Capsule()
+                    .fill(isDark
+                          ? Color.white.opacity(0.07)
+                          : Color.primary.opacity(0.055))
+                    .overlay(Capsule().fill(accent.opacity(0.06)))
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isDark
+                                ? accent.opacity(0.36)
+                                : Color(nsColor: accentStore.readableForeground()).opacity(0.34),
+                            lineWidth: FFPillRailMath.viewportBorderWidth)
+                    )
                     .frame(width: viewport.width, height: viewport.height)
                     .offset(x: viewport.minX, y: viewport.minY)
             }
 
-            GlassEffectContainer(spacing: FFPillRailMath.pillGap) {
-                HStack(spacing: FFPillRailMath.pillGap) {
-                    ForEach(Array(pills.enumerated()), id: \.element.id) { index, spec in
-                        if frames.indices.contains(index) {
-                            FFPillChipView(spec: spec,
-                                           compact: compact,
-                                           state: state(for: spec),
-                                           showsClose: showsClose(for: spec),
-                                           isPressed: pressedPillID == spec.id,
-                                           onTap: { onSelectPill(spec.id) },
-                                           onClose: { onClosePill(spec.id) })
-                                .frame(width: frames[index].width, height: frames[index].height)
-                                // F02：被拖药丸本体隐身、占位保留 —— 布局不塌，
-                                // 由外层 ghost 跟随光标（容器内禁 offset，见文件头约束）。
-                                .opacity(draggedPillID == spec.id ? 0 : 1)
-                                .onHover { inside in onHoverPill(inside ? spec.id : nil) }
-                        }
+            // R1：原生 HStack 承载轻量半透明药丸，替代整排 GlassEffectContainer。
+            // R3：连续缩放时不再对药丸宽度做粘滞动画，拖窗 1:1 瞬时跟手。
+            HStack(spacing: effectiveGap) {
+                ForEach(Array(pills.enumerated()), id: \.element.id) { index, spec in
+                    if frames.indices.contains(index) {
+                        let isLinkedDragged = linkedDragPillID == spec.id
+                        FFPillRailHoverBoundChip(spec: spec,
+                                                 compact: compact,
+                                                 tightCapsule: tightCapsule,
+                                                 baseState: baseState(for: spec),
+                                                 capsuleWidth: frames[index].width,
+                                                 dotDiameter: dotDiameter,
+                                                 isPressed: pressedPillID == spec.id,
+                                                 hoverState: hoverState,
+                                                 onSelectPill: onSelectPill,
+                                                 onClosePill: onClosePill,
+                                                 onToggleLock: onToggleLock)
+                            .frame(width: frames[index].width, height: frames[index].height)
+                            // 021：lifted-origin 虚线低透明占位。
+                            .opacity(isLinkedDragged ? 1
+                                     : ((draggedPillID == spec.id || liftedOriginPillID == spec.id) ? 0.28 : 1))
+                            .overlay {
+                                if !isLinkedDragged,
+                                   draggedPillID == spec.id || liftedOriginPillID == spec.id {
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(accent.opacity(0.55),
+                                                      style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                }
+                            }
+                            .offset(x: isLinkedDragged
+                                    ? linkedDragOffsetX
+                                    : linkedSiblingShift(for: index, frames: frames))
+                            .zIndex(isLinkedDragged ? 10 : 0)
+                            .shadow(color: isLinkedDragged ? Color.black.opacity(0.22) : Color.clear,
+                                    radius: isLinkedDragged ? 8 : 0,
+                                    x: 0, y: isLinkedDragged ? 3 : 0)
+                            .animation(.spring(response: 0.28, dampingFraction: 0.82),
+                                       value: linkedPillTargetIndex)
+                            .animation(.spring(response: 0.28, dampingFraction: 0.82),
+                                       value: linkedInsertionIndex)
+                            .animation(draggedPillID == nil
+                                       ? Animation.easeOut(duration: 0.12) : nil,
+                                       value: frames[index].width)
                     }
                 }
-                // M3（Plan 09.1）· 玻璃呼吸余量移进容器内部。
-                //
-                // 真机缺陷：`GlassEffectContainer` 被 `.frame(height: pillHeight)` 锁死在
-                // 药丸**内容高度**上 —— 药丸边缘的折射光晕与拖拽 Ghost 的 `radius: 10, y: 3`
-                // 阴影都画在这条矩形之外，上下各被压一条水平切线。
-                // 现在容器自带上下 `glassBleed` 透明画布（布局仍按 pillHeight 排），
-                // 溢出的部分落在宿主透明区，光晕与阴影完整。
-                .padding(.vertical, bleed)
-                .frame(height: pillHeight)
             }
-            .frame(height: pillHeight + bleed * 2, alignment: .leading)
-            // 布局中轴不变：容器多了 bleed×2 画布，用等量负 offset 把药丸压回原视觉行。
+            .frame(height: pillHeight, alignment: .leading)
+            // 水平安全边界：药丸严格被约束在可用轨道内，不压住两侧锚点。
+            .frame(maxWidth: availableWidth > 1 ? availableWidth : .infinity, alignment: .leading)
+            .clipped()
             .offset(x: FFPillRailMath.railPaddingH - scrollOffset,
-                    y: (railHeight - pillHeight) / 2 - bleed)
+                    y: (railHeight - pillHeight) / 2)
 
-            // F02：拖拽插入指示线（强调色 2pt 圆角条），落在将被插入的位置。
-            if let insertion = dragInsertionIndex, draggedPillID != nil, !compact {
+            // F02：拖拽插入指示线（强调色 2pt 圆角条）。
+            if linkedDragPillID == nil,
+               let insertion = dragInsertionIndex, draggedPillID != nil, !compact {
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
                     .fill(accent.opacity(0.85))
                     .frame(width: 2, height: pillHeight)
@@ -201,37 +470,19 @@ struct FFPillRailSwiftUIView: View {
                             y: (railHeight - pillHeight) / 2)
             }
 
-            // F02：被拖药丸的 ghost —— 1:1 跟随光标、微抬阴影、轻微放大。
-            if let draggedID = draggedPillID,
-               let index = pills.firstIndex(where: { $0.id == draggedID }),
-               frames.indices.contains(index) {
-                let spec = pills[index]
-                FFPillChipView(spec: spec,
-                               compact: compact,
-                               state: .focused,
-                               showsClose: false,
-                               isPressed: false,
-                               onTap: {},
-                               onClose: {})
-                    .frame(width: frames[index].width, height: frames[index].height)
-                    .scaleEffect(1.04)
-                    .shadow(color: Color.black.opacity(0.28), radius: 10, y: 3)
-                    .offset(x: frames[index].minX + draggedPillOffset.width,
-                            y: frames[index].minY + draggedPillOffset.height)
-                    .allowsHitTesting(false)
+            if showsAddButton {
+                Button(action: onAddCard) {
+                    Image(systemName: "plus")
+                        .font(.system(size: FFPillRailMath.iconSize, weight: .medium))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: computedLayout.addFrame.width, height: computedLayout.addFrame.height)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(FFGlassTone.interactive(), in: .circle)
+                .help("新建目录卡片 (⌘T)")
+                .offset(x: computedLayout.addFrame.minX, y: computedLayout.addFrame.minY)
             }
-
-            Button(action: onAddCard) {
-                Image(systemName: "plus")
-                    .font(.system(size: FFPillRailMath.iconSize, weight: .medium))
-                    .foregroundStyle(Color.secondary)
-                    .frame(width: layout.addFrame.width, height: layout.addFrame.height)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(FFGlassTone.interactive(), in: .circle)
-            .help("新建目录卡片 (⌘T)")
-            .offset(x: layout.addFrame.minX, y: layout.addFrame.minY)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -239,20 +490,32 @@ struct FFPillRailSwiftUIView: View {
     /// F02：插入位 -> 指示线 X（落在两枚药丸之间；末位贴最后一枚右沿）。
     private func insertionX(_ insertion: Int, frames: [CGRect]) -> CGFloat {
         guard !frames.isEmpty else { return FFPillRailMath.railPaddingH - scrollOffset }
-        if insertion <= 0 { return frames[0].minX - FFPillRailMath.pillGap / 2 - 1 }
-        if insertion >= frames.count { return frames[frames.count - 1].maxX + FFPillRailMath.pillGap / 2 }
-        return frames[insertion].minX - FFPillRailMath.pillGap / 2 - 1
+        if insertion <= 0 { return frames[0].minX - effectiveGap / 2 - 1 }
+        if insertion >= frames.count { return frames[frames.count - 1].maxX + effectiveGap / 2 }
+        return frames[insertion].minX - effectiveGap / 2 - 1
     }
 
-    private func showsClose(for spec: FFPillSpec) -> Bool {
-        guard !compact, spec.canClose else { return false }
-        return spec.isFocused || hoveredPillID == spec.id
+    private func linkedSiblingShift(for index: Int, frames: [CGRect]) -> CGFloat {
+        guard frames.indices.contains(index) else { return 0 }
+        if let draggedID = linkedDragPillID,
+           let sourceIndex = pills.firstIndex(where: { $0.id == draggedID }),
+           let target = linkedPillTargetIndex,
+           frames.indices.contains(sourceIndex) {
+            let pitch = frames[sourceIndex].width + effectiveGap
+            if sourceIndex < target, index > sourceIndex, index <= target { return -pitch }
+            if sourceIndex > target, index >= target, index < sourceIndex { return pitch }
+            return 0
+        }
+        if let target = linkedInsertionIndex {
+            let pitch = (frames.first?.width ?? 68) + effectiveGap
+            return index >= target ? pitch : 0
+        }
+        return 0
     }
 
-    private func state(for spec: FFPillSpec) -> FFPillVisualState {
+    private func baseState(for spec: FFPillSpec) -> FFPillVisualState {
         if dropHoverPillID == spec.id { return .dropHovered }
         if spec.isFocused { return .focused }
-        if hoveredPillID == spec.id { return .hovered }
         return .normal
     }
 }

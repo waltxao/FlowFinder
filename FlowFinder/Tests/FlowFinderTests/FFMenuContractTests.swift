@@ -272,6 +272,7 @@ final class FFMenuContractTests: XCTestCase {
         XCTAssertEqual(details.keyEquivalentModifierMask, [.command])
     }
 
+    @MainActor
     func testMenuToggleDetailsBarExpandsThenCollapses() throws {
         let controller = makeController()
         defer { controller.close() }
@@ -280,12 +281,13 @@ final class FFMenuContractTests: XCTestCase {
         }
         controller.focus.activate(.left)
         controller.leftPaneViewModel.state.selectedFiles = [entry("one.txt")]
-        let bar = try XCTUnwrap(controller.detailsBar(for: .left))
+        // Wave 1：展开态收敛到窗口级 model（不再有每面板一份的 bar）。
+        let model = controller.windowDockCoordinator.model
 
         controller.perform(Self.toggleDetailsBar, with: nil)
-        XCTAssertTrue(bar.isExpandedForTesting, "收起态下应展开")
+        XCTAssertEqual(model.state, .expanded, "收起态下应展开")
         controller.perform(Self.toggleDetailsBar, with: nil)
-        XCTAssertFalse(bar.isExpandedForTesting, "展开态下应收起")
+        XCTAssertNotEqual(model.state, .expanded, "展开态下应收起")
     }
 
     /// 详情栏开关挪到 显示 菜单后，文件 菜单的「显示简介」标签与实际行为不再互相打架。

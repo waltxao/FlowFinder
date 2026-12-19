@@ -436,6 +436,7 @@ class BreadcrumbBar: NSView, FFRegionAware {
     }
     var overflowButtonForTesting: NSButton { overflowButton }
     var isOverflowingForTesting: Bool { isOverflowing }
+    var overflowMaskWidthForTesting: CGFloat { layer?.mask?.frame.width ?? 0 }
 
     // MARK: - 点击事件
 
@@ -590,21 +591,17 @@ class BreadcrumbBar: NSView, FFRegionAware {
     override func updateLayer() {
         super.updateLayer()
         guard let layer = layer else { return }
-        // 溢出时在左端绘制渐变蒙层（从背景色到透明），让裁剪边界更自然
-        if isOverflowing {
+        if isOverflowing, bounds.width > 1, bounds.height > 1 {
             let grad = CAGradientLayer()
-            grad.frame = NSRect(x: 0, y: 0, width: 24, height: bounds.height)
-            // 适配明暗模式：使用 windowBackgroundColor
-            let bg = NSColor.windowBackgroundColor.usingColorSpace(.deviceRGB) ?? NSColor.white
-            grad.colors = [ffLayerColor(bg, in: effectiveAppearance),
-                           ffLayerColor(bg.withAlphaComponent(0), in: effectiveAppearance)]
+            grad.frame = bounds
+            let fadeStop = min(0.5, 24.0 / bounds.width)
+            grad.colors = [NSColor.clear.cgColor,
+                           NSColor.black.cgColor,
+                           NSColor.black.cgColor]
+            grad.locations = [0.0, NSNumber(value: Double(fadeStop)), 1.0]
             grad.startPoint = CGPoint(x: 0, y: 0.5)
             grad.endPoint = CGPoint(x: 1, y: 0.5)
-            // 替换已有蒙层（避免叠加）
-            layer.mask = nil
-            // 注意：直接设 layer.mask 会裁掉整层；改用子层叠加渐变在省略号右侧
-            // 此处简化：不设 mask，靠省略号按钮自身不透明背景遮挡即可
-            _ = grad
+            layer.mask = grad
         } else {
             layer.mask = nil
         }

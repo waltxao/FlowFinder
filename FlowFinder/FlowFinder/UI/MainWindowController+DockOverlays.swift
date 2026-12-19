@@ -41,45 +41,57 @@ extension MainWindowController {
     /// ① `setPosition` 改分栏；② 立即重算舞台尺寸（卡片按新宽度重排，不等下一次 layout）；
     /// ③ 记住偏好（松手时由 `saveSidebarWidthOnly` 落盘）。
     func applySidebarWidthDelta(_ delta: CGFloat) {
-        guard let split = mainSplitView, isSidebarVisible else { return }
-        // 本轮真缺陷（Q01 取证实测）：窗口首轮布局还没落地时，`sidebarView.frame` 是
-        // 「内容区整宽」（实测 1400pt 窗口读到 1290pt）。此时按它算 target 会落到
-        // max(180, 1290-12)=278，`setPosition(278)` + `adjustSubviews()` 在未完成布局的
-        // 分栏上不生效，宽度停在 1290 —— 侧栏吃满整窗。真机手拖永远在布局完成后发生，
-        // 踩不到；但任何程序化路径都可能。所以先把布局推到位，读到合法值再动手。
-        split.layoutSubtreeIfNeeded()
-        window?.contentView?.layoutSubtreeIfNeeded()
-        let current = sidebarView.frame.width
-        guard current >= MainWindowController.sidebarMinWidth,
-              current <= MainWindowController.sidebarMaxWidth else {
-            FFDebug.log("[SIDEBAR] applySidebarWidthDelta 跳过：当前宽度 \\(current) 不在 [180,280]，布局未就绪")
-            return
-        }
+        guard mainSplitView != nil, isSidebarVisible else { return }
+        let current = layoutSidebarWidth
         let target = max(MainWindowController.sidebarMinWidth,
                          min(MainWindowController.sidebarMaxWidth, current + delta))
         guard abs(target - current) > 0.5 else { return }
         isAdjustingPaneMode = true
-        split.setPosition(target, ofDividerAt: 0)
-        // 本轮真缺陷修复（Q01 取证实测）：只调 `setPosition` 不落地 ——
-        // `sidebarView.translatesAutoresizingMaskIntoConstraints = false`，分栏子视图的
-        // frame 由 Auto Layout 决定，`setPosition` 只是记下分隔线目标值，下一次布局
-        // 又按约束重新分摊（实测：setPosition(192) 后立刻回读仍是 180，转一拍 runloop
-        // 也仍是 180）。`applyProportionalPaneWidths` 早就靠 `adjustSubviews()` 落地，
-        // 这里漏了同一步：真机手拖之所以看起来正常，是鼠标每一帧都在重推。
-        split.adjustSubviews()
-        // 本轮真缺陷补强（Q01 取证实测）：`adjustSubviews()` 在窗口尚未完成首轮布局时
-        // 会把子视图按「当前 bounds」重新分摊，实测出现过 192 → 1290pt（侧栏吃满整宽）。
-        // 落位后再钳一次：超出 [min,max] 说明这轮布局不可信，重推一次目标位置。
-        if abs(sidebarView.frame.width - target) > 1 || sidebarView.frame.width < MainWindowController.sidebarMinWidth - 1 {
+        sidebarWidthPreference = target
+        let actions = ScopedCAActionDisabler()
+        if let split = mainSplitView {
             split.setPosition(target, ofDividerAt: 0)
             split.adjustSubviews()
-            window?.contentView?.layoutSubtreeIfNeeded()
         }
-        isAdjustingPaneMode = false
-        sidebarWidthPreference = target
+        // 单一几何真源：stage 直接落 engine 输出；sidebar 由分栏位置 + 直接 frame 兜底，热路径零整窗布局。
+        if let superview = sidebarView.superview {
+            let splitWidth = superview.bounds.width
+            let splitHeight = superview.bounds.height
+            let sidebarFrame = NSRect(x: 0, y: 0, width: target, height: splitHeight)
+            if abs(sidebarView.frame.width - sidebarFrame.width) > 0.25
+                || abs(sidebarView.frame.height - sidebarFrame.height) > 0.25 {
+                sidebarView.frame = sidebarFrame
+            }
+            if let pane = paneSplitView, pane.superview === superview {
+                let paneWidth = max(0, splitWidth - target)
+                let paneFrame = NSRect(x: target, y: 0, width: paneWidth, height: splitHeight)
+                if abs(pane.frame.minX - paneFrame.minX) > 0.5
+                    || abs(pane.frame.width - paneFrame.width) > 0.5 {
+                    pane.frame = paneFrame
+                }
+            }
+        }
+        // P2 验证暴露：舞台 frame 现由 Auto Layout 约束（deck.leading == sidebar.trailing + 10）决定，
+        // 上面手动改了 sidebarView / paneSplitView 的 frame 后若不求解一次局部布局，
+        // stageView.frame 会停在拖动前的旧宽度（实测差 24pt = 本次拖动量），卡宽与舞台不同步。
+        // 只对 mainContainerView 做一次局部求解（不整窗 layout，不写 stage.frame，不破单一几何真源）。
+        mainContainerView?.needsLayout = true
         mainContainerView?.layoutSubtreeIfNeeded()
-        updateDeckLeadingConstraint()
-        let size = expectedStageSize()
+        applyWindowLayoutGeometry(updateConstraint: false)
+        let output = currentWindowLayoutOutput()
+        if output.stageFrame.width > 1, output.stageFrame.height > 1 {
+            cardDeck.layout(in: output.stageFrame.size)
+        }
+        actions.commit()
+        isAdjustingPaneMode = false
+    }
+
+    /// 松手：持久化偏好，只做一次完整落位校验（热路径绝不调用）。
+    func finalizeSidebarWidthDrag() {
+        saveSidebarWidthOnly()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        applyWindowLayoutGeometry()
+        let size = currentWindowLayoutOutput().stageFrame.size
         if size.width > 1, size.height > 1 { cardDeck.layout(in: size) }
     }
 
@@ -232,28 +244,36 @@ extension MainWindowController {
         FFDesign.operationAreaBackground
     }
 
-    /// v0.6.9: 刷新左右操作区容器背景色（主题切换时调用）
-    /// Wave4 Task 6：1px 边框已删除，仅剩背景色刷新
-    func refreshOperationAreaBackgrounds() {
-        // Step 3（P0 视觉）：卡片流接管时操作区容器必须透明，否则它那层不透明底色会
-        // 糊在卡片下层，把卡片内容区盖成一块纯色（真机深色下 c0_body 实测 rgb(245,245,245)）。
+    /// 全部物理槽位容器（4 个：left / right / third / fourth；尚未创建的为 nil，自动跳过）。
+    private var operationAreaContainers: [NSView] {
+        [leftPaneContainer, rightPaneContainer, thirdPaneContainer, fourthPaneContainer].compactMap { $0 }
+    }
+
+    /// P0-8：按容器**自身当前有效外观**解析操作区动态背景色并写入 layer。
+    ///
+    /// `operationAreaBackgroundColor()` 返回动态色（日间 #F5F5F5 / 夜间 #2D2D2D）。
+    /// 直接 `.cgColor` 拿到的是赋值当刻解析出的死值：浅色启动时取到 #F5F5F5，
+    /// 之后切深色这一层仍是 245/245/245（L=0.96），把整块操作区烧成白底。
+    /// 卡片流接管时操作区容器必须透明，否则它那层不透明底色会糊在卡片下层。
+    func applyOperationAreaBackground(to container: NSView?) {
+        guard let container else { return }
+        container.wantsLayer = true
         if isCardDeckTakeoverOn {
-            leftPaneContainer?.layer?.backgroundColor = NSColor.clear.cgColor
-            rightPaneContainer?.layer?.backgroundColor = NSColor.clear.cgColor
+            container.layer?.backgroundColor = NSColor.clear.cgColor
             return
         }
-        // `operationAreaBackgroundColor()` 返回动态色（日间 #F5F5F5 / 夜间 #2D2D2D）。
-        // 直接 `.cgColor` 拿到的是赋值当刻解析出的死值：浅色启动时取到 #F5F5F5，
-        // 之后切深色这一层仍是 245/245/245（L=0.96），把整块操作区烧成白底。
-        // 必须按当前有效外观解析后再写进 layer。
-        // 解析外观必须取「这个 layer 所属视图」的有效外观：window 在构造期/测试里可能还没上屏，
-        // 甚至 NSApp.appearance 与窗口锁定外观不一致（ThemeManager 会给窗口单独锁外观）。
-        let app = leftPaneContainer?.effectiveAppearance
-            ?? window?.effectiveAppearance
-            ?? NSApp.effectiveAppearance
-        let bgColor = ffLayerColor(operationAreaBackgroundColor(), in: app)
-        leftPaneContainer?.layer?.backgroundColor = bgColor
-        rightPaneContainer?.layer?.backgroundColor = bgColor
+        let bgColor = ffLayerColor(operationAreaBackgroundColor(), in: container.effectiveAppearance)
+        container.layer?.backgroundColor = bgColor
+    }
+
+    /// v0.6.9: 刷新操作区容器背景色（主题切换时调用）
+    /// Wave4 Task 6：1px 边框已删除，仅剩背景色刷新
+    /// P0-8：遍历全部 4 个物理槽位容器（旧实现只刷 left / right，第三、四槽在深色下停在
+    /// 创建时的浅色快照，宽屏第 5 张卡整块惨白）；每个容器各自按自己的 effectiveAppearance 解析。
+    func refreshOperationAreaBackgrounds() {
+        for container in operationAreaContainers {
+            applyOperationAreaBackground(to: container)
+        }
         // 2026-10-20 #4：标签焊接背板必须与卡片同色，主题切换时一起刷新，
         // 否则接缝处会露出上一套主题的底色。
         let color = operationAreaBackgroundColor()
@@ -564,150 +584,12 @@ extension MainWindowController {
     /// B2 §3.6：双栏时底坞只在焦点栏显示；工具标签不显示文件底坞。
     // MARK: - 底坞动作
 
-    func dockOpen(_ side: PaneSide) {
-        activatePane(side)
-        guard let entry = viewModel(for: side).selectedFiles.first else { return }
-        if entry.isDirectory {
-            viewModel(for: side).navigate(to: entry.path)
-        } else {
-            NSWorkspace.shared.openFile(entry.path)
-        }
-    }
-
-    func dockCopy(_ side: PaneSide) {
-        activatePane(side)
-        menuCopy(nil)
-    }
-
-    func dockMove(_ side: PaneSide) {
-        activatePane(side)
-        menuMoveToOther(nil)
-    }
-
-    func dockMore(_ side: PaneSide, anchor: NSView) {
-        activatePane(side)
-        let menu = NSMenu()
-        let trash = NSMenuItem(title: "移到废纸篓", action: #selector(menuMoveToTrash(_:)), keyEquivalent: "")
-        trash.target = self
-        menu.addItem(trash)
-        let copyPaths = NSMenuItem(title: "拷贝路径", action: #selector(menuCopyPaths(_:)), keyEquivalent: "")
-        copyPaths.target = self
-        menu.addItem(copyPaths)
-        menu.popUp(positioning: nil,
-                   at: NSPoint(x: 0, y: anchor.bounds.maxY + 4),
-                   in: anchor)
-    }
-
-    /// B2 §3.6：双栏底坞收起高度 44，单栏 54。
-    func applyDockCompactMode() {
-        leftDetailsBar?.setCompactDock(!isSinglePaneMode)
-        rightDetailsBar?.setCompactDock(!isSinglePaneMode)
-        leftToolsModule?.updateDockBarWidth()
-        rightToolsModule?.updateDockBarWidth()
-        applyDockNarrowMode()
-    }
-
-    /// B2 §3.6：焦点栏窄于 380 时动作条只留打开/复制/更多。
-    /// 宿主宽度未落定（0/1pt，启动早期）时跳过——否则 narrow=true 会卡死到下一次 resize
-    /// （2026-11-01 真机：窗口打开后无 resize 事件，「移动」钮一直缺失）。
-    func applyDockNarrowMode() {
-        let threshold = FFMainWindowMetrics.Dock.narrowPaneThreshold
-        let leftWidth = leftContentHost?.bounds.width ?? 0
-        let rightWidth = rightContentHost?.bounds.width ?? 0
-        if leftWidth > 1 {
-            leftDetailsBar?.setDockNarrow(leftWidth < threshold)
-        }
-        if rightWidth > 1 {
-            rightDetailsBar?.setDockNarrow(rightWidth < threshold)
-        }
-    }
-
-    // MARK: - Plan 09.4 · P0-4 · 底坞「焦点态」的唯一判据
-
-    /// 某一槽位的目录卡底坞此刻是否该显示**焦点态**（44pt 主药丸 + ✦）。
+    /// 底坞刷新入口（外观 / 布局变化时由各调用点触发）。
     ///
-    /// 缺陷现场（02/03/05/10–13 组真机）：焦点明明在新建卡 / 搜索卡 / 插件中心 / 预览卡上，
-    /// 相邻目录卡却渲染着 44pt 完整焦点底坞 + 紫色 ✦。
-    /// 根因：旧判据直接用 `each == activePaneSlot`，而工具卡聚焦时 `activePaneSlot`
-    /// 仍残留某个文件容器槽位 —— 于是那张**并不在焦点**的目录卡误判为焦点，出现双焦点底坞。
-    ///
-    /// 正确判据（两条同时成立才聚焦）：
-    ///   ① 当前窗口的焦点卡本身是**目录卡**（起始页 / 工具卡 / 预览卡都不是）；
-    ///   ② 这个槽位正在渲染那张焦点卡（`containerSlot(forCardID:)` 精确匹配）。
-    /// 任一条不成立 → 该槽位底坞一律态 1（28pt 非焦点小药丸）。
-    func isDockSlotFocused(_ slot: Int) -> Bool {
-        guard isCardDeckTakeoverOn else {
-            // 非卡片流接管期（传统双栏）：焦点落在活动栏，行为与旧口径等价。
-            return slot == activePaneSlot
-        }
-        guard let focusedCardID = cardDeck.focusedCardIDForQA else {
-            return slot == activePaneSlot
-        }
-        // 焦点卡种类取**卡片模型**（权威且恒可用）—— 卡片视图的 cardKindForQA
-        // 在首帧 / 刚切卡的瞬间可能还没 apply(model:) 完成，读它会误判成非目录卡。
-        let focusedKind = cardDeck.cards.first(where: { $0.id == focusedCardID })?.kind
-            ?? cardDeck.cardView(for: focusedCardID)?.cardKindForQA
-        guard case .folder? = focusedKind else {
-            // 焦点是起始页 / 设置 / 插件 / 查重 / 同步 / 任务 / 预览等工具卡 → 全部降级。
-            return false
-        }
-        // 目录卡聚焦：焦点落在**它所属的那个面板**上。
-        //
-        // 这里刻意用「归属槽位」（slotFor）而不是「物理渲染槽位」（containerSlot）：
-        //
-        // · 底坞是**面板级**表面（leftDetailsBar / rightDetailsBar），D07 契约
-        //   「焦点侧 44pt / 非焦点侧 28pt」与 FFShellLayoutTests / FFCardDeckV081Tests
-        //   都按面板身份（side）断言；
-        // · 物理容器会按可见顺序动态复用（handOffPaneContainers：第 i 张可见文件卡 →
-        //   槽位 i），同屏多卡时「归属左栏的卡渲染在 1 号容器」是常态 —— 用 containerSlot
-        //   会把焦点底坞亮到另一侧，真机上就是「点了左边卡、亮的却是右边底坞」。
-        //
-        // P0-4 要治的缺陷（工具卡聚焦时目录卡错显焦点态）由上面的「焦点卡必须是目录卡」
-        // 守卫覆盖，与槽位寻址方式无关。
-        let ownershipSlot = slotFor(tabID: focusedCardID) ?? activePaneSlot
-        return ownershipSlot == slot
-    }
-
-    /// 底坞显隐（R1/T3 修）：判断依据是**这一侧的活动标签是不是文件**，不是「这一侧是不是焦点」。
-    ///
-    /// 旧实现用 `side == activePane && content.isFiles`：用户点右侧「设置」卡时，
-    /// 左边文件卡因为不是焦点被藏掉、右边设置卡因为不是文件也被藏掉，于是整窗口底部空白。
-    /// 现在非焦点的文件卡照样保留 40pt 药丸底坞，只做轻度视觉降权（alpha 0.88）。
-    func updateDockVisibility() {
-        // N03：三槽都刷（第三槽只在参与渲染时可见；未参与时它的底坞随容器一起隐藏）。
-        let slot = activePaneSlot
-        for each in [0, 1, 2] {
-            // N08（2026-12-03）：底坞随容器走，而容器按可见槽位动态复用 —— 槽位 2 的容器
-            // 可能正渲染左栏的标签。此时若按 tabsStore(slot: 2).active 判断，底坞会与
-            // 它上方真正显示的卡片内容不符（工具卡却显示文件底坞，或反之）。
-            // 先解析槽位当前绑定的标签，再取它的内容类型。
-            let boundTab = (isCardDeckTakeoverOn ? boundTabID(slot: each) : nil)
-                .flatMap { tabSession(for: $0) }
-            let content = boundTab?.content ?? tabsStore(slot: each)?.active.content ?? .files
-            let isFileCard = content.isFiles
-            toolsHost(slot: each)?.isHidden = !isFileCard
-            let details = detailsBar(slot: each)
-            details?.isHidden = !isFileCard
-            details?.alphaValue = isDockSlotFocused(each) ? 1.0 : 0.88
-            // D07：非焦点侧底坞降到态 1（28pt 小药丸），焦点侧走态 2/3。
-            // Plan 09.4 · P0-4：判据收口到 `isDockSlotFocused(_:)` —— 只看
-            // 「焦点卡是不是目录卡、且这个槽位正在渲染它」，不再直接用 activePaneSlot。
-            details?.setDockFocused(isDockSlotFocused(each))
-        }
-        syncDockMoveTargets()
-    }
-
-    /// N06（2026-12-02）：把「卡池里除自己以外的可写目录卡」推给每一槽的底坞。
-    ///
-    /// 旧实现只推左右两槽、且只给对侧一张卡；三栏 + 轨道堆叠后第三槽的
-    /// 「移动到」永远是空的（`thirdDetailsBar` 从未被推送过），且同屏 5 张卡时
-    /// 用户只能看到 1 个目标。现在按槽位遍历，目标来自卡池全量。
-    /// setMoveTargets 内部做等值早退，可以放心高频调用。
-    func syncDockMoveTargets() {
-        for slot in [0, 1, 2] {
-            detailsBar(slot: slot)?.setMoveTargets(dockMoveTargets(sourceSlot: slot))
-        }
-    }
+    /// Wave 2 · W2-A5：本文件里原有的 `updateDockVisibility` / `applyDockCompactMode` /
+    /// `applyDockNarrowMode` / `isDockSlotFocused` / `syncDockMoveTargets` 与四个 `dock*` 动作
+    /// 全部删除 —— 它们各自只写底坞的一个片段，而唯一真源已在 `FFWindowDockCoordinator`。
+    func updateDockVisibility() { refreshWindowDock() }
 
     func updateActivePaneVisual() {
         // J01（2026-12-01）：彻底移除 FFPaneGlow 彩色阴影洗染。
@@ -719,9 +601,9 @@ extension MainWindowController {
         // N03：第三栏不接管左右焦点描边（它在卡片流里靠卡壳描边表达焦点）。
         leftActiveBorder?.isHidden = activePaneSlot != 0
         rightActiveBorder?.isHidden = activePaneSlot != 1
-        // D07：焦点切换必须立刻同步底坞态 —— 焦点侧 40pt 胶囊、非焦点侧 28pt 小药丸。
-        // Plan 09.4 · P0-4：焦点是工具卡 / 起始页 / 预览卡时，visible 目录卡一律降到态 1。
-        for each in [0, 1, 2] { detailsBar(slot: each)?.setDockFocused(isDockSlotFocused(each)) }
+        // Wave 1：焦点切换只触发一次窗口级刷新（旧实现在这里逐槽 setDockFocused，
+        // 与 syncAllBottomDockFocusStates 构成两条写路径，焦点会反置）。
+        refreshWindowDock()
     }
 
     /// 单窗模式下真正「关掉」一个操作区：把它从分栏里移除（而不是只 isHidden）。
@@ -734,7 +616,20 @@ extension MainWindowController {
         guard let wrapper = wrapper, let split = paneSplitView else { return }
         if visible {
             wrapper.isHidden = false
-            wrapper.translatesAutoresizingMaskIntoConstraints = false
+            // Plan 10C-R2 · T3.2 上游治本（2026-12-09）：`NSSplitView` 的 arranged subview
+            // **必须 frame 驱动**（`translates == true`）。
+            //
+            // 旧值 `false` 把 wrapper 交给 Auto Layout，于是 `adjustSubviews()` 写下的
+            // frame 会被 wrapper 内 content 四边钉死传递出的**固有尺寸**覆盖 ——
+            // 实测分栏 1167×838 而 wrapper 停在 207×130 / 207×146（= 工具栏 + 列表 + 底坞
+            // 的固有高）。这个缺陷此前一直被「单栏收窄窗口」的 `setFrame(display:)`
+            // 顺带触发的那次完整约束求解掩盖着；Plan 10C-R2 把窗口缩放删掉后就暴露了。
+            //
+            // 旁证：`setupUI` 里 `thirdPaneWrapper` 在 `makeCardWrapper` 之后立刻改回
+            // `translates = true` 并注释「交给 frame 即可」—— 说明 `makeCardWrapper` 里的
+            // `false` 对分栏子视图本来就是错的。这里改成 `true` 是把根因收口，
+            // 而不是在各个 `applyPaneMode` 分支里逐处补 `translates = true`。
+            wrapper.translatesAutoresizingMaskIntoConstraints = true
             if !split.arrangedSubviews.contains(wrapper) {
                 // 可能残留在 split.subviews 但不参与排列；先彻底摘掉再按左右序插回。
                 if wrapper.superview != nil {
@@ -828,7 +723,8 @@ extension MainWindowController {
         )
         // 测试宿主固定 /tmp：TCC 在每次重签后失效，若按用户上次路径（桌面/外置卷）
         // 加载，系统提示会阻塞 contentsOfDirectory 并楔死共享枚举队列。
-        if MainWindowController.isRunningTests {
+        let isQA02 = CommandLine.arguments.contains("--qa-02")
+        if MainWindowController.isRunningTests || isQA02 {
             leftStart = "/tmp"
             rightStart = "/tmp"
         }
@@ -843,7 +739,7 @@ extension MainWindowController {
 
         // 记住两侧当前目录，供下次启动还原。
         // XCTest 会创建真实 MainWindowController，测试专用环境不得污染用户的首启路径。
-        if !MainWindowController.isRunningTests {
+        if !MainWindowController.isRunningTests && !isQA02 {
             // M03：写回改走强类型 Defaults（键名 last_left_path / last_right_path 与旧 UserDefaults 逐字相同）。
             let persisters: [(PaneViewModel, (String) -> Void)] = [
                 (leftPaneViewModel, { Defaults[.lastLeftPath] = $0 }),
@@ -886,7 +782,7 @@ extension MainWindowController {
         leftPaneViewModel.refresh()
         rightPaneViewModel.refresh()
         // 测试宿主不触发权限门：系统 TCC 弹窗无法自动应答，会阻塞枚举。
-        if !MainWindowController.isRunningTests {
+        if !MainWindowController.isRunningTests && !CommandLine.arguments.contains("--qa-02") {
             FFPermissionGate.shared.prepareBeforeInitialLoad(window: window) { [weak self] in
                 guard let self = self else { return }
                 func needsRetry(_ vm: PaneViewModel) -> Bool {
@@ -907,12 +803,7 @@ extension MainWindowController {
     // MARK: - Actions
 
     func handleDoubleClick(_ entry: FileEntry, side: PaneSide) {
-        if entry.isDirectory {
-            let vm = side == .left ? leftPaneViewModel : rightPaneViewModel
-            vm.navigate(to: entry.path)
-        } else {
-            NSWorkspace.shared.openFile(entry.path)
-        }
+        handleDoubleClick(entry, slot: slot(for: side))
     }
 
     /// v0.7.4 修复 4：文件内容变更（重命名等）后刷新详情栏。
@@ -928,7 +819,8 @@ extension MainWindowController {
             for slot in [0, 1, 2] {
                 let vm = self.viewModel(slot: slot)
                 if changedPath == vm.currentPath {
-                    self.detailsBar(slot: slot)?.update(with: vm.selectedFiles)
+                    self.refreshWindowDock()
+                    break
                 }
             }
         }
@@ -941,7 +833,7 @@ extension MainWindowController {
         for slot in [0, 1, 2] {
             viewModel(slot: slot).$state.map(\.selectedFiles).removeDuplicates()
                 .sink { [weak self] files in
-                    self?.detailsBar(slot: slot)?.update(with: files)
+                    self?.refreshWindowDock()
                     // J03②：程序化选中（←→ 切图 / 胶片条点击反向同步）也要带动预览换图。
                     self?.refreshPreviewForSelection(slot: slot, files: files)
                 }
@@ -997,9 +889,8 @@ extension MainWindowController {
             // J03②：预览卡片开着时不关它，就地换成新选中的文件（无闪烁）。
             // 放在详情栏之前 —— 换图比详情栏刷新更该抢先，避免大图加载把选中反馈拖慢。
             self.refreshPreviewForSelection(side: side, files: files)
-            guard let detailsBar = side == .left ? self.leftDetailsBar : self.rightDetailsBar else { return }
-            // v0.7.4 修订: 传入完整选中数组，详情栏自行区分单选/多选/未选
-            detailsBar.update(with: files)
+            // Wave 1：底坞内容由窗口级协调器从活会话读，不需要逐侧推送。
+            self.refreshWindowDock()
         }
         selectionChangeWorkItem = workItem
         DispatchQueue.main.async(execute: workItem)
@@ -1056,6 +947,12 @@ extension MainWindowController {
             if let tf = fr as? NSTextField, tf.isEditable { return false }
         }
         let side = activePane
+        // **W6-0A.1**：空格 / Esc 关闭必须走统一还原链（切回源目录卡 + 还原轨道起点与单栏态）。
+        if let store = tabsStore(for: side),
+           let preview = store.tabs.first(where: { $0.toolID == .preview }) {
+            page.closeAndDetach()
+            if closePreviewCardAndRestore(cardID: preview.id) { return true }
+        }
         page.closeAndDetach()
         closePreviewTabIfPresent(side: side)
         restoreFilePaneFocus(side: side)
@@ -1095,7 +992,9 @@ extension MainWindowController {
 
     /// ↑/↓ 的落点：把源面板（发起预览的那一栏）的选中往前/往后挪一项，预览就地跟随。
     /// 只挪选中不重开标签、不动焦点，所以可以一路 ↑↓ 连续看下去。
-    private func stepPreviewSourceSelection(delta: Int) -> Bool {
+    /// Wave 1：预览卡底坞的 ‹ › 也走它，改为 internal。
+    @discardableResult
+    func stepPreviewSourceSelection(delta: Int) -> Bool {
         let side = previewSourceSide ?? activePane
         let vm = viewModel(for: side)
         // 接管期 viewModel(for: side) 会被 handOff 换绑到别的卡（files 为空），
@@ -1151,7 +1050,7 @@ extension MainWindowController {
     }
 
     /// 把焦点还给源文件夹列表 / 网格（跟随该面板当前的视图模式）。
-    private func restoreFilePaneFocus(side: PaneSide) {
+    func restoreFilePaneFocus(side: PaneSide) {
         let isGrid = viewModel(for: side).state.viewMode == .grid
         let target: NSView? = isGrid
             ? (side == .left ? leftFileGridView : rightFileGridView)?.keyFocusTarget
@@ -1162,13 +1061,21 @@ extension MainWindowController {
     func activatePane(_ side: PaneSide) {
         let previous = activePane
         activePane = side
-        // 2026-10-24 工具模块：切换活动面板自动回详情
-        if previous != side {
-            leftToolsModule?.closeIfActivePaneChanged()
-            rightToolsModule?.closeIfActivePaneChanged()
+        // **焦点单一真源**（AGENTS.md §2.4）：面板级激活同样必须把卡片流焦点带到
+        // 这一侧此刻渲染的那张卡上。旧实现只写 `activePane`，于是「点设置卡的正文」
+        // 之后卡片流焦点还在上一张目录卡 —— 窗口级底坞会继续停在目录卡底部（看得见的错位）。
+        // 这里复用 `activatePane(slot:)` 这条唯一聚焦入口（它自带防重入闸）。
+        if previous != side, isCardDeckTakeoverOn, !isApplyingPaneFocus {
+            let slot = side == .left ? 0 : 1
+            if renderedCardID(slot: slot) != nil, activePaneSlot != slot {
+                activatePane(slot: slot)
+            } else if let cardID = renderedCardID(slot: slot),
+                      cardDeck.focusedCardIDForQA != cardID {
+                applyCardFocus(cardID: cardID)
+            }
         }
         updateActivePaneVisual()
-        updateDockVisibility()
+        refreshWindowDock()
         // 单窗模式下切换活动面板 = 切换可见侧（applyPaneMode 会暂停被隐藏侧的查询）。
         if isSinglePaneMode {
             applyPaneMode()
@@ -1246,14 +1153,26 @@ extension MainWindowController {
     @objc func handleAccentColorChanged(_ notification: Notification) {
         sidebarView.needsDisplay = true
         sidebarView.refreshSelectionAppearance()
-        leftFileListView?.refreshAppearance()
-        rightFileListView?.refreshAppearance()
-        leftFileGridView?.refreshAppearance()
-        rightFileGridView?.refreshAppearance()
+        // P0-8：四个槽位的列表/网格一起刷新（第三、四槽不再遗漏）。
+        for listView in [leftFileListView, rightFileListView, thirdFileListView, fourthFileListView] {
+            listView?.refreshAppearance()
+        }
+        for gridView in [leftFileGridView, rightFileGridView, thirdFileGridView, fourthFileGridView] {
+            gridView?.refreshAppearance()
+        }
         // 活动面板微光跟随统一强调色。
         leftActiveBorder?.ringColor = FFAccent.current
         rightActiveBorder?.ringColor = FFAccent.current
+        // Plan 10C · T1：AppKit 侧也必须**逐卡**刷新 —— 卡头图标、卡头焦点描边、
+        // 分组钮 / 终端钮的激活色全部在 `applyAppearance()` 里按 `FFAccent` 解析，
+        // 不点名刷新时切色后卡片仍停在旧色（真机：卡头图标不变色）。
+        cardDeck.refreshAppearance()
+        // 底坞的 isDark / 文字 / 描边在窗口级 model 里，切色后必须重算一次。
+        refreshWindowDock()
+        globalTopBar?.refreshGlassTone()
+        refreshPillRail()
         updateActivePaneVisual()
+        syncAllBottomDockFocusStates()
     }
 
     /// N06：Liquid Glass 档位切换后的全应用重绘。
@@ -1264,9 +1183,7 @@ extension MainWindowController {
     /// 其余 AppKit 视图（列表、侧栏）没有玻璃，重绘它们纯属浪费。
     @objc func handleLiquidGlassStyleChanged(_ notification: Notification) {
         globalTopBar?.refreshGlassTone()
-        for slot in 0..<3 {
-            detailsBar(slot: slot)?.syncUnifiedModel()
-        }
+        refreshWindowDock()
         refreshPillRail()
     }
 
@@ -1325,7 +1242,7 @@ extension MainWindowController {
     /// 任务中心「定位」的落点（R4-24）：把活动面板带到任务对象上——
     /// 目录直接进入，文件进入父目录并选中它。
     func revealTaskLocation(path: String) {
-        window?.makeKeyAndOrderFront(nil)
+        if let window { MainWindowController.presentWindowRespectingTestMode(window) }
         var isDir = ObjCBool(false)
         let isDirectory = FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
             && isDir.boolValue
@@ -1376,7 +1293,7 @@ extension MainWindowController {
             controller.window?.setFrameOrigin(NSPoint(x: origin.x + 28, y: origin.y - 28))
         }
         (NSApp.delegate as? AppDelegate)?.registerWindowController(controller)
-        controller.showWindow(nil)
+        if let win = controller.window { MainWindowController.presentWindowRespectingTestMode(win) }
         controller.leftPaneViewModel.navigate(to: path)
 
         guard asTab, let host = window, host.tabbingMode != .disallowed,
@@ -1387,7 +1304,7 @@ extension MainWindowController {
         }
         newWindow.tabbingIdentifier = host.tabbingIdentifier
         host.addTabbedWindow(newWindow, ordered: .above)
-        newWindow.makeKeyAndOrderFront(nil)
+        MainWindowController.presentWindowRespectingTestMode(newWindow)
     }
 
     /// 任务 F11-8: 处理侧边栏标签点击，设置当前活动面板的标签筛选（问题3）。

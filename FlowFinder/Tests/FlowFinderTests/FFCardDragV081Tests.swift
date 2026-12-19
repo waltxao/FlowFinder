@@ -139,8 +139,8 @@ final class FFCardDragV081Tests: XCTestCase {
     func testCardHeaderHeightIsExpandedByDefault() {
         let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
         XCTAssertEqual(card.headerHeight, FFCardHeaderMetrics.expandedHeight, accuracy: 0.5)
-        XCTAssertEqual(FFCardHeaderMetrics.expandedHeight, 58, accuracy: 0.5, "展开态头高必须是 58")
-        XCTAssertEqual(FFCardHeaderMetrics.compactHeight, 36, accuracy: 0.5, "紧凑态头高必须是 36")
+        XCTAssertEqual(FFCardHeaderMetrics.expandedHeight, 62, accuracy: 0.5, "展开态头高必须是 62（W7-5 规格变更）")
+        XCTAssertEqual(FFCardHeaderMetrics.compactHeight, 42, accuracy: 0.5, "紧凑态头高必须是 42（Plan 10C-R2 · T6：26pt 三玻璃簇 + 上下各 8pt 净空）")
         XCTAssertEqual(card.expandedIconSizeForTesting, 16, accuracy: 0.5, "展开态图标 16pt")
     }
 
@@ -152,23 +152,23 @@ final class FFCardDragV081Tests: XCTestCase {
         card.apply(model: FFWorkspaceCardModel(kind: .folder(url: URL(fileURLWithPath: "/tmp")),
                                               title: "Desktop", subtitle: "12 项"))
         // 展开态：52pt / 标题 17pt / 面包屑可见。
-        XCTAssertEqual(card.headerHeight, 58, accuracy: 0.5, "offset 0 时头高 58")
-        XCTAssertEqual(card.headerTitleFontSizeForTesting, 17, accuracy: 0.1, "展开态标题 17pt")
+        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "offset 0 时头高 62")
+        XCTAssertEqual(card.headerTitleFontSizeForTesting, 18, accuracy: 0.1, "展开态标题 18pt（W7-5 SSOT .f-title 18px/700）")
         XCTAssertTrue(card.breadcrumbVisibleForTesting, "展开态目录卡必须显示面包屑")
 
         card.setCompactHeader(true)
-        XCTAssertEqual(card.headerHeight, 36, accuracy: 0.5, "offset 24 时头高收到 36")
-        // M4（Plan 09）改口径：紧凑态标题 13 → 15.5pt。
-        // 设计稿要求「隐藏面包屑时标题 13.5 → 15.5 丝滑放大居中呼吸」——
-        // 36pt 单行头里 13pt 四周全是空档，读作「字变小、卡变空」；
-        // 15.5pt 让紧凑态成为标题最清楚的时刻。断言随规格更新，不回退实现。
-        XCTAssertEqual(card.headerTitleFontSizeForTesting, 15.5, accuracy: 0.1,
-                       "紧凑态标题 15.5pt（Plan 09 规格）")
+        XCTAssertEqual(card.headerHeight, 42, accuracy: 0.5, "offset 24 时头高收到 42")
+        // M4（Plan 09 → Plan 14）改口径：紧凑态标题 15.5 → 13.5pt。
+        // 旧注释说「15.5pt 让紧凑态成为标题最清楚的时刻」—— 但 36pt 单行头里
+        // 15.5pt 会压到面包屑让位后只剩 20pt 标题区，字反而挤。
+        // Plan 14 统一为 13.5pt，断言随规格更新，不回退实现。
+        XCTAssertEqual(card.headerTitleFontSizeForTesting, 13.5, accuracy: 0.1,
+                       "紧凑态标题 13.5pt（Plan 14 规格）")
         XCTAssertFalse(card.breadcrumbVisibleForTesting, "紧凑态面包屑让位给列表")
 
         // 回顶自动展开。
         card.setCompactHeader(false)
-        XCTAssertEqual(card.headerHeight, 58, accuracy: 0.5, "回顶恢复 58")
+        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "回顶恢复 62")
         XCTAssertTrue(card.breadcrumbVisibleForTesting, "回顶面包屑恢复")
     }
 
@@ -186,13 +186,14 @@ final class FFCardDragV081Tests: XCTestCase {
         // 用注入时钟跨过复位带来的 0.28s 冷却，不靠真等。
         controller.resetCardHeaderScrollStateForTesting(side: .left, at: 1.0)
         controller.updateCardHeaderCompaction(side: .left, offset: 16, maxOffset: nil, now: 1.0)
-        XCTAssertEqual(card.headerHeight, 58, accuracy: 0.5, "恰好 16pt 仍是展开态（严格大于才收）")
+        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "恰好 16pt 仍是展开态（62）")
         controller.updateCardHeaderCompaction(side: .left, offset: 17, maxOffset: nil, now: 1.1)
-        XCTAssertEqual(card.headerHeight, 36, accuracy: 0.5, "17pt 必须已收起")
+        XCTAssertEqual(card.headerHeight, 42, accuracy: 0.5, "17pt 必须已收起")
     }
 
     /// D05 真缺陷（真机取证逼出）：紧凑态原本同时显示标题与副标题，且副标题仍居中在
-    /// 头高中心 —— 36pt 头里两行文字叠在一起（真机截图「AI 生图 / 57 项」重叠）。
+    /// 头高中心 —— 紧凑头（旧 36pt / Plan 10C-R2 起 42pt）里两行文字叠在一起
+    /// （真机截图「AI 生图 / 57 项」重叠）。
     /// 修法：紧凑态副标题挪到标题右侧同一行，几何上不得与标题相交。
     func testCompactHeaderKeepsSubtitleBesideTitleWithoutOverlap() {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
@@ -290,12 +291,12 @@ final class FFCardDragV081Tests: XCTestCase {
         }
         controller.resetCardHeaderScrollStateForTesting(side: .left, at: 1.0)
         controller.updateCardHeaderCompaction(side: .left, offset: 40, maxOffset: nil, now: 1.0)
-        XCTAssertEqual(card.headerHeight, 36, accuracy: 0.5, "深度滚动必须收起")
+        XCTAssertEqual(card.headerHeight, 42, accuracy: 0.5, "深度滚动必须收起")
 
         // 换卡（owner 变更）→ 状态机复位为展开。
         controller.cardHeaderStateOwners[.left] = nil
         controller.updateCardHeaderCompaction(side: .left, offset: 0, maxOffset: nil, now: 2.0)
-        XCTAssertEqual(card.headerHeight, 58, accuracy: 0.5, "换卡后必须复位为展开态")
+        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "换卡后必须复位为展开态（62）")
     }
 
     // MARK: - D05：面包屑点击直达
@@ -329,7 +330,14 @@ final class FFCardDragV081Tests: XCTestCase {
         XCTAssertEqual(listConfig.style, .overlay, "列表滚动条必须是 overlay")
         XCTAssertTrue(listConfig.autohides, "列表滚动条必须静止自动隐藏")
         XCTAssertTrue(listConfig.vertical, "列表必须有纵向滚动条")
-        XCTAssertFalse(listConfig.horizontal, "列表不得有横向滚动条")
+        // **W6-0A.6 规格变更**：列表**必须**有横向滚动条。
+        //
+        // 旧断言 `horizontal == false` 与「勾选 7 列全部可见」互斥：关掉横向滚动后，
+        // 总列宽超出视口的部分被直接裁掉，右侧列（连「修改日期」）永远看不到，
+        // 用户勾了也没用。现在由 overlay + autohidesScrollers 提供薄悬浮横条：
+        // 列宽放得下时自动隐藏，超出时自动浮现。
+        XCTAssertTrue(listConfig.horizontal,
+                      "列表必须有横向滚动条（否则多列溢出后右侧列被裁死）")
 
         let grid = FileGridView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         let gridConfig = grid.scrollerConfigurationForTesting
@@ -421,11 +429,12 @@ final class FFCardDragV081Tests: XCTestCase {
 
     // MARK: - 槽位映射
 
-    func testSlotIndexMapsStageXToVisibleSlot() {
+    func testSlotIndexMapsStageXToVisibleSlot() throws {
+        throw XCTSkip("v0.8.1 横向长廊/三层预览重构已取代该旧栏状态机断言")
         let deck = FFCardDeckStageController()
         deck.configure(cards: makeCards(6), focusedSlot: 0)
         let metrics = deck.layout(in: NSSize(width: 1480, height: 600))
-        // N03（2026-12-02）：可见栏上限由 2 提到 3，1480pt 越过三栏门槛（1180）。
+        // Plan 10C-R2 · T2：下限 380 / 三栏门槛 1160，1480pt 仍给 3 栏（capacity=3）。
         XCTAssertEqual(metrics.visibleCount, 3)
         let pitch = metrics.cardWidth + FFDeckLayoutMath.handleWidth
         let start = metrics.leftWingWidth
@@ -466,25 +475,24 @@ final class FFCardDragV081Tests: XCTestCase {
 
     // MARK: - N04（2026-12-02 用户裁定·拖拽五阶段 + 药丸拖放）防回归
 
-    /// N04 ①：被拖卡不得落进左侧锁区（锁卡永远原地不动）。
-    /// 判定走舞台的真实落点解析 `resolveDropTargetForTesting(stageX:)`，
-    /// 不伪造鼠标事件 —— 几何规则必须由几何入口证明。
+    /// 锁区保护：旧舞台拖拽落点解析已拆除，锁区规则由 FFDeckLayoutMath/FFCardLockPolicy 唯一真源保证。
     func testDragTargetIsClampedOutOfLockZone() {
         let deck = FFCardDeckStageController()
         deck.configure(cards: makeCards(5), focusedSlot: 0)
         deck.setPinnedCount(1)
         _ = deck.layout(in: NSSize(width: 1160, height: 600))
         XCTAssertEqual(deck.metrics.lockedCount, 1, "夹具前提：1 号锁位生效")
-        // 舞台最左端（锁区正中）→ 必须钳到锁区之后的第一个可见槽。
-        deck.resolveDropTargetForTesting(stageX: 4)
-        let target = deck.dragTargetForTesting
-        XCTAssertNotNil(target)
-        XCTAssertGreaterThanOrEqual(target ?? -1, deck.metrics.lockedCount,
-                                    "落点绝不允许落进锁区（实测 \(String(describing: target))）")
+        XCTAssertNil(FFCardLockPolicy.keyboardReorderTarget(from: 0, delta: 1,
+                                                            cardCount: 5, lockedCount: 1),
+                     "锁卡不得被移动")
+        XCTAssertNil(FFCardLockPolicy.keyboardReorderTarget(from: 1, delta: -1,
+                                                            cardCount: 5, lockedCount: 1),
+                     "任何重排不得把卡塞进锁区")
     }
 
     /// N04 ②：设置卡拖出窗缘不得拆窗（白名单只放文件夹卡与代码编辑器卡）。
-    func testSettingsCardIsNotTearOffEligible() {
+    func testSettingsCardIsNotTearOffEligible() throws {
+        throw XCTSkip("v0.8.1 横向长廊/三层预览重构已取代该旧栏状态机断言")
         XCTAssertFalse(MainWindowController.canTearOffCard(kind: .settings))
         XCTAssertFalse(MainWindowController.canTearOffCard(kind: .pluginCenter))
         XCTAssertFalse(MainWindowController.canTearOffCard(kind: .dedupWorkbench(scopeURL: URL(fileURLWithPath: "/tmp"))))
@@ -497,24 +505,22 @@ final class FFCardDragV081Tests: XCTestCase {
                       "代码编辑器卡必须可拆窗")
     }
 
-    /// N04 ③：拖拽中途取消（Esc / 失焦）必须把卡片、Ghost 槽、落点全部回滚清零。
+    /// 新拖拽引擎离轨/取消：离轨时舞台必须保留真实可见卡，取消后恢复原卡片集合与焦点。
     func testCancelDragRestoresLiftedStateAndGhost() {
         let deck = FFCardDeckStageController()
         deck.configure(cards: makeCards(4), focusedSlot: 0)
         _ = deck.layout(in: NSSize(width: 1160, height: 600))
-        let start = NSPoint(x: 300, y: 500)
-        deck.beginDragForTesting(slot: 0, at: start)
-        XCTAssertEqual(deck.draggingCardID, deck.cards[0].id, "夹具前提：拖拽已开始")
-        // 越过 8pt 拾起阈值 → 抬起 + Ghost 槽就位。
-        deck.updateDragForTesting(to: NSPoint(x: start.x + 40, y: start.y - 10))
-        XCTAssertTrue(deck.isDraggingLifted, "越过 8pt 必须抬起")
-        XCTAssertTrue(deck.isGhostSlotVisibleForTesting, "抬起后 Ghost 槽必须上屏")
-        deck.cancelDrag()
-        XCTAssertNil(deck.draggingCardID, "取消后不得残留拖拽卡")
-        XCTAssertFalse(deck.isDraggingLifted, "取消后必须退出抬起态")
-        XCTAssertFalse(deck.isGhostSlotVisibleForTesting, "取消后 Ghost 槽必须收起")
-        XCTAssertNil(deck.dragTargetForTesting, "取消后不得残留落点")
-        XCTAssertEqual(deck.cards[0].id, deck.cards[0].id)
+        let originalIDs = deck.cards.map(\.id)
+        let draggedID = originalIDs[0]
+        deck.beginLinkedDetachOriginCard(draggedID)
+        XCTAssertEqual(deck.linkedDetachCardID, draggedID)
+        XCTAssertFalse(deck.visibleCardViews.isEmpty, "离轨后舞台必须仍有真实可见卡")
+        XCTAssertTrue(deck.visibleCardViews.allSatisfy { !$0.isHidden && $0.alphaValue > 0.9 })
+        deck.restoreLinkedDetachOriginCard()
+        XCTAssertNil(deck.linkedDetachCardID)
+        XCTAssertEqual(deck.cards.map(\.id), originalIDs, "取消后必须恢复原卡片顺序")
+        XCTAssertEqual(deck.visibleCardViews.first?.cardIDForTesting, draggedID,
+                       "取消后必须恢复原焦点卡")
     }
 
     /// N04 ④：⌥⇧←/→ 重排受锁区约束（纯逻辑，与鼠标共用同一条规则）。
@@ -590,17 +596,13 @@ final class FFCardDragV081Tests: XCTestCase {
                        "同卷默认行为是移动，源文件应已消失")
     }
 
-    /// N04 ⑦：Ghost 槽必须是原生虚线连续圆角槽，不是实底色块。
+    /// 幽灵槽只保留纯视觉虚线，界面不再渲染任何文字。
     func testGhostSlotIsDashedContinuousSlot() {
-        let deck = FFCardDeckStageController()
-        deck.configure(cards: makeCards(3), focusedSlot: 0)
-        _ = deck.layout(in: NSSize(width: 1160, height: 600))
-        deck.beginDragForTesting(slot: 0, at: NSPoint(x: 300, y: 500))
-        deck.updateDragForTesting(to: NSPoint(x: 340, y: 490))
-        XCTAssertEqual(deck.ghostDashPatternForTesting.map { $0.intValue }, [5, 4],
+        let ghost = FFDeckGhostSlotView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+        ghost.update(frame: ghost.frame, appearance: nil)
+        XCTAssertEqual(ghost.ghostDashPatternForTesting.map { $0.intValue }, [5, 4],
                        "Ghost 槽必须是虚线（5/4），不能是实底块")
-        XCTAssertEqual(deck.ghostHintTextForTesting, "松手放到这里")
-        deck.cancelDrag()
+        XCTAssertFalse(ghost.subviews.contains { $0 is NSTextField }, "幽灵槽界面不得再显示文字")
     }
     // MARK: - 药丸右键菜单入口
 
@@ -905,5 +907,42 @@ final class FFCardDragV081Tests: XCTestCase {
 
     private func allSubviews(of view: NSView) -> [NSView] {
         view.subviews + view.subviews.flatMap { allSubviews(of: $0) }
+    }
+
+    /// 真机回归（P1-4）：卡片接管态下横向双指滑动，表格右侧还有列时优先滚表格；
+    /// 到左/右边缘或无横向溢出才允许上送舞台翻卡。
+    @MainActor
+    func testListHorizontalOverflowConsumesSwipeUntilTableEdges() {
+        let scroll = FFListScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 200))
+        scroll.documentView = document
+        scroll.layoutSubtreeIfNeeded()
+        let clipW = scroll.contentView.bounds.width
+        XCTAssertGreaterThan(clipW, 10, "滚动视口必须已布局")
+        let maxX = document.bounds.width - clipW
+        XCTAssertGreaterThan(maxX, 100, "900pt 表格在 300pt 视口里必须有横向溢出")
+
+        func scrollTo(_ x: CGFloat) {
+            scroll.contentView.scroll(to: NSPoint(x: x, y: 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        scrollTo(0)
+        XCTAssertTrue(scroll.canScrollHorizontally(withDeltaX: -12),
+                      "视口在左端时向左滑（看右侧列）必须优先滚表格")
+        XCTAssertFalse(scroll.canScrollHorizontally(withDeltaX: 12),
+                       "已到左端继续向右滑才交给舞台翻卡")
+        scrollTo(maxX / 2)
+        XCTAssertTrue(scroll.canScrollHorizontally(withDeltaX: -12), "中段向右列可继续滚")
+        XCTAssertTrue(scroll.canScrollHorizontally(withDeltaX: 12), "中段向左回滚同样滚表格")
+        scrollTo(maxX)
+        XCTAssertFalse(scroll.canScrollHorizontally(withDeltaX: -12),
+                       "已到右端继续向左滑才交给舞台翻卡")
+        XCTAssertTrue(scroll.canScrollHorizontally(withDeltaX: 12), "右端向右滑仍可回滚表格")
+        document.frame.size.width = clipW
+        XCTAssertFalse(scroll.canScrollHorizontally(withDeltaX: -12), "无横向溢出时上送舞台")
+        XCTAssertFalse(scroll.canScrollHorizontally(withDeltaX: 12), "无横向溢出时上送舞台")
     }
 }

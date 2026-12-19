@@ -10,6 +10,9 @@ import AppKit
 /// 三张卡各自的构成：渐变壁纸（浅/深/对半）+ 一枚带红黄绿灯的迷你窗口 + 选中态 2pt
 /// 强调色描边。圆角一律 `.continuous`（羊角螺线），与全仓 K01 口径一致。
 struct FFAppearancePreviewPicker: View {
+    /// Plan 10C · T1：强调色响应式真源。切换主题色时本视图必须重算 ——
+    /// 只读静态 `FFAccent.current` 的话，选中卡的 2pt 描边与文字会停在旧色（真机缺陷 A）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     /// 当前选中项。由宿主以 `@State` 持有，改动即写 `ThemeManager`。
     @Binding var selection: AppearanceMode
 
@@ -53,7 +56,10 @@ struct FFAppearancePreviewPicker: View {
                 miniature(for: mode)
                 Text(mode.title)
                     .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color(nsColor: FFAccent.current) : Color.secondary)
+                    // 选中文字用**可读前景**：黄 / 橙 / 绿在浅色纸面上靠 3.0:1 清透档，
+                    // 既不发脏也不丢掉「我选的是黄色」这条语义。
+                    .foregroundStyle(isSelected ? Color(nsColor: accentStore.readableForeground())
+                                                : Color.secondary)
             }
             .contentShape(Rectangle())
         }
@@ -77,7 +83,7 @@ struct FFAppearancePreviewPicker: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(isSelected ? Color(nsColor: FFAccent.current) : Color.primary.opacity(0.12),
+                .strokeBorder(isSelected ? Color(nsColor: accentStore.readableForeground()) : Color.primary.opacity(0.12),
                               lineWidth: isSelected ? Self.selectedBorderWidth : Self.borderWidth)
         )
     }

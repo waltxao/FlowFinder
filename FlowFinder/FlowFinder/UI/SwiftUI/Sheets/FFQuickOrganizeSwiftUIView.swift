@@ -93,6 +93,9 @@ struct FFQuickOrganizePreview: Equatable {
 
 /// E05 · 快捷整理 Sheet（顶部 5 枚预设分段胶囊 + 路由提示条 + Diff 预览 + 确认执行）。
 struct FFQuickOrganizeSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     var preview: FFQuickOrganizePreview
     /// 当前选中的预设（顶部胶囊）。
     @Binding var selectedAction: FFQuickOrganizeAction
@@ -101,7 +104,7 @@ struct FFQuickOrganizeSwiftUIView: View {
     var onCancel: () -> Void = {}
     var onConfirm: () -> Void = {}
 
-    private var accent: Color { Color(nsColor: FFAccent.current) }
+    private var accent: Color { Color(nsColor: accentStore.color) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -120,14 +123,14 @@ struct FFQuickOrganizeSwiftUIView: View {
 
     private var actionBar: some View {
         HStack(spacing: 6) {
-            ForEach(ExpandableDetailsBar.quickOrganizeRules, id: \.action) { rule in
+            ForEach(FFQuickOrganizeCatalog.rules) { rule in
                 Button {
                     selectedAction = rule.action
                     onSelectAction(rule.action)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: rule.isAI ? "sparkles" : "bolt.fill")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                         Text(rule.title)
                             .font(.system(size: 11, weight: .medium))
                     }
@@ -151,7 +154,7 @@ struct FFQuickOrganizeSwiftUIView: View {
     private var banner: some View {
         HStack(spacing: 6) {
             Image(systemName: preview.outcome.isBlocked ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 11))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(preview.outcome.isBlocked ? Color.orange : Color.secondary)
             Text(preview.outcome.banner)
                 .font(.system(size: 11))
@@ -175,8 +178,8 @@ struct FFQuickOrganizeSwiftUIView: View {
                             .truncationMode(.middle)
                             .frame(width: 240, alignment: .leading)
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
                         Text(row.target)
                             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                             .lineLimit(1)
@@ -215,8 +218,8 @@ struct FFQuickOrganizeSwiftUIView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Text("执行后可 ⌘Z 一次撤销整批")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Button("取消", action: onCancel)
                 .keyboardShortcut(.cancelAction)
@@ -229,14 +232,14 @@ struct FFQuickOrganizeSwiftUIView: View {
     }
 }
 
-// MARK: - 弹出壳（FFModalSheet + NSHostingView）
+// MARK: - 弹出壳（FFGlassSheetHost + NSHostingView）
 
 /// E05 · 快捷整理的 SwiftUI 弹出壳。
 ///
-/// 为什么要继承 `FFModalSheet` 而不是自己造窗口：sheet 的圆角、遮罩、Esc 取消、
+/// 为什么要继承玻璃面板基类而不是自己造窗口：sheet 的圆角、遮罩、Esc 取消、
 /// 与主窗的模态绑定都在基类里，重写一遍只会多一套会漂移的几何。
 /// 这里只负责把 SwiftUI 内容塞进 body，并在切换预设时重算 preview。
-final class FFQuickOrganizeSheet: FFModalSheet {
+final class FFQuickOrganizeSheet: FFGlassSheetHost {
 
     var onExecute: ((FFOrganizePlanDiff, String) -> Void)?
 
@@ -244,7 +247,15 @@ final class FFQuickOrganizeSheet: FFModalSheet {
     private var diff: FFOrganizePlanDiff
     private var action: FFQuickOrganizeAction
     private var preview: FFQuickOrganizePreview
-    private var host: NSHostingView<FFQuickOrganizeSwiftUIView>?
+    /// Plan 10C-R3 · D1：宿主类型固定为「读盒子的视图」，只在 installContent 建一次。
+    private var host: NSHostingView<FFHostingBoxView<FFQuickOrganizeSwiftUIView>>?
+    /// 预览内容的持久盒（`switchAction` 重算后只写这里）。
+    private let box = FFHostingContentBox<FFQuickOrganizeSwiftUIView>(FFQuickOrganizeSwiftUIView(
+        preview: FFQuickOrganizePreview(action: .byFileType, outcome: .local, rows: [], skipped: []),
+        selectedAction: .constant(.byFileType),
+        onSelectAction: { _ in },
+        onCancel: {},
+        onConfirm: {}))
     private var selectedActionState: FFQuickOrganizeAction
 
     /// 重算计划的闭包：由 MainWindowController 注入（复用 `FFQuickOrganizeRouter`）。
@@ -263,7 +274,7 @@ final class FFQuickOrganizeSheet: FFModalSheet {
         let box = FFClosureBox()
         super.init(title: "快捷整理 — " + (directory as NSString).lastPathComponent,
                    bodyView: body,
-                   primaryButton: ("确认执行", .default),
+                   primaryButton: (title: "确认执行", isDestructive: false),
                    secondaryButton: "取消",
                    primaryAction: { box.closure?() })
         box.closure = { [weak self] in self?.execute() }
@@ -275,8 +286,9 @@ final class FFQuickOrganizeSheet: FFModalSheet {
     }
 
     private func installContent(in body: NSView) {
-        let view = makeView()
-        let hosting = NSHostingView(rootView: view)
+        // Plan 10C-R3 · D1：唯一一次构造根视图；之后刷新只写 box.content。
+        box.content = makeView()
+        let hosting = NSHostingView(rootView: FFHostingBoxView(box: box))
         hosting.translatesAutoresizingMaskIntoConstraints = false
         hosting.sizingOptions = []
         hosting.safeAreaRegions = []
@@ -322,7 +334,8 @@ final class FFQuickOrganizeSheet: FFModalSheet {
                     rows: [],
                     skipped: []);
             }
-            self.host?.rootView = self.makeView()
+            // Plan 10C-R3 · D1：重算完只写盒子（旧实现在这里重灌整棵 rootView）。
+            self.box.content = self.makeView()
         }
     }
 

@@ -919,8 +919,11 @@ extension MainWindowController {
     }
 
     /// 底坞当前缩略图路径（T00a 防串行断言）。
+    ///
+    /// Wave 1：全窗只有一份 model，`slot` 参数保留只为不动既有 QA 调用点。
     func dockThumbnailPathsForQA(slot: Int) -> [String] {
-        detailsBar(slot: slot)?.unifiedModelForTesting.selectedThumbnailPaths ?? []
+        _ = slot
+        return windowDockCoordinator.model.payload.selectedThumbnailPaths
     }
 
     /// 卡头当前是否处于 36pt 紧凑态（T00b 复位断言）。

@@ -89,6 +89,13 @@ class MainMenu {
                          keyEquivalent: "s")
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "关闭标签页", action: #selector(MainWindowController.menuCloseTab(_:)), keyEquivalent: "w")
+        // Plan 10C-R2 · 2.5：⌘⇧T 撤销关闭最近卡片栈（上限 20）。
+        // ⌘T 已被「新建标签页」占用，⌘⇧T 此前全仓无占用；选择器在
+        // `MainWindowController+CardGroupShortcuts.swift` 里（关联对象存栈，不改本文件状态）。
+        let reopenCard = fileMenu.addItem(withTitle: "打开最近关闭的卡片",
+                                          action: #selector(MainWindowController.menuReopenLastClosedCard(_:)),
+                                          keyEquivalent: "t")
+        reopenCard.keyEquivalentModifierMask = [.command, .shift]
         let closeWindow = fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         closeWindow.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(.separator())

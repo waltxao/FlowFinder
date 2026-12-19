@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Plan 10A · T4：全应用磁盘可用空间的唯一出口（≤ 90 行硬上限）。
 ///
@@ -49,22 +50,63 @@ enum FFDiskSpaceProvider {
         lock.lock()
         entries[identity] = Entry(snapshot: value, storedAt: Date())
         lock.unlock()
+        // Plan 10B-Fix · T4：新快照落库 → 主线程广播（侧栏 / 底坞 / 新建卡同源刷新）。
+        // 只在**真的读到新值**时发：缓存命中不发，避免目录反复刷新时通知风暴。
+        if Thread.isMainThread {
+            NotificationCenter.default.post(name: didUpdateNotification, object: nil)
+        } else {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: didUpdateNotification, object: nil)
+            }
+        }
         return value
     }
 
-    /// 真实读数（volumeAvailableCapacityForImportantUsage 是系统真源）。
+    /// 容量回退纯逻辑：important > 0 优先 → volumeAvailableCapacity → statfs。
+    static func resolve(important: Int64?, opportunistic: Int64?, available: Int64?,
+                        total: Int64?, statfsAvailable: Int64, statfsTotal: Int64) -> Snapshot? {
+        var chosen: Int64 = 0
+        if let important, important > 0 { chosen = important }
+        else if let available, available > 0 { chosen = available }
+        else if statfsAvailable > 0 { chosen = statfsAvailable }
+        else if let opportunistic, opportunistic > 0 { chosen = opportunistic }
+        let finalTotal = max(total ?? 0, statfsTotal)
+        guard chosen > 0 || finalTotal > 0 else { return nil }
+        return Snapshot(available: chosen, total: finalTotal)
+    }
+
+    /// 真实读数：APFS 优先 important，FAT32/exFAT/DMG/网络卷回退 available 与 statfs。
     static func read(path: String) -> Snapshot? {
         let url = URL(fileURLWithPath: path)
-        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]
-        guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
-        let available = values.volumeAvailableCapacityForImportantUsage ?? 0
-        let total = Int64(values.volumeTotalCapacity ?? 0)
-        guard available > 0 || total > 0 else { return nil }
-        return Snapshot(available: available, total: total)
+        let keys: Set<URLResourceKey> = [
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityForOpportunisticUsageKey,
+            .volumeAvailableCapacityKey,
+            .volumeTotalCapacityKey,
+        ]
+        let values = try? url.resourceValues(forKeys: keys)
+        var st = statfs()
+        let statOK = path.withCString { statfs($0, &st) } == 0
+        let fsAvailable = statOK ? Int64(st.f_bavail) * Int64(st.f_bsize) : 0
+        let fsTotal = statOK ? Int64(st.f_blocks) * Int64(st.f_bsize) : 0
+        return resolve(important: values?.volumeAvailableCapacityForImportantUsage,
+                       opportunistic: values?.volumeAvailableCapacityForOpportunisticUsage,
+                       available: values?.volumeAvailableCapacity.map(Int64.init),
+                       total: values?.volumeTotalCapacity.map(Int64.init),
+                       statfsAvailable: fsAvailable,
+                       statfsTotal: fsTotal)
     }
 
     /// 卷挂载/卸载后清缓存（否则拔盘再插会沿用旧读数）。
     static func invalidateAll() { lock.lock(); entries.removeAll(); lock.unlock() }
+
+    /// Plan 10B-Fix · T4：**快照更新广播**。
+    ///
+    /// 真实缺陷（真机截图实锤）：同一块盘，侧栏写 `64.0 GB 可用`、底坞写 `65.6 GB`。
+    /// 根因不是算法不一致（两处都走本 Provider），而是**刷新时机不一致** —— 侧栏每轮
+    /// 目录刷新都重读，底坞只在 `updateStatus` 被调用时读一次，于是底坞停在上一轮的缓存。
+    /// 现在只要某个卷的快照落库，就在主线程广播一次，侧栏与底坞共同监听、同时刷新。
+    static let didUpdateNotification = Notification.Name("FFDiskSpaceDidUpdate")
 
     /// 测试钩子：当前缓存条目数。
     static var cachedCountForTesting: Int { lock.lock(); defer { lock.unlock() }; return entries.count }

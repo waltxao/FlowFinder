@@ -76,7 +76,7 @@ enum FFDesignTokens {
 
     // MARK: - 模态
 
-    /// 所有模态 sheet 共用的几何口径（与 `FFModalSheet` / `FFChoiceSheet` 同源）。
+    /// 所有模态 sheet 共用的几何口径（与玻璃弹窗底座同源）。
     enum Modal {
         /// sheet 默认宽度。
         static let width: CGFloat = 420

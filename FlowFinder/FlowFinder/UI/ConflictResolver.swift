@@ -33,6 +33,11 @@ enum ConflictResolver {
     ///   - destDir: 目标目录绝对路径
     ///   - window: 弹窗依附窗口（当前 runModal 为 app-modal，暂不使用，保留参数便于后续改为 sheet）
     /// - Returns: 冲突处理计划（替换/无冲突进 normalSrcs；保留两者进 keepBoth；跳过直接剔除）
+    /// 解析冲突并返回处理计划。
+    ///
+    /// **非** `@MainActor`：调用方（`PaneState` 的后台复制队列等）在全局队列上跑，
+    /// 加隔离会把整条复制/移动链拖进主线程。弹窗呈现由 `FFGlassModalPanel`
+    /// 在内部保证主线程（`NSApp.runModal` 本身要求主线程，调用方已在主线程路径上）。
     static func resolveConflicts(srcPaths: [String], destDir: String, window: NSWindow?) -> Plan {
         var normal: [String] = []
         var keepBoth: [(src: String, dstName: String)] = []
@@ -97,61 +102,78 @@ enum ConflictResolver {
         }
     }
 
-    /// 冲突弹窗（三按钮 + "应用于所有冲突"复选框）。
+    /// 冲突弹窗（三按钮 + 「应用于所有冲突」复选框）。
     ///
-    /// N07（2026-12-02）：从 `NSAlert` 换成自绘 `FFChoiceSheet`。
-    /// 同一个应用里原本并存两种弹窗外观 —— NSAlert 的系统灰底与其余 sheet 的
-    /// 连续曲率圆角，冲突框是唯一还留着系统脸的。换成 `FFChoiceSheet` 后
-    /// header/body/footer、12pt 连续曲率、按钮高 24 间距 8 与其余 sheet 同源。
+    /// Wave 4B · W4B-1.1：从旧的选择表壳（实心圆角）迁入 L1 `FFGlassDialog`。
     ///
-    /// 模态方式仍是**同步 runModal**：`resolveConflicts` 的 6 个调用点
+    /// **仍是同步 `runModal`**：`resolveConflicts` 的 6 个调用点
     /// （FileListView / FileGridView / PaneState / PillDrop / MenuActions ×2）
     /// 全部依赖同步返回，改异步会连带把整条复制/移动链改成回调式。
-    private static func presentConflictDialog(name: String, window: NSWindow?, applyToAll: inout Bool) -> ConflictResolution {
-        // 按钮顺序沿用 FFConflictPolicy.buttonOrder（首个=默认=跳过，末个=危险=替换），
-        // 语义与旧的 NSAlert 完全一致，只换外观。
+    /// 因此这里与 `MoveConfirmation` 同一方案：`FFGlassModalPanel` 承载自绘玻璃面板，
+    /// 借 `NSApp.runModal(for:)` 提供同步等待语义，但**外观完全由我们的视图决定**。
+    ///
+    /// 作用域说明：冲突发生在「目标目录卡」里，但同步模态面板没有卡片级宿主可用
+    /// （面板是独立 window）。因此这里走独立面板而非 `.card(...)` ——
+    /// 这是同步签名的必然代价，已在汇报中列为已知取舍。
+    private static func presentConflictDialog(name: String,
+                                              window: NSWindow?,
+                                              applyToAll: inout Bool) -> ConflictResolution {
         let titles: [ConflictResolution: String] = [
             .skip: "跳过",
             .keepBoth: "保留两者",
             .replace: "替换…",
         ]
-        let responses: [NSApplication.ModalResponse] = [
-            .alertFirstButtonReturn, .alertSecondButtonReturn, .alertThirdButtonReturn,
-        ]
-        var actions: [FFChoiceSheetAction] = []
-        for (index, resolution) in FFConflictPolicy.buttonOrder.enumerated() {
-            let isDefault = index == 0
-            let isCancel = resolution == FFConflictPolicy.defaultDecision
-            actions.append(FFChoiceSheetAction(
-                title: titles[resolution] ?? "继续",
-                style: resolution == .replace ? .destructive : (isDefault ? .default : .plain),
-                response: responses[min(index, responses.count - 1)],
-                isDefault: isDefault,
-                isCancel: isCancel
-            ))
-        }
+        // 按钮顺序沿用 `FFConflictPolicy.buttonOrder`：首个 = 默认 = 跳过、末个 = 危险 = 替换。
+        let resolutionList = FFConflictPolicy.buttonOrder
+        let applyDraft = FFGlassToggleDraft(false)
 
-        // "应用于所有冲突"复选框
-        let checkbox = NSButton(checkboxWithTitle: "应用于所有冲突", target: nil, action: nil)
-        checkbox.translatesAutoresizingMaskIntoConstraints = false
-        checkbox.setAccessibilityLabel("应用于所有冲突")
-
-        let sheet = FFChoiceSheet(
-            title: "“\(name)”已存在",
+        var model = FFGlassDialogModel(
+            title: "「\(name)」已存在",
             message: "目标位置已存在同名文件。您想要如何处理？",
-            accessoryView: checkbox,
-            actions: actions
-        )
-        _ = window // app-modal runModal：不挂 sheet，避免与宿主窗口的 sheet 会话互锁
-
-        let response = sheet.runModal()
-        applyToAll = checkbox.state == .on
-
-        // 按下标回推：runModal 返回的 ModalResponse 即按钮声明的 response。
-        for (index, resolution) in FFConflictPolicy.buttonOrder.enumerated()
-        where responses[min(index, responses.count - 1)] == response {
-            return resolution
+            iconSymbol: "doc.on.doc.fill")
+        model.accessoryToggle = (applyDraft.binding, label: "应用于所有冲突")
+        model.buttons = resolutionList.map { resolution in
+            let title = titles[resolution] ?? "继续"
+            switch resolution {
+            case .replace: return .destructive(title) { }
+            default: return FFGlassDialogButton(title: title, role: .secondary) { }
+            }
         }
-        return FFConflictPolicy.defaultDecision
+
+        // 测试模式：拦截器直接给按钮下标，不进模态循环（否则 xctest 卡死）。
+        // `presenter.testInterceptor` 是 `@MainActor` 属性；本方法的调用方若已在主线程
+        // （AppKit 事件 / 拖放回调都是），`assumeIsolated` 直接通过；若有后台调用方，
+        // 说明它在不该弹窗的线程上，此时跳过拦截、走下面的真实模态（仍要求主线程）。
+        let intercepted: Int?? = Thread.isMainThread
+            ? MainActor.assumeIsolated {
+                guard let interceptor = FFGlassDialogPresenter.shared.testInterceptor else { return nil }
+                return .some(interceptor(model, resolvedConflictScope()))
+              }
+            : nil
+        if let index = intercepted {
+            applyToAll = applyDraft.value
+            guard let index, resolutionList.indices.contains(index) else {
+                return FFConflictPolicy.defaultDecision
+            }
+            return resolutionList[index]
+        }
+
+        let panel = FFGlassModalPanel(model: model)
+        if let window {
+            let frame = window.frame
+            let size = panel.frame.size
+            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2,
+                                         y: frame.midY - size.height / 2))
+        }
+        let index = FFGlassModalResult.buttonIndex(from: NSApp.runModal(for: panel))
+        applyToAll = applyDraft.value
+        guard let index, resolutionList.indices.contains(index) else {
+            // Esc / 关闭 = 取消，回落到策略默认值（跳过）。
+            return FFConflictPolicy.defaultDecision
+        }
+        return resolutionList[index]
     }
+
+    /// 冲突弹窗的作用域（同步面板没有卡片宿主，恒为窗口级）。
+    static func resolvedConflictScope() -> FFGlassDialogScope { .window }
 }

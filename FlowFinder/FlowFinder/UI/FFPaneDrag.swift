@@ -214,6 +214,8 @@ final class FFPaneDragController {
         case press
     }
     private var mode: Mode = .none
+    var modeIsNoneForTesting: Bool { mode == .none }
+    var isWindowDraggingForTesting: Bool { mode == .windowDrag }
 
     // 窗口拖动
     private var startScreenPoint: NSPoint = .zero
@@ -354,13 +356,6 @@ final class FFPaneDragController {
         pressedCard = nil
     }
 
-    /// 窗口拖动优先走系统 `performDrag(with:)`：服务端合并移动事件，
-    /// 避免逐事件 `setFrameOrigin` 在透明/模糊窗口上反复重合成。
-    /// `FF_NATIVE_WINDOW_DRAG=0` 可回退到 60Hz 合并的自管拖动。
-    private var useNativeWindowDrag: Bool {
-        ProcessInfo.processInfo.environment["FF_NATIVE_WINDOW_DRAG"] != "0"
-    }
-
     // MARK: 事件
 
     /// 一次 mouseDown 的判定：**全部走决策表**，不再有散落的 if。
@@ -423,19 +418,14 @@ final class FFPaneDragController {
                 FFDebug.log("[WINDOWCHROME] 窗缘 6pt 死区放行 point=\(point)")
                 return event
             }
-            if useNativeWindowDrag {
-                mode = .none
-                // 系统接管整个拖动循环（含 mouseUp/窗口移动合并）。
-                // 这里同步调用，返回时本次拖动已结束。
-                window.performDrag(with: event)
-                return nil
-            }
+            // 严禁在本地事件监视器回调内同步调用 window.performDrag(with:)：
+            // 那会在 monitor 栈内进入 AppKit 模态拖动循环，重入本应用多个本地监视器并卡死。
+            // 默认统一走非模态自管拖动（60Hz windowFrameScheduler，仅 setFrameOrigin）。
             mode = .windowDrag
             dragOwner = owner
             didExceedThreshold = false
             startScreenPoint = window.convertPoint(toScreen: point)
             startWindowOrigin = window.frame.origin
-            windowFrameScheduler.start()
             // 同样不消费：保住鼠标归属，mouseUp 才会回来（见 .tab 分支的说明）
             return event
 
@@ -483,13 +473,16 @@ final class FFPaneDragController {
             let now = event.locationInWindow
             let nowScreen = window.convertPoint(toScreen: now)
             latestPointer = nowScreen
-            windowFrameScheduler.update(nowScreen)
             if !didExceedThreshold {
                 let dx = nowScreen.x - startScreenPoint.x
                 let dy = nowScreen.y - startScreenPoint.y
                 guard hypot(dx, dy) > FFPaneDrag.threshold else { return nil }
                 didExceedThreshold = true
+                windowFrameScheduler.update(nowScreen)
+                windowFrameScheduler.start()
+                return nil
             }
+            windowFrameScheduler.update(nowScreen)
             return nil
         case .press:
             // 按压反馈期间不干预拖动（列表内部的拖拽、框选都要正常）

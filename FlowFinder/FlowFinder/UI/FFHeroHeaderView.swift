@@ -91,11 +91,30 @@ final class FFHeroHeaderView: NSView {
         setAccessibilityElement(false)
         titleLabel.setAccessibilityLabel("当前文件夹")
 
+        // 左右内衬刻意用 `.defaultHigh`（750）而不是 required（1000）。
+        //
+        // 为什么：卡片包裹视图在**离屏首帧**宽度为 0（`FFCardWrapperView` 的
+        // autoresizing 约束给出 `width == 0`），而 content 里的标题 / 面包屑 /
+        // 按钮簇各自有固有宽度。两条 required 的 ±14pt 内衬与那些固有宽度
+        // 在 0 宽下互斥 —— 每帧都会记一条 `Conflicting constraints detected`，
+        // 全量测试能刷出十万条以上（把真正的布局异常淹掉）。
+        //
+        // 750 低于 content 的 content-compression-resistance（也是 750 起，
+        // 文字类控件常被抬到 751+），因此：
+        //   · 正常宽度下内衬照常生效，视觉零变化；
+        //   · 0 宽 / 极窄时内衬让步，冲突消失。
+        // 严禁改成 `.fittingSize` 或直接删除 —— 那会让卡头在真机上贴死左右边沿。
+        let leading = content.leadingAnchor.constraint(
+            equalTo: leadingAnchor,
+            constant: CGFloat(FFR1HeroMetrics.horizontalPadding))
+        leading.priority = .defaultHigh
+        let trailing = content.trailingAnchor.constraint(
+            equalTo: trailingAnchor,
+            constant: -CGFloat(FFR1HeroMetrics.horizontalPadding))
+        trailing.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor,
-                                             constant: CGFloat(FFR1HeroMetrics.horizontalPadding)),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor,
-                                              constant: -CGFloat(FFR1HeroMetrics.horizontalPadding)),
+            leading,
+            trailing,
             content.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }

@@ -33,12 +33,12 @@ enum FFWindowFactory {
         // 自检必须关掉：派生窗口若再跑拖拽自检，会无限递归创建窗口。
         let controller = MainWindowController(startsWithSinglePane: true,
                                               showImmediately: false,
-                                              runsSelfTests: false)
+                                              runsSelfTests: false,
+                                              skipInitialDirectories: true)
         controller.leftTabsStore?.replaceAll([session])
         controller.refreshTabStrip(side: .left)
-        if !settings.sidebarVisible {
-            controller.setSidebarVisible(false, animated: false)
-        }
+        // 独立单卡窗始终收起侧边栏，让单卡占据完整 Card Deck 舞台。
+        controller.setSidebarVisible(false, animated: false)
         if let size = settings.frameSize, let window = controller.window {
             var frame = window.frame
             frame.size = size
@@ -48,6 +48,10 @@ enum FFWindowFactory {
             window.setFrameOrigin(NSPoint(x: point.x - 60, y: point.y - 60))
         }
         controller.loadActiveTab(side: .left)
+        controller.syncDeckCards()
+        controller.relayoutCardDeck()
+        controller.applyDeckTakeover()
+        controller.refreshPillRail()
         // D04：标记为「拆出来的单栏窗」。只有它会在拖动结束时探测是否落进
         // 别的窗口的吸附命中区（普通新窗口拖过去不该被吞掉）。
         controller.isDetachedWindow = true

@@ -41,9 +41,33 @@ final class FFDedupThumbnailLoader: ObservableObject {
             .map { String($0) }
     }
 
+    /// 文本类文件的图标回填（本加载器自己的去重队列）。
+    ///
+    /// 文本文件没有 QuickLook 缩略图，只能拿工作区图标；而工作区图标是同步查询，
+    /// 所以这里同样走 `ThumbnailManager` 的后台队列，回填后写进 `images`。
+    private func requestTextIcon(for path: String, size: CGFloat) {
+        guard !inflight.contains(path) else { return }
+        inflight.insert(path)
+        ThumbnailManager.shared.fetchWorkspaceIcon(for: path, pointSize: size) { [weak self] icon in
+            guard let self else { return }
+            self.inflight.remove(path)
+            if let icon { self.images[path] = icon }
+        }
+    }
+
     func image(for path: String, size: CGFloat = 64) -> NSImage? {
-        // S07：文本类文件不走 QuickLook（它只会回一张白纸），直接用系统文件图标。
-        if Self.isTextLike(path) { return NSWorkspace.shared.icon(forFile: path) }
+        // Wave 2 · W2-B2：本加载器**只在主线程被调用**（SwiftUI 取值路径），
+        // 因此这里绝不能直接调 `NSWorkspace.shared.icon(forFile:)` ——
+        // 那是同步 LaunchServices 查询，外置卷上单次可达数十毫秒。
+        // 统一改走 `ThumbnailManager`：缓存命中即刻返回，未命中返回 nil 并由
+        // `requestTextIcon` 在后台取回后再交给调用方（下一帧自然拿到）。
+        if Self.isTextLike(path) {
+            if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: size) {
+                return cached
+            }
+            requestTextIcon(for: path, size: size)
+            return nil
+        }
         if let hit = images[path] { return hit }
         guard !inflight.contains(path) else { return nil }
         inflight.insert(path)
@@ -55,8 +79,13 @@ final class FFDedupThumbnailLoader: ObservableObject {
             if let image {
                 self.images[key] = image
             } else {
-                // 无缩略图（普通文档）时回退系统文件图标，避免一行空白。
-                self.images[key] = NSWorkspace.shared.icon(forFile: key)
+                // 无缩略图（普通文档）时回退工作区图标，避免一行空白。
+                // Wave 2 · W2-B2：回退同样走 `ThumbnailManager`（后台队列 + 内存缓存），
+                // 不在缩略图回调里再补一次同步 LaunchServices 查询。
+                ThumbnailManager.shared.fetchWorkspaceIcon(for: key, pointSize: size) { [weak self] icon in
+                    guard let self, let icon else { return }
+                    self.images[key] = icon
+                }
             }
         }
         return nil

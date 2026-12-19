@@ -34,50 +34,33 @@ enum FFCardOptics {
     // MARK: - Layer 0 · 阴影
 
     /// Contact：贴地的一层，只负责「卡片落在画布上」这条边界。
+    ///
+    /// Plan 10B-Fix · T2：参数**全部**改由 4 级海拔阶梯给出（`.panel` = L1 静态面板，
+    /// `.focused` = L2 焦点/抬升）。旧实现是六套互相打架的手写值，浅色里还混着纯黑。
+    /// 窗口失焦时整卡光学衰减：不透明度 × 0.6，避免失焦卡仍比焦点卡更"重"。
     static func contact(_ t: Traits) -> ShadowSpec {
-        let color = t.isDark ? NSColor.black : FFDesign.Color.srgb(0.059, 0.090, 0.165, alpha: 1)
-        if !t.isWindowActive {
-            return ShadowSpec(color: color, opacity: t.isDark ? 0.34 : 0.05,
-                              radius: t.isDark ? 3 : 2, offset: CGSize(width: 0, height: -1))
-        }
-        if t.isLifted {
-            return ShadowSpec(color: color, opacity: t.isDark ? 0.65 : 0.12,
-                              radius: t.isDark ? 6 : 5, offset: CGSize(width: 0, height: t.isDark ? -3 : -2))
-        }
-        if t.isFocused {
-            return ShadowSpec(color: color, opacity: t.isDark ? 0.55 : 0.10,
-                              radius: t.isDark ? 4 : 3, offset: CGSize(width: 0, height: t.isDark ? -1.5 : -1))
-        }
-        return ShadowSpec(color: color, opacity: t.isDark ? 0.36 : 0.06,
-                          radius: t.isDark ? 3 : 2, offset: CGSize(width: 0, height: t.isDark ? -1 : -0.5))
+        let level: Elevation = (t.isFocused || t.isLifted) ? .focused : .panel
+        var spec = contact(level, isDark: t.isDark)
+        if !t.isWindowActive { spec.opacity *= 0.6 }
+        return spec
     }
 
     /// Ambient：大半径的弥散层，只负责「卡片悬多高」。
     static func ambient(_ t: Traits) -> ShadowSpec {
-        let color = t.isDark ? NSColor.black : FFDesign.Color.srgb(0.059, 0.090, 0.165, alpha: 1)
-        if !t.isWindowActive {
-            return ShadowSpec(color: color, opacity: t.isDark ? 0.35 : 0.08,
-                              radius: t.isDark ? 18 : 14, offset: CGSize(width: 0, height: t.isDark ? -7 : -5))
-        }
-        if t.isLifted {
-            return ShadowSpec(color: color, opacity: t.isDark ? 0.72 : 0.22,
-                              radius: t.isDark ? 38 : 32, offset: CGSize(width: 0, height: t.isDark ? -20 : -16))
-        }
-        if t.isFocused {
-            return ShadowSpec(color: color, opacity: t.isDark ? 0.58 : 0.14,
-                              radius: t.isDark ? 28 : 20, offset: CGSize(width: 0, height: t.isDark ? -12 : -8))
-        }
-        return ShadowSpec(color: color, opacity: t.isDark ? 0.34 : 0.07,
-                          radius: t.isDark ? 14 : 11, offset: CGSize(width: 0, height: t.isDark ? -6 : -4))
+        let level: Elevation = (t.isFocused || t.isLifted) ? .focused : .panel
+        var spec = ambient(level, isDark: t.isDark)
+        if !t.isWindowActive { spec.opacity *= 0.6 }
+        return spec
     }
 
-    /// Aura：只有「焦点 + 窗口是 key + 没开增强对比」才外散射主色。
+    /// Aura：**Plan 10B-Fix · T2 起恒为 nil（整层关闭）**。
+    ///
+    /// 真机根因：焦点卡在浅色白纸上叠一圈主色外散射，等于在白卡外侧糊一圈脏黄／
+    /// 脏蓝光晕（黄色 #FFD60A 强调色下最刺眼，4× 放大看是一圈发灰的雾）。
+    /// 计划硬规范：焦点卡改靠 **L2 抬升影 + 1pt 可读强调色描边** 区分，不再发光。
     /// 返回 nil 表示这一层必须整体关掉（shadowOpacity = 0），不是画一层透明影。
     static func aura(_ t: Traits, accent: NSColor) -> ShadowSpec? {
-        guard t.isFocused, t.isWindowActive, !t.increaseContrast else { return nil }
-        let opacity: Float = t.isLifted ? (t.isDark ? 0.34 : 0.22) : (t.isDark ? 0.24 : 0.14)
-        let radius: CGFloat = t.isLifted ? (t.isDark ? 22 : 18) : (t.isDark ? 18 : 14)
-        return ShadowSpec(color: accent, opacity: opacity, radius: radius, offset: .zero)
+        nil
     }
 
     // MARK: - Layer 1 · 纸面梯度
@@ -166,8 +149,15 @@ enum FFCardOptics {
             if t.increaseContrast {
                 return (accent.withAlphaComponent(0.85), 1.5)
             }
-            return (accent.withAlphaComponent(t.isDark ? 0.46 : 0.36),
-                    FFGlassMetrics.focusBorderWidth)
+            // Plan 10C · T2：焦点描边改用**可读前景**色 + 提亮透明度。
+            //
+            // 旧实现拿裸 `accent` 乘 0.36 透明度：黄色 `#FFD60A` 在白纸上本就只有
+            // 约 1.4:1，再乘 0.36 后约 1.08:1 —— 4× 放大才能看见一条淡黄，
+            // 正常观看距离完全读作「没有焦点框」。
+            // 现在：可读前景色（预设色表 / 3.0:1 收敛）保证色相清透，
+            // 透明度按外观给 0.62 / 0.58，线宽 1.5pt —— 一眼就能看出哪张卡在焦点。
+            return (accent.withAlphaComponent(t.isDark ? 0.58 : 0.62),
+                    FFCardOptics.focusedBorderWidth)
         }
         // 降透明：非焦点卡也画 1pt 实体边界（设计稿 §四.3），否则无阴影无边界时卡片
         // 与画布糊成一片。
@@ -178,10 +168,17 @@ enum FFCardOptics {
             return (solid, 1.0)
         }
         let color = t.isDark
-            ? NSColor.white.withAlphaComponent(0.09)
-            : FFDesign.Color.srgb(0.059, 0.090, 0.165, alpha: 0.10)
+            ? NSColor.white.withAlphaComponent(0.07)
+            : FFDesign.Color.srgb(0.059, 0.090, 0.165, alpha: 0.07)
         return (color, FFGlassMetrics.hairlineWidth)
     }
+
+    /// 焦点描边的线宽（Plan 10C · T2 由 1.0 提到 1.5）。
+    ///
+    /// 1.0pt 在 Retina 上只有 2 个物理像素，浅色 + 黄/粉强调色下会被纸面的顶光微光
+    /// 完全吃掉；1.5pt 是「能看清但不当成选中态粗框」的那一档，与 Finder 侧栏选中环
+    /// 的视觉重量对齐。
+    static let focusedBorderWidth: CGFloat = 1.5
 
     /// 状态切换的动画时长：reduceMotion 时 0s（不播过渡，直接落值）。
     static func transitionDuration(_ t: Traits) -> CFTimeInterval { t.reduceMotion ? 0 : 0.18 }
@@ -189,6 +186,110 @@ enum FFCardOptics {
     /// 统一出口：给定 bounds 与状态，返回三层阴影的 shadowPath。
     static func shadowPath(in bounds: CGRect) -> CGPath {
         FFContinuousCornerPath.cgPath(in: bounds, cornerRadius: FFCardSurface.cornerRadius)
+    }
+
+    // MARK: - Plan 10B-Fix · T2 · 全仓唯一 4 级海拔阶梯
+
+    /// 全仓唯一阴影色温。
+    ///
+    /// 浅色 = 冷蓝灰 `srgb(15/255, 23/255, 42/255)`（**零纯黑**：纯黑投在白纸上偏灰脏，
+    /// 4× 放大是一块灰斑）；深色 = `.black`（深色画布上纯黑才读作「暗」，带蓝反而发灰）。
+    static func inkColor(isDark: Bool) -> NSColor {
+        isDark ? .black : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 1)
+    }
+
+    /// 海拔档位。**唯一光源**：正上方 12 点钟柔顶光 —— AppKit `offset.height` 一律为负
+    /// （层坐标 y 向上，负偏移才是「影往下」），SwiftUI 侧对应 `y` 为正。
+    enum Elevation: Int, CaseIterable {
+        /// L0 · 画布（窗口 `.hudWindow`），不投影。
+        case canvas
+        /// L1 · 静态面板：侧栏悬浮卡、非焦点工作区卡、底层堆叠卡。
+        case panel
+        /// L2 · 焦点/抬升：焦点工作区卡、顶栏玻璃胶囊。
+        case focused
+        /// L3 · 悬浮浮层：底坞药丸/展开卡、顶栏搜索下拉、气泡菜单、终端抽屉。
+        case floating
+
+        /// 浅色 / 深色下的 (alpha 浅, alpha 深)。
+        var contactAlpha: (light: Float, dark: Float) {
+            switch self {
+            case .canvas: return (0, 0)
+            case .panel: return (0.035, 0.22)
+            case .focused: return (0.08, 0.42)
+            case .floating: return (0.10, 0.46)
+            }
+        }
+
+        var ambientAlpha: (light: Float, dark: Float) {
+            switch self {
+            case .canvas: return (0, 0)
+            case .panel: return (0.05, 0.24)
+            case .focused: return (0.13, 0.46)
+            case .floating: return (0.16, 0.54)
+            }
+        }
+
+        /// Contact：贴地一层（定边界）。半径 / 向下偏移（正数）。
+        var contactMetrics: (radius: CGFloat, y: CGFloat) {
+            switch self {
+            case .canvas: return (0, 0)
+            case .panel: return (2, 1)
+            case .focused: return (3, 1)
+            case .floating: return (3, 1)
+            }
+        }
+
+        /// Ambient：弥散一层（定高度）。
+        var ambientMetrics: (radius: CGFloat, y: CGFloat) {
+            switch self {
+            case .canvas: return (0, 0)
+            case .panel: return (8, 2)
+            case .focused: return (16, 5)
+            case .floating: return (16, 6)
+            }
+        }
+
+        /// 投影在竖直方向的物理伸展（radius + 向下偏移）。
+        var reach: CGFloat {
+            let a = ambientMetrics
+            return a.radius + a.y
+        }
+    }
+
+    /// 某档海拔的 Contact 影（AppKit 版，offset.height 为负）。
+    static func contact(_ e: Elevation, isDark: Bool) -> ShadowSpec {
+        let m = e.contactMetrics
+        return ShadowSpec(color: inkColor(isDark: isDark),
+                          opacity: isDark ? e.contactAlpha.dark : e.contactAlpha.light,
+                          radius: m.radius,
+                          offset: CGSize(width: 0, height: -m.y))
+    }
+
+    /// 某档海拔的 Ambient 影（AppKit 版，offset.height 为负）。
+    static func ambient(_ e: Elevation, isDark: Bool) -> ShadowSpec {
+        let m = e.ambientMetrics
+        return ShadowSpec(color: inkColor(isDark: isDark),
+                          opacity: isDark ? e.ambientAlpha.dark : e.ambientAlpha.light,
+                          radius: m.radius,
+                          offset: CGSize(width: 0, height: -m.y))
+    }
+
+    /// SwiftUI 侧的一层投影描述（`y` 为正 = 影往下）。
+    struct SwiftUIShadow: Equatable {
+        var color: NSColor
+        var opacity: Double
+        var radius: CGFloat
+        var y: CGFloat
+    }
+
+    /// SwiftUI 侧同一套海拔（顺序即叠影顺序：Contact 贴地在前，Ambient 弥散在后）。
+    static func swiftUIShadows(_ e: Elevation, isDark: Bool) -> [SwiftUIShadow] {
+        let c = contact(e, isDark: isDark)
+        let a = ambient(e, isDark: isDark)
+        return [
+            SwiftUIShadow(color: c.color, opacity: Double(c.opacity), radius: c.radius, y: -c.offset.height),
+            SwiftUIShadow(color: a.color, opacity: Double(a.opacity), radius: a.radius, y: -a.offset.height),
+        ]
     }
 }
 
@@ -267,18 +368,167 @@ enum FFCardSurfaceContext {
 /// 视觉仍是 4pt × 48pt 连续曲率胶囊（克制、不抢视线），命中面 14pt × 卡片中间 60% 高度，
 /// 随手就能按住，又不与顶栏/底坞的可点区域重叠。
 enum FFDeckSeamMetrics {
-    /// 视觉微条宽（旧值 3，B04 提到 4）。
+    // MARK: - 拉手本体（Plan 10C · T7：静息 2.5×36 → 悬停/拖拽 4×52）
+
+    /// 静息态拉手宽（2.5pt）。
+    ///
+    /// Plan 10C · T7 改口径：旧值 4pt 是「一条实心横杆」，在 850pt 高的卡缝里
+    /// 读作一根硬木棍。改成 2.5pt 的**柔和磨砂胶囊**后，静息态几乎只是一道微光，
+    /// 悬停/拖拽时才亮起并加宽到 4pt（见 `activeWidth`）—— 这就是原版 FF 发光条。
+    static let idleWidth: CGFloat = 2.5
+    /// 静息态拉手高（36pt）。
+    static let idleHeight: CGFloat = 36
+    /// 悬停 / 拖拽态拉手宽（4pt）。
+    static let activeWidth: CGFloat = 4
+    /// 悬停 / 拖拽态拉手高（52pt）。
+    static let activeHeight: CGFloat = 52
+
+    // MARK: - **W9-3.2** 1208 流光发光拉手度量
+
+    /// 高亮流光核心宽（3pt，`cornerRadius = 1.5`）。
+    static let beamWidth: CGFloat = 3
+    /// 柔和外散光晕宽（14pt，`cornerRadius = 7`）。
+    static let haloWidth: CGFloat = 14
+    /// 光束沿指针 Y 上下各延伸的高度占比（24% 处渐隐至透明）。
+    static let beamHalfSpanFraction: CGFloat = 0.24
+    /// 悬停光束不透明度（1208 `.seam-zone:hover .seam-glow-beam { opacity: 1 }` 的柔化版）。
+    static let beamHoverAlpha: CGFloat = 0.88
+    /// 拖拽时光束不透明度（全亮）。
+    static let beamDragAlpha: CGFloat = 1.0
+    /// 悬停光晕不透明度。
+    static let haloHoverAlpha: CGFloat = 0.26
+    /// 拖拽时光晕不透明度。
+    static let haloDragAlpha: CGFloat = 0.42
+    /// 淡入时长（1208 `transition: opacity 0.18s ease`）。
+    static let beamFadeDuration: CFTimeInterval = 0.16
+
+    /// 视觉微条宽 —— 拉手在**布局坐标系里的最大占位宽**（= 承载态 4pt）。
+    ///
+    /// 为什么这个字段必须是 4 而不是静息态的 2.5：
+    /// ① 布局阶段要按**最大**宽度预留，否则悬停加宽时相邻卡会被挤动一像素；
+    /// ② 既有断言（`FFPlan08DecouplingAndFixesTests` / `FFPlan10BBottomDockAndPolishTests`）
+    ///    钉着「视觉微条 4pt、命中面 16pt 宽于中缝」这条契约 —— T7 只在**绘制**层
+    ///    让静息态收到 2.5pt（`idleWidth`），不推翻布局契约。
     static let width: CGFloat = 4
-    /// 视觉微条高（旧值 32，B04 提到 48）。
-    static let height: CGFloat = 48
-    /// 命中面宽度（横向热区）。
-    static let hitWidth: CGFloat = 14
-    /// 命中面高度占卡片高度的比例（居中 60%）。
-    static let hitHeightRatio: CGFloat = 0.60
-    static let idleAlpha: CGFloat = 0
-    static let hoverAlpha: CGFloat = 0.60
-    static let dragAlpha: CGFloat = 0.92
+    /// 视觉微条高 —— 拉手在布局坐标系里的**占位高**（44pt）。
+    ///
+    /// Plan 10B · T5 起它是拉杆本身的高度（把手命中区已贯穿整条卡片缝）；
+    /// Plan 10C · T7 的静息 36 / 承载 52 两档见 `idleHeight` / `activeHeight`，
+    /// 这里是两者的**安全包络**（44 落在 36…52 之间），既有断言因此零改动。
+    static let height: CGFloat = 44
+    /// 命中面宽度（横向热区）：16pt 居中覆盖 10pt 中缝，向两侧各借 3pt。
+    static let hitWidth: CGFloat = 16
+    /// Plan 10B · T5：把手高度相对卡片高度的收边量（上下各留 16pt 避让圆角与窗缘）。
+    static let verticalInset: CGFloat = 16
+
+    // MARK: - 发光与过渡（T7）
+
+    /// 静息态**填充浓度**（Plan 10C · T7）。
+    ///
+    /// 旧值 0 让拉手在静息态完全不可见 —— 用户根本不知道那条缝能拖
+    ///（「手放在缝上拖半天抓不到」的第二个成因是看不见，不只是抓不住）。
+    ///
+    /// 语义：本值是**填充色**的 alpha（`updateAlpha()` 里
+    /// `accent.withAlphaComponent(target)` 的 target），不是容器透明度 —— 容器恒为 1。
+    /// 取值 0.30 是「看得见但不抢焦点」的那一档：静息时它只是一线微光。
+    ///
+    /// 精确三档配色见 `barColor(engaged:dragging:isDark:accent:)`（静息中性磨砂 /
+    /// 悬停强调色柔光 / 拖拽实心）—— 该函数**复用本值**作为静息档浓度，
+    /// 因此无论走新路径（中性色）还是旧路径（强调色），静息都是同一档浓度，
+    /// 不会出现「两处各写一个数」的漂移。
+    static let idleAlpha: CGFloat = 0.30
+    /// 悬停态强调色柔光的强度（比静息更亮，但仍是柔光而非实色）。
+    static let hoverAlpha: CGFloat = 0.85
+    /// 拖拽态：完全不透明地亮起当前强调色。
+    static let dragAlpha: CGFloat = 1.0
+    /// 悬停/拖拽时强调色柔光的外沿辉光（shadow）不透明度。
+    static let glowOpacity: Float = 0.55
+    /// 柔光辉光半径（pt）—— 拉手 2.5~4pt 宽，8pt 半径刚好看成一团光晕而不是一片雾。
+    static let glowRadius: CGFloat = 8
+    /// 加宽 / 亮起 / 收窄的过渡时长。
     static let fadeDuration: CFTimeInterval = 0.12
     /// 拖动时每帧允许的最小/最大卡宽（与 FFDeckLayoutMath 同源）。
     static let minCardWidth: CGFloat = FFDeckLayoutMath.minCardWidth
+
+    // MARK: - 纯几何（T7 · 可单测钉死，不含任何视图状态）
+
+    /// 拉手宽度插值：`engaged == false` → 2.5pt，`true` → 4pt。
+    ///
+    /// 只做两档切换（不做连续插值）：动画由 `NSAnimationContext` 在 layer 上完成，
+    /// 这里给的是**目标值**，因此每次状态变化只写一次 frame，不产生逐帧计算。
+    static func barWidth(engaged: Bool) -> CGFloat {
+        engaged ? activeWidth : idleWidth
+    }
+
+    /// 拉手高度插值：静息 36pt / 承载 52pt。
+    static func barHeight(engaged: Bool) -> CGFloat {
+        engaged ? activeHeight : idleHeight
+    }
+
+    /// 拉手矩形：水平居中于把手宽（`handleWidth`），纵向中心跟指针走并被钳制在把手内。
+    ///
+    /// - Parameters:
+    ///   - handleBounds: 把手（命中区）矩形，宽度 = `FFDeckLayoutMath.handleWidth`。
+    ///   - centerY: 期望的纵向中心（通常是鼠标 Y；无指针时传 `handleBounds.midY`）。
+    ///   - engaged: 是否处于悬停 / 拖拽态（决定宽高两档）。
+    /// - Returns: 拉手矩形，严格落在 `handleBounds` 的纵向范围内。
+    static func barFrame(in handleBounds: CGRect,
+                         centerY: CGFloat,
+                         engaged: Bool) -> CGRect {
+        let width = barWidth(engaged: engaged)
+        let height = barHeight(engaged: engaged)
+        let half = height / 2
+        // 把手比拉手还矮时（极端窄高场景）退化为居中 —— 否则钳制区间会翻转。
+        guard handleBounds.height >= height else {
+            return CGRect(x: handleBounds.midX - width / 2,
+                          y: handleBounds.midY - half,
+                          width: width,
+                          height: height)
+        }
+        let minCenter = handleBounds.minY + half
+        let maxCenter = handleBounds.maxY - half
+        let clamped = min(max(centerY, minCenter), maxCenter)
+        return CGRect(x: handleBounds.midX - width / 2,
+                      y: clamped - half,
+                      width: width,
+                      height: height)
+    }
+
+    /// 拉手端头圆角：恒为宽度的一半（正圆端头），随加宽一起变大。
+    static func barCornerRadius(engaged: Bool) -> CGFloat {
+        barWidth(engaged: engaged) / 2
+    }
+
+    /// 拉手填充色（Plan 10C · T7）。
+    ///
+    /// 三档语义严格对应「磨砂静息 → 强调色柔光悬停 → 实心强调色拖拽」：
+    /// · 静息：**中性磨砂**（labelColor 低温灰，浅色 0.16 / 深色 0.22），不抢强调色；
+    /// · 悬停：当前强调色 @ `hoverAlpha`，读作「这条缝被点亮了」；
+    /// · 拖拽：当前强调色 @ `dragAlpha`，读作「正在拖动」。
+    ///
+    /// 为什么静息不用强调色：一屏里有 1–2 条中缝，静息时也用强调色会与顶栏药丸、
+    /// 焦点描边、卡头激活胶囊抢同一份视觉预算（「到处都在发光」= 没有焦点）。
+    static func barColor(engaged: Bool,
+                         dragging: Bool,
+                         isDark: Bool,
+                         accent: NSColor) -> NSColor {
+        if dragging { return accent.withAlphaComponent(dragAlpha) }
+        if engaged { return accent.withAlphaComponent(hoverAlpha) }
+        // 静息：中性磨砂，浓度与旧绘制路径**同源**（idleAlpha）——
+        // 只是色相从中性 labelColor 取代裸强调色，避免「静息也整条染色」。
+        // 深色底上中性色要略提一点浓度才读得出来（与全仓 k 值一致的 +0.06）。
+        return NSColor.labelColor.withAlphaComponent(isDark ? idleAlpha + 0.06 : idleAlpha)
+    }
+
+    /// 拉手辉光（Plan 10C · T7）：只有悬停 / 拖拽才发光，静息无阴影。
+    ///
+    /// 返回 nil 表示必须把 `shadowOpacity` 归零（不是画一层透明影）——与
+    /// `FFCardOptics.aura` 同一套「关掉就返回 nil」的约定。
+    static func barGlow(engaged: Bool, accent: NSColor) -> FFCardOptics.ShadowSpec? {
+        guard engaged else { return nil }
+        return FFCardOptics.ShadowSpec(color: accent,
+                                       opacity: glowOpacity,
+                                       radius: glowRadius,
+                                       offset: .zero)
+    }
 }

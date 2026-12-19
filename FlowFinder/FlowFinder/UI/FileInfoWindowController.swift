@@ -12,6 +12,11 @@ public class FileInfoWindowController: NSWindowController {
 
     private var filePath: String
 
+    /// 简介窗图标的解码尺寸（W4C-5：与占位图同一尺寸，避免回填时尺寸跳变）。
+    private enum FFInfoWindowMetrics {
+        static let iconPointSize: CGFloat = 96
+    }
+
     // MARK: - UI Elements
 
     private var iconImageView: NSImageView!
@@ -58,8 +63,8 @@ public class FileInfoWindowController: NSWindowController {
         self.filePath = filePath
         window?.title = (filePath as NSString).lastPathComponent
         loadFileInfo(filePath: filePath)
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
+        // **W9-0.3**：统一离屏收口。
+        if let win = window { MainWindowController.presentWindowRespectingTestMode(win) }
     }
 
     // MARK: - UI Setup
@@ -68,9 +73,24 @@ public class FileInfoWindowController: NSWindowController {
         guard let window = window else { return }
         let contentView = window.contentView!
 
-        // 任务 F11-2: 实体背景容器（替代 NSVisualEffectView .underWindowBackground，v0.6.7）
-        // R4-32: 走 FFDynamicBackgroundView，动态色要在外观切换时重新解析，不能构建时钉死。
-        let backgroundContainer = FFDynamicBackgroundView()
+        // Wave 4B · W4B-3：**L5 独立浮窗升级为原生液态玻璃底壳**。
+        //
+        // 旧实现在这里退回 `FFDynamicBackgroundView`（实体 `windowBackgroundColor`），
+        // 理由是 F11-2 时「透明度过高、内容不可读」。但那条权宜的代价是：
+        // 简介窗与主窗的玻璃卡片、玻璃底坞并排时读作「两个不同时代的窗口」。
+        //
+        // 现在：窗口透明 + `NSVisualEffectView(.hudWindow)`（macOS 26 上即系统玻璃）
+        // + 20pt 连续曲率圆角。可读性由底下的内容井（Recessed Well）保证，
+        // 而不是靠把整个窗口涂成实心白。
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        let backgroundContainer = NSVisualEffectView()
+        backgroundContainer.material = .hudWindow
+        backgroundContainer.blendingMode = .behindWindow
+        backgroundContainer.state = .active
+        backgroundContainer.wantsLayer = true
+        backgroundContainer.layer?.ff_applyContinuousCorner(FFGlassDialogMetrics.modalCornerRadius)
+        backgroundContainer.layer?.masksToBounds = true
         backgroundContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(backgroundContainer)
 
@@ -93,7 +113,8 @@ public class FileInfoWindowController: NSWindowController {
 
         // 文件名（居中粗体 14pt）
         nameLabel = NSTextField(labelWithString: "")
-        nameLabel.font = NSFont.boldSystemFont(ofSize: 14)
+        // W4C-5：走统一字体真源（裸 `NSFont.boldSystemFont` 不受设计令牌控制）。
+        nameLabel.font = FFDesign.Font.system(14, weight: .bold)
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.textColor = NSColor.labelColor
@@ -150,7 +171,14 @@ public class FileInfoWindowController: NSWindowController {
 
         // 让需要占满宽度的子视图与 contentStack 等宽
         iconWrapper.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
-        nameLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        // **W6-0B.3**：文件名左右各留 24pt 内衬 —— 旧实现铺满整行，长文件名直接顶到
+        // 窗口左右边缘（实拍 `w5-fileinfo-light.png` 里文件名贴着窗沿）。
+        // `byTruncatingMiddle` 已在上面设定，配合内衬即可优雅省略中段。
+        nameLabel.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor,
+                                           constant: 24).isActive = true
+        nameLabel.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor,
+                                            constant: -24).isActive = true
+nameLabel.maximumNumberOfLines = 1
         separator.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
         infoStack.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
         permissionLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
@@ -224,8 +252,26 @@ public class FileInfoWindowController: NSWindowController {
     private func loadFileInfo(filePath: String) {
         let fm = FileManager.default
 
-        // 1. 图标
-        iconImageView.image = NSWorkspace.shared.icon(forFile: filePath)
+        // 1. 图标 —— **W4C-5**：彻底消灭主线程 `NSWorkspace.shared.icon(forFile:)`。
+        //
+        // 那条路径在慢外置盘 / SMB / TCC 未授权位置单次可达数十毫秒，
+        // 而简介窗是用户按 ⌘I 盯着看的地方 —— 卡一下就是「快捷键没反应」。
+        // 现在：缓存命中同步给（纯内存查表），未命中先占位再后台回填。
+        let iconEdge = FFInfoWindowMetrics.iconPointSize
+        if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: filePath,
+                                                                  pointSize: iconEdge) {
+            iconImageView.image = cached
+        } else {
+            iconImageView.image = FFDockPlaceholderIcon.image(pointSize: iconEdge)
+            ThumbnailManager.shared.fetchWorkspaceIcon(for: filePath, pointSize: iconEdge) {
+                [weak self] image in
+                guard let self, let image else { return }
+                // 迟到回填必须校验路径没变：慢盘上取图可能耗时数秒，
+                // 期间用户完全可能已经 ⌘I 到另一个文件。
+                guard self.filePath == filePath else { return }
+                self.iconImageView.image = image
+            }
+        }
 
         // 2. 文件名
         nameLabel.stringValue = (filePath as NSString).lastPathComponent
@@ -426,7 +472,9 @@ private final class TagPillsContainerView: NSView {
         if tags.isEmpty {
             let none = NSTextField(labelWithString: "无标签")
             none.font = FFDesign.Text.caption
-            none.textColor = NSColor.tertiaryLabelColor
+            // **W6-0B.3**：`tertiaryLabelColor` 在浅色下几乎看不见（实拍证实）。
+            // 「无标签」是一个**有信息量**的状态，不是装饰 —— 必须可读。
+            none.textColor = NSColor.secondaryLabelColor
             none.translatesAutoresizingMaskIntoConstraints = false
             addSubview(none)
             NSLayoutConstraint.activate([

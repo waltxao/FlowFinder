@@ -286,7 +286,8 @@ final class FFDragIntegrationTests: XCTestCase {
                                               runsSelfTests: false)
         delegate.registerWindowController(controller)
         guard let window = controller.window else { return XCTFail("无窗口") }
-        window.orderFront(nil)
+        // **W9-0.4**：保留 `isVisible == true` 以便下一行 `miniaturize` 正常工作，但离屏且 alpha 0。
+        MainWindowController.presentWindowRespectingTestMode(window, makeVisibleOffscreen: true)
         let controllerCountBefore = NSApp.windows.filter { $0.windowController is MainWindowController }.count
 
         window.miniaturize(nil)

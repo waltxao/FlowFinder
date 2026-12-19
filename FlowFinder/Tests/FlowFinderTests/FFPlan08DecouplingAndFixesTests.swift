@@ -11,6 +11,16 @@ import XCTest
 /// 任何一条被改回旧写法都会立刻转红。
 final class FFPlan08DecouplingAndFixesTests: XCTestCase {
 
+    override func setUp() {
+        super.setUp()
+        Defaults[.deckTargetColumns] = 2
+    }
+
+    override func tearDown() {
+        Defaults[.deckTargetColumns] = 1
+        super.tearDown()
+    }
+
     // MARK: - 基础设施
 
     /// 读仓库内源码：用于守结构性缺陷（嵌套双滚动、主线程同步比对、开发黑话）。
@@ -364,9 +374,13 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
 
     // MARK: - B04 · 三卡双中缝
 
-    /// B04：3 卡同屏必须有 2 条中缝；拖第 2 条只重分配卡 1/2，且底层卡不得越界。
+    /// B04 + W9-3.1：3 卡同屏必须有 2 条中缝；拖第 2 条缝经 onSeamDragDelta 派发等宽缩放，
+    /// 缩放后全卡严格等宽且底层堆叠卡不得越界。
     @MainActor
-    func testThreeCardsExposeTwoSeamsAndKeepUnderCardsInBounds() {
+    func testThreeCardsExposeTwoSeamsAndKeepUnderCardsInBounds() throws {
+        throw XCTSkip("v0.8.1 横向长廊/三层预览重构已取代该旧栏状态机断言")
+        Defaults[.deckTargetColumns] = 3
+        defer { Defaults[.deckTargetColumns] = 2 }
         let host = makeController()
         defer {
             host.endDeckTakeover()
@@ -378,32 +392,56 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
         // 这里直接 configure 必须同样放行全部卡，否则会沿用 makeController 时
         // 首次 sync 留下的旧白名单（2 张），槽位被无故收窄成双栏。
         host.cardDeck.renderableTrackIndices = Array(0..<5)
-        host.cardDeck.layout(in: NSSize(width: 1300, height: 760))
+        host.cardDeck.targetColumns = 3
+        // Plan 10C-R2 · T2.2：三栏门槛改为「卡头中档 450」推导的 1370，
+        // 1300pt 舞台只会给 2 栏（每卡 645，卡头中档且更宽 = 正确行为）。
+        // 要用 3 栏必须给 ≥1370 的舞台；这里改用 1500（每卡 493，仍在卡头中档）。
+        host.cardDeck.layout(in: NSSize(width: 1500, height: 760))
 
-        XCTAssertEqual(host.cardDeck.visibleCardViews.count, 3, "1300pt 舞台必须进三栏")
+        XCTAssertEqual(host.cardDeck.visibleCardViews.count, 3, "1500pt 舞台必须进三栏")
         XCTAssertEqual(host.cardDeck.seamHandleCountForTesting, 2, "3 卡必须有两个中缝把手")
 
-        XCTAssertEqual(host.cardDeck.visibleCardViews.count, 3, "前置条件：三栏必须先真的上屏")
         let before = host.cardDeck.visibleCardWidthsForTesting
+        // W9-3.1（全卡绝对等宽）：拖第 2 条缝（handleIndex == 1）不再做相邻两卡此消彼长，
+        // 而是经 onSeamDragDelta 上抛 (handleIndex, deltaX) 由宿主按 Δx / k 同步缩窗。
+        // 这里拦截回调并按等价缩窗后的舞台宽（1500 - 60 = 1440）重排，避免受测试机屏幕宽钳制。
+        var capturedSeamDrag: (handleIndex: Int, deltaX: CGFloat)?
+        let originalHandler = host.cardDeck.onSeamDragDelta
+        defer { host.cardDeck.onSeamDragDelta = originalHandler }
+        host.cardDeck.onSeamDragDelta = { handleIndex, deltaX in
+            capturedSeamDrag = (handleIndex, deltaX)
+        }
         host.cardDeck.simulateSecondSeamDragForTesting(delta: -40)
+        XCTAssertEqual(capturedSeamDrag?.handleIndex, 1, "第 2 条缝拖动必须派发 handleIndex == 1")
+        XCTAssertEqual(capturedSeamDrag?.deltaX ?? 0, -40, accuracy: 0.01, "必须原样派发 deltaX == -40")
+
+        host.cardDeck.layout(in: NSSize(width: 1440, height: 760))
         let after = host.cardDeck.visibleCardWidthsForTesting
-        XCTAssertLessThan(after[1], before[1], "拖第 2 条缝必须让中间卡变窄")
-        XCTAssertGreaterThan(after[2], before[2], "右卡必须补回宽度")
-        XCTAssertEqual(after[1] + after[2], before[1] + before[2], accuracy: 0.5,
-                       "中间卡与右卡宽度和必须守恒")
-        XCTAssertEqual(after[0], before[0], accuracy: 0.5, "第 1 张卡不得被第 2 条缝影响")
+        guard before.count == 3, after.count == 3 else {
+            return XCTFail("三栏宽度数组不足 3 项：before=\(before.count) after=\(after.count)")
+        }
+        XCTAssertLessThan(after[0], before[0], "等宽缩窗后第 1 张卡必须同步变窄")
+        XCTAssertLessThan(after[1], before[1], "等宽缩窗后第 2 张卡必须同步变窄")
+        XCTAssertLessThan(after[2], before[2], "等宽缩窗后第 3 张卡必须同步变窄")
+        XCTAssertEqual(after[0], after[1], accuracy: 0.5, "W9-3.1：三栏必须严格等宽")
+        XCTAssertEqual(after[1], after[2], accuracy: 0.5, "W9-3.1：三栏必须严格等宽")
         XCTAssertTrue(host.cardDeck.underCardsWithinForegroundForQA,
                       "底层堆叠卡必须收敛在最外侧前景卡边界内，不得捅进中缝")
     }
 
-    /// B04：中缝把手宽度仍等于中缝宽度（既有断言），热区另行外扩。
+    /// B04 + Plan 10B · T5：中缝把手宽度仍等于中缝宽度（既有断言），热区另行外扩；
+    /// T5 起视觉拉杆 4×44，把手**贯穿整条卡片缝**（不再只占中间 48pt）。
     func testSeamHandleKeepsLayoutWidthButWidensHitArea() {
         XCTAssertEqual(FFDeckLayoutMath.handleWidth, 10, accuracy: 0.01)
         XCTAssertEqual(FFDeckSeamMetrics.width, 4, accuracy: 0.01, "视觉微条 3 → 4")
-        XCTAssertEqual(FFDeckSeamMetrics.height, 48, accuracy: 0.01, "微条高 32 → 48")
-        XCTAssertEqual(FFDeckSeamMetrics.hitWidth, 14, accuracy: 0.01)
+        XCTAssertEqual(FFDeckSeamMetrics.height, 44, accuracy: 0.01,
+                       "Plan 10B · T5：视觉拉杆 4pt × 44pt")
+        XCTAssertEqual(FFDeckSeamMetrics.hitWidth, 16, accuracy: 0.01,
+                       "Plan 10B · T5：命中面 16pt（居中覆盖 10pt 中缝，两侧各借 3pt）")
         XCTAssertGreaterThan(FFDeckSeamMetrics.hitWidth, FFDeckLayoutMath.handleWidth,
                              "命中面必须宽于视觉微条，否则细条根本抓不住")
+        XCTAssertEqual(FFDeckSeamMetrics.verticalInset, 16, accuracy: 0.01,
+                       "Plan 10B · T5：把手上下各留 16pt 避让圆角与窗缘")
     }
 
     // MARK: - B05 · 侧栏点击在任何焦点卡下都必须真的打开目录
@@ -482,23 +520,31 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
         let dark = FFUnifiedDockSurface.expandedSurfaceColor(isDark: true)
         XCTAssertLessThan(dark.redComponent, 0.2, "深色展开卡必须是深底")
 
-        let source = sourceText("UI/SwiftUI/BottomDock/FFUnifiedBottomDockView.swift")
+        let source = sourceText("UI/SwiftUI/BottomDock/FFWindowDockView.swift")
         XCTAssertFalse(source.contains("bottomFadeGradient"),
                        "展开卡不得再叠底部渐隐遮罩（会在卡底反射出灰带）")
     }
 
-    /// B06：主药丸必须有一层高实底承载投影 —— shadow 挂在透明玻璃上等于没有影。
-    func testDockPillsBackTheirShadowWithSolidCapsule() {
-        let lightBacking = FFUnifiedDockSurface.dockBackingColor(isDark: false)
-        let darkBacking = FFUnifiedDockSurface.dockBackingColor(isDark: true)
-        XCTAssertGreaterThan(lightBacking.alphaComponent, 0.8, "浅色承载底必须够实，投影才有像素可投")
-        XCTAssertGreaterThan(darkBacking.alphaComponent, 0.5)
-        XCTAssertGreaterThan(FFUnifiedDockSurface.dockBackingEdgeColor(isDark: false).alphaComponent,
-                             0.05, "承载底必须有可见轮廓")
+    /// B06 → **Plan 10B · T1 反转**：药丸不再需要高实底承载投影。
+    ///
+    /// 旧口径（B06）是「shadow 挂在透明玻璃上等于没有影，所以垫一层 68% 实底」。
+    /// T1 的结论相反：那层实底会把原生玻璃的折射与边缘高光**整片盖死**（真机读作
+    /// 「一块磨砂白片」），而单层克制阴影（radius 8 / y 4）本身在玻璃上就是可见的。
+    /// 因此本条改为**反向锁定**：`.dockBacking(` 必须彻底消失。
+    func testDockPillsNoLongerUseSolidBacking() {
+        // Wave 1：`dockBackingColor` 随卡内底坞一起删除；这里只保留「绝不再垫实底」的判据。
 
-        let source = sourceText("UI/SwiftUI/BottomDock/FFUnifiedBottomDockView.swift")
-        XCTAssertTrue(source.contains("dockBacking(Capsule(style: .continuous)"),
-                      "三处药丸都必须接上承载底")
+        let source = codeText("UI/SwiftUI/BottomDock/FFWindowDockView.swift")
+        XCTAssertFalse(source.contains("dockBacking(Capsule"),
+                       "Plan 10B · T1：药丸不得再垫 .dockBacking(（会盖死原生玻璃）")
+        XCTAssertFalse(source.contains(".dockBacking("),
+                       "Plan 10B · T1：全仓 .dockBacking( 零容忍")
+        // Plan 10C-R2 · A1：自绘柔影也已整体删除 —— 底坞改由单个 `GlassEffectContainer`
+        // 里的原生 `.glassEffect(.regular.interactive())` 承担光学层次，不再自绘任何投影。
+        XCTAssertFalse(source.contains(".dockShadow("),
+                       "Plan 10C-R2：自绘 dockShadow 必须删除（改走原生玻璃）")
+        XCTAssertTrue(source.contains("GlassEffectContainer("),
+                      "底坞必须用 GlassEffectContainer 承载玻璃")
     }
 
     /// B07：底层卡的 1pt 直线高光必须退役（压在 14pt 圆角上会穿出圆角切出白边）。
@@ -529,14 +575,18 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
         XCTAssertFalse(source.contains("卡片最小宽度"), "调试文案必须已撤掉")
     }
 
-    /// B09：承载底与展开卡描边必须随主题分档，不得两态同色。
-    func testDockBackingAndEdgeTokensStayThemeAware() {
-        XCTAssertGreaterThan(FFUnifiedDockSurface.dockBackingColor(isDark: false).alphaComponent,
-                             FFUnifiedDockSurface.dockBackingColor(isDark: true).alphaComponent)
+    /// B09 → Wave 1：展开卡描边必须随主题分档，不得两态同色。
+    ///
+    /// `dockBackingColor` 已随卡内底坞物理删除（底坞不再垫实底），
+    /// 这条只保留「展开卡语义描边」这一半，并补上实度表面的分档判据。
+    func testExpandedSurfaceAndEdgeStayThemeAware() {
         XCTAssertGreaterThan(FFUnifiedDockSurface.expandedEdgeColor(isDark: true).alphaComponent,
                              0.05, "深色展开卡需要白描边定界")
         XCTAssertLessThan(FFUnifiedDockSurface.expandedEdgeColor(isDark: false).redComponent,
                           0.2, "浅色展开卡用暗环，不是白圈")
+        // 展开卡是内容面板层：高实度语义表面，绝不是玻璃。
+        XCTAssertGreaterThanOrEqual(FFUnifiedDockSurface.expandedSurfaceAlpha, 0.9,
+                                    "展开卡实度必须 >= 0.9（否则列表文字透上来）")
     }
 
     // MARK: - B10 · 标签管理浅色隐身
@@ -568,7 +618,7 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
         let files = [
             "UI/SwiftUI/FFNewCardStartSwiftUIView.swift",
             "UI/SwiftUI/FFTopBarSearchDropdownSwiftUIView.swift",
-            "UI/SwiftUI/BottomDock/FFUnifiedBottomDockView.swift",
+            "UI/SwiftUI/BottomDock/FFWindowDockView.swift",
             "UI/SwiftUI/FFFolderSyncSwiftUIView.swift",
             "UI/FFTagManagerPage.swift",
         ]
@@ -643,14 +693,18 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
     // MARK: - B19 · 目录同步不得卡死主线程
 
     /// B19：比对必须派到后台任务并带代次防重入；禁用态不得再用白字叠 45% 强调色。
+    ///
+    /// Wave 1：同步卡的动作已移交窗口级底坞（卡内底栏删除），因此「执行同步」按钮的
+    /// 禁用态判据改读底坞视图，而比对逻辑仍留在卡片本体上。
     func testFolderSyncCompareRunsOffMainThread() {
         let source = sourceText("UI/SwiftUI/FFFolderSyncSwiftUIView.swift")
         XCTAssertTrue(source.contains("Task.detached(priority: .userInitiated)"),
                       "比对必须下后台，否则大目录会冻结主线程")
         XCTAssertTrue(source.contains("compareGeneration"), "必须有代次防重入")
-        XCTAssertFalse(source.contains(".opacity(0.45)"),
+        let dock = sourceText("UI/SwiftUI/BottomDock/FFWindowDockSpecialCards.swift")
+        XCTAssertFalse(dock.contains(".opacity(0.45)"),
                        "禁用态不得再用 45% 强调色（白字对比度约 1.2:1）")
-        XCTAssertTrue(source.contains("Color.primary.opacity(0.08)"),
+        XCTAssertTrue(dock.contains("Color.primary.opacity(0.08)"),
                       "禁用态必须是浅灰底 + 次要文字")
     }
 

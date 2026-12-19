@@ -22,15 +22,9 @@ enum FFCardGlassKit {
     static let capsuleGroupHeight: CGFloat = 28
     /// 卡内搜索/直达胶囊高度。
     static let searchCapsuleHeight: CGFloat = 42
-    /// 卡内悬浮底坞高度。
-    static let bottomDockHeight: CGFloat = 44
-    /// 悬浮底坞四周的透明阴影缓冲（左右上下都留，避免投影被裁）。
-    ///
-    /// M4（Plan 09.1）· 12 → 16：卡内底坞的投影是 `.shadow(radius: 10, y: 4)`，
-    /// 半径 10 + 下移 4 = 14pt 的可见衰减距离，12pt 缓冲会把最外一层切在卡沿上
-    /// （查重卡 / 搜索卡底部最明显）。16pt 覆盖完整衰减，同时与底坞本体 44pt 的
-    /// 避让公式解耦（缓冲只是外边距，不改高度契约）。
-    static let bottomDockBuffer: CGFloat = 16
+    /// Wave 1：`bottomDockHeight` / `bottomDockBuffer` 随 `FFCardGlassBottomDock`
+    /// 一起物理删除。卡内不再有任何底坞几何 —— 底坞高度真源只有
+    /// `FFUnifiedDockMetrics`（44 / 76 / 245），透明缓冲只有 `FFDockCanvasBuffer`（16）。
 }
 
 // MARK: - 1 · 卡内分组子卡
@@ -61,8 +55,8 @@ struct FFCardGlassSubcard<Content: View>: View {
 
     private var borderColor: Color {
         if isDark { return Color.white.opacity(isMuted ? 0.06 : 0.12) }
-        return Color(nsColor: NSColor(srgbRed: 15.0 / 255.0, green: 23.0 / 255.0,
-                                          blue: 42.0 / 255.0, alpha: 0.09))
+        // 走统一色彩真源（`FFDesign.Color.srgb`），不再就地写裸 NSColor 字面量。
+        return Color(nsColor: FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.09))
     }
 
     private var shape: RoundedRectangle {
@@ -75,7 +69,9 @@ struct FFCardGlassSubcard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(shape.fill(fill))
             .overlay(shape.strokeBorder(borderColor, lineWidth: 0.5))
-            .shadow(color: .black.opacity(isDark || isMuted ? 0 : 0.04), radius: 6, y: 2)
+            // Plan 10B-Fix · T2：子卡属于 L1 静态面板，投影收口到统一海拔
+            // （旧值 `black@0.04 / r6 / y4` 是纯黑硬编码，与全仓冷蓝灰色温不一致）。
+            .ffElevationShadow(.panel, isDark: isDark)
             .opacity(isMuted ? 0.62 : 1.0)
     }
 }
@@ -108,6 +104,9 @@ struct FFCardGlassCapsuleGroup<Content: View>: View {
 /// 卡头关闭钮 / 快捷圆钮（26×26pt）。`tooltip` 强制必填 —— static-scan 第 10 项
 /// 要求每个纯图标按钮都有 `.help`，把参数做成必填就不可能在调用点漏掉。
 struct FFCardGlassCircleButton: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let systemName: String
     let tooltip: String
     var size: CGFloat = 26
@@ -119,7 +118,7 @@ struct FFCardGlassCircleButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(isActive ? Color(nsColor: FFAccent.current) : Color.primary)
+                .foregroundStyle(isActive ? Color(nsColor: accentStore.color) : Color.primary)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
         }
@@ -136,6 +135,9 @@ struct FFCardGlassCircleButton: View {
 /// 替代老式 `.pickerStyle(.segmented)`（AppKit 灰底分段控件在玻璃卡里读作一块硬塑料）。
 /// 选中段用强调色胶囊，外框是原生液态玻璃胶囊。
 struct FFCardGlassSegmentedControl<Item: Hashable>: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let items: [Item]
     let title: (Item) -> String
     @Binding var selection: Item
@@ -162,7 +164,7 @@ struct FFCardGlassSegmentedControl<Item: Hashable>: View {
                             .frame(height: 24)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill(selected ? Color(nsColor: FFAccent.current)
+                                    .fill(selected ? Color(nsColor: accentStore.color)
                                                     : Color.clear)
                             )
                             .contentShape(Capsule(style: .continuous))
@@ -206,14 +208,21 @@ struct FFCardGlassSearchCapsule<Accessory: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: systemName)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.secondary)
+            // P1-10：输入框必须可压缩并裁切在自己的区域内，长占位/长输入不得画到右侧
+            // 固定尺寸的徽标（「路径 / 搜索 ↵」等）底下；右侧间距由 HStack spacing 8 保证。
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
+                .lineLimit(1)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
                 .onSubmit(onSubmit)
                 .modifier(FFOptionalAccessibilityIdentifier(identifier: fieldIdentifier))
+            // 徽标组优先保住自身完整宽度（内部文字均为 .fixedSize()），被压缩时只压输入框。
             accessory()
+                .layoutPriority(1)
         }
         .padding(.horizontal, 14)
         .frame(height: FFCardGlassKit.searchCapsuleHeight)
@@ -234,43 +243,42 @@ private struct FFOptionalAccessibilityIdentifier: ViewModifier {
     }
 }
 
-// MARK: - 6 · 卡内悬浮底坞
+// MARK: - 6 · 卡内悬浮底坞（Wave 1 已物理删除）
 
-/// 卡片底部的悬浮液态玻璃底坞（高 44pt，四周 12pt 透明缓冲）。
-/// 搜索 3A / 查重 7D / 同步 8B 三张卡统一复用，避免各自再手写一层胶囊。
-struct FFCardGlassBottomDock<Leading: View, Trailing: View>: View {
-    @ViewBuilder var leading: () -> Leading
-    @ViewBuilder var trailing: () -> Trailing
-    /// 深浅判定必须从环境取（卡内底坞被卡片壳以任意外观挂载，不能靠外部注入）。
-    @Environment(\.colorScheme) private var colorScheme
+/// **`FFCardGlassBottomDock` 已按 Wave 1 执行单物理删除，禁止以任何形式复活。**
+///
+/// 删除理由（不是「换成更好的实现」，而是**结构上不该存在**）：
+///   ① 全仓底坞从此只有一层 —— 窗口级 `FFWindowDockOverlayHost`。卡片内部再画一条
+///      就是第二套位置/圆角/玻璃/命中区，两条必然漂移（SSOT 第 2 节逐卡点名的旧债）；
+///   ② 卡内底坞活在卡片圆角裁切层内，玻璃弥散环与投影必被切成硬直线，
+///      只能靠负边距外扩这类黑客续命；
+///   ③ 「0 勾选时灰着占底」这种形态在窗口级底坞里由 `FFDockPayload.shouldReveal`
+///      直接归零，根本不需要一条占位栏。
+///
+/// 搜索卡的 `.overlay(alignment: .bottom)` 检视底坞、查重卡与同步卡的常驻底栏，
+/// 三处调用点已同步删除，改上报 `FFDockPayload`。
+// MARK: - Plan 10B-Fix · T2 · SwiftUI 侧的唯一海拔投影出口
 
-    init(@ViewBuilder leading: @escaping () -> Leading,
-         @ViewBuilder trailing: @escaping () -> Trailing) {
-        self.leading = leading
-        self.trailing = trailing
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            leading()
-            Spacer(minLength: 8)
-            trailing()
+extension View {
+    /// 把视图的投影统一挂到全仓 **4 级海拔阶梯** 上（`FFCardOptics.Elevation`）。
+    ///
+    /// 为什么必须收口：本轮之前全仓有 6 套互相冲突的手写阴影（侧栏 0.46 / 下拉 0.18 /
+    /// 终端 0.30 / 底坞 0.42 / 卡片 0.62 / 圆钮 0.40），色温一半是纯黑、半径从 6 到 22 乱跳。
+    /// 结果是同一屏里卡片、底坞、下拉的「光源方向」与「影子软硬」各不相同，读起来像
+    /// 三套不同年代的界面拼在一起。
+    ///
+    /// 现在只有这一条路径：色温取 `inkColor(isDark:)`（浅色冷蓝灰、深色纯黑），
+    /// 半径与向下偏移取 `Elevation` 的 Contact + Ambient 两层，**永远向下投**
+    /// （SwiftUI `y > 0`，AppKit 侧对应 `offset.height < 0`）。
+    func ffElevationShadow(_ elevation: FFCardOptics.Elevation, isDark: Bool) -> some View {
+        let specs = FFCardOptics.swiftUIShadows(elevation, isDark: isDark)
+        var view = AnyView(self)
+        for spec in specs {
+            view = AnyView(view.shadow(color: Color(nsColor: spec.color).opacity(spec.opacity),
+                                       radius: spec.radius,
+                                       x: 0,
+                                       y: spec.y))
         }
-        .padding(.horizontal, 12)
-        .frame(height: FFCardGlassKit.bottomDockHeight)
-        // M4（Plan 09.1）· 浅色投影发淡根治：`.shadow` 挂在**全透明**的玻璃表面时
-        // 没有不透明像素可投，浅色卡面上三层影几乎全被吃掉（底坞读作「贴纸」）。
-        // 在玻璃之下垫一层贴近纸色的实体胶囊（浅色白 0.90 / 深色 #1E2432 0.65），
-        // 投影才有承载面；玻璃仍在其上，折射与边缘高光不被盖住。
-        .background(
-            Capsule(style: .continuous)
-                .fill(colorScheme == .dark
-                      ? Color(nsColor: FFDesign.Color.srgb(30.0 / 255.0, 36.0 / 255.0, 50.0 / 255.0, alpha: 0.65))
-                      : Color.white.opacity(0.90))
-        )
-        .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.10), radius: 10, y: 4)
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.20 : 0.05), radius: 3, y: 1)
-        .padding(FFCardGlassKit.bottomDockBuffer)
+        return view
     }
 }

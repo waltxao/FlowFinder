@@ -95,9 +95,8 @@ extension MainWindowController {
             let state = wrapper.superview == nil ? "out" : (wrapper.isHidden ? "hidden" : "in")
             return "\(name):\(size(wrapper.frame)):\(state)"
         }.joined(separator: " ")
-        let details = [("L", detailsBar(for: .left)), ("R", detailsBar(for: .right))].map { name, bar in
-            "\(name):\(size(bar?.frame))"
-        }.joined(separator: " ")
+        // Wave 1：底坞在窗口顶层，帧摘要改读唯一宿主。
+        let details = "dock:\(size(windowDockCoordinator.host.frame))"
         let lists = [("L", leftFileListView), ("R", rightFileListView)].map { name, list in
             "\(name):\(size(list?.frame))"
         }.joined(separator: " ")
@@ -171,19 +170,10 @@ extension MainWindowController {
             if fileAreaHeight < 60 {
                 issues.append("\(name)文件区高度 \(Int(fileAreaHeight))")
             }
-            if let details = detailsBar(for: side) {
-                // 1127 D07：非焦点侧合法高度是 28pt 态 1 小药丸，40 会把健康窗口误判成异常。
-                let minDockHeight = (side == activePane) ? FFDockLayoutContract.collapsedHeight : FFBottomDockMetrics.unfocusedHeight
-                if details.frame.height < minDockHeight - 0.5 {
-                    issues.append("\(name)详情栏高度 \(Int(details.frame.height))")
-                }
-                if details.frame.minY > containerSize.height / 2 {
-                    issues.append("\(name)详情栏悬空到顶部 y=\(Int(details.frame.minY)) 卡片高 \(Int(containerSize.height))")
-                } else if abs(details.frame.minY - FFDockLayoutContract.dockBottomOffset(terminalOpen: false)) > 2 {
-                    // H03（2026-12-01）：底坞浮空量 8 → 12（outerInset 8 + dockFloatingGap 4），
-                    // 诊断阈值必须跟着契约走，否则健康窗口会被误报成「未贴底」。
-                    issues.append("\(name)详情栏未贴底 y=\(Int(details.frame.minY))")
-                }
+            // Wave 1：底坞已移出面板容器。面板级只保留一条「它不可能压在卡片外」的
+            // 反向判据 —— 底坞若被塞回卡片里，说明有人把窗口级宿主又挂错了层。
+            if windowDockCoordinator.host.superview === container {
+                issues.append("\(name)底坞被挂在面板容器里（必须挂在窗口内容视图顶层）")
             }
         }
         _ = phase

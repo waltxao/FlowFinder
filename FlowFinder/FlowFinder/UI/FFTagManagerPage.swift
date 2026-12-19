@@ -175,6 +175,21 @@ final class FFTagManagerToolPage {
     var paneViewModelResolver: ((FFPaneContentHostView) -> PaneViewModel?)?
     var runContextResolver: ((FFPaneContentHostView) -> TagRulesRunContext?)?
 
+    /// Wave 2 · W2-A3：这张标签卡的载荷盒子（由 `mountToolCardIfNeeded` 注入）。
+    ///
+    /// 写进页面本体并就地装好动作闭包 —— 工具页是单实例、可换宿主，
+    /// 每次 attach 都重装一次是幂等的（只重写同一批闭包）。
+    var dockBox: FFDockPayloadBox? {
+        get { controller.dockBox }
+        set {
+            controller.dockBox = newValue
+            controller.installDockActions()
+        }
+    }
+
+    /// 页面会把「当前选中标签 → tagSelectionCount」推上来，宿主转交即可。
+    func publishDockSelection() { controller.publishDockSelection() }
+
     /// 当前工具页所在栏的规则运行上下文；未 attach 或宿主不在主窗口时返回 nil。
     private func currentRulesRunContext() -> TagRulesRunContext? {
         guard let host else { return nil }
@@ -276,7 +291,8 @@ final class FFTagManagerViewController: NSViewController {
     private let detailHeader = NSView()
     private let backButton = NSButton(title: "‹ 标签管理", target: nil, action: nil)
     private let emptyLabel = NSTextField(labelWithString: "暂无标签")
-    private var rulesSummary: FFTagRulesSummaryView!
+    /// Wave 2：底坞的「运行规则」要转发给它，故放宽到 internal。
+    private(set) var rulesSummary: FFTagRulesSummaryView!
 
     private var listWidthConstraint: NSLayoutConstraint!
     private var mode: TagManagerLayoutMode = .wide
@@ -296,7 +312,8 @@ final class FFTagManagerViewController: NSViewController {
     private var countsLoaded = false
     /// 计数代次：标签库变化后旧回调不得覆盖新结果。
     private var countGeneration = 0
-    private var selectedTag: Tag?
+    /// Wave 2：底坞需要判「有没有选中标签」，故从 `private` 放宽到 internal（同类内原本就是 private）。
+    private(set) var selectedTag: Tag?
     private let coordinator = TagManagerCoordinator()
     /// 删除前统计文件数期间置位，避免重复点击叠出多个确认框。
     private var deleteCountInFlight = false
@@ -422,7 +439,9 @@ final class FFTagManagerViewController: NSViewController {
         NSLayoutConstraint.activate([
             bodyContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bodyContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bodyContainer.topAnchor.constraint(equalTo: view.topAnchor, constant: 52),
+            // P2-4：卡头已缩矮为 36pt，正文起点必须与之匹配（旧 +52 在标题下留出 16pt 真空带，
+            // 还把分段胶囊与正文隔开）。直接贴齐 36pt 卡头下沿。
+            bodyContainer.topAnchor.constraint(equalTo: view.topAnchor, constant: 36),
             bodyContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
@@ -581,6 +600,9 @@ final class FFTagManagerViewController: NSViewController {
         } else if !showingTags {
             rulesSummary.reload()
         }
+        // P1-14：分段切换必须立刻重报底坞载荷 —— 进入自动化规则分段时把标签页遗留的
+        // 选中数清 0（底坞随之隐退，红色删除钮不再出现在空规则页）；切回标签页时按真实选中行恢复。
+        publishDockSelection()
     }
 
     /// 宿主/栏变化后刷新「立即运行」按钮（provider 动态求值，不缓存上下文）。
@@ -679,6 +701,9 @@ final class FFTagManagerViewController: NSViewController {
             }
         }
         refreshDetail()
+        // W4B-0.13：重建后选中的标签可能整条换掉（被删 / 首项被选中），
+        // 底坞必须跟着刷新，否则它显示的是上一个标签的动作。
+        publishDockSelection()
 
         let names = tags.map(\.name)
         TagCountService.shared.globalCounts(names: names) { [weak self] counts in
@@ -705,6 +730,12 @@ final class FFTagManagerViewController: NSViewController {
         guard tags.indices.contains(index) else { return }
         selectedTag = tags[index]
         refreshDetail()
+        // W4B-0.13：**必须上报底坞**。
+        //
+        // 根因：`publishDockSelection()` 定义完整、`dockBox.onTagDelete` 也接了真动作，
+        // 但全仓 **0 处调用点** —— 于是 `payload.tagSelectionCount` 永远是 0，
+        // 底坞按「无勾选」整条隐退，标签工作台的动作按钮用户根本看不到。
+        publishDockSelection()
         if mode == .narrow {
             narrowShowsDetail = true
             applyMode()
@@ -803,6 +834,50 @@ final class FFTagManagerViewController: NSViewController {
         presentSheet(sheet)
     }
 
+    // MARK: - Wave 2 · W2-A3：窗口级底坞接线
+
+    /// 这张标签卡的载荷盒子（由创建处注入）。
+    weak var dockBox: FFDockPayloadBox?
+
+    /// 把底坞的「运行规则 / 删除标签」接到页面自己的真实动作上。
+    ///
+    /// 两个动作本来就存在（`runNowTapped` / `deleteTapped`），Wave 1 的问题是底坞那边
+    /// 全被接成了 `refreshWindowDock()` —— 按钮点亮、点下去什么都不做。
+    /// 这里把入口暴露成 internal，让 `dockBox` 能调到同一份实现，不复制一份逻辑。
+    func installDockActions() {
+        guard let dockBox else { return }
+        // 「运行规则」的实现在 `FFTagRulesSummaryView`（规则汇总区那颗钮），
+        // 不在本控制器上 —— 直接指向它，不复制一份逻辑，也不假接 controller。
+        dockBox.onTagRun = { [weak self] in self?.rulesSummary?.runNowTapped() }
+        // 删除必须走原有的「确认弹窗」链路（`presentDeleteConfirmation`），
+        // 不能在底坞上直接调 `TagLibraryStore.delete` —— 删标签会从所有文件移除该标签，
+        // 是一条不可逆操作，跳过确认等于把用户的文件改了还没让他看一眼。
+        dockBox.onTagDelete = { [weak self] in self?.presentDeleteConfirmation() }
+    }
+
+    /// 把当前勾选的规则 / 标签数上报给底坞（0 时底坞整体隐退）。
+    func publishDockSelection() {
+        guard let dockBox else { return }
+        var out = dockBox.payload
+        out.tagSelectionCount = max(0, tagSelectionCountForDock)
+        dockBox.update(out)
+    }
+
+    /// 底坞要判「有没有勾选」的那个数。
+    ///
+    /// P1-14：旧实现只看 `selectedTag == nil ? 0 : 1` —— 切到「自动化规则」分段后
+    /// `selectedTag` 仍保留着标签页的选中项，于是空规则页照样显示「已选 1 项规则 / 标签」
+    /// 和红色删除钮。现在：
+    ///   · 自动化规则分段：规则汇总表没有可上报的显式选中行（空规则页更是无物可选）→ 0；
+    ///   · 标签分段：必须既有 `selectedTag` 又与表格真实选中行一致（未显式选中行 → 0）。
+    private var tagSelectionCountForDock: Int {
+        guard currentSection == .tags else { return 0 }
+        guard let selected = selectedTag, tagTable != nil else { return 0 }
+        let row = tagTable.selectedRow
+        guard row >= 0, tags.indices.contains(row) else { return 0 }
+        return TagIndexStore.normalize(tags[row].name) == TagIndexStore.normalize(selected.name) ? 1 : 0
+    }
+
     private func presentDeleteConfirmation() {
         guard let tag = selectedTag, view.window != nil else { return }
         guard !deleteCountInFlight else { return }
@@ -881,17 +956,22 @@ final class FFTagManagerViewController: NSViewController {
 
     private func confirmDeleteRule(_ rule: TagRule) {
         guard view.window != nil else { return }
-        let alert = NSAlert()
-        alert.messageText = "删除规则「\(rule.name)」？"
-        alert.informativeText = "删除后该规则不再自动执行；已写入文件的标签不会回滚。"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
-        alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        TagRuleStore.shared.remove(id: rule.id)
-        refreshDetail()
-        rulesSummary?.reload()
+        // Wave 4A · W4A-3.2：窗口级 L1，破坏性主钮走红。
+        var model = FFGlassDialogModel(
+            title: "删除规则「\(rule.name)」？",
+            message: "删除后该规则不再自动执行；已写入文件的标签不会回滚。",
+            iconSymbol: "trash.fill",
+            isDestructive: true)
+        model.buttons = [
+            .cancel { },
+            .destructive("删除") { },
+        ]
+        FFGlassDialogHost.present(model, scope: .window) { [weak self] index in
+            guard index == 1 else { return }
+            TagRuleStore.shared.remove(id: rule.id)
+            self?.refreshDetail()
+            self?.rulesSummary?.reload()
+        }
     }
 
     /// 工具页的视图由 `setToolContentView` 挂进宿主视图，但控制器仍持有
@@ -902,10 +982,12 @@ final class FFTagManagerViewController: NSViewController {
     }
 
     private func presentInfoAlert(title: String, message: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.runModal()
+        // Wave 4A · W4A-2：`runModal()` 会开独立 run loop（单测必须绕开的那种），
+        // 改成窗口级 Toast：非阻塞、自动消散。
+        FFGlassToast.show(kind: .info,
+                                        title: title,
+                                        message: message,
+                                        scope: .window)
     }
 }
 
@@ -1585,7 +1667,7 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
 
     /// C2：手动运行（后台执行，完成后刷新最近运行）。手动触发不受自动运行
     /// 的 5000 项上限约束——这也是 C1 超限跳过 toast 指向的逃生口。
-    @objc private func runNowTapped() {
+    @objc func runNowTapped() {
         guard !isRunningNow, let context = runContextProvider?() else { return }
         isRunningNow = true
         runButton.isEnabled = false
@@ -1650,14 +1732,10 @@ final class FFTagRulesSummaryView: NSView, NSTableViewDataSource, NSTableViewDel
         case .showConflicts(let skips):
             FFTagUndoConflictSheet.present(skips: skips, from: window)
         case .showError(let message):
-            let alert = NSAlert()
-            alert.messageText = "无法撤销"
-            alert.informativeText = message
-            if let window {
-                alert.beginSheetModal(for: window)
-            } else {
-                alert.runModal()
-            }
+            FFGlassToast.show(kind: .error,
+                                            title: "无法撤销",
+                                            message: message,
+                                            scope: .window)
         }
     }
 
@@ -1738,6 +1816,18 @@ final class FFTagRunRowView: NSView {
     let run: TagRunRecord
     var onUndo: (() -> Void)?
 
+    // P2-4：三列固定宽改为随行宽收紧（见 layout()），避免 380pt 最小卡宽下横向溢出。
+    private var timeWidthConstraint: NSLayoutConstraint!
+    private var countWidthConstraint: NSLayoutConstraint!
+    private var statusWidthConstraint: NSLayoutConstraint!
+
+    /// 常规卡宽下的列宽预算（保持既有观感）。
+    private static let regularWidths: (time: CGFloat, count: CGFloat, status: CGFloat) = (112, 56, 120)
+    /// 紧凑卡宽（< 430pt，380pt 最小卡正文可用宽约 348pt）下的列宽预算：
+    /// 84 + 42 + 86 + 撤销钮(~44) + 4×6pt 间距 ≈ 280pt，仍给目录路径留出约 68pt。
+    private static let compactWidths: (time: CGFloat, count: CGFloat, status: CGFloat) = (84, 42, 86)
+    private static let compactThreshold: CGFloat = 430
+
     init(run: TagRunRecord) {
         self.run = run
         super.init(frame: .zero)
@@ -1745,8 +1835,11 @@ final class FFTagRunRowView: NSView {
         let time = NSTextField(labelWithString: FFFormat.dateCompact(run.startedAt))
         time.font = FFDesign.Text.sm
         time.textColor = .secondaryLabelColor
+        time.lineBreakMode = .byTruncatingTail
+        time.toolTip = time.stringValue
         time.translatesAutoresizingMaskIntoConstraints = false
-        time.widthAnchor.constraint(equalToConstant: 112).isActive = true
+        time.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        timeWidthConstraint = time.widthAnchor.constraint(equalToConstant: Self.regularWidths.time)
 
         let folder = NSTextField(labelWithString: run.folder)
         folder.font = FFDesign.Text.sm
@@ -1759,20 +1852,26 @@ final class FFTagRunRowView: NSView {
         count.font = FFDesign.Text.sm
         count.textColor = .secondaryLabelColor
         count.alignment = .right
+        count.lineBreakMode = .byTruncatingTail
         count.translatesAutoresizingMaskIntoConstraints = false
-        count.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        count.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        countWidthConstraint = count.widthAnchor.constraint(equalToConstant: Self.regularWidths.count)
 
         let status = NSTextField(labelWithString: Self.statusText(run))
         status.font = FFDesign.Text.sm
         status.textColor = Self.statusColor(run.status)
         status.lineBreakMode = .byTruncatingTail
+        status.toolTip = status.stringValue
         status.translatesAutoresizingMaskIntoConstraints = false
-        status.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusWidthConstraint = status.widthAnchor.constraint(equalToConstant: Self.regularWidths.status)
 
         let undo = NSButton(title: "撤销", target: self, action: #selector(undoTapped))
         undo.bezelStyle = .rounded
         undo.controlSize = .mini
         undo.isEnabled = run.status != .undone
+        undo.setContentHuggingPriority(.required, for: .horizontal)
+        undo.setContentCompressionResistancePriority(.required, for: .horizontal)
         undo.setAccessibilityLabel("撤销 \(FFFormat.dateCompact(run.startedAt)) 的运行")
 
         let row = NSStackView(views: [time, folder, count, status, undo])
@@ -1783,12 +1882,25 @@ final class FFTagRunRowView: NSView {
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
+            timeWidthConstraint,
+            countWidthConstraint,
+            statusWidthConstraint,
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
             row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
         ])
+    }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 1 else { return }
+        let widths = bounds.width < Self.compactThreshold ? Self.compactWidths : Self.regularWidths
+        guard abs(timeWidthConstraint.constant - widths.time) > 0.5 else { return }
+        timeWidthConstraint.constant = widths.time
+        countWidthConstraint.constant = widths.count
+        statusWidthConstraint.constant = widths.status
     }
 
     required init?(coder: NSCoder) {
@@ -1815,88 +1927,6 @@ final class FFTagRunRowView: NSView {
     }
 
     @objc private func undoTapped() { onUndo?() }
-}
-
-// MARK: - 规则运行 toast
-
-/// 文件区顶部提示：「已按规则更新 N 项 · 撤销」。
-/// 6 秒自动消失；撤销按钮回调由 MainWindowController 注入（后台执行 undo）。
-/// 另有一种非撤销形态：目录超限跳过自动规则时提示去「全部规则 → 立即运行」。
-final class FFTagRuleToast: FFDynamicBackgroundView {
-
-    static let preferredHeight: CGFloat = 34
-
-    enum Mode {
-        case applied
-        case skippedTooLarge
-    }
-
-    private let label = NSTextField(labelWithString: "")
-    private let actionButton = NSButton(title: "撤销", target: nil, action: nil)
-    private(set) var mode: Mode = .applied
-    var onUndo: (() -> Void)?
-    /// 超限形态的按钮回调：跳到「标签管理 → 全部规则」。
-    var onOpenRules: (() -> Void)?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        backgroundFillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.97)
-        fillCornerRadius = 10
-        borderStrokeWidth = 0.5
-        borderStrokeColor = .separatorColor
-
-        label.font = FFDesign.Text.caption
-        label.textColor = .labelColor
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        actionButton.bezelStyle = .inline
-        actionButton.controlSize = .small
-        actionButton.contentTintColor = FFAccent.current
-        actionButton.target = self
-        actionButton.action = #selector(actionTapped)
-        actionButton.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(label)
-        addSubview(actionButton)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            actionButton.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor,
-                                                  constant: 10),
-            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            actionButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("FFTagRuleToast 不支持从 XIB/Storyboard 加载")
-    }
-
-    /// 运行成功形态：可撤销。
-    func configure(count: Int) {
-        mode = .applied
-        label.stringValue = "已按规则更新 \(count) 项"
-        actionButton.title = "撤销"
-        actionButton.setAccessibilityLabel("撤销本次规则运行")
-        setAccessibilityLabel("\(label.stringValue)，可撤销")
-    }
-
-    /// 超限跳过形态：不提供撤销，按钮把用户带到「全部规则 → 立即运行」。
-    func configureSkipped(count: Int) {
-        mode = .skippedTooLarge
-        label.stringValue = TagRuleAutoRunText.skipNotice(count)
-        actionButton.title = "查看规则"
-        actionButton.setAccessibilityLabel("打开全部规则并立即运行")
-        setAccessibilityLabel("\(label.stringValue)，前往全部规则立即运行")
-    }
-
-    @objc private func actionTapped() {
-        switch mode {
-        case .applied: onUndo?()
-        case .skippedTooLarge: onOpenRules?()
-        }
-    }
 }
 
 // MARK: - 视图辅助

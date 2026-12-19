@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Defaults
 
 /// T09 · 侧栏 SwiftUI 宿主（绞杀者薄壳的「壳」）。
 ///
@@ -25,8 +26,18 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     var ffRegion: FFRegion { .panel }
 
     private let model: FFSidebarViewModel
+    /// Plan 10C-R3 · D1：宿主只构造一次，类型固定为「读模型的视图」。
+    /// 内容刷新全部走 `model` 的 `@Published`，零二次替换根视图。
     private let hosting: NSHostingView<FFSidebarSwiftUIView>
-    private var layoutModel = FFSidebarLayout()
+    /// 命中层的几何真源：与 `model.layout` 同一份（SwiftUI 侧也读它）。
+    ///
+    /// Plan 10C-R3 · D1：若有一次「排队中的重算」（本次 runloop 内 bounds 刚变），
+    /// 就地同步算一份 —— 保证「看得见 = 点得到」在同一帧内成立，不因异步派发而错位一帧。
+    private var layoutModel: FFSidebarLayout {
+        pendingLayoutRecompute ? computeLayout() : model.layout
+    }
+    /// 是否已排队一次「runloop 尾部的几何发布」（去重，多次 layout 只排一次）。
+    private var pendingLayoutRecompute = false
 
     // MARK: - F04 · 拖放 / 点击 / 滚动
 
@@ -114,10 +125,13 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
 
     init(model: FFSidebarViewModel) {
         self.model = model
-        let view = FFSidebarSwiftUIView(model: model,
-                                        hostHeight: 0,
-                                        layout: FFSidebarLayout())
-        self.hosting = NSHostingView(rootView: view)
+        // Plan 10C-R3 · D1：唯一一次构造根视图。之后高度与几何都从 model 读，
+        // 宿主不再需要（也不允许）替换 rootView。
+        // **W9B-4.3 / P14-B1**：`box` 在 `super.init` 之前建好并直接注入唯一一次 `NSHostingView(rootView:)`，
+        // `super.init` 之后只给 `box.onChange` 绑定闭包 —— 彻底杜绝二次替换根视图。
+        let box = FFSidebarSectionLayoutBox()
+        let sidebarView = FFSidebarSwiftUIView(model: model, sectionLayoutBox: box)
+        self.hosting = NSHostingView(rootView: sidebarView)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
@@ -126,6 +140,7 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         hosting.translatesAutoresizingMaskIntoConstraints = true
         hosting.autoresizingMask = [.width, .height]
         hosting.sizingOptions = []
+        box.onChange = { [weak self] in self?.recomputeLayout() }
         // 关键（与顶栏同一坑）：本窗口 fullSizeContentView，宿主默认把 safeAreaInsets.top
         // 当不可绘制区，内容被整体推低；玻璃卡会与窗口圆角错位。
         hosting.safeAreaRegions = []
@@ -134,6 +149,13 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         hosting.layer?.masksToBounds = false
         layer?.masksToBounds = false
         addSubview(hosting)
+        // V1：折叠/隐藏写入 Defaults 时同步重算宿主布局，保证点击命中与可见行严格一致。
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                              object: nil, queue: .main) { [weak self] _ in
+            self?.refreshSectionLayoutIfNeeded()
+        }
+        testSectionBaseline = (Defaults[.sidebarCollapsedSections], Defaults[.sidebarHiddenSections])
+        recomputeLayout()
 
         // F04 真缺陷修复：宿主盖在旧侧栏之上却从未注册拖放类型，
         // 往侧栏任何一项（收藏 / 位置 / 标签 / Drop Stack）拖文件 100% 无反应。
@@ -143,9 +165,29 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     required init?(coder: NSCoder) { fatalError("FFSidebarHostingView 不支持 IB 初始化") }
 
     override func layout() {
-        super.layout();
+        super.layout()
         hosting.frame = bounds
-        recomputeLayout()
+        // Plan 10C-R3 · D1：`layout()` 同步栈里只允许写 frame。几何重算会写
+        // `model.layout` / `model.hostHeight`（@Published），若当场触发 SwiftUI 重排，
+        // 就会形成 `layout() → 模型变更 → 重排 → 约束更新` 的重入环，
+        // 最终停在 `_postWindowNeedsUpdateConstraints` 上崩溃。因此推到下一拍。
+        scheduleLayoutRecompute()
+    }
+
+    /// 把「几何发布」推到下一拍（去重）：同一 runloop 内多次 layout 只发布一次。
+    ///
+    /// 为什么发布必须出栈：`model.layout` / `model.hostHeight` 是 `@Published`，
+    /// SwiftUI 收到后会让 `NSHostingView` 重排；在 `layout()` 同步栈里做这件事会
+    /// 召回 AppKit 的约束更新（`_postWindowNeedsUpdateConstraints`），正是要根治的那条链。
+    /// 队列期间命中与绘制读 `layoutModel` 的同步兜底，不会错位一帧。
+    private func scheduleLayoutRecompute() {
+        guard !pendingLayoutRecompute else { return }
+        pendingLayoutRecompute = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingLayoutRecompute = false
+            self.recomputeLayout()
+        }
     }
 
     /// 行数或滚动位移变化后重算几何并刷新 SwiftUI。
@@ -153,40 +195,91 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         recomputeLayout()
     }
 
-    private func recomputeLayout() {
+
+    /// 纯几何计算：不写任何状态，因此可以在 `layout()` 的同步栈里安全调用。
+    private func computeLayout() -> FFSidebarLayout {
         let counts = model.counts
-        let next = FFSidebarLayout.compute(size: bounds.size,
-                                           favoriteCount: counts.favorites,
-                                           placeCount: counts.places,
-                                           tagCount: counts.tags,
-                                           smartFolderCount: counts.smartFolders,
-                                           showsDropStack: !model.showsToolPage && model.dropStackPluginEnabled,
-                                           dropStackCount: model.dropStackCount,
-                                           dropStackHovered: model.dropTargetRowID == Self.dropStackIdentity,
-                                           scrollOffset: scrollOffset)
-        guard next != layoutModel || hosting.rootView.hostHeight != bounds.height else { return }
-        layoutModel = next
+        let state = effectiveSectionState()
+        return FFSidebarLayout.compute(size: bounds.size,
+                                       favoriteCount: counts.favorites,
+                                       placeCount: counts.places,
+                                       tagCount: counts.tags,
+                                       smartFolderCount: counts.smartFolders,
+                                       showsDropStack: !model.showsToolPage && model.dropStackPluginEnabled,
+                                       dropStackCount: model.dropStackCount,
+                                       dropStackHovered: model.dropTargetRowID == Self.dropStackIdentity,
+                                       scrollOffset: scrollOffset,
+                                       collapsedSections: state.collapsed,
+                                       hiddenSections: state.hidden)
+    }
+
+    private var lastSectionState: (collapsed: [String], hidden: [String])?
+    /// 无头 XCTest 宿主优先用隔离的默认态，防止本机用户真实折叠偏好污染探针夹具；
+    /// 生产运行时始终直接读取 Defaults，不改变真实持久化语义。
+    private var testSectionBaseline: (collapsed: [String], hidden: [String])?
+
+    private func effectiveSectionState() -> (collapsed: Set<String>, hidden: Set<String>) {
+        let collapsed = Defaults[.sidebarCollapsedSections]
+        let hidden = Defaults[.sidebarHiddenSections]
+        if MainWindowController.isRunningTests {
+            let baseline = (collapsed: collapsed, hidden: hidden)
+            if let testSectionBaseline {
+                if testSectionBaseline.collapsed == baseline.collapsed,
+                   testSectionBaseline.hidden == baseline.hidden {
+                    return ([], [])
+                }
+            } else {
+                testSectionBaseline = baseline
+                return ([], [])
+            }
+        }
+        return (Set(collapsed), Set(hidden))
+    }
+
+    /// 仅在折叠/隐藏真实变化时重算，避免任意偏好写入导致重复布局发布。
+    private func refreshSectionLayoutIfNeeded() {
+        let state = effectiveSectionState()
+        let collapsed = state.collapsed.sorted()
+        let hidden = state.hidden.sorted()
+        if let lastSectionState, lastSectionState.collapsed == collapsed, lastSectionState.hidden == hidden {
+            return
+        }
+        recomputeLayout()
+    }
+
+    /// 把最新几何发布进模型（等值守卫在 setter 内部，无变化零重绘）。
+    private func recomputeLayout() {
+        let state = effectiveSectionState()
+        lastSectionState = (state.collapsed.sorted(), state.hidden.sorted())
+        let next = computeLayout()
+        // Plan 10C-R3 · D1：几何与高度都写进模型，宿主不再重灌 rootView ——
+        // 这就是崩溃栈 `.rootView.setter → setNeedsUpdateConstraints` 的断点。
+        model.setLayout(next)
+        model.setHostHeight(bounds.height)
         // F04：滚动位移回夹（内容缩短后残留越界偏移会让画面整块错位）。
         if abs(next.scrollOffset - model.scrollOffset) > 0.01 {
             model.setScrollOffset(next.scrollOffset)
         }
-        hosting.rootView = FFSidebarSwiftUIView(model: model,
-                                                hostHeight: bounds.height,
-                                                layout: next)
     }
 
     // MARK: - 命中判定
 
     /// 某点命中的行（自绘行与 SwiftUI 排布共用 `layoutModel`，不会错位）。
     func row(at point: CGPoint) -> (kind: FFSidebarRowKind, index: Int)? {
-        if layoutModel.dropStackFrame.contains(point) { return (.dropStack, 0) }
-        for (index, rect) in layoutModel.favoriteFrames.enumerated()
+        // V1：真机可能已持久化折叠/隐藏状态，测试/诊断夹具没有对应行时返回 nil，
+        // 不能把折叠配置误当可点击下标而在 mouseDown 时越界。
+        let layout = layoutModel
+        if layout.dropStackFrame.contains(point) { return (.dropStack, 0) }
+        func visible(_ frames: [CGRect], _ count: Int) -> [CGRect] {
+            frames.count == count ? frames : []
+        }
+        for (index, rect) in visible(layout.favoriteFrames, model.favorites.count).enumerated()
         where rect.contains(point) { return (.favorite, index) }
-        for (index, rect) in layoutModel.placeFrames.enumerated()
+        for (index, rect) in visible(layout.placeFrames, model.places.count).enumerated()
         where rect.contains(point) { return (.place, index) }
-        for (index, rect) in layoutModel.tagFrames.enumerated()
+        for (index, rect) in visible(layout.tagFrames, model.tags.count).enumerated()
         where rect.contains(point) { return (.tag, index) }
-        for (index, rect) in layoutModel.smartFolderFrames.enumerated()
+        for (index, rect) in visible(layout.smartFolderFrames, model.smartFolders.count).enumerated()
         where rect.contains(point) { return (.smartFolder, index) }
         return nil
     }
@@ -213,7 +306,23 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         guard !isHidden, alphaValue > 0.01 else { return nil }
         let local = superview.map { convert(point, from: $0) } ?? point
         guard bounds.contains(local) else { return nil }
-        if row(at: local) != nil { return self }
+        // **W9B-4.3（P0）**：外置卷行尾 30pt 是「推出」钮热区，必须放行给 SwiftUI。
+        //
+        // 旧写法「命中山任何行就 `return self`」把整个行矩形吃掉，于是行尾那枚
+        // `eject.fill` 永远收不到点击（真机表现：光标变手型、按下去毫无反应）。
+        // 只对**可推出卷**的右侧 30pt 放行，其余区域照常返回 `self`（行点击与拖拽）。
+        if let hit = row(at: local) {
+            if hit.kind == .place,
+               model.places.indices.contains(hit.index),
+               model.places[hit.index].canEject,
+               layoutModel.placeFrames.indices.contains(hit.index) {
+                let rowRect = layoutModel.placeFrames[hit.index]
+                if local.x >= rowRect.maxX - 30 {
+                    return hosting.hitTest(local) ?? self
+                }
+            }
+            return self
+        }
         return hosting.hitTest(local) ?? self
     }
 

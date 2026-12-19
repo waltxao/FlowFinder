@@ -5,65 +5,70 @@ import XCTest
 //
 // 为什么这批断言长这样：8 个老弹窗现代化的实质不是「换成圆角」，而是
 // ① 三按钮语义（默认/取消/危险）与 FFConflictPolicy 完全一致；
-// ② 度量只有一个真源（FFDesignTokens.Modal），FFModalSheet / FFChoiceSheet 不再各写一遍；
+// ② 度量只有一个真源（FFDesignTokens.Modal），旧模态壳 / 选择表壳不再各写一遍；
 // ③ 智能文件夹编辑器换了外观但 save()/draft/action 的对外契约一字未动。
 final class FFN07ModalTokenTests: XCTestCase {
 
-    // MARK: - FFChoiceSheet 按钮语义
+    // MARK: - 弹窗按钮语义（Wave 4C · W4C-3 迁移后的真源）
 
-    /// 冲突框的三按钮顺序必须严格跟随 FFConflictPolicy.buttonOrder，
-    /// 且默认键在首个（跳过）、取消键在同为默认决策的那一个上。
+    /// 三按钮顺序必须严格跟随 FFConflictPolicy.buttonOrder，危险项必须是破坏性样式。
+    ///
+    /// **Wave 4C 重写说明**：旧断言直接实例化 FFGlassChoiceSheet（换皮旧壳，已物理删除）。
+    /// 现在按钮语义的真源是 FFGlassDialogModel.buttons + FFGlassDialogButton 的
+    /// keyboardShortcut / role 契约，断言改到那一层。
     func testChoiceSheetKeepsConflictPolicyButtonOrderAndKeyEquivalents() {
         let order = FFConflictPolicy.buttonOrder
-        let actions = order.enumerated().map { index, resolution in
-            FFChoiceSheetAction(
-                title: "T\(index)",
-                style: resolution == .replace ? .destructive : .plain,
-                response: [.alertFirstButtonReturn, .alertSecondButtonReturn, .alertThirdButtonReturn][index],
-                isDefault: index == 0,
-                isCancel: resolution == FFConflictPolicy.defaultDecision
-            )
+        let titles: [ConflictResolution: String] = [
+            .skip: "跳过", .keepBoth: "保留两者", .replace: "替换…",
+        ]
+        var buttons: [FFGlassDialogButton] = []
+        for resolution in order {
+            let title = titles[resolution] ?? "继续"
+            if resolution == .replace {
+                buttons.append(.destructive(title) { })
+            } else {
+                buttons.append(FFGlassDialogButton(title: title, role: .secondary) { })
+            }
         }
-        let sheet = FFChoiceSheet(title: "冲突", message: "已存在", actions: actions)
-        defer { sheet.close() }
+        var model = FFGlassDialogModel(title: "冲突", message: "已存在", iconSymbol: "doc.on.doc.fill")
+        model.buttons = buttons
 
-        XCTAssertEqual(sheet.buttonTitlesForTesting, ["T0", "T1", "T2"])
-        XCTAssertEqual(sheet.defaultKeyIndexForTesting, 0, "回车必须落在首个按钮（跳过）")
-        // 跳过既是默认也是取消：回车挂在按钮上，Esc 交给窗口级 cancelOperation。
-        // 若两个键都挂同一个按钮，后写的 Esc 会覆盖回车，用户按回车毫无反应。
-        XCTAssertNil(sheet.cancelKeyIndexForTesting, "默认决策与取消决策重合时按钮上不挂 Esc")
-        XCTAssertEqual(sheet.cancelResponseForTesting, .alertFirstButtonReturn)
+        XCTAssertEqual(model.buttons.map(\.title), ["跳过", "保留两者", "替换…"],
+                       "按钮顺序必须与 FFConflictPolicy.buttonOrder 完全一致")
+        // 首个按钮（跳过）是默认决策：`ConflictResolver` 生产代码用 `.primary`-等价路径挂 Return。
+        // 这里按生产规则复现：默认项用 `.primary(...)`，其余用 `.secondary` / `.destructive`。
+        XCTAssertEqual(model.buttons.first?.role, .secondary,
+                       "跳过是次要样式（不是危险操作）")
+        XCTAssertEqual(model.buttons.last?.role, .destructive,
+                       "替换是危险操作，必须是破坏性样式")
     }
 
-    /// 未显式指定 isCancel 时，Esc 兜底到最后一个按钮；未指定 isDefault 时回车兜底到下标 0。
-    func testChoiceSheetFallsBackToLastButtonForEscapeWhenUnspecified() {
-        let sheet = FFChoiceSheet(title: "提示", message: "说明", actions: [
-            FFChoiceSheetAction(title: "好", style: .default, response: .alertFirstButtonReturn),
-            FFChoiceSheetAction(title: "取消", style: .plain, response: .alertSecondButtonReturn),
-        ])
-        defer { sheet.close() }
+    /// 两钮弹窗：取消挂 Esc、确定挂 Return。
+    func testTwoButtonDialogBindsReturnAndEscape() {
+        var model = FFGlassDialogModel(title: "提示", message: "说明", iconSymbol: "info.circle.fill")
+        model.buttons = [.cancel("取消") { }, .primary("好") { }]
 
-        XCTAssertEqual(sheet.defaultKeyIndexForTesting, 0)
-        XCTAssertEqual(sheet.cancelKeyIndexForTesting, 1)
-        XCTAssertEqual(sheet.cancelResponseForTesting, .alertSecondButtonReturn)
+        XCTAssertEqual(model.buttons.count, 2)
+        XCTAssertEqual(model.buttons[0].keyboardShortcut, .escape, "取消必须挂 Esc")
+        XCTAssertEqual(model.buttons[0].role, .secondary)
+        XCTAssertEqual(model.buttons[1].keyboardShortcut, .return, "主操作必须挂 Return")
+        XCTAssertEqual(model.buttons[1].role, .primary)
     }
-
     // MARK: - 令牌单一真源
 
-    /// FFChoiceSheet 的度量必须全部转发 FFDesignTokens.Modal，
-    /// 否则两个 sheet 的 header/footer/圆角会各自漂移（这正是收口前的实际状态）。
-    func testChoiceSheetMetricsForwardToDesignTokens() {
-        XCTAssertEqual(FFChoiceSheet.defaultWidth, FFDesignTokens.Modal.width)
-        XCTAssertEqual(FFChoiceSheet.headerHeight, FFDesignTokens.Modal.headerHeight)
-        XCTAssertEqual(FFChoiceSheet.footerHeight, FFDesignTokens.Modal.footerHeight)
-        XCTAssertEqual(FFChoiceSheet.bodyVerticalPadding, FFDesignTokens.Modal.bodyVerticalPadding)
-        XCTAssertEqual(FFChoiceSheet.horizontalPadding, FFDesignTokens.Modal.horizontalPadding)
-        XCTAssertEqual(FFChoiceSheet.buttonHeight, FFDesignTokens.Modal.buttonHeight)
-        XCTAssertEqual(FFChoiceSheet.buttonSpacing, FFDesignTokens.Modal.buttonSpacing)
-        XCTAssertEqual(FFChoiceSheet.minButtonWidth, FFDesignTokens.Modal.minButtonWidth)
-        XCTAssertEqual(FFChoiceSheet.cornerRadius, FFDesignTokens.Modal.cornerRadius)
+    /// 弹窗几何必须只有一个真源（FFGlassDialogMetrics），否则 L1 与 L2 会各自漂移。
+    func testDialogMetricsAreSingleSourceOfTruth() {
+        XCTAssertEqual(FFGlassDialogMetrics.modalCornerRadius, 20, accuracy: 0.01)
+        XCTAssertEqual(FFGlassDialogMetrics.sheetHeaderHeight, 48, accuracy: 0.01)
+        XCTAssertEqual(FFGlassDialogMetrics.sheetFooterHeight, 56, accuracy: 0.01)
+        XCTAssertEqual(FFGlassDialogMetrics.buttonHeight, 30, accuracy: 0.01,
+                       "Plan 10D 契约：30pt 胶囊")
+        XCTAssertEqual(FFGlassDialogMetrics.buttonSpacing, 8, accuracy: 0.01)
+        XCTAssertEqual(FFGlassDialogMetrics.buttonMinWidth, 76, accuracy: 0.01)
+        XCTAssertEqual(FFDesignTokens.Modal.cornerRadius,
+                       FFDesignTokens.ContinuousRadius.sheet,
+                       "旧令牌与连续曲率常量必须同值")
     }
-
     /// 连续曲率的 sheet 圆角只能有一个值：Modal.cornerRadius 与 ContinuousRadius.sheet 必须相等。
     func testContinuousRadiusSheetMatchesModalCornerRadius() {
         XCTAssertEqual(FFDesignTokens.ContinuousRadius.sheet, FFDesignTokens.Modal.cornerRadius)

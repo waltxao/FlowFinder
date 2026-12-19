@@ -16,7 +16,9 @@
 //! via an `extern "C"` block — no extra build flags are required.
 
 use std::io;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // errno values we react to.  These are the raw `errno` numbers as documented
 // in `errno(3)` on macOS — we compare against `io::Error::raw_os_error()`
@@ -25,10 +27,10 @@ use std::path::Path;
 //
 // - `EXDEV`        (18)  : cross-device link — the two paths live on
 //                          different volumes, clonefile cannot work.
-// - `ENOTSUP`      (102) : operation not supported — the filesystem does not
+// - `ENOTSUP`      (45)  : operation not supported — the filesystem does not
 //                          implement clonefile (e.g. HFS+, SMB, NFS).
-// - `EOPNOTSUPP`   (102) : same numeric value as ENOTSUP on macOS; kept for
-//                          documentation.
+// - `EOPNOTSUPP`   (102) : the BSD alias many callers/filesystems report
+//                          instead of ENOTSUP; must fall back as well (P0-2).
 #[cfg(target_os = "macos")]
 mod native {
     use std::ffi::CString;
@@ -75,29 +77,101 @@ mod native {
     }
 }
 
+/// 判断两个路径是否指向同一个物理文件（硬链接 / 软链接解析后同一 inode）。
+///
+/// 两端都用 `metadata()`（跟随符号链接）取 `(st_dev, st_ino)` 比较；目标不存在或
+/// 无法 stat 时返回 `Ok(false)`，由后续实际写入步骤给出错误。P0-2：只按字面路径
+/// 比较会漏掉软/硬链接，可能在"替换"时把源文件自己删掉。
+pub fn is_same_physical_file(a: &Path, b: &Path) -> io::Result<bool> {
+    let a_meta = std::fs::metadata(a)?;
+    let b_meta = match std::fs::metadata(b) {
+        Ok(meta) => meta,
+        Err(_) => return Ok(false),
+    };
+    Ok(a_meta.dev() == b_meta.dev() && a_meta.ino() == b_meta.ino())
+}
+
+/// 在 `dst` 所在父目录生成一个当前不存在的唯一临时/备份路径（同目录 rename 才是同卷换名）。
+pub fn unique_sibling_temp_path(dst: &Path) -> io::Result<PathBuf> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let parent = match dst.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let stem = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "target".to_string());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for _ in 0..64 {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".{}.fftmp.{}.{}.{}",
+            stem,
+            std::process::id(),
+            nanos,
+            seq
+        ));
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return Ok(candidate);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "无法在目标目录创建唯一临时文件名",
+    ))
+}
+
+/// 把 `src` 的完整内容写入尚不存在的 `tmp`（同卷 APFS 优先 clonefile）。
+fn write_file_to_temp(src: &Path, tmp: &Path) -> io::Result<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // - `EXDEV`      (18)  : tmp 与 src 不在同一卷，clonefile 不可能成功。
+        // - `ENOTSUP`    (45)  : 文件系统不支持 clonefile（HFS+ / SMB / NFS 等）。
+        // - `EOPNOTSUPP` (102) : BSD 别名 errno，同样必须回退到逐字节复制。
+        const EXDEV: i32 = 18;
+        const ENOTSUP: i32 = 45;
+        const EOPNOTSUPP: i32 = 102;
+
+        let src_dev = native::get_device_id(src)?;
+        let parent = match tmp.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let tmp_dev = native::get_device_id(parent)?;
+        if src_dev == tmp_dev {
+            match native::try_clonefile(src, tmp) {
+                Ok(bytes) => return Ok(bytes),
+                Err(err) => {
+                    let errno = err.raw_os_error().unwrap_or(0);
+                    if errno == EXDEV || errno == ENOTSUP || errno == EOPNOTSUPP {
+                        return std::fs::copy(src, tmp);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+    }
+    // Different volumes (or non-macOS) — clonefile is impossible, use standard copy.
+    std::fs::copy(src, tmp)
+}
+
 /// Copy a file, using `clonefile()` on same-volume APFS, `std::fs::copy`
 /// otherwise.
 ///
-/// The decision tree is:
-///
-/// 1. Stat both paths and compare `st_dev`.  If they differ, skip straight to
-///    `std::fs::copy` (clonefile would return `EXDEV` anyway).
-/// 2. On the same volume, call `clonefile()`.
-/// 3. If `clonefile()` fails with `EXDEV` or `ENOTSUP`, fall back to
-///    `std::fs::copy` so that callers always get a usable copy.
-/// 4. Any other error (`EEXIST`, `EACCES`, `ENOSPC`, …) is returned as-is.
+/// P0-2 覆盖语义：先把完整内容写进 `dst` 同目录的唯一临时路径，成功后
+/// `rename(tmp, dst)` 原子换入；写入或换入任一步失败都只清理临时路径，
+/// 原 `dst` 保持不动（旧的「先删 dst 再复制」在失败时会永久丢失原文件）。
+/// 源与目标指向同一物理文件（含软/硬链接）时直接返回 `InvalidInput`，绝不进入替换流程。
 ///
 /// On success returns the number of bytes "copied" (the file size reported by
 /// the destination metadata — for a CoW clone this is the logical size, not
 /// the zero physical bytes that were actually written).
 pub fn copy_file_cow(src: &Path, dst: &Path) -> io::Result<u64> {
-    #[cfg(target_os = "macos")]
-    const EXDEV: i32 = 18;
-    #[cfg(not(target_os = "macos"))]
-    const EXDEV: i32 = 18;
-    const ENOTSUP: i32 = 45;
-    const EEXIST: i32 = 17;
-
     // Handle directories recursively — clonefile can clone an empty directory
     // but not a populated one, and std::fs::copy does not work on directories.
     let src_meta = std::fs::metadata(src)?;
@@ -105,79 +179,40 @@ pub fn copy_file_cow(src: &Path, dst: &Path) -> io::Result<u64> {
         return copy_dir_recursive(src, dst);
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        // Determine device IDs up-front so we can short-circuit the
-        // cross-volume case without even invoking clonefile().  `metadata()`
-        // follows symlinks, which is the behaviour we want for the source.
-        let src_dev = native::get_device_id(src)?;
-
-        // The destination may not exist yet.  Try the path itself first; if
-        // that fails, fall back to its parent directory so we still get a
-        // meaningful device comparison.
-        let dst_dev = match native::get_device_id(dst) {
-            Ok(dev) => dev,
-            Err(_) => {
-                let parent = dst.parent().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent")
-                })?;
-                native::get_device_id(parent)?
-            }
-        };
-
-        if src_dev == dst_dev {
-            // Same volume — attempt a CoW clone.
-            match native::try_clonefile(src, dst) {
-                Ok(bytes) => return Ok(bytes),
-                Err(err) => {
-                    let errno = err.raw_os_error().unwrap_or(0);
-                    // EXDEV / ENOTSUP → the filesystem cannot honour
-                    // clonefile, so fall back to a plain byte-for-byte copy.
-                    // Everything else is a real error and is surfaced.
-                    if errno == EXDEV || errno == ENOTSUP {
-                        return std::fs::copy(src, dst);
-                    }
-                    // EEXIST → 目标已存在（冲突弹窗选择"替换"时）。
-                    // clonefile 不覆盖已存在目标，先删除目标再重试，实现替换语义
-                    //（与 std::fs::copy 的覆盖行为一致）。目录同样处理（整目录替换）。
-                    // 保护：src == dst（拖到自身）时禁止删除源，直接报错避免数据丢失。
-                    if errno == EEXIST {
-                        if src == dst {
-                            return Err(io::Error::new(
-                                io::ErrorKind::InvalidInput,
-                                format!("源与目标相同，无法替换: {}", dst.display()),
-                            ));
-                        }
-                        if let Ok(meta) = std::fs::symlink_metadata(dst) {
-                            let rm = if meta.is_dir() {
-                                std::fs::remove_dir_all(dst)
-                            } else {
-                                std::fs::remove_file(dst)
-                            };
-                            if let Err(rm_err) = rm {
-                                // 删除目标失败（EPERM 等）：返回带上下文的错误便于定位
-                                return Err(io::Error::new(
-                                    rm_err.kind(),
-                                    format!(
-                                        "替换失败：删除目标 {} 出错: {} (errno={:?})",
-                                        dst.display(),
-                                        rm_err,
-                                        rm_err.raw_os_error()
-                                    ),
-                                ));
-                            }
-                        }
-                        return copy_file_cow(src, dst);
-                    }
-                    return Err(err);
-                }
-            }
-        }
+    // 同一物理文件（含软/硬链接）：直接报错，严禁删除或替换目标。
+    if is_same_physical_file(src, dst)? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("源与目标指向同一文件，无法替换: {}", dst.display()),
+        ));
     }
 
-    // Different volumes (or non-macOS) — clonefile is impossible, use
-    // standard copy.
-    std::fs::copy(src, dst)
+    let tmp_path = unique_sibling_temp_path(dst)?;
+
+    // 1) 完整写入临时路径（dst 原文件此时完全未被触碰）。
+    let bytes = match write_file_to_temp(src, &tmp_path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+    };
+
+    // 2) 原子换入；失败只清理临时路径，原 dst 保持不动。
+    if let Err(rename_err) = std::fs::rename(&tmp_path, dst) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(io::Error::new(
+            rename_err.kind(),
+            format!(
+                "替换目标 {} 失败: {} (errno={:?})",
+                dst.display(),
+                rename_err,
+                rename_err.raw_os_error()
+            ),
+        ));
+    }
+
+    Ok(bytes)
 }
 
 /// Recursively copy a directory tree.
@@ -222,4 +257,98 @@ pub fn remove_path(path: &Path) -> io::Result<()> {
     } else {
         std::fs::remove_file(path)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn assert_no_temp_leftovers(dir: &Path) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(
+                !name.contains(".fftmp."),
+                "临时文件未清理: {}",
+                name
+            );
+        }
+    }
+
+    /// P0-2 回归：覆盖同名目标成功时内容被替换，且不残留临时文件。
+    #[test]
+    fn test_overwrite_existing_destination_replaces_content() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src.txt");
+        let dst = tmp.path().join("dst.txt");
+        fs::write(&src, "new content").unwrap();
+        fs::write(&dst, "old content").unwrap();
+
+        let bytes = copy_file_cow(&src, &dst).unwrap();
+        assert_eq!(bytes, 11);
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "new content");
+        assert_eq!(fs::read_to_string(&src).unwrap(), "new content");
+        assert_no_temp_leftovers(tmp.path());
+    }
+
+    /// P0-2 回归：完整写入临时文件之后换入失败（目标是非空目录），
+    /// 原目标必须原样保留，临时文件必须清理。
+    #[test]
+    fn test_failed_overwrite_preserves_existing_destination() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src.txt");
+        let dst = tmp.path().join("dst_dir");
+        fs::write(&src, "new content").unwrap();
+        fs::create_dir(&dst).unwrap();
+        fs::write(dst.join("keep.txt"), "original").unwrap();
+
+        let result = copy_file_cow(&src, &dst);
+        assert!(result.is_err(), "文件覆盖到非空目录应失败");
+        assert!(dst.is_dir(), "原目标目录必须仍在");
+        assert_eq!(
+            fs::read_to_string(dst.join("keep.txt")).unwrap(),
+            "original",
+            "原目标内容不得丢失"
+        );
+        assert_no_temp_leftovers(tmp.path());
+    }
+
+    /// P0-2 回归：目标硬链接到源（同一 inode，路径字面不同）必须拒绝，
+    /// 绝不能删除/改写其中任何一个名字。
+    #[test]
+    fn test_hardlink_to_source_is_rejected_and_both_names_survive() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src.txt");
+        let dst = tmp.path().join("dst_link.txt");
+        fs::write(&src, "precious").unwrap();
+        fs::hard_link(&src, &dst).unwrap();
+
+        assert!(is_same_physical_file(&src, &dst).unwrap());
+        let result = copy_file_cow(&src, &dst);
+        assert!(result.is_err(), "同物理文件必须返回错误");
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read_to_string(&src).unwrap(), "precious");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "precious");
+        assert_no_temp_leftovers(tmp.path());
+    }
+
+    /// P0-2 回归：目标是软链接、指向源文件时同样视为同一物理文件并拒绝。
+    #[test]
+    fn test_symlink_to_source_is_rejected_and_source_survives() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src.txt");
+        let dst = tmp.path().join("dst_symlink.txt");
+        fs::write(&src, "precious").unwrap();
+        std::os::unix::fs::symlink(&src, &dst).unwrap();
+
+        assert!(is_same_physical_file(&src, &dst).unwrap());
+        let result = copy_file_cow(&src, &dst);
+        assert!(result.is_err(), "软链接指向源必须返回错误");
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read_to_string(&src).unwrap(), "precious");
+        assert!(fs::symlink_metadata(&dst).unwrap().file_type().is_symlink());
+        assert_no_temp_leftovers(tmp.path());
+    }
+
 }

@@ -9,6 +9,13 @@ import XCTest
 /// 验收口径（PLAN Phase 4 Task 4.4）：
 /// 查重每组强制留 ≥1 份；JSON 格式化与非法语法报错；
 /// HTML WKWebView 禁 JS 拦外链；>2MB 文本只读保护；⌘S 原子保存与 isDirty 复位。
+/// Wave 2：整类 `@MainActor`。
+///
+/// 本轮把 `FFPreviewToolPage` 整类标成了主线程隔离（它持有 NSView 与 QLPreviewView，
+/// 本来就只该在主线程用）。这个测试类里**每一个**用例都在直接读写预览页状态
+/// （`pendingFiles` / `view` / `isAttached` / `currentPathForTesting` / `filmstripForTesting`），
+/// 逐个方法补注解只会得到一份参差的列表；整类标注才是与实际调用面一致的表达。
+@MainActor
 final class FFCardEditingV081Tests: XCTestCase {
 
     private var tempDir: URL!
@@ -603,6 +610,7 @@ final class FFCardEditingV081Tests: XCTestCase {
     /// 真缺陷回归第五层（真机 2026-11-23）：打开预览标签时 attach 被调用两次，
     /// 第二次把首次已消费的 pendingFiles 当「没有待处理文件」，视图被清空，
     /// 标签开好了但内容区写着「没有可预览的文件」。
+    @MainActor
     func testPreviewAttachIsIdempotentAndKeepsCard() throws {
         let page = FFPreviewToolPage.shared
         defer { page.pendingFiles = []; page.detach() }
@@ -1004,6 +1012,19 @@ final class FFCardEditingV081Tests: XCTestCase {
         return .left
     }
 
+    @MainActor
+    private func openFormalPreview(_ controller: MainWindowController) {
+        let slot = controller.activePaneSlot
+        let vm = controller.viewModel(slot: slot)
+        let files = vm.files.filter { !$0.isDirectory }.map(\.path)
+        guard !files.isEmpty else { return }
+        let idx = files.firstIndex(where: { $0 == vm.selectedFiles.first?.path }) ?? 0
+        controller.openPreviewCard(for: files, startingAt: idx)
+        let exp = expectation(description: "open formal preview card")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+    }
+
     private func writePNG(_ url: URL, color: NSColor) throws {
         let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8,
                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -1020,6 +1041,7 @@ final class FFCardEditingV081Tests: XCTestCase {
     /// J03①：空格打开预览卡片，再按空格关掉它，并把 firstResponder 还给源文件列表。
     /// 关键回归点：焦点不在文件面板时旧实现会在 filePaneView(for:) 处整条放行，
     /// 空格永远关不掉预览 —— 所以监视器里必须先问 handlePreviewDismissKey。
+    @MainActor
     func testSpaceKeyTogglesPreviewCardOpenAndClosedAndRestoresListFocus() throws {
         let page = FFPreviewToolPage.shared
         defer { page.pendingFiles = []; page.closeAndDetach() }
@@ -1044,7 +1066,7 @@ final class FFCardEditingV081Tests: XCTestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertEqual(controller.activePane, .left, "handleQuickLook 前活动面板必须是注入的左栏")
 
-        controller.handleQuickLook()
+        openFormalPreview(controller)
         XCTAssertTrue(page.isAttached, "空格必须打开预览工具标签")
         XCTAssertEqual(page.currentPathForTesting, a.path, "预览必须落在当前选中文件上")
         XCTAssertNotNil(page.editorCardForTesting, "文本文件必须走编辑卡片")
@@ -1074,6 +1096,7 @@ final class FFCardEditingV081Tests: XCTestCase {
 
     /// J03②：预览开着时在列表里换选中，预览必须就地换文件（不重开标签、不闪白）。
     /// 走的是 $state 订阅这条真实链路，而不是直接调 display()。
+    @MainActor
     func testSelectionChangeWhilePreviewOpenUpdatesPreviewItemInPlace() throws {
         let page = FFPreviewToolPage.shared
         defer { page.pendingFiles = []; page.closeAndDetach() }
@@ -1086,14 +1109,14 @@ final class FFCardEditingV081Tests: XCTestCase {
         defer { controller.endDeckTakeover(); controller.close() }
         // 先开一次探出预览落在哪一栏，再把两个文件注入那一栏（联动只认宿主栏）。
         controller.activatePane(.left)
-        controller.handleQuickLook()
+        openFormalPreview(controller)
         let hostSide = previewSide(controller)
         let vm = controller.viewModel(for: hostSide)
         settleDirectoryLoad(vm)
         vm.state.files = [previewEntry(a), previewEntry(b)]
         vm.state.selectedFiles = [previewEntry(a)]
         controller.activatePane(hostSide)
-        controller.handleQuickLook()
+        openFormalPreview(controller)
         window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertEqual(page.currentPathForTesting, a.path)
         XCTAssertEqual(page.editorCardForTesting?.textForTesting, "# A")
@@ -1133,7 +1156,7 @@ final class FFCardEditingV081Tests: XCTestCase {
         vm.state.files = entries
         vm.state.selectedFiles = [entries[0]]
         controller.activatePane(.left)
-        controller.handleQuickLook()
+        openFormalPreview(controller)
         window.contentView?.layoutSubtreeIfNeeded()
         page.view?.layoutSubtreeIfNeeded()
 
@@ -1192,7 +1215,7 @@ final class FFCardEditingV081Tests: XCTestCase {
         vm.state.files = entries
         vm.state.selectedFiles = [entries[0]]
         controller.activatePane(.left)
-        controller.handleQuickLook()
+        openFormalPreview(controller)
         window.contentView?.layoutSubtreeIfNeeded()
         page.view?.layoutSubtreeIfNeeded()
         XCTAssertTrue(page.isAttached, "前置条件：预览必须已挂上")
@@ -1261,7 +1284,7 @@ final class FFCardEditingV081Tests: XCTestCase {
         vm.state.files = [previewEntry(a), previewEntry(b)]
         vm.state.selectedFiles = [previewEntry(a)]
         controller.activatePane(.left)
-        controller.handleQuickLook()
+        openFormalPreview(controller)
         window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertTrue(page.isAttached)
 
@@ -1312,7 +1335,7 @@ final class FFCardEditingV081Tests: XCTestCase {
         vm.state.files = entries
         vm.state.selectedFiles = [entries[0]]
         controller.activatePane(.left)
-        controller.handleQuickLook()
+        openFormalPreview(controller)
         window.contentView?.layoutSubtreeIfNeeded()
         page.view?.layoutSubtreeIfNeeded()
 

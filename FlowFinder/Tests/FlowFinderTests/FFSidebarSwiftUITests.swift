@@ -256,9 +256,11 @@ final class FFSidebarSwiftUITests: XCTestCase {
         XCTAssertEqual(layout.cardFrame.maxY, height, accuracy: 0.5,
                        "卡片顶边必须贴宿主顶边 —— 与右侧工作区卡片同一外沿")
         XCTAssertEqual(layout.cardFrame.height, height, accuracy: 0.5)
-        // 水平方向仍保留 8pt 呼吸带（卡与窗口左沿、与右侧卡片之间要有缝）。
-        XCTAssertEqual(layout.cardFrame.minX, 8, accuracy: 0.5)
-        XCTAssertEqual(layout.cardFrame.maxX, 212, accuracy: 0.5)
+        // Plan 10C-R2 · T1：`outerInset` 8 → 0，侧栏玻璃**铺满侧栏列**；
+        // 12pt（窗口左沿↔侧栏）与 10pt（侧栏↔首卡）改由窗口层与舞台 leading 承担，
+        // 不再由侧栏自身二次缩进（否则左 8 + 右 8 会让四条缝变成 8/10/10/8 而非 12/10/10/12）。
+        XCTAssertEqual(layout.cardFrame.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(layout.cardFrame.maxX, 220, accuracy: 0.5)
     }
 
     // MARK: - H05 · 卷符号判据 + 收藏行间插入

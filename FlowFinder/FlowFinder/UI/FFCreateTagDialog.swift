@@ -21,50 +21,57 @@ enum FFCreateTagDialog {
     /// 默认色板：直接引用 App 统一色板，保证侧栏、文件、选色器三处同色
     static var presetColors: [String] { FFTagColorPalette.hexes }
 
+    /// P02：名称校验。空串（去除首尾空白）返回明确原因；合法则 nil。
+    /// 原文案由展示和测试共用，不依赖弹窗是否被呈现器立即关闭。
+    static func nameValidationError(_ raw: String) -> String? {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "标签名称不能为空。" : nil
+    }
+
+    /// P02：编辑弹窗的可重入呈现。弹窗模型是值类型，但草稿与颜色是引用盒；
+    /// 校验失败时重新呈现仍复用同一对草稿盒，已输入内容与已选颜色不丢失。
+    private static func presentEditor(draft: FFGlassDialogDraft,
+                                      colorDraft: FFGlassTagColorDraft,
+                                      completion: @escaping (Tag) -> Void) {
+        var model = FFGlassDialogModel(
+            title: "新建标签",
+            message: "输入标签名称并选择颜色：",
+            iconSymbol: "tag.fill")
+        model.well = .text(draft.textBinding, placeholder: "标签名称")
+        model.buttons = [
+            .cancel { },
+            .primary("创建") { },
+        ]
+        // 颜色行作为第二个井（与名称输入井上下并列）。
+        model.secondaryWell = .colorRow(colors: FFTagColorPalette.selectableColors,
+                                        selected: colorDraft.binding)
+        FFGlassDialogHost.present(model, scope: .window) { index in
+            guard index == 1 else { return }
+            if let error = Self.nameValidationError(draft.text) {
+                // P02：拒绝空提交并明确告知；FFGlassDialog 在 onFinish 后已关窗，
+                // 因此下一拍用同一颜色/文本草稿重新拉起，避免「点了创建却无声消失」。
+                FFGlassToast.show(kind: .warning,
+                                  title: "请输入标签名称",
+                                  message: error,
+                                  scope: .window)
+                DispatchQueue.main.async {
+                    presentEditor(draft: draft, colorDraft: colorDraft, completion: completion)
+                }
+                return
+            }
+            let name = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            completion(Tag(name: name, color: colorDraft.value.hex ?? ""))
+        }
+    }
+
     /// 弹出新建标签弹窗（sheet 形式）。
     /// - Parameters:
     ///   - window: 宿主窗口
     ///   - completion: 创建成功后回调（参数为已保存的新标签）。取消不回调。
     static func showCreateTagDialog(on window: NSWindow, completion: @escaping (Tag) -> Void) {
-        // N07（2026-12-02）：从 NSAlert 换成自绘 FFChoiceSheet。
-        // 原来这里是全应用唯一还在用系统灰底的输入型弹窗，与设置卡、冲突框的
-        // 连续曲率圆角外观割裂；换掉后三处入口（右键 / 设置页 / 侧栏）外观一致。
-        let containerWidth: CGFloat = 300
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: containerWidth, height: 132))
-
-        // 名称输入框（顶部）
-        let nameField = NSTextField(frame: NSRect(x: 0, y: 100, width: containerWidth, height: 24))
-        nameField.placeholderString = "标签名称"
-        nameField.setAccessibilityLabel("标签名称")
-        container.addSubview(nameField)
-
-        // 颜色选择器视图（Finder 7 色 + 无色，单行）
-        let colorPicker = FFTagColorPickerView(frame: NSRect(x: 0, y: 0, width: containerWidth, height: 94))
-        container.addSubview(colorPicker)
-
-        let sheet = FFChoiceSheet(
-            title: "新建标签",
-            message: "输入标签名称并选择颜色：",
-            accessoryView: container,
-            actions: [
-                FFChoiceSheetAction(title: "创建",
-                                    style: .default,
-                                    response: .alertFirstButtonReturn,
-                                    isDefault: true),
-                FFChoiceSheetAction(title: "取消",
-                                    style: .plain,
-                                    response: .alertSecondButtonReturn,
-                                    isCancel: true),
-            ]
-        )
-        sheet.onResponse = { response in
-            guard response == .alertFirstButtonReturn else { return }
-            let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { return }
-            let tag = Tag(name: name, color: colorPicker.selectedHex)
-            completion(tag)
-        }
-        sheet.beginSheetModal(for: window, initialFirstResponder: nameField)
+        _ = window
+        let draft = FFGlassDialogDraft("")
+        let colorDraft = FFGlassTagColorDraft(FFTagColorPalette.selectableColors.first ?? .none)
+        presentEditor(draft: draft, colorDraft: colorDraft, completion: completion)
     }
 
     /// 弹出新建标签弹窗，并将新标签保存到 SidebarTags（公共存储）。

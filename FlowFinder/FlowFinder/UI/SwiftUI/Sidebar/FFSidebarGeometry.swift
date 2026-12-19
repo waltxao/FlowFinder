@@ -44,8 +44,32 @@ struct FFSidebarLayout: Equatable {
 }
 
 enum FFSidebarMetrics {
-    /// 悬浮卡**水平**留白（左右各 8pt：与窗口左沿、与右侧工作区卡片之间留出呼吸带）。
-    static let outerInset: CGFloat = 8
+    /// Plan 10C-R2 · T1（2026-12-09 用户裁定）：窗口与卡片的间距必须**严格对称**。
+    ///
+    /// 目标几何（主控会用像素标尺量，四条都必须成立）：
+    ///   ① 窗口左沿 ↔ 侧栏最左玻璃边 = **12pt**（= `windowEdgeInset`，由 `mainSplitView` 的
+    ///      左约束承担；侧栏列自己不再二次缩进，否则左沿会比右沿多缩 8pt）；
+    ///   ② 侧栏最右玻璃边 ↔ 第一张卡左沿 = **10pt**（= `cardGap`，舞台的 leading 约束）；
+    ///   ③ 卡片 ↔ 卡片（中缝）= **10pt**（= `FFDeckLayoutMath.handleWidth`）；
+    ///   ④ 最后一张卡右沿 ↔ 窗口右沿 = **12pt**（舞台的 trailing 约束）。
+    ///
+    /// 旧值 8 的缺陷：侧栏玻璃左右各留 8pt，加上外层 12pt，左沿实际是 20pt；
+    /// 而右沿是「玻璃 → 8pt 空 → 10pt 缝 → 卡」= 18pt，左右不对称且都不等于目标值。
+    /// 归零后 `cardX == 0`、`cardW == size.width` —— 侧栏玻璃**铺满整列**，
+    /// 12pt 的窗口呼吸带完全交给窗口层（见 `windowEdgeInset`）。
+    static let outerInset: CGFloat = 0
+
+    /// 窗口边沿 ↔ 侧栏玻璃 / 舞台外沿的呼吸带（12pt）。
+    ///
+    /// 唯一消费者是窗口层：`mainSplitView` 的左右约束、舞台折叠侧栏时的 leading、
+    /// `expectedStageSize()` 的右侧留白。侧栏内部**不再**读取它做缩进。
+    static let windowEdgeInset: CGFloat = 12
+
+    /// 侧栏玻璃右沿 ↔ 第一张卡左沿的缝宽（10pt）。
+    ///
+    /// 三个消费者必须同源：舞台 leading 约束、`FFSidebarResizeHandle` 的热区中心、
+    /// 以及侧栏投影向缝里衰减的视觉带宽。写成常量是为了「改一处，三处一起动」。
+    static let cardGap: CGFloat = 10
 
     /// 悬浮卡**垂直**留白。
     ///
@@ -69,7 +93,11 @@ enum FFSidebarMetrics {
     /// Drop Stack 与内容区的间距。
     static let dropStackGap: CGFloat = 8
     /// 暂存篮展开高度（有暂存项 / 拖拽悬停时）。
-    static let dropStackHeight: CGFloat = 74
+    /// 暂存篮展开态高度（Wave 4C · W4C-9 #6：**74 → 88**）。
+    ///
+    /// 74pt 时第 3 条文件名直接撞在底部框线上被截底。
+    /// 88pt 让 3 条文件名上下呼吸对称（`spacing 3.5` + `padding(.vertical, 7)`），零裁切。
+    static let dropStackHeight: CGFloat = 88
     /// 暂存篮空置紧凑高度：H05 起空篮只留一条 38pt 单行提示，不再常年占 74pt 空白。
     static let dropStackCompactHeight: CGFloat = 38
     /// 标签色点直径（用户裁定：7pt 彩色圆点，去掉实心彩底药丸）。
@@ -108,10 +136,35 @@ extension FFSidebarLayout {
                         showsDropStack: Bool,
                         dropStackCount: Int = 0,
                         dropStackHovered: Bool = false,
-                        scrollOffset: CGFloat = 0) -> FFSidebarLayout {
+                        scrollOffset: CGFloat = 0,
+                        collapsedSections: Set<String> = [],
+                        hiddenSections: Set<String> = []) -> FFSidebarLayout {
         var layout = FFSidebarLayout()
         guard size.width > 1, size.height > 1 else { return layout }
+        // **W5-2**：折叠 / 隐藏的分区完全不占行高。
+        //
+        // 语义差别：
+        //   · 隐藏 = 整块从侧栏消失（设置页开关控制），连分区标题都不画；
+        //   · 折叠 = 只保留分区标题行，其下条目收起为 0 行。
+        // 两者都必须让 `contentHeight` 跟着降，否则底部会留一块点不到的死白。
+        func visibleCount(_ section: String, _ count: Int) -> Int {
+            hiddenSections.contains(section) ? 0 : count
+        }
+        func bodyVisible(_ section: String) -> Bool {
+            !hiddenSections.contains(section) && !collapsedSections.contains(section)
+        }
+        // 行数归零后，下面按 count 累加的 `cursor` 自然降下来 —— `contentHeight` 随之收缩，
+        // 底部不会留一块点不到的死白。
+        // 折叠 / 隐藏后的**有效行数**（供下方几何累加使用）。
+        let favRows = bodyVisible("favorites") ? visibleCount("favorites", favoriteCount) : 0
+        let placeRows = bodyVisible("places") ? visibleCount("places", placeCount) : 0
+        let tagRows = bodyVisible("tags") ? visibleCount("tags", tagCount) : 0
+        let smartRows = bodyVisible("smartFolders")
+            ? visibleCount("smartFolders", smartFolderCount) : 0
 
+        // Plan 10C-R2 · T1.1：`outerInset == 0` 之后 `cardX == 0`、`cardW == size.width` ——
+        // 侧栏玻璃卡铺满侧栏列。12pt 的窗口呼吸带由 `mainSplitView` 的左约束提供，
+        // 10pt 的「玻璃 → 首卡」缝由舞台的 leading 约束提供，两者都不在这里重复缩进。
         let cardX = FFSidebarMetrics.outerInset
         let cardW = max(0, size.width - FFSidebarMetrics.outerInset * 2)
         let cardBottom = FFSidebarMetrics.verticalInset
@@ -152,29 +205,29 @@ extension FFSidebarLayout {
         // 个人收藏
         header()
         var favorites: [CGRect] = []
-        for _ in 0..<max(0, favoriteCount) { favorites.append(rect(height: FFSidebarMetrics.rowHeight)) }
-        if favoriteCount == 0 { cursor += FFSidebarMetrics.rowHeight }
+        for _ in 0..<max(0, favRows) { favorites.append(rect(height: FFSidebarMetrics.rowHeight)) }
+        if favRows == 0, !hiddenSections.contains("favorites") { cursor += FFSidebarMetrics.rowHeight }
         cursor += FFSidebarMetrics.sectionSpacing
 
         // 位置
         header()
         var places: [CGRect] = []
-        for _ in 0..<max(0, placeCount) { places.append(rect(height: FFSidebarMetrics.deviceRowHeight)) }
-        if placeCount == 0 { cursor += FFSidebarMetrics.rowHeight }
+        for _ in 0..<max(0, placeRows) { places.append(rect(height: FFSidebarMetrics.deviceRowHeight)) }
+        if placeRows == 0, !hiddenSections.contains("places") { cursor += FFSidebarMetrics.rowHeight }
         cursor += FFSidebarMetrics.sectionSpacing
 
         // 标签
         header()
         var tags: [CGRect] = []
-        for _ in 0..<max(0, tagCount) { tags.append(rect(height: FFSidebarMetrics.rowHeight)) }
-        if tagCount == 0 { cursor += FFSidebarMetrics.rowHeight }
+        for _ in 0..<max(0, tagRows) { tags.append(rect(height: FFSidebarMetrics.rowHeight)) }
+        if tagRows == 0, !hiddenSections.contains("tags") { cursor += FFSidebarMetrics.rowHeight }
         cursor += FFSidebarMetrics.sectionSpacing
 
         // 智能文件夹
         header()
         var smart: [CGRect] = []
-        for _ in 0..<max(0, smartFolderCount) { smart.append(rect(height: FFSidebarMetrics.rowHeight)) }
-        if smartFolderCount == 0 { cursor += FFSidebarMetrics.rowHeight }
+        for _ in 0..<max(0, smartRows) { smart.append(rect(height: FFSidebarMetrics.rowHeight)) }
+        if smartRows == 0, !hiddenSections.contains("smartFolders") { cursor += FFSidebarMetrics.rowHeight }
 
         layout.sectionHeaderFrames = headerFrames
         layout.favoriteFrames = favorites

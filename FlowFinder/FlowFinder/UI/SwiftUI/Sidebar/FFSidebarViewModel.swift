@@ -25,12 +25,35 @@ struct FFSidebarPlaceRow: Identifiable, Equatable {
     let id: String
     let name: String
     let path: String
+    /// 物理可移除介质（U 盘 / SD 卡等）；外接 SSD 常为 false，需同时看 isEjectable。
     var isRemovable: Bool = false
     var isNetwork: Bool = false
+    /// 可安全弹出（外接可弹出卷 / 网络卷，且非内置、非系统根卷）。
+    var isEjectable: Bool = false
     /// 形如「33.16 GB 可用，共 245.0 GB」；读不到容量时为空串。
     var capacityText: String = ""
     /// 已用比例 0…1，用于行内细容量条。
     var usedFraction: Double = 0
+
+    /// 行尾是否显示「安全推出」钮：可移除 或 可弹出，且绝不能是系统根卷 /。
+    var canEject: Bool {
+        path != "/" && (isRemovable || isEjectable)
+    }
+
+    /// 从设备真源拷贝出侧栏行（DeviceItem.isEjectable 对雷电/外接 SSD 才为真；
+    /// 内置卷或根卷永远不可推出，网络卷沿用既有可推出语义）。
+    static func make(device: DeviceItem, capacityText: String, usedFraction: Double) -> FFSidebarPlaceRow {
+        let ejectable = (device.isEjectable || device.isNetwork)
+            && !device.isInternal && !device.isRootVolume
+        return FFSidebarPlaceRow(id: device.path,
+                                 name: device.name,
+                                 path: device.path,
+                                 isRemovable: device.isRemovable,
+                                 isNetwork: device.isNetwork,
+                                 isEjectable: ejectable,
+                                 capacityText: capacityText,
+                                 usedFraction: usedFraction)
+    }
 }
 
 /// 标签行：7pt 色点 + 文字 + 右侧计数（**不再有实心彩底药丸**）。
@@ -70,8 +93,12 @@ final class FFSidebarViewModel: ObservableObject {
     @Published var smartFolders: [FFSidebarSmartFolderRow] = []
     /// Drop Stack 项数（0 = 空态虚线框）。
     @Published var dropStackCount: Int = 0
-    /// Drop Stack 里前几项的显示名（最多 3 条，与旧实现一致）。
+    /// Drop Stack 里所有暂存项的显示名。
     @Published var dropStackNames: [String] = []
+    /// Drop Stack 里所有暂存项的完整路径（与 dropStackNames 严格等长对齐，供缩略图与拖出使用）。
+    @Published var dropStackPaths: [String] = []
+    /// **W7-7**：已失效（原文件被移动/删除）的暂存项名（灰显 + 计数角标）。
+    @Published var dropStackMissingNames: [String] = []
     /// 工具页是否占住了侧栏内容区（此时隐藏分区与暂存篮）。
     @Published var showsToolPage: Bool = false
     /// Q04：中转暂存篮插件是否启用。停用后整块暂存篮从侧栏消失（内容视口随之拉长）。
@@ -99,6 +126,17 @@ final class FFSidebarViewModel: ObservableObject {
     /// F04：内容滚动位移。放进 @Published 后 SwiftUI 自己刷新，
     /// 不再每帧替换整棵 rootView（旧实现 120Hz 触控板滚动生涩的根因）。
     @Published var scrollOffset: CGFloat = 0
+    /// Plan 10C-R3 · D1：宿主高度（AppKit 左下原点 → SwiftUI 左上原点的翻转基准）。
+    ///
+    /// 旧实现把它当作 FFSidebarSwiftUIView 的构造入参，于是每次 layout() 都要重灌
+    /// 一整棵 rootView 才能把新高度送进去 —— 那正是崩溃栈里的根因。
+    /// 现在它只是模型上的一个可观察值：宿主写一次、视图自己重读。
+    @Published var hostHeight: CGFloat = 0
+    /// Plan 10C-R3 · D1：侧栏几何快照（绘制与命中层共用的唯一真源）。
+    ///
+    /// 与 hostHeight 同理：从构造入参降级为可观察状态，recomputeLayout() 只写这里，
+    /// 绝不再替换 NSHostingView.rootView。
+    @Published var layout = FFSidebarLayout()
 
     /// 逐字段比较后再写，避免 SwiftUI 每帧重绘（@Published 无条件触发 body 重算）。
     func apply(favorites newFavorites: [FFSidebarFavoriteRow],
@@ -107,6 +145,7 @@ final class FFSidebarViewModel: ObservableObject {
                smartFolders newSmartFolders: [FFSidebarSmartFolderRow],
                dropStackCount newCount: Int,
                dropStackNames newNames: [String],
+               dropStackPaths newPaths: [String] = [],
                showsToolPage newShowsToolPage: Bool) {
         if favorites != newFavorites { favorites = newFavorites }
         if places != newPlaces { places = newPlaces }
@@ -114,6 +153,7 @@ final class FFSidebarViewModel: ObservableObject {
         if smartFolders != newSmartFolders { smartFolders = newSmartFolders }
         if dropStackCount != newCount { dropStackCount = newCount }
         if dropStackNames != newNames { dropStackNames = newNames }
+        if dropStackPaths != newPaths { dropStackPaths = newPaths }
         if showsToolPage != newShowsToolPage { showsToolPage = newShowsToolPage }
     }
 
@@ -122,6 +162,21 @@ final class FFSidebarViewModel: ObservableObject {
         guard selectedPath != path else { return }
         selectedPath = path
     }
+
+    /// 批次 4（2026-12-18）：侧栏图标异步就绪的行刷新信号。
+    ///
+    /// SwiftUI 不会因为 ThumbnailManager 的静态缓存变了就重绘某一行，
+    /// 所以外接盘 / 自定义文件夹的图标会永远停在占位符号上。
+    /// 把已就绪路径记进 @Published 集合，发布即触发依赖它的行重算。
+    @Published private(set) var iconReadyPaths: Set<String> = []
+
+    func markIconReady(path: String) {
+        guard !path.isEmpty, !iconReadyPaths.contains(path) else { return }
+        iconReadyPaths.insert(path)
+    }
+
+    /// 该路径图标是否已异步就绪（视图据此决定是否仍走占位分支）。
+    func isIconReady(path: String) -> Bool { iconReadyPaths.contains(path) }
 
     /// N00（2026-12-02）：把「主窗焦点目录」映射成侧栏里真实存在的行路径。
     ///
@@ -175,14 +230,71 @@ final class FFSidebarViewModel: ObservableObject {
         scrollOffset = value
     }
 
+    /// Plan 10C-R3 · D1：写入宿主高度（等值守卫 —— 无变化的 layout 不得触发重绘）。
+    func setHostHeight(_ value: CGFloat) {
+        guard abs(hostHeight - value) > 0.01 else { return }
+        hostHeight = value
+    }
+
+    /// Plan 10C-R3 · D1：写入几何快照（FFSidebarLayout 是 Equatable，逐字段比较后再写）。
+    func setLayout(_ next: FFSidebarLayout) {
+        guard layout != next else { return }
+        layout = next
+    }
+
     /// E04：分区标题右侧 + 新建钮的两个出口（由 SidebarView 接到既有新建流程）。
     ///
     /// 用普通闭包而不是发布属性：它是动作、不是状态，放进 `@Published`
     /// 会让每次重绘都多触发一次 body 重算。
     var onAddTag: (() -> Void)?
     var onAddSmartFolder: (() -> Void)?
+    /// **W7-6**：右键「自定义侧边栏分区…」出口（打开设置卡对应分组）。
+    var onCustomizeSidebarSections: (() -> Void)?
+    /// **W7-6**：外置卷「安全推出」出口（真实 `unmountAndEjectDevice` 在宿主做）。
+    var onEjectVolume: ((String) -> Void)?
+    /// **W7-6**：位置分区尾「+」→ 打开连接服务器对话框。
+    var onAddServer: (() -> Void)?
+    /// **W7-7**：点击暂存篮卡片 → 弹出 `FFDropStackPopoverView`（真实玻璃面板）。
+    var onOpenDropStackPopover: (() -> Void)?
+    /// **W7-7**：浮层内三条批量动作 + 两条单行动作（外壳接 `FFDropStackStore`）。
+    var onDropStackArchive: (() -> Void)?
+    var onDropStackMoveAll: (() -> Void)?
+    var onDropStackClear: (() -> Void)?
+    var onDropStackMoveOne: ((String) -> Void)?
+    var onDropStackRemove: ((String) -> Void)?
+    /// **W7-6**：`⌘+单击` / 中键 → 在当前窗口新开一张目录卡。
+    var onOpenInNewCard: ((String) -> Void)?
+    /// **W7-6**：`⌘+单击` 的新窗口变体（右键菜单「在新窗口打开」）。
+    var onOpenInNewWindow: ((String) -> Void)?
+    /// **W7-6**：行右键「显示简介」。
+    var onShowInfo: ((String) -> Void)?
+    /// **W7-6**：行右键「从个人收藏移除」。
+    var onRemoveFavorite: ((String) -> Void)?
 
     /// 行数快照：几何计算与命中层读它，两处必须一致。
+    /// **W7-7**：暂存篮主文案 —— 1 项时直接显示文件名，多项时「首项名 等 N 个项目」。
+    var dropStackPrimaryText: String {
+        let names = dropStackNames
+        guard let first = names.first else { return "暂存篮为空" }
+        return names.count == 1 ? first : "\(first) 等 \(names.count) 个项目"
+    }
+
+    /// **W7-7**：失效项数量（灰显角标用）。
+    var dropStackMissingCount: Int { dropStackMissingNames.count }
+
+    /// **W7-6**：iCloud 云盘路径（存在才算一个位置项）。
+    ///
+    /// 直接查文件系统而不是问 `NSFileManager.url(forUbiquityContainerIdentifier:)`：
+    /// 后者在未启用 iCloud 的机器上会返回 nil 且**首次调用会阻塞**（要初始化 ubiquity 容器）。
+    static let iCloudDrivePath: String? = {
+        let home = NSHomeDirectory()
+        let path = home + "/Library/Mobile Documents/com~apple~CloudDocs"
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir),
+              isDir.boolValue else { return nil }
+        return path
+    }()
+
     var counts: (favorites: Int, places: Int, tags: Int, smartFolders: Int) {
         (favorites.count, places.count, tags.count, smartFolders.count)
     }

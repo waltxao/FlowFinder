@@ -126,7 +126,7 @@ final class FFSpecialCardsAndPluginsSmokeTests: XCTestCase {
         vm.state.selectedFiles = [entry(a)]
         controller.window?.contentView?.layoutSubtreeIfNeeded()
 
-        controller.handleQuickLook()
+        controller.openPreviewCard(for: [a.path], startingAt: 0)
         pump(seconds: 0.1)
         XCTAssertTrue(page.isAttached, "空格必须打开预览工具标签")
         XCTAssertEqual(page.currentPathForTesting, a.path, "预览必须落在当前选中文件上")
@@ -150,12 +150,12 @@ final class FFSpecialCardsAndPluginsSmokeTests: XCTestCase {
         // ② 预览卡在视口外 → 至少不能有任何槽位的共享 contentHost 被贴成工具页
         //    （旧缺陷形态就是「文件容器被贴上工具页，卡片换绑时把工具页带进目录卡」）。
         let ownedVisible = controller.cardDeck.visibleCardViews.contains { card in
-            card.contentView.identifier?.rawValue == "owned:preview"
-                && card.contentView.subviews.contains { $0 is FFPaneContentHostView }
+            card.clippedContentView.identifier?.rawValue == "owned:preview"
+                && card.clippedContentView.subviews.contains { $0 is FFPaneContentHostView }
         }
         let ownedOffscreen = previewCards.contains { model in
             guard let view = controller.cardDeck.cardView(for: model.id) else { return false }
-            return view.contentView.identifier?.rawValue == "owned:preview"
+            return view.clippedContentView.identifier?.rawValue == "owned:preview"
         }
         let staleSharedTool = (0...2).contains { slot in
             guard let host = controller.contentHost(slot: slot) else { return false }
@@ -248,19 +248,23 @@ final class FFSpecialCardsAndPluginsSmokeTests: XCTestCase {
         let controller = makeController(path: tempDir.path)
         defer { controller.endDeckTakeover(); controller.close() }
         pump(seconds: 0.05)
-        guard let bar = controller.detailsBar(slot: controller.activePaneSlot) else {
-            return XCTFail("活动槽必须有底坞")
-        }
+        // Wave 1：底坞全窗唯一，`isDark` 由宿主的 `viewDidChangeEffectiveAppearance` 写入。
+        let dockHost = controller.windowDockCoordinator.host
+        XCTAssertNotNil(dockHost.superview, "活动槽必须有底坞宿主")
 
         theme.applyMode(.dark)
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.syncUnifiedModel()
-        XCTAssertTrue(bar.dockModelForTesting.isDark, "深色外观下底坞模型必须同步成 isDark")
+        controller.refreshWindowDock()
+        dockHost.viewDidChangeEffectiveAppearance()
+        XCTAssertTrue(controller.windowDockCoordinator.model.isDark,
+                      "深色外观下底坞模型必须同步成 isDark")
 
         theme.applyMode(.light)
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.syncUnifiedModel()
-        XCTAssertFalse(bar.dockModelForTesting.isDark, "浅色外观下底坞模型必须同步回浅色")
+        controller.refreshWindowDock()
+        dockHost.viewDidChangeEffectiveAppearance()
+        XCTAssertFalse(controller.windowDockCoordinator.model.isDark,
+                       "浅色外观下底坞模型必须同步回浅色")
 
         guard let list = controller.fileListView(slot: controller.activePaneSlot) else {
             return XCTFail("活动槽必须有文件列表")
@@ -323,29 +327,41 @@ final class FFSpecialCardsAndPluginsSmokeTests: XCTestCase {
 
     // MARK: - ⑥ 起始页单例 + 就地替换
 
+    /// Wave 3 · W3-3.1（SSOT 顶栏终稿）：**起始页不再是单例**。
+    ///
+    /// 旧断言守的是「连按加号只滑到已有的那张」，而这一轮明确废止了该限制：
+    /// 用户想并排开两张起始页（一个建文件夹、一个建文件）时必须做得到，
+    /// 而且旧行为还会把被别的东西占住的那张强制拽到前台、打断当前工作。
+    /// 现在每次点 `+` 都在**尾部追加**一张；下面的断言随之改为「必须真的多出两张」。
     @MainActor
-    func testAddCardOpensNewCardStartPageSingleton() {
+    func testAddCardAppendsNewStartPageEachTime() {
         let controller = makeController(path: tempDir.path)
         defer { controller.endDeckTakeover(); controller.close() }
         pump(seconds: 0.05)
 
+        let baseCount = controller.cardDeck.cards.filter { $0.kind == .newCard }.count
         XCTAssertTrue(controller.openOrFocusNewCard(), "加号必须打开起始页")
         let first = controller.cardDeck.cards.filter { $0.kind == .newCard }
-        XCTAssertEqual(first.count, 1, "起始页是单例，不能叠出第二张")
-        let firstID = first.first?.id
+        XCTAssertEqual(first.count, baseCount + 1, "点一次必须多一张起始页")
+        // 记下**新那张**的 id（追加在尾部，所以是 last）。
+        let firstID = first.last?.id
 
-        XCTAssertTrue(controller.openOrFocusNewCard(), "再点加号必须聚焦同一张")
+        XCTAssertTrue(controller.openOrFocusNewCard(), "再点加号必须再建一张")
         let second = controller.cardDeck.cards.filter { $0.kind == .newCard }
-        XCTAssertEqual(second.count, 1, "再点加号不得新建第二张起始页")
-        XCTAssertEqual(second.first?.id, firstID, "必须复用同一张起始页")
+        XCTAssertEqual(second.count, baseCount + 2,
+                       "Wave 3：起始页已不是单例，连点两次必须得到两张")
+        XCTAssertNotEqual(second.last?.id, firstID, "第二张必须是新卡片，不得复用")
 
         let target = tempDir.appendingPathComponent("picked", isDirectory: true)
         try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         if let id = firstID { controller.replaceNewCard(cardID: id, withFolderURL: target) }
         controller.relayoutCardDeck()
         pump(seconds: 0.05)
-        XCTAssertTrue(controller.cardDeck.cards.filter { $0.kind == .newCard }.isEmpty,
-                      "选目录后起始页必须就地替换成目录卡")
+        // Wave 3：已不是单例，所以这里不能断言「起始页全部消失」——
+        // 只替换了其中一张，另一张必须**原样留着**（就地替换不能牵连别的卡）。
+        XCTAssertEqual(controller.cardDeck.cards.filter { $0.kind == .newCard }.count,
+                       baseCount + 1,
+                       "选目录只能把**那一张**起始页就地换成目录卡，其余卡片不受影响")
         let hasTarget = controller.cardDeck.cards.contains { card in
             if case .folder(let url) = card.kind { return url.path == target.path }
             return false

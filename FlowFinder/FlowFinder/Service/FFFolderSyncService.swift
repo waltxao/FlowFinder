@@ -154,4 +154,110 @@ enum FFFolderSyncService {
     static func actionableEntries(_ diff: FFSyncDiff) -> [FFSyncDiffEntry] {
         diff.entries.filter { $0.status.needsAction }
     }
+
+    // MARK: - 执行同步（写盘）
+
+    /// 同步方向（服务层口径，与视图里的分段控件一一对应）。
+    ///
+    /// 视图侧的 `FFFolderSyncSwiftUIView.SyncDirection` 是 UI 枚举（带 title / 图标），
+    /// 这里是执行口径。两者在视图里显式映射，避免服务层反向依赖 SwiftUI。
+    enum SyncDirection: String {
+        case leftToRight, bidirectional, rightToLeft
+
+        var includesLeftToRight: Bool { self != .rightToLeft }
+        var includesRightToLeft: Bool { self != .leftToRight }
+    }
+
+    /// 一次同步执行的结果。
+    struct ExecuteResult: Equatable {
+        /// 真正写成功的条目数。
+        var applied: Int = 0
+        /// 跳过的条目数（目标已是最新 / 冲突且方向不允许覆盖）。
+        var skipped: Int = 0
+        /// 失败条目与原因（逐条保留，绝不合并成一句「同步失败」）。
+        var failures: [(path: String, message: String)] = []
+
+        static func == (lhs: ExecuteResult, rhs: ExecuteResult) -> Bool {
+            lhs.applied == rhs.applied && lhs.skipped == rhs.skipped
+                && lhs.failures.count == rhs.failures.count
+                && lhs.failures.map(\.path) == rhs.failures.map(\.path)
+        }
+    }
+
+    /// 按方向把一个目录树写向另一个。
+    ///
+    /// **为什么必须真写**：底坞上的「执行同步」是用户唯一会按的那颗钮。
+    /// Wave 1 把它接成 `refreshWindowDock()` —— 按下去界面刷一下、文件一个都没动，
+    /// 这是最坏的一种假动作（用户以为已经同步完成，实际两侧仍不一致）。
+    ///
+    /// 本方法只做**可预测的最小动作集**：
+    /// - `.leftOnly` 且要求左→右时：把左侧文件复制到右侧；
+    /// - `.rightOnly` 且要求右→左时：把右侧文件复制到左侧；
+    /// - `leftNewer` / `rightNewer` / `mismatch`：**不自动覆盖**，计入 `skipped`。
+    ///   覆盖他人数据是不可逆操作，必须由用户在卡内逐条确认。
+    ///
+    /// 目录条目会被跳过（目录由其中的文件各自复制时自然建立）。
+    /// - Parameters:
+    ///   - diff: 最近一次比对结果（调用方保证是当前两侧目录的）。
+    ///   - left: 左侧根目录绝对路径。
+    ///   - right: 右侧根目录绝对路径。
+    ///   - direction: 同步方向（`.bidirectional` 视为两侧互相补齐）。
+    static func execute(_ diff: FFSyncDiff,
+                        left: String,
+                        right: String,
+                        direction: FFFolderSyncService.SyncDirection) -> ExecuteResult {
+        var result = ExecuteResult()
+        let fm = FileManager.default
+        let leftRoot = URL(fileURLWithPath: left, isDirectory: true)
+        let rightRoot = URL(fileURLWithPath: right, isDirectory: true)
+
+        func copy(from srcRoot: URL, to dstRoot: URL, entry: FFSyncDiffEntry) {
+            let src = srcRoot.appendingPathComponent(entry.relativePath)
+            let dst = dstRoot.appendingPathComponent(entry.relativePath)
+            do {
+                // 目标目录先建出来（父级可能还不存在）。
+                let parent = dst.deletingLastPathComponent()
+                if !fm.fileExists(atPath: parent.path) {
+                    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                }
+                if fm.fileExists(atPath: dst.path) {
+                    // 已存在但状态不是「一致」—— 归 skipped，绝不静默删对方文件。
+                    result.skipped += 1
+                    return
+                }
+                try fm.copyItem(at: src, to: dst)
+                result.applied += 1
+            } catch {
+                result.failures.append((path: entry.relativePath,
+                                        message: error.localizedDescription))
+            }
+        }
+
+        for entry in actionableEntries(diff) {
+            if entry.isDirectory {
+                // 目录本身不复制；其中每个文件会各自以 leftOnly / rightOnly 出现。
+                continue
+            }
+            switch entry.status {
+            case .leftOnly:
+                if direction.includesLeftToRight {
+                    copy(from: leftRoot, to: rightRoot, entry: entry)
+                } else {
+                    result.skipped += 1
+                }
+            case .rightOnly:
+                if direction.includesRightToLeft {
+                    copy(from: rightRoot, to: leftRoot, entry: entry)
+                } else {
+                    result.skipped += 1
+                }
+            case .identical:
+                break
+            case .leftNewer, .rightNewer, .sizeOrTypeMismatch:
+                // 覆盖类动作一律留给人：无预览地覆盖对方版本不可逆。
+                result.skipped += 1
+            }
+        }
+        return result
+    }
 }

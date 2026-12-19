@@ -4,7 +4,19 @@ import SwiftUI
 @testable import FlowFinder
 
 /// v0.8.1 Task 1.1 顶栏契约：42pt 统一顶栏 + 左导航簇 + 药丸轨道 + 右工具簇 + 540pt 最小窗宽。
+@MainActor
 final class FFTopBarV081Tests: XCTestCase {
+
+    /// 顶栏固有宽度改为异步下一拍刷新；测试同步读取前泵一拍真实 RunLoop。
+    private func settleTopBar(_ controller: MainWindowController, _ bar: FFGlobalTopBar) {
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        bar.layoutSubtreeIfNeeded()
+        let exp = expectation(description: "top bar intrinsic refresh")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        bar.layoutSubtreeIfNeeded()
+    }
 
     // MARK: - 度量
 
@@ -76,8 +88,7 @@ final class FFTopBarV081Tests: XCTestCase {
         guard let bar = controller.globalTopBar else {
             return XCTFail("顶栏未安装")
         }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
 
         let sidebar = bar.convert(bar.sidebarButton.bounds, from: bar.sidebarButton)
         let back = bar.convert(bar.backButton.bounds, from: bar.backButton)
@@ -117,8 +128,7 @@ final class FFTopBarV081Tests: XCTestCase {
         guard let bar = controller.globalTopBar else {
             return XCTFail("顶栏未安装")
         }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
 
         XCTAssertEqual(bar.mountedRightCluster.count, 4, "右簇必须有 4 枚常驻圆钮")
         XCTAssertEqual(bar.mountedRightCluster.map(\.tooltipText),
@@ -167,8 +177,7 @@ final class FFTopBarV081Tests: XCTestCase {
                                              runsSelfTests: false)
         defer { controller.close() }
         guard let bar = controller.globalTopBar else { return XCTFail("顶栏未安装") }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
 
         guard let leftHost = bar.leftClusterHostForTesting,
               let rightHost = bar.rightClusterHostForTesting else {
@@ -196,8 +205,7 @@ final class FFTopBarV081Tests: XCTestCase {
                                              runsSelfTests: false)
         defer { controller.close() }
         guard let bar = controller.globalTopBar else { return XCTFail("顶栏未安装") }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
 
         let expected = bar.bounds.height / 2
         guard let leftHost = bar.leftClusterHostForTesting,
@@ -226,8 +234,7 @@ final class FFTopBarV081Tests: XCTestCase {
                                              runsSelfTests: false)
         defer { controller.close() }
         guard let bar = controller.globalTopBar else { return XCTFail("顶栏未安装") }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
 
         guard let leftHost = bar.leftClusterHostForTesting,
               let rightHost = bar.rightClusterHostForTesting else {
@@ -257,8 +264,7 @@ final class FFTopBarV081Tests: XCTestCase {
                                              runsSelfTests: false)
         defer { controller.close() }
         guard let bar = controller.globalTopBar else { return XCTFail("顶栏未安装") }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
         guard let leftHost = bar.leftClusterHostForTesting,
               let rightHost = bar.rightClusterHostForTesting else {
             return XCTFail("左右玻璃宿主必须存在")
@@ -279,8 +285,7 @@ final class FFTopBarV081Tests: XCTestCase {
         guard let bar = controller.globalTopBar else {
             return XCTFail("顶栏未安装")
         }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
 
         // R1/T6：只校验真正上屏的按钮（右簇 4 枚 + 左簇 4 枚）。
         let buttons: [NSView] = [bar.sidebarButton,
@@ -306,8 +311,7 @@ final class FFTopBarV081Tests: XCTestCase {
         guard let bar = controller.globalTopBar else {
             return XCTFail("顶栏未安装")
         }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
 
         // Plan 09.3：`↩` 已撤下顶栏，导航簇的最右上屏控件是 `↑ 上一级`。
         let goUp = bar.convert(bar.goUpButton.bounds, from: bar.goUpButton)
@@ -484,8 +488,7 @@ final class FFTopBarV081Tests: XCTestCase {
         guard let bar = controller.globalTopBar else {
             return XCTFail("顶栏未安装")
         }
-        controller.window?.contentView?.layoutSubtreeIfNeeded()
-        bar.layoutSubtreeIfNeeded()
+        settleTopBar(controller, bar)
         XCTAssertFalse(bar.pillRail.pillTitles.isEmpty,
                        "双栏默认各一个标签，轨道必须至少有药丸")
     }

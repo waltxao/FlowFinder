@@ -15,6 +15,9 @@ import Cocoa
 /// 或使用固定开发者证书签名（见 docs/HANDOVER.md）。
 final class FFPermissionGate {
 
+    /// **W7-2**：测试环境抑制原生 sheet（真 `beginSheetModal` 会阻塞 `xctest` 宿主）。
+    nonisolated(unsafe) static var suppressNativeAlertsForTesting = false
+
     struct Location {
         let path: String
         let title: String
@@ -143,10 +146,6 @@ final class FFPermissionGate {
         guard !didShowGuidance else { return }
         didShowGuidance = true
 
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "需要文件访问权限"
-
         var details: [String] = []
         if !report.denied.isEmpty {
             details.append("以下位置还没有授权：\(report.deniedTitles)。")
@@ -160,20 +159,40 @@ final class FFPermissionGate {
         在「系统设置 → 隐私与安全性 → 文件与文件夹」里勾选 FlowFinder 即可；\
         勾选「完全磁盘访问权限」可以一次性覆盖所有位置，之后不再逐个询问。
         """)
-        alert.informativeText = details.joined(separator: "\n\n")
 
+        // **W7-2（方案 A）**：窗口级**系统**确认回归 macOS 原生 `NSAlert.beginSheetModal(for:)`。
+        //
+        // 为什么这一条要回退成原生：它属于「操作系统层面的权限协商」，用户对这类提示
+        // 的预期就是系统统一样式（与系统设置里的授权弹窗同源）。用自绘玻璃弹窗去替代，
+        // 会让「系统权限」和「应用内询问」在视觉上混为一谈。
+        //
+        // 只允许 `beginSheetModal(for:)`（非阻塞、随宿主窗口走 sheet 动画）；
+        // `runModal()` 会另起 run loop 阻塞主线程，全仓禁止（见 `gate_17`）。
+        guard !Self.suppressNativeAlertsForTesting else { return }
+        let alert = NSAlert()
+        alert.messageText = "需要文件访问权限"
+        alert.informativeText = details.joined(separator: "\n\n")
+        alert.alertStyle = .informational
         alert.addButton(withTitle: "打开系统设置")
         alert.addButton(withTitle: "稍后")
-
         let handler: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .alertFirstButtonReturn else { return }
             Self.openPrivacySettings(pane: "Privacy_FilesAndFolders")
         }
-
-        if let window = window {
+        if let window {
             alert.beginSheetModal(for: window, completionHandler: handler)
         } else {
-            handler(alert.runModal())
+            // P2-11：无窗口启动阶段的兜底绝不再同步阻塞主线程（旧 runModal 会另起 run loop）。
+            // 延后一拍：若此刻已有可见宿主窗口则挂非阻塞 sheet；仍无窗口则安全降级为日志，
+            // 启动完成后若再需要引导可由「检查文件访问权限…」菜单重新触发。
+            DispatchQueue.main.async {
+                if let host = NSApp.keyWindow ?? NSApp.mainWindow
+                    ?? NSApp.windows.first(where: { $0.isVisible }) {
+                    alert.beginSheetModal(for: host, completionHandler: handler)
+                } else {
+                    FFDebug.log("[PERM] 无窗口可呈现权限引导，已非阻塞安全降级（不中断启动）")
+                }
+            }
         }
     }
 

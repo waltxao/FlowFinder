@@ -78,6 +78,7 @@ enum FFDynamicContextMenuBuilder {
         static let unlockFromLeft = "取消左侧锁定"
         static let detachCard = "拆分为独立单栏窗口"
         static let closeCard = "关闭卡片"
+        static let reopenClosedCard = "重新打开关闭的卡片"
         static let removeFromSidebar = "从边栏中移除"
         static let openInNewWindow = "在新窗口中打开"
         static let moveUp = "上移"
@@ -208,6 +209,7 @@ enum FFDynamicContextMenuBuilder {
                 Item.sep,
                 Item(title: Titles.detachCard, keyEquivalent: "d"),
                 Item(title: Titles.copyPath),
+                Item(title: Titles.reopenClosedCard, keyEquivalent: "t"),
                 Item.sep,
                 Item(title: Titles.closeCard, keyEquivalent: "w"),
             ]
@@ -316,7 +318,7 @@ enum FFDynamicContextMenuBuilder {
             menuItem.target = target
             if !item.keyEquivalent.isEmpty {
                 // 新建文件夹与拆窗沿用访达式 ⇧⌘ 组合，其余单字母都走 ⌘。
-                menuItem.keyEquivalentModifierMask = (item.keyEquivalent == "n" )
+                menuItem.keyEquivalentModifierMask = (item.keyEquivalent == "n" || item.keyEquivalent == "t")
                     ? [.command, .shift]
                     : .command
             }

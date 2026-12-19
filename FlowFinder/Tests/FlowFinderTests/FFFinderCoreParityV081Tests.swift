@@ -8,45 +8,34 @@ import XCTest
 /// （Finder 高频入口 + 像素级修复），与 Plan 05/06 的卡片体系断言不同源；
 /// 混在一起会让「这条红是哪个计划引入的」变得难查。
 /// 既有测试一律不改（唯 T00e 经授权同步了 `FFBottomDockSlotMathTests` 的候选期望，
-/// 以及 T00f 同步了 `FFUnifiedBottomDockTests` 的投影层数断言）。
+/// 以及 T00f 同步了底坞的投影层数断言）。
 final class FFFinderCoreParityV081Tests: XCTestCase {
 
     // MARK: - T00a 底坞缩略图按路径签名刷新
 
     /// 单选 A → 单选 B（数量都是 1）必须刷新缩略图，杜绝「选中 Typora 仍显示哔哩哔哩」。
+    ///
+    /// Wave 1：缩略图写入已收进唯一 model 的 `updateThumbnails(_:paths:)`（按路径签名去重），
+    /// 这里验证的正是这条签名判据本身。
+    @MainActor
     func testBottomDockThumbnailsUpdateWhenSwitchingSameCountSelection() {
         let model = FFBottomDockViewModel()
         let blue = Self.swatch(.systemBlue)
         let red = Self.swatch(.systemRed)
 
-        model.updateSelection(count: 1, thumbnails: [blue], allWritable: true, allDeletable: true,
-                              visibleCardCount: 2, hasOtherWritableTarget: true,
-                              thumbnailPaths: ["/tmp/a.app"])
-        XCTAssertEqual(model.selectedThumbnailPaths, ["/tmp/a.app"])
-        XCTAssertEqual(model.selectedThumbnails.count, 1)
+        model.updateThumbnails([blue], paths: ["/tmp/a.app"])
+        XCTAssertEqual(model.payload.selectedThumbnailPaths, ["/tmp/a.app"])
+        XCTAssertEqual(model.payload.selectedThumbnails.count, 1)
 
         // 数量仍是 1：旧实现（只比 count）在这里会原地不动。
-        model.updateSelection(count: 1, thumbnails: [red], allWritable: true, allDeletable: true,
-                              visibleCardCount: 2, hasOtherWritableTarget: true,
-                              thumbnailPaths: ["/tmp/b.app"])
-        XCTAssertEqual(model.selectedThumbnailPaths, ["/tmp/b.app"],
+        model.updateThumbnails([red], paths: ["/tmp/b.app"])
+        XCTAssertEqual(model.payload.selectedThumbnailPaths, ["/tmp/b.app"],
                        "路径变了就必须刷新路径签名")
-        XCTAssertTrue(model.selectedThumbnails[0] === red, "缩略图必须换成新文件的图标")
+        XCTAssertTrue(model.payload.selectedThumbnails[0] === red, "缩略图必须换成新文件的图标")
 
         // 路径不变（同一文件被反复同步）：不重取图标，image 实例保持不变。
-        model.updateSelection(count: 1, thumbnails: [blue], allWritable: true, allDeletable: true,
-                              visibleCardCount: 2, hasOtherWritableTarget: true,
-                              thumbnailPaths: ["/tmp/b.app"])
-        XCTAssertTrue(model.selectedThumbnails[0] === red, "路径没变时不得被外部图像覆盖")
-    }
-
-    /// 老调用方（既有测试/旧代码）不传路径时仍按数量比较，行为 100% 向后兼容。
-    func testBottomDockThumbnailPathSignatureIsBackwardCompatible() {
-        let model = FFBottomDockViewModel()
-        let blue = Self.swatch(.systemBlue)
-        model.updateSelection(count: 2, thumbnails: [blue], allWritable: true, allDeletable: true,
-                              visibleCardCount: 2, hasOtherWritableTarget: true)
-        XCTAssertEqual(model.selectedThumbnails.count, 1, "不传路径时沿用旧口径")
+        model.updateThumbnails([blue], paths: ["/tmp/b.app"])
+        XCTAssertTrue(model.payload.selectedThumbnails[0] === red, "路径没变时不得被外部图像覆盖")
     }
 
     // MARK: - T00b 无滚动条卡头强制展开
@@ -150,8 +139,8 @@ final class FFFinderCoreParityV081Tests: XCTestCase {
         // 三层柔影最外层 radius 20 / y 8 需要 8 + 20 = 28pt 才完全衰减到肉眼为零；
         // 20pt 时宿主底边那一刀仍能看出一条淡直线（真机浅色态最明显）。
         // 断言意图不变（「必须有足够的向下柔影缓冲」），只是随规格抬到新的下限。
-        XCTAssertEqual(ExpandableDetailsBar.dockBottomShadowBuffer, 28,
-                       "底坞向下的柔影缓冲必须为 28pt（覆盖 radius 20 / y 8 的完整衰减）")
+        XCTAssertEqual(FFDockCanvasBuffer.bottomShadow, 16,
+                       "Plan 10B · T1：单层柔影 radius 6 / y 3（伸展 9pt），底部缓冲统一 16pt")
         XCTAssertEqual(FFUnifiedDockSurface.expandedSurfaceAlpha, 0.94, accuracy: 0.001,
                        "展开卡实底 0.94：清透纯白 / 深色压住透字")
 
@@ -163,9 +152,12 @@ final class FFFinderCoreParityV081Tests: XCTestCase {
         XCTAssertEqual(darkSurface.alphaComponent, 0.94, accuracy: 0.001)
         XCTAssertLessThan(darkSurface.redComponent, 0.2, "深色实底必须是深底（#1B212E 档）")
 
-        // 圆钮浅色三层 / 深色两层（与底坞本体同一套层次）。
-        XCTAssertEqual(FFUnifiedDockSurface.orbShadowSpecs(isDark: false).count, 3)
-        XCTAssertEqual(FFUnifiedDockSurface.orbShadowSpecs(isDark: true).count, 2)
+        // Wave 1：`orbShadowSpecs`（`FFDockShadowPlateView` 时代的自绘投影规格）已随
+        // 自绘阴影整条链删除。底坞浮起改由系统玻璃材质表达，这里改守「展开卡实度」。
+        XCTAssertGreaterThanOrEqual(FFUnifiedDockSurface.expandedSurfaceAlpha, 0.9,
+                                    "展开卡是内容面板层：必须是高实度语义表面")
+        XCTAssertEqual(FFUnifiedDockSurface.glassContainerSpacing, 4,
+                       "玻璃容器间距必须是 SSOT 定稿的 4pt")
     }
 
     // MARK: - T01 打开方式

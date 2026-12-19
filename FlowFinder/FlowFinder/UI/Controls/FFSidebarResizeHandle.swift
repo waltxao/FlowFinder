@@ -18,11 +18,21 @@ final class FFSidebarResizeHandle: NSView, FFRegionAware {
     enum Metrics {
         /// 热区宽度（计划值 14pt）。
         static let hitWidth: CGFloat = 14
+        /// 02 终局：实际可拖热区拓宽到 16pt（hitWidth 保留为旧测试兼容常量）。
+        static let effectiveHitWidth: CGFloat = 16
         /// 悬停时可见的竖条宽度 / 高度比例。
-        static let barWidth: CGFloat = 3
+        static let barWidth: CGFloat = 2
         static let barHeightRatio: CGFloat = 0.42
         /// 拖动时的可视宽度（加宽一档，给「正在调整」的手感）。
-        static let barWidthActive: CGFloat = 4
+        static let barWidthActive: CGFloat = 2.5
+
+        /// Plan 10C-R2 · T1.2：把手中心相对「侧栏玻璃右沿」的横向偏移。
+        ///
+        /// 必须落在「侧栏 ↔ 首卡」那条 10pt 缝的**正中**（= 5pt）。
+        /// 写成推导式而不是字面量：`FFSidebarMetrics.outerInset` 从 8 归零之后，
+        /// 玻璃右沿就等于 `sidebarView.trailingAnchor`，偏移从此是纯几何量；
+        /// 以后若再调整缝宽，把手与舞台左沿会一起动，不会再出现「把手偏了 4pt」。
+        static var seamCenterOffset: CGFloat { FFSidebarMetrics.cardGap / 2 }
     }
 
     /// 面板区 —— 本视图上的按下绝不翻译成拖窗口。
@@ -63,6 +73,9 @@ final class FFSidebarResizeHandle: NSView, FFRegionAware {
         super.layout()
         let width = dragging ? Metrics.barWidthActive : Metrics.barWidth
         let height = bounds.height * Metrics.barHeightRatio
+        // Plan 10C-R2 · T1.2：竖条**恒居中于热区**，热区中心由窗口层的约束钉在缝正中
+        // （见 MainWindowController.setupUI 的 seamCenterOffset）。这里不参与横向定位，
+        // 免得「热区宽度变化」把竖条自己推出缝外。
         bar.frame = NSRect(x: (bounds.width - width) / 2,
                            y: (bounds.height - height) / 2,
                            width: width,
@@ -87,8 +100,8 @@ final class FFSidebarResizeHandle: NSView, FFRegionAware {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds,
-                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
@@ -98,8 +111,12 @@ final class FFSidebarResizeHandle: NSView, FFRegionAware {
         addCursorRect(bounds, cursor: .resizeLeftRight)
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { dragging = false; hovering = false }
+    override func mouseExited(with event: NSEvent) {
+        guard !dragging else { return }
+        hovering = false
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0.01 else { return nil }

@@ -1,0 +1,476 @@
+import AppKit
+import XCTest
+@testable import FlowFinder
+
+final class FF02SpecialFixRegressionTests: XCTestCase {
+    private func makeController(width: CGFloat = 1200, height: CGFloat = 800,
+                                frame: NSRect? = nil) -> MainWindowController {
+        FFDeckPresentationPolicy.setEnabled(true)
+        let c = MainWindowController(startsWithSinglePane: false,
+                                     showImmediately: false, runsSelfTests: false)
+        if let window = c.window {
+            window.setFrame(frame ?? NSRect(x: 100, y: 100, width: width, height: height), display: false)
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        return c
+    }
+
+    private func makeTempDir(_ tag: String) throws -> String {
+        let dir = NSTemporaryDirectory() + "ff-02-fix-\(tag)-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for i in 0..<8 {
+            try "sample \(i)".write(toFile: dir + "/file-\(i).txt", atomically: true, encoding: .utf8)
+        }
+        return dir
+    }
+
+    private func configure(_ controller: MainWindowController, tabs: [PaneTabSession], columns: Int = 2) {
+        let active = tabs.firstIndex(where: { $0.isFileTab }) ?? 0
+        controller.leftTabsStore?.replaceAll(tabs, activeAt: active)
+        controller.rightTabsStore?.resetToPlaceholder(controller.placeholderSession())
+        controller.thirdTabsStore?.resetToPlaceholder(controller.placeholderSession())
+        controller.fourthTabsStore?.resetToPlaceholder(controller.placeholderSession())
+        controller.isSinglePaneMode = false
+        controller.cardDeck.isSinglePaneMode = false
+        controller.targetColumns = columns
+        controller.cardDeck.targetColumns = columns
+        controller.relayoutCardDeck()
+        controller.refreshPillRail()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func screenPoint(of view: NSView, local: NSPoint, in window: NSWindow) -> NSPoint {
+        window.convertToScreen(view.convert(NSRect(origin: local, size: .zero), to: nil)).origin
+    }
+
+    @MainActor
+    func testHoverTooltipShowsForStandardTightAndDotPillsAndSwitchesImmediately() throws {
+        let rail = FFPillRailView(frame: NSRect(x: 0, y: 0, width: 640, height: 32))
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 180, width: 640, height: 32),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = rail
+        defer { FFTooltipWidget.shared.hideImmediately(); window.close() }
+        let specs = [
+            FFPillSpec(id: "std", title: "标准未截断药丸标题", isFocused: true,
+                       icon: .folder, acceptsFileDrop: true, subtitle: "/Users/Shared/标准")
+            , FFPillSpec(id: "tight", title: "紧胶囊标题更长一些更更长",
+                         icon: .folder, acceptsFileDrop: true, subtitle: "/Users/Shared/紧胶囊")
+            , FFPillSpec(id: "dot", title: "圆点态完整标题",
+                         icon: .folder, acceptsFileDrop: true, subtitle: "/Users/Shared/圆点")
+        ]
+        XCTAssertTrue(FFPillHoverTipRules.shouldShow(isCompact: false, frameWidth: 200, naturalWidth: 100),
+                      "标准未截断药丸也必须弹浮窗")
+        XCTAssertTrue(FFPillHoverTipRules.shouldShow(isCompact: false, frameWidth: 100, naturalWidth: 100))
+        XCTAssertTrue(FFPillHoverTipRules.shouldShow(isCompact: true, frameWidth: 24, naturalWidth: 24))
+        rail.update(pills: specs, compact: false, showsAddButton: false)
+        rail.layoutSubtreeIfNeeded()
+        for spec in specs {
+            let payload = try XCTUnwrap(rail.tooltipPayloadForTesting(for: spec.id), "\(spec.id) 必须返回载荷")
+            XCTAssertEqual(payload.title, spec.title, "标题必须完整")
+            XCTAssertEqual(payload.subtitle, spec.subtitle, "副标题/路径必须完整")
+        }
+        rail.update(pills: specs, compact: false, showsAddButton: false, tightCapsule: true)
+        rail.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(rail.tooltipPayloadForTesting(for: "tight"), "紧胶囊态载荷不得为空")
+        rail.update(pills: specs, compact: true, dotDiameter: 24, dotGap: 5, showsAddButton: false)
+        rail.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(rail.tooltipPayloadForTesting(for: "dot"), "圆点态载荷不得为空")
+        let widget = FFTooltipWidget.shared
+        rail.setHoveredPillForTesting("std", immediate: true)
+        XCTAssertEqual(widget.stateForTesting, .visible)
+        XCTAssertEqual(widget.tipText, "标准未截断药丸标题")
+        XCTAssertEqual(widget.subtitleForTesting, "/Users/Shared/标准")
+        let firstWidth = widget.frame.width
+        rail.setHoveredPillForTesting("tight", immediate: false)
+        XCTAssertEqual(widget.stateForTesting, .visible, "可见态切到相邻药丸必须保持可见，不得先隐藏")
+        XCTAssertEqual(widget.tipText, "紧胶囊标题更长一些更更长", "零延迟平滑切换文案")
+        XCTAssertEqual(widget.subtitleForTesting, "/Users/Shared/紧胶囊")
+        XCTAssertGreaterThan(widget.frame.width, firstWidth, "位置与尺寸必须原地切换")
+        XCTAssertGreaterThan(widget.titleFieldFrameForTesting.width, widget.titleTextSize.width,
+                             "完整标题零截断")
+    }
+
+    @MainActor
+    func testSiblingReorderAnimatesOnlyXAndPreservesBaselineY() {
+        let rail = FFPillRailView(frame: NSRect(x: 0, y: 0, width: 720, height: 32))
+        let specs = (0..<5).map {
+            FFPillSpec(id: "p\($0)", title: "文件夹 \($0)", isFocused: $0 == 0)
+        }
+        rail.update(pills: specs, compact: false, showsAddButton: false)
+        rail.layoutSubtreeIfNeeded()
+        let baseline = rail.pillViews.map { $0.frame.minY }
+        let baselineValue = baseline.min() ?? 0
+        for target in [1, 2, 3, 4] {
+            rail.setLinkedDragStage(pillID: "p0", offsetX: 120, targetIndex: target)
+            rail.layoutSubtreeIfNeeded()
+            XCTAssertEqual(rail.lastSiblingShiftAnimationKeyPathForTesting, "position.x",
+                           "兄弟让位只允许动画 position.x，禁止 position 带动 Y")
+            let ys = rail.pillViews.map { $0.frame.minY }
+            for y in ys {
+                XCTAssertEqual(y, baselineValue, accuracy: 0.5,
+                               "拖拽让位期间所有药丸 minY 必须恒守同一基线")
+            }
+            XCTAssertTrue(rail.pillShiftOffsetsForTesting().values.contains { abs($0) > 1 },
+                          "夹具前提：兄弟药丸确实发生横向让位")
+        }
+        rail.setLinkedDragStage(pillID: nil, offsetX: 0, targetIndex: nil)
+        rail.layoutSubtreeIfNeeded()
+        for view in rail.pillViews {
+            XCTAssertEqual(view.frame.minY, baselineValue, accuracy: 0.5,
+                           "松手归位后仍保持同一水平基线")
+        }
+    }
+
+    @MainActor
+    func testBackgroundPillDragActivatesCardBeforeCaptureWithNonEmptySnapshot() throws {
+        let dirs = try (0..<5).map { try makeTempDir("bg\($0)") }
+        let controller = makeController(width: 1300, height: 820,
+                                        frame: NSRect(x: 100, y: 100, width: 1300, height: 820))
+        defer { controller.endDeckTakeover(); controller.close() }
+        let prevColumns = controller.targetColumns
+        defer { controller.targetColumns = prevColumns }
+        let tabs = dirs.map { PaneTabSession(state: PaneState(path: $0)) }
+        configure(controller, tabs: tabs, columns: 2)
+        let window = try XCTUnwrap(controller.window)
+        let rail = try XCTUnwrap(controller.globalTopBar?.pillRail)
+        let background = try XCTUnwrap(rail.pillViews.first { !$0.spec.isFocused && !$0.spec.isVisibleCard },
+                                       "夹具必须存在未聚焦且未上屏的后台药丸")
+        let draggedID = try XCTUnwrap(UUID(uuidString: background.spec.id))
+        let coordinator = FFLinkedCardDragCoordinator.shared
+        coordinator.cancel()
+        defer { coordinator.cancel() }
+        let railPoint = screenPoint(of: rail, local: NSPoint(x: background.frame.midX, y: background.frame.midY), in: window)
+        XCTAssertTrue(coordinator.begin(fromPill: background.spec.id, title: background.spec.title,
+                                        icon: background.spec.icon, screenPoint: railPoint,
+                                        sourceRail: rail, sourceController: controller, sourceWindow: window))
+        XCTAssertEqual(controller.activeCardIDForTesting, draggedID,
+                       "后台药丸起拖必须同步激活对应标签")
+        let uniqueTabPaths = Set(controller.leftTabsStore?.tabs.map { $0.state.path } ?? [])
+        XCTAssertEqual(uniqueTabPaths.count, dirs.count,
+                       "后台激活不得把新 active 目录误写回旧绑定标签（避免重复卡）")
+        let focusedPill = rail.pillViews.first(where: { $0.spec.isFocused })
+        XCTAssertEqual(focusedPill?.spec.id, background.spec.id, "顶栏高亮必须同步到被拖后台卡")
+        let stagePoint = screenPoint(of: controller.cardDeck.stageView,
+                                     local: NSPoint(x: 300, y: 200), in: window)
+        coordinator.update(screenPoint: stagePoint)
+        XCTAssertTrue(coordinator.isOffTrackForTesting, "必须已推进到离轨阶段 B")
+        let snapshot = try XCTUnwrap(coordinator.snapshotImageForTesting,
+                                     "后台药丸离轨前必须抓到真实快照，不得返回 nil")
+        XCTAssertGreaterThan(snapshot.size.width, 0)
+        XCTAssertGreaterThan(snapshot.size.height, 0)
+        let pixelSize = coordinator.snapshotPixelSizeForTesting
+        XCTAssertGreaterThan(pixelSize.width, 0, "快照有效像素宽必须 > 0")
+        XCTAssertGreaterThan(pixelSize.height, 0, "快照有效像素高必须 > 0")
+        XCTAssertTrue(coordinator.overlayPanelForTesting.hasRealSnapshotForTesting,
+                      "离轨浮层必须使用真实卡片截图")
+    }
+
+    @MainActor
+    func testDetachPreviewKeepsPillStageTabAndBodyContainerSynchronized() throws {
+        let dirA = try makeTempDir("sync-a")
+        let dirB = try makeTempDir("sync-b")
+        let controller = makeController(width: 1300, height: 820,
+                                        frame: NSRect(x: 100, y: 100, width: 1300, height: 820))
+        defer { controller.endDeckTakeover(); controller.close() }
+        let prevColumns = controller.targetColumns
+        defer { controller.targetColumns = prevColumns }
+        var newCard = PaneTabSession(state: PaneState(path: ""))
+        newCard.content = .newCard
+        let tabs = [PaneTabSession(state: PaneState(path: dirA)),
+                    PaneTabSession(state: PaneState(path: dirB)), newCard]
+        configure(controller, tabs: tabs, columns: 2)
+        let window = try XCTUnwrap(controller.window)
+        let originalID = try XCTUnwrap(controller.activeCardIDForTesting)
+        let rail = try XCTUnwrap(controller.globalTopBar?.pillRail)
+        let coordinator = FFLinkedCardDragCoordinator.shared
+        coordinator.cancel()
+        defer { coordinator.cancel() }
+        let start = screenPoint(of: controller.cardDeck.stageView,
+                                local: NSPoint(x: 320, y: controller.cardDeck.stageView.bounds.height - 60),
+                                in: window)
+        XCTAssertTrue(coordinator.begin(fromCard: originalID, title: "拖动原卡", screenPoint: start,
+                                        sourceController: controller, sourceWindow: window))
+        let offTrack = screenPoint(of: controller.cardDeck.stageView,
+                                   local: NSPoint(x: 320, y: 260), in: window)
+        coordinator.update(screenPoint: offTrack)
+        let fallbackID = try XCTUnwrap(controller.linkedDetachPreviewFallbackCardIDForTesting)
+        XCTAssertNotEqual(fallbackID, originalID)
+        let focusedPillID = rail.pillViews.first(where: { $0.spec.isFocused }).flatMap { UUID(uuidString: $0.spec.id) }
+        XCTAssertEqual(focusedPillID, fallbackID, "顶栏高亮药丸必须与底层卡同步")
+        XCTAssertEqual(controller.activeCardIDForTesting, fallbackID, "活动标签必须切到替代卡")
+        let visibleIDs = controller.cardDeck.visibleCardViews.filter { !$0.isHidden }.compactMap(\.cardIDForTesting)
+        XCTAssertTrue(visibleIDs.contains(fallbackID), "舞台可见卡必须是替代真卡")
+        let bound = (0..<4).compactMap { controller.boundTabID(slot: $0) }
+        XCTAssertTrue(bound.contains(fallbackID), "正文容器必须绑定替代卡，防止标题/正文错位")
+        XCTAssertFalse(controller.cardDeck.cards.contains(where: { $0.id == originalID }))
+        XCTAssertTrue(rail.pillViews.allSatisfy { UUID(uuidString: $0.spec.id) != originalID },
+                      "预览期被拖药丸必须临时隐藏")
+        coordinator.handleEscapeForTesting()
+        XCTAssertNil(controller.linkedDetachPreviewFallbackCardIDForTesting)
+        let restoredPillID = rail.pillViews.first(where: { $0.spec.isFocused }).flatMap { UUID(uuidString: $0.spec.id) }
+        XCTAssertEqual(restoredPillID, originalID, "取消后顶栏高亮必须恢复原卡")
+        XCTAssertEqual(controller.activeCardIDForTesting, originalID, "取消后活动标签必须恢复原卡")
+        XCTAssertTrue(controller.cardDeck.cards.contains(where: { $0.id == originalID }))
+        let restoredBound = (0..<4).compactMap { controller.boundTabID(slot: $0) }
+        XCTAssertTrue(restoredBound.contains(originalID), "取消后正文容器必须恢复原卡")
+    }
+
+    @MainActor
+    func testOnlyFocusedPillShowsAccentBorderAndDragClearsOtherHoverStates() throws {
+        let rail = FFPillRailView(frame: NSRect(x: 0, y: 0, width: 640, height: 32))
+        let specs = (0..<3).map {
+            FFPillSpec(id: "p\($0)", title: "标题 \($0)", isFocused: $0 == 0)
+        }
+        rail.update(pills: specs, compact: false, showsAddButton: false)
+        rail.layoutSubtreeIfNeeded()
+        XCTAssertEqual(rail.pillViews.filter { $0.showsFocusedAccentBorderForTesting }.count, 1, "静息态只能有 1 枚聚焦蓝框")
+        let nonFocused = rail.pillViews[1]
+        nonFocused.setHoveredForTesting(true)
+        rail.setExternalHoveredPill("p1")
+        XCTAssertFalse(nonFocused.showsFocusedAccentBorderForTesting,
+                       "非聚焦药丸悬停不得画与焦点相同的蓝框")
+        XCTAssertTrue(nonFocused.isHoveredForTesting)
+        XCTAssertTrue(nonFocused.isExternallyHoveredForTesting)
+        XCTAssertEqual(rail.pillViews.filter { $0.showsFocusedAccentBorderForTesting }.count, 1,
+                       "悬停非聚焦药丸后全轨仍只能有 1 枚聚焦蓝框")
+        let focused = rail.pillViews[0]
+        focused.onDragBegan?("p0")
+        XCTAssertTrue(rail.pillViews.allSatisfy { !$0.isHoveredForTesting && !$0.isExternallyHoveredForTesting },
+                      "拖拽开始必须清空所有非目标药丸悬停/外部悬停态")
+        XCTAssertEqual(rail.pillViews.filter { $0.showsFocusedAccentBorderForTesting }.count, 1,
+                       "拖拽开始后全轨仍只能有 1 枚聚焦蓝框")
+    }
+
+
+    @MainActor
+    private func syntheticMouseEvent(_ type: NSEvent.EventType, at point: NSPoint,
+                                     window: NSWindow, number: Int) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+                                          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil,
+                                          eventNumber: number, clickCount: 1,
+                                          pressure: type == .leftMouseUp ? 0 : 1))
+    }
+
+    @MainActor
+    func testPillDragOutSurvivesViewUpdateAndAlwaysCompletesOnMouseUp() throws {
+        let dirs = try (0..<4).map { try makeTempDir("p0-pill-\($0)") }
+        let controller = makeController(width: 1300, height: 820,
+                                        frame: NSRect(x: 100, y: 100, width: 1300, height: 820))
+        defer { FFLinkedCardDragCoordinator.shared.cancel(); controller.endDeckTakeover(); controller.close() }
+        let prevColumns = controller.targetColumns
+        defer { controller.targetColumns = prevColumns }
+        configure(controller, tabs: dirs.map { PaneTabSession(state: PaneState(path: $0)) }, columns: 2)
+        let window = try XCTUnwrap(controller.window)
+        let rail = try XCTUnwrap(controller.globalTopBar?.pillRail)
+        let coordinator = FFLinkedCardDragCoordinator.shared
+        coordinator.cancel()
+        let pill = try XCTUnwrap(rail.pillViews.first)
+        let sourcePill = pill
+        let startScreen = screenPoint(of: rail,
+                                      local: NSPoint(x: pill.frame.midX, y: pill.frame.midY), in: window)
+        XCTAssertTrue(rail.beginCoordinatedDragForTesting(pillID: pill.spec.id, screenPoint: startScreen),
+                      "真实药丸入口必须启动协调器")
+        let offTrack = NSPoint(x: startScreen.x + 180, y: startScreen.y - 220)
+        coordinator.update(screenPoint: offTrack)
+        XCTAssertTrue(coordinator.isDraggingForTesting)
+        XCTAssertTrue(coordinator.isOffTrackForTesting, "拖出 >36pt 必须进入离轨预览")
+        XCTAssertNotNil(sourcePill.superview, "药丸列表变化时必须保留拖拽源 FFPillItemView 实例")
+        XCTAssertTrue(sourcePill.isHidden || sourcePill.alphaValue < 0.01,
+                      "离轨预览过滤源药丸时只能隐藏，不得销毁")
+        let upPoint = window.convertPoint(fromScreen: offTrack)
+        NSApp.sendEvent(try syntheticMouseEvent(.leftMouseUp, at: upPoint, window: window, number: 90))
+        XCTAssertFalse(coordinator.isDraggingForTesting, "leftMouseUp 必须经监视器结束拖拽")
+        XCTAssertFalse(coordinator.overlayPanelForTesting.isShown, "松手后浮层必须彻底关闭")
+        XCTAssertNil(rail.draggedPillID, "松手后源药丸拖拽态必须归零")
+        XCTAssertNil(rail.linkedDragPillID, "松手后联动拖拽标记必须归零")
+    }
+
+    @MainActor
+    func testWindowDragDoesNotInvokeModalPerformDragInsideLocalMonitor() throws {
+        let controller = makeController(width: 1100, height: 760,
+                                        frame: NSRect(x: 100, y: 100, width: 1100, height: 760))
+        defer { controller.endDeckTakeover(); controller.close() }
+        let window = try XCTUnwrap(controller.window)
+        MainWindowController.presentWindowRespectingTestMode(window, makeVisibleOffscreen: true)
+        FFPaneDragController.shared.register(owner: controller, window: window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let contentHeight = window.contentView?.bounds.height ?? window.frame.height
+        var titlePoint: NSPoint?
+        for y in stride(from: contentHeight - 14, through: contentHeight - 38, by: -2) {
+            let candidate = NSPoint(x: contentHeight * 0.45, y: y)
+            let state = FFInteractionState(sidebarVisible: controller.isSidebarVisible,
+                                           singlePane: controller.isSinglePaneMode,
+                                           onResizeHandle: controller.isPointOnResizeHandle(windowPoint: candidate))
+            if let hit = window.contentView?.hitTest(candidate),
+               !state.onResizeHandle,
+               FFAreaResolver.intent(for: hit, state: state) == .dragWindow {
+                titlePoint = candidate
+                break
+            }
+        }
+        let start = try XCTUnwrap(titlePoint, "夹具必须命中顶栏空白 .title → .dragWindow")
+        let origin = window.frame.origin
+        XCTAssertFalse(controller.isPointOnResizeHandle(windowPoint: start),
+                       "夹具必须避开调宽把手")
+        let down = try syntheticMouseEvent(.leftMouseDown, at: start, window: window, number: 30)
+        XCTAssertTrue(down.window === window)
+        NSApp.sendEvent(down)
+        XCTAssertTrue(FFPaneDragController.shared.isWindowDraggingForTesting,
+                      "title 空白必须进入非模态自管 windowDrag，而非 performDrag")
+        let deltaX: CGFloat = 96, deltaY: CGFloat = 64
+        let dragPoint = NSPoint(x: start.x + deltaX, y: start.y + deltaY)
+        NSApp.sendEvent(try syntheticMouseEvent(.leftMouseDragged, at: dragPoint, window: window, number: 31))
+        for _ in 0..<10 {
+            let frameExp = expectation(description: "window drag frames pump")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { frameExp.fulfill() }
+            wait(for: [frameExp], timeout: 1.0)
+            if window.frame.origin != origin { break }
+        }
+        let moved = window.frame.origin
+        XCTAssertEqual(moved.x - origin.x, deltaX, accuracy: 3.0, "窗口必须按偏移移动")
+        XCTAssertEqual(moved.y - origin.y, deltaY, accuracy: 3.0)
+        NSApp.sendEvent(try syntheticMouseEvent(.leftMouseUp, at: dragPoint, window: window, number: 32))
+        XCTAssertTrue(FFPaneDragController.shared.modeIsNoneForTesting, "松手后 mode 必须归零")
+        XCTAssertFalse(FFPaneDragController.shared.isWindowDraggingForTesting)
+    }
+
+    @MainActor
+    func testRapidNewCardCreationViaProductionCoalescerDoesNotDeadlock() throws {
+        let dir = try makeTempDir("rapid-new")
+        let controller = makeController(width: 1300, height: 820,
+                                        frame: NSRect(x: 100, y: 100, width: 1300, height: 820))
+        defer { controller.forcesAsyncStageCommitForTesting = false; controller.endDeckTakeover(); controller.close() }
+        let prevColumns = controller.targetColumns
+        defer { controller.targetColumns = prevColumns }
+        configure(controller, tabs: [PaneTabSession(state: PaneState(path: dir))], columns: 2)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        controller.forcesAsyncStageCommitForTesting = true
+        let beforeNewCards = (controller.leftTabsStore?.tabs ?? []).filter {
+            if case .newCard = $0.content { return true }; return false
+        }.count
+        for _ in 0..<5 { XCTAssertTrue(controller.openOrFocusNewCard()) }
+        for _ in 0..<8 {
+            let tick = expectation(description: "new card batch tick")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { tick.fulfill() }
+            wait(for: [tick], timeout: 1.0)
+            if controller.pendingNewCardFocusIDs.isEmpty { break }
+        }
+        let newCards = (controller.leftTabsStore?.tabs ?? []).filter {
+            if case .newCard = $0.content { return true }; return false
+        }
+        XCTAssertEqual(newCards.count - beforeNewCards, 5, "5 次新建必须全部存活")
+        XCTAssertTrue(controller.pendingNewCardFocusIDs.isEmpty, "异步合批必须完成")
+        let lastID = try XCTUnwrap(newCards.last?.id)
+        XCTAssertEqual(controller.activeCardIDForTesting, lastID, "合批提交后必须聚焦最后新建卡")
+        XCTAssertTrue(controller.cardDeck.cards.contains(where: { $0.id == lastID }), "新卡必须进入舞台卡阵")
+        let focusedPillID = controller.globalTopBar?.pillRail.pillViews
+            .first(where: { $0.spec.isFocused }).flatMap { UUID(uuidString: $0.spec.id) }
+        XCTAssertEqual(focusedPillID, lastID, "顶栏高亮必须与新卡同步")
+        XCTAssertGreaterThan(controller.globalTopBar?.leftClusterHostForTesting?.fittingWidth ?? 0, 0,
+                             "顶栏左簇收缩后仍有有效拟合宽，布局不得重入卡死")
+        controller.focusCardForTesting(newCards.first!.id)
+        XCTAssertEqual(controller.activeCardIDForTesting, newCards.first?.id,
+                       "批量新建后切卡仍必须响应")
+        XCTAssertTrue(controller.openOrFocusNewCard(), "批量提交后 UI 仍可继续新建")
+        let lastTick = expectation(description: "last new card batch")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { lastTick.fulfill() }
+        wait(for: [lastTick], timeout: 1.0)
+        XCTAssertTrue(controller.pendingNewCardFocusIDs.isEmpty)
+    }
+
+    @MainActor
+    func testHoverTooltipSwitchesReliablyAcrossAdjacentPillsWithoutFlaking() throws {
+        let dirs = try (0..<8).map { try makeTempDir("hover-\($0)") }
+        let controller = makeController(width: 1200, height: 800,
+                                        frame: NSRect(x: 100, y: 100, width: 1200, height: 800))
+        defer { FFTooltipWidget.shared.hideImmediately(); controller.endDeckTakeover(); controller.close() }
+        let prevColumns = controller.targetColumns
+        defer { controller.targetColumns = prevColumns }
+        configure(controller, tabs: dirs.map { PaneTabSession(state: PaneState(path: $0)) }, columns: 2)
+        let window = try XCTUnwrap(controller.window)
+        let rail = try XCTUnwrap(controller.globalTopBar?.pillRail)
+        var sawTightCapsule = false
+        for width in stride(from: CGFloat(1200), through: CGFloat(620), by: -20) {
+            var frame = window.frame
+            frame.size.width = width
+            window.setFrame(frame, display: false)
+            controller.relayoutCardDeck(); controller.refreshPillRail()
+            window.contentView?.layoutSubtreeIfNeeded()
+            let style = controller.globalTopBar?.railCapsuleStyleForTesting
+            if style == .tightCapsule {
+                sawTightCapsule = true
+                XCTAssertTrue(rail.isTightCapsule, "PaneTabs 必须把 tightCapsule 透传给药丸轨")
+                XCTAssertTrue(rail.pillViews.allSatisfy { $0.tightCapsule },
+                              "紧胶囊态必须透传到每个药丸条目")
+                XCTAssertNotNil(rail.tooltipPayloadForTesting(for: rail.pills[1].id),
+                                "紧胶囊态必须生成浮窗载荷")
+                break
+            }
+        }
+        XCTAssertTrue(sawTightCapsule, "夹具必须在扫宽中找到 tightCapsule 状态")
+        var frame = window.frame; frame.size.width = 1200; window.setFrame(frame, display: false)
+        controller.relayoutCardDeck(); controller.refreshPillRail()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let pills = rail.pillViews
+        XCTAssertGreaterThanOrEqual(pills.count, 2)
+        let a = pills[0], b = pills[1]
+        XCTAssertNotNil(rail.tooltipPayloadForTesting(for: a.spec.id), "标准态载荷不得为空")
+        rail.update(pills: rail.pills, compact: true, dotDiameter: 24, dotGap: 5, showsAddButton: true)
+        rail.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(rail.tooltipPayloadForTesting(for: a.spec.id), "圆点态载荷不得为空")
+        rail.update(pills: rail.pills, compact: false, showsAddButton: true, tightCapsule: true)
+        rail.layoutSubtreeIfNeeded()
+        XCTAssertTrue(rail.isTightCapsule, "紧胶囊标志必须生效")
+        XCTAssertNotNil(rail.tooltipPayloadForTesting(for: a.spec.id))
+        let widget = FFTooltipWidget.shared
+        rail.setHoveredPillForTesting(a.spec.id, immediate: true)
+        XCTAssertEqual(widget.stateForTesting, .visible)
+        XCTAssertEqual(widget.tipText, a.spec.title)
+        rail.setHoveredPillForTesting(b.spec.id, immediate: false)
+        XCTAssertEqual(widget.stateForTesting, .visible, "相邻切换必须保持可见")
+        XCTAssertEqual(widget.tipText, b.spec.title, "相邻切换必须零延迟更新文案")
+        rail.mouseExited(with: NSEvent())
+        XCTAssertFalse(widget.isPresented, "指针真正离开轨道后必须立即隐藏")
+    }
+
+    // MARK: - 真机体验回归：拖出浮层竖向截图不得出现信箱式双框
+    @MainActor
+    func testLiftedOverlayPortraitSnapshotUsesTopAnchoredHorizontalCropWithoutPillarBars() throws {
+        let pxW = 120, pxH = 600
+        let bytes = Data(repeating: 255, count: pxW * pxH * 4) as CFData
+        let provider = try XCTUnwrap(CGDataProvider(data: bytes))
+        let cg = try XCTUnwrap(CGImage(width: pxW, height: pxH, bitsPerComponent: 8, bitsPerPixel: 32,
+                                       bytesPerRow: pxW * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                       provider: provider, decode: nil, shouldInterpolate: true,
+                                       intent: .defaultIntent))
+        let portrait = NSImage(cgImage: cg, size: NSSize(width: pxW, height: pxH))
+        let panel = FFLiftedCardOverlayPanel()
+        defer { panel.hide() }
+        panel.show(snapshot: portrait, screenPoint: NSPoint(x: 200, y: 200),
+                   visibleFrame: NSRect(x: 0, y: 0, width: 1200, height: 800), title: "竖卡")
+
+        let preview = panel.previewFrameForTesting
+        XCTAssertEqual(preview.width, 264, accuracy: 1.0, "横向卡片画布宽应为 264pt")
+        XCTAssertEqual(preview.height, 172, accuracy: 1.0, "横向卡片画布高应为 172pt")
+        XCTAssertEqual(preview.width / preview.height, 264.0 / 172.0, accuracy: 0.01,
+                       "浮层外框必须严格贴合横向卡片比例，不得被 max(160,…) 撑成竖窄图+宽空框")
+        XCTAssertEqual(panel.panelSize.width, preview.width, accuracy: 1.0, "面板宽与外框一致")
+        XCTAssertEqual(panel.snapshotLayerForTesting.frame,
+                       CGRect(origin: .zero, size: preview.size),
+                       "截图层在其宿主内原点为 0 且与外框同尺寸，无双层框")
+        XCTAssertEqual(panel.snapshotLayerForTesting.contentsGravity, .resizeAspectFill,
+                       "内容必须饱满填充（不是 resizeAspect 信箱留边）")
+        let croppedImage = try XCTUnwrap(panel.snapshotLayerForTesting.contents,
+                                         "必须渲染真实裁剪后的 CGImage")
+        let cropped: CGImage = croppedImage as! CGImage
+        XCTAssertEqual(cropped.width, pxW, "竖向截图裁剪保留完整宽度")
+        XCTAssertEqual(cropped.height, 78, "按 264:172 从顶部裁切（120 / 1.5349 ≈ 78px）")
+        XCTAssertLessThan(abs(CGFloat(cropped.width) / CGFloat(cropped.height) - 264.0 / 172.0), 0.05,
+                          "裁剪切图比例与画布一致，避免灰条")
+    }
+
+
+}

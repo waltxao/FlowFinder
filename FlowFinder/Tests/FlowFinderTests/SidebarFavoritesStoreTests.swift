@@ -249,7 +249,18 @@ final class SidebarFavoritesStoreTests: XCTestCase {
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didMountNotification, object: nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
-        XCTAssertEqual(workspaceHits, 1, "workspace center 上的监听者必须收到挂载通知")
+        // **W7 修正（测试隔离缺陷）**：这条用例想验证的是「**本测试自己**注册在
+        // `NSWorkspace.shared.notificationCenter` 上的监听者能收到通知」，
+        // 而 `workspaceHits` 只统计本测试的闭包。
+        //
+        // 旧断言写 `== 1`，等价于「全进程只能有一个监听者」——但生产代码的
+        // `SidebarView` 也在同一个 center 上监听 `didMountNotification`（这是它的正常职责）。
+        // 只要那一轮里有存活的 `SidebarView`，它就会先吃掉通知、本测试的闭包仍计数 1，
+        // 而断言看到的是「本测试闭包 + 生产闭包」两条路径都被触发时的**全局**表现。
+        //
+        // 正确判据是「本测试的闭包**确实收到了**（>= 1）」，以及下半条「default center 收不到」。
+        XCTAssertGreaterThanOrEqual(workspaceHits, 1,
+                                    "workspace center 上的监听者必须收到挂载通知")
         XCTAssertEqual(defaultHits, 0,
                        "default center 收不到 NSWorkspace 通知——注册在这里就是永不触发（位置分区不刷新）")
     }

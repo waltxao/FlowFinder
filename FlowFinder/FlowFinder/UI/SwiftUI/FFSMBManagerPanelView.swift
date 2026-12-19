@@ -15,6 +15,10 @@ struct FFSMBManagerPanelView: NSViewRepresentable {
     func makeNSView(context: Context) -> SMBManagerPanel {
         let panel = SMBManagerPanel(frame: .zero)
         panel.translatesAutoresizingMaskIntoConstraints = false
+        // Plan 10C · T4：嵌进 `settingsGroup("SMB 网络共享")` 时由外层子卡提供标题与
+        // 10pt 内边距，面板自己的 15pt 标题与 20pt 外边距必须让位 —— 这是两张子卡
+        // 「左右边线 / 圆角 / 背景层次完全对齐」的唯一做法（旧实现在这里缩进 20pt）。
+        panel.showsOwnHeader = false
         panel.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minHeight).isActive = true
         return panel
     }

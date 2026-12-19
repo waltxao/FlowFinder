@@ -129,13 +129,8 @@ public final class ThumbnailManager {
 
             // 3. 异步生成（QLThumbnailGenerator 本身异步，但请求构建移到后台）
             let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-            let request = QLThumbnailGenerator.Request(
-                fileAt: URL(fileURLWithPath: path),
-                size: size,
-                scale: scale,
-                // 任务 F10-9: representationTypes 改为 .all，无缩略图文件类型回退到图标
-                representationTypes: .all
-            )
+            // Plan 10B-Fix · T5：请求构造收口到 `makeRequest`（iconMode = true 的唯一出口）。
+            let request = Self.makeRequest(path: path, size: size, scale: scale)
 
             let reqRef = request
 
@@ -420,8 +415,40 @@ public final class ThumbnailManager {
         return max(fallback, 1)
     }
 
+    /// 缩略图缓存键。
+    ///
+    /// Plan 10B-Fix · T5：加入 `v2_icon_` 版本前缀。旧缓存是「裸图」（未开 iconMode），
+    /// 白底 PNG / .txt 在磁盘上占着同一个 key；只改 `iconMode` 而不换 key，用户升级后
+    /// 看到的仍是上一版那些没有折角和白砖的旧图 —— 必须让旧条目自然淘汰。
+    /// 前缀同时把「渲染契约」（icon vs thumbnail）编进 key，后续再改渲染方式只需 +1 版本号。
+    /// Plan 10B-Fix · T5 测试钩子：缓存键（供断言版本前缀与尺寸口径）。
+    func cacheKeyForTesting(path: String, size: CGSize) -> String {
+        cacheKey(for: path, size: size) as String
+    }
+
+    /// Plan 10B-Fix · T5 测试钩子：本实例会构造的 QL 请求是否开了 iconMode。
+    ///
+    /// 为什么不直接暴露一个 Request 实例：`QLThumbnailGenerator.Request` 必须绑定真实文件 URL，
+    /// 单测里造一个临时文件只是为了读一个布尔值既慢又引入 I/O 不确定性。这里把
+    /// 「构造参数」抽成纯函数，测试断言它，生产代码也调它取值 —— 判据与实现同源。
+    nonisolated static var usesFinderIconMode: Bool { true }
+
+    /// 构造请求（**唯一出口**）：生产路径与测试判据共用，避免两处各写一份 iconMode。
+    static func makeRequest(path: String, size: CGSize, scale: CGFloat) -> QLThumbnailGenerator.Request {
+        let request = QLThumbnailGenerator.Request(
+            fileAt: URL(fileURLWithPath: path),
+            size: size,
+            scale: scale,
+            representationTypes: .all
+        )
+        // Plan 10B-Fix · T5：Finder 1:1 缩略图。iconMode 让 QL 走「文档图标」渲染 ——
+        // 白底 PNG 自动垫浅灰卡纸 + 折角外框 + 轻投影，纯文本 .txt 不再在深色下变成白砖。
+        request.iconMode = usesFinderIconMode
+        return request
+    }
+
     private func cacheKey(for path: String, size: CGSize) -> NSString {
-        return "\(path)_\(Int(size.width))x\(Int(size.height))" as NSString
+        return "v2_icon_\(path)_\(Int(size.width))x\(Int(size.height))" as NSString
     }
 
     /// 任务 F11-7: 工作区图标缓存的 key。

@@ -50,6 +50,54 @@ enum FFSearchCardScope: Equatable, Identifiable {
     }
 }
 
+// MARK: - 搜索流批处理缓冲
+
+/// 后台结果缓冲：50ms 节流批量提交到主线程，避免每条命中都写 @Published items。
+final class FFSearchResultBatchBuffer {
+    static let flushInterval: TimeInterval = 0.05
+    private let lock = NSLock()
+    private var pending: [FFSearchItem] = []
+    private var scheduled = false
+    private var epoch = 0
+
+    func beginEpoch() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        epoch += 1
+        pending.removeAll(keepingCapacity: true)
+        scheduled = false
+        return epoch
+    }
+
+    func enqueue(_ item: FFSearchItem, epoch: Int, flush: @escaping (Int, [FFSearchItem]) -> Void) {
+        lock.lock()
+        guard epoch == self.epoch else { lock.unlock(); return }
+        pending.append(item)
+        let shouldSchedule = !scheduled
+        if shouldSchedule { scheduled = true }
+        lock.unlock()
+        guard shouldSchedule else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.flushInterval) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard self.epoch == epoch else { self.lock.unlock(); return }
+            let batch = self.pending
+            self.pending.removeAll(keepingCapacity: true)
+            self.scheduled = false
+            self.lock.unlock()
+            if !batch.isEmpty { flush(epoch, batch) }
+        }
+    }
+
+    func drain(epoch: Int) -> [FFSearchItem] {
+        lock.lock(); defer { lock.unlock() }
+        guard epoch == self.epoch else { return [] }
+        let batch = pending
+        pending.removeAll(keepingCapacity: true)
+        scheduled = false
+        return batch
+    }
+}
+
 // MARK: - 模型
 
 /// 搜索卡的状态机。
@@ -71,6 +119,8 @@ final class FFSearchCardModel: ObservableObject {
     private var generation = 0
     private var pendingBatch = 0
     private var hasAutoRun = false
+    private let resultBuffer = FFSearchResultBatchBuffer()
+    private var activeBufferEpoch = 0
 
     init(query: String = "", scope: FFSearchCardScope = .allDisks) {
         self.query = query
@@ -140,6 +190,8 @@ final class FFSearchCardModel: ObservableObject {
 
         generation += 1
         let current = generation
+        let epoch = resultBuffer.beginEpoch()
+        activeBufferEpoch = epoch
         pendingBatch = 0
         items = []
         selectedID = nil
@@ -148,22 +200,20 @@ final class FFSearchCardModel: ObservableObject {
 
         if let root = scope.rootPath {
             SearchBridge.shared.search(path: root, query: keyword, resultHandler: { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self, self.generation == current else { return }
-                    self.items.append(FFSearchItem(path: result.path,
-                                                    name: result.name,
-                                                    size: result.size,
-                                                    modified: result.modified,
-                                                    isDirectory: result.isDir))
-                    self.pendingBatch += 1
-                    if self.pendingBatch >= 32 {
-                        self.pendingBatch = 0
-                        self.objectWillChange.send()
-                    }
+                guard let self else { return }
+                let item = FFSearchItem(path: result.path,
+                                        name: result.name,
+                                        size: result.size,
+                                        modified: result.modified,
+                                        isDirectory: result.isDir)
+                self.resultBuffer.enqueue(item, epoch: epoch) { [weak self] _, batch in
+                    self?.applySearchBatch(batch, generation: current, epoch: epoch)
                 }
             }, completion: { [weak self] error in
                 DispatchQueue.main.async {
                     guard let self, self.generation == current else { return }
+                    let tail = self.resultBuffer.drain(epoch: epoch)
+                    self.applySearchBatch(tail, generation: current, epoch: epoch)
                     self.pendingBatch = 0
                     self.isSearching = false
                     if let error { self.errorText = error.localizedDescription }
@@ -192,6 +242,7 @@ final class FFSearchCardModel: ObservableObject {
 
     func cancel() {
         generation += 1
+        _ = resultBuffer.beginEpoch()
         SearchBridge.shared.cancelSearch()
         SpotlightBridge.shared.cancel()
         isSearching = false
@@ -223,6 +274,36 @@ final class FFSearchCardModel: ObservableObject {
         let next = max(0, min(list.count - 1, index + delta))
         self.selectedID = list[next].id
     }
+
+    // MARK: - 测试钩子（走真实批处理路径）
+
+    func beginBatchIngestForTesting() {
+        generation += 1
+        activeBufferEpoch = resultBuffer.beginEpoch()
+        items = []
+        isSearching = true
+    }
+
+    func ingestResultForTesting(_ result: FFSearchResult) {
+        let current = generation
+        let epoch = activeBufferEpoch
+        let item = FFSearchItem(path: result.path,
+                                name: result.name,
+                                size: result.size,
+                                modified: result.modified,
+                                isDirectory: result.isDir)
+        resultBuffer.enqueue(item, epoch: epoch) { [weak self] _, batch in
+            self?.applySearchBatch(batch, generation: current, epoch: epoch)
+        }
+    }
+
+    private func applySearchBatch(_ batch: [FFSearchItem],
+                                  generation: Int,
+                                  epoch: Int) {
+        guard !batch.isEmpty, generation == self.generation,
+              epoch == activeBufferEpoch else { return }
+        items.append(contentsOf: batch)
+    }
 }
 
 // MARK: - 视图
@@ -233,6 +314,9 @@ final class FFSearchCardModel: ObservableObject {
 /// 检视器宽度固定 248pt —— 它是「选中一条之后看细节」的位置，宽度跟着窗口变会让
 /// 用户在拖窗口时不断重新适应。
 struct FFSearchCardSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
 
     @ObservedObject var model: FFSearchCardModel
     /// 可选范围（全盘 + 各已打开目录卡的具名项），由控制器的卡片流顺序生成。
@@ -245,17 +329,39 @@ struct FFSearchCardSwiftUIView: View {
     var onPickFolder: () -> Void = {}
     /// R04：底坞「空格预览」出口（由控制器转发到 QuickLook 预览卡）。
     var onQuickLook: (FFSearchItem) -> Void = { _ in }
+    /// Wave 1：窗口级底坞的单向载荷通道（由卡片宿主注入，卡片只写不读）。
+    var dockBox: FFDockPayloadBox?
 
-    /// R04：检视底坞是否展开（收起态 44pt，展开态大卡）。
-    @State private var inspectorExpanded = false
-    /// B18（Plan 08 · M4）：检视面板的实底要按外观分档（深色 #1B212E / 浅色纯白）。
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// R04（2026-12-03，Plan 05）· 方案 3A：全宽结果流 + 底部液态玻璃检视底坞。
+    /// Wave 1：把「选中了哪一条结果」上报给窗口级底坞（卡内不再画任何检视面板）。
+    ///
+    /// 旧实现这里有一个 `inspectorExpanded` 状态 + 两条卡内检视视图；现在选中即写载荷，
+    /// 详情由窗口级底坞的态 3（纯实度语义卡面）承担。
+    private var searchPayload: FFDockPayload {
+        var out = FFDockPayload()
+        if let item = model.selectedItem {
+            // P2-2：必须带上搜索结果真实 size —— 旧实现走 FileEntry 默认 size = 0，
+            // 底坞副标题于是恒显示「0 KB · APP」，与列表行（读 item.size，如 165.3 MB）不一致。
+            let entry = FileEntry(path: item.path, name: item.name,
+                                  isDirectory: item.isDirectory, size: item.size)
+            out.selectedFiles = [entry]
+            // Wave 2 · W2-B2：缩略图只取**缓存**（纯内存查表，微秒级）。
+            // 载荷在每次选中变化时都会重建一次，这里若同步查 LaunchServices，
+            // 在外置卷上连点结果行就能把主线程卡住。未命中就留空，
+            // 由窗口级协调器（`fillSelectedThumbnails`）异步补齐。
+            if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: item.path,
+                                                                          pointSize: FFUnifiedDockMetrics.thumbSize) {
+                out.selectedThumbnails = [cached]
+            }
+            out.selectedThumbnailPaths = [item.path]
+        }
+        out.itemCount = model.items.count
+        return out
+    }
+    /// R04（2026-12-03，Plan 05）· 方案 3A：全宽结果流 + 窗口级底坞。
     ///
     /// 旧实现把右侧固定 248pt 检视栏常驻，双栏/三栏下文件名被压到只能看半截；
     /// 4 条 `Divider()` 还把这个玻璃卡切成三块硬格子。现在结果列表吃满 100% 卡宽，
-    /// 检视信息改成底部可收放的玻璃底坞（收起 44pt → 展开为大卡）。
+    /// 检视信息交给窗口级底坞（态 3 纯实度语义卡面）。
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             searchRow
@@ -263,123 +369,20 @@ struct FFSearchCardSwiftUIView: View {
             resultList
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .overlay(alignment: .bottom) {
-            if inspectorExpanded {
-                expandedInspector
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-            } else {
-                collapsedDock
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.16), value: inspectorExpanded)
+        // Wave 1（SSOT 第 2 节·第 2 卡）：**卡内私有 `.overlay(alignment: .bottom)` 底坞已删除**。
+        //
+        // 旧实现这里自己造了一条 44pt 玻璃检视底坞 + 一张展开检视大卡。它与目录卡底坞
+        // 是同一件事的两份实现：位置、圆角、玻璃、命中区全各写一遍，且因为活在卡片裁切层内，
+        // 投影被切平。现在搜索卡 100% 复用目录底坞能力（`FFDockCapability.search`），
+        // 单/多选、纯实底详情、✦ AI 全部由窗口级底坞那一条链路承担。
+        .modifier(FFDockPayloadReporter(box: dockBox, payload: searchPayload))
         .onAppear { model.runIfNeededOnAppear() }
         .onDisappear { model.cancel() }
     }
 
-    // MARK: 底部检视底坞（R04）
 
-    /// 收起态 44pt 玻璃底坞：左侧缩略图 + 文件名 + 路径，右侧三枚快捷圆钮。
-    private var collapsedDock: some View {
-        FFCardGlassBottomDock {
-            HStack(spacing: 8) {
-                dockThumbnail
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.selectedItem?.name ?? "未选中结果")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    // Plan 09.4 · P2-1：无选中副标题精简到一行内（旧文案 21 字在窄卡被
-                    // 截成「点选一条结果查...情，或按 ⌘I 展开」）。
-                    Text(model.selectedItem?.parentDirectory ?? "点选结果查看详情，或按 ⌘I 展开")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                // S08 补（2026-12-04，Plan 06 M4 视觉自审）：结果计数**整枚移出底坞**。
-                // 底坞收在卡底，把「60 项」塞在文件名两行与三枚圆钮之间，横向挤成
-                // 「未选中结果 ……… 60 项 …… 眼睛/文件夹/展开」四段，读起来像第四个
-                // 无名控件（真机 08 图放大确认为本条的残留项）。计数改到顶部结果头
-                // 右端（见 resultHeader），底坞只留「文件名两行 + 三枚快捷钮」。
-            }
-        } trailing: {
-            HStack(spacing: 6) {
-                FFCardGlassCircleButton(systemName: "eye", tooltip: "空格预览选中文件") {
-                    if let item = model.selectedItem { onQuickLook(item) }
-                }
-                FFCardGlassCircleButton(systemName: "folder", tooltip: "在访达中定位") {
-                    if let item = model.selectedItem { onReveal(item) }
-                }
-                FFCardGlassCircleButton(systemName: "chevron.up",
-                                        tooltip: "展开检视（⌘I）",
-                                        isActive: inspectorExpanded) {
-                    inspectorExpanded = true
-                }
-            }
-        }
-    }
 
-    /// B18（Plan 08 · M4）：检视面板的**高实底**表面色。
-    ///
-    /// 真机缺陷：旧底是 Color.primary.opacity(0.045) 半透灰 —— 叠在结果列表上时
-    /// 底下每一行文件名都直接穿透上来，读作两行字重影。现在浅色清亮纯白 0.96、
-    /// 深色 #1B212E 0.96，与展开底坞、设置子卡同一套「清透实底」口径。
-    private var expandedInspectorFill: Color {
-        colorScheme == .dark
-            ? Color(nsColor: FFDesign.Color.srgb(27.0 / 255.0, 33.0 / 255.0, 46.0 / 255.0, alpha: 0.96))
-            : Color.white.opacity(0.96)
-    }
 
-    /// 展开态：清透玻璃大卡（不叠第二层 glassEffect，只在本卡内用半透材质底）。
-    private var expandedInspector: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("检视")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                FFCardGlassCircleButton(systemName: "chevron.down", tooltip: "收起检视") {
-                    inspectorExpanded = false
-                }
-            }
-            ScrollView {
-                inspectorBody
-            }
-            .scrollIndicators(.never)
-            // T00g（Plan 07）：检视面板同样禁止传统滚动条 —— 它贴在玻璃子卡里，
-            // 一条粗黑槽会把「玻璃」读成「老式滚动容器」。
-            .scrollIndicators(.never)
-            .frame(maxHeight: 168)
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: FFCardGlassKit.subcardRadius, style: .continuous)
-                .fill(expandedInspectorFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: FFCardGlassKit.subcardRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-        )
-    }
-
-    @ViewBuilder
-    private var dockThumbnail: some View {
-        if let item = model.selectedItem {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 26, height: 26)
-        } else {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-        }
-    }
 
     // MARK: 搜索行
 
@@ -399,7 +402,7 @@ struct FFSearchCardSwiftUIView: View {
                     model.run()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
@@ -438,13 +441,13 @@ struct FFSearchCardSwiftUIView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: model.scope.symbolName)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11, weight: .semibold))
                 Text(model.scope.label)
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 9)
@@ -495,8 +498,8 @@ struct FFSearchCardSwiftUIView: View {
             Spacer(minLength: 4)
             if !model.items.isEmpty {
                 Text(resultCountText)
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
                     .fixedSize()
             }
         }
@@ -545,12 +548,12 @@ struct FFSearchCardSwiftUIView: View {
                 // 未选中胶囊的对比度从「读不出」提到 AA 以上；选中仍是强调色胶囊，语义不变。
                 .background(
                     Capsule(style: .continuous)
-                        .fill(active ? Color(nsColor: FFAccent.current).opacity(0.16)
+                        .fill(active ? Color(nsColor: accentStore.color).opacity(0.16)
                                      : Color.primary.opacity(available ? 0.06 : 0.045))
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(active ? Color(nsColor: FFAccent.current).opacity(0.5)
+                        .strokeBorder(active ? Color(nsColor: accentStore.color).opacity(0.5)
                                               : Color.primary.opacity(available ? 0.10 : 0.075),
                                       lineWidth: 0.5)
                 )
@@ -560,7 +563,7 @@ struct FFSearchCardSwiftUIView: View {
                 // 按钮级透明度**，只把文字降到 primary 0.62（浅色 ≈ #616161，对比度
                 // 6:1 以上），胶囊底与描边各降一档以示不可用；语义仍是禁用，
                 // 但标签文字始终满足正文可读性。
-                .foregroundStyle(active ? AnyShapeStyle(Color(nsColor: FFAccent.current))
+                .foregroundStyle(active ? AnyShapeStyle(Color(nsColor: accentStore.color))
                                         : AnyShapeStyle(Color.primary.opacity(available ? 0.78 : 0.62)))
         }
         .buttonStyle(.plain)
@@ -590,7 +593,6 @@ struct FFSearchCardSwiftUIView: View {
         // 「始终显示」滚动条偏好，而这张卡是整页玻璃面，一条实心槽会把边缘自带的
         // 折射与高光切成两半，读作「嵌了一个老式列表控件」。卡片内的滚动位置靠
         // 内容本身与轨道导航表达，不需要常驻指示器。
-        .scrollIndicators(.never)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay { emptyOverlay }
     }
@@ -598,13 +600,10 @@ struct FFSearchCardSwiftUIView: View {
     private func resultRow(_ item: FFSearchItem) -> some View {
         let selected = model.selectedID == item.id
         return HStack(spacing: 8) {
-            // R04：用系统真实文件图标（`NSWorkspace.icon(forFile:)`），
-            // 搜索结果的彩色图标在深色卡上比单色 SF Symbol 好认一个档。
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 16, height: 16)
+            // R04：搜索结果用系统真实文件图标（彩色图标在深色卡上比单色符号好认一个档）。
+            // Wave 2 · W2-B2：改走异步视图 —— 搜索结果一次可能几十行，
+            // 同步 `NSWorkspace.icon` 会在滚动时逐行阻塞主线程。
+            FFAsyncIconView(path: item.path, size: 16)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name)
                     .font(.system(size: 12, weight: selected ? .medium : .regular))
@@ -619,7 +618,7 @@ struct FFSearchCardSwiftUIView: View {
             Spacer(minLength: 8)
             ForEach(FFSearchExtensionRegistry.shared.activeBadges(for: item)) { badge in
                 Text(badge.title)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
                     .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.07)))
@@ -636,7 +635,7 @@ struct FFSearchCardSwiftUIView: View {
         .background(
             // R04：选中态改 8pt 连续曲率胶囊（与目录卡列表同一语言）。
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(selected ? Color(nsColor: FFAccent.current).opacity(0.12) : Color.clear)
+                .fill(selected ? Color(nsColor: accentStore.color).opacity(0.12) : Color.clear)
                 .padding(.horizontal, 6)
         )
         .contentShape(Rectangle())
@@ -681,73 +680,6 @@ struct FFSearchCardSwiftUIView: View {
         return "换一个关键词，或者把范围改成全盘。"
     }
 
-    // MARK: 检视内容
-
-    /// R04：检视信息本体。旧实现挂在右侧固定 248pt 栏里，现在既供展开态大卡复用，
-    /// 也可被将来的浮层检视直接引用（内容与容器解耦）。
-    @ViewBuilder
-    private var inspectorBody: some View {
-            VStack(alignment: .leading, spacing: 10) {
-                if let item = model.selectedItem {
-                    Text(item.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(2)
-                    inspectorRow("位置", item.parentDirectory, monospaced: true)
-                    inspectorRow("大小", item.sizeText)
-                    inspectorRow("修改", item.modified > 0
-                                 ? FFFormat.date(Date(timeIntervalSince1970: TimeInterval(item.modified)))
-                                 : "未知时间")
-                    ForEach(FFSearchExtensionRegistry.shared.inspectorSections(for: item), id: \.section.id) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.section.title)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            ForEach(Array(entry.rows.enumerated()), id: \.offset) { row in
-                                inspectorRow(row.element.0, row.element.1)
-                            }
-                        }
-                    }
-                    let actions = FFSearchExtensionRegistry.shared.actions(for: item)
-                    if !actions.isEmpty {
-                        Divider()
-                        ForEach(actions) { action in
-                            Button {
-                                action.perform(item)
-                            } label: {
-                                Label(action.title, systemImage: action.symbolName)
-                                    .font(.system(size: 11))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!action.isEnabled(item))
-                        }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("未选中结果")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Text("点一条结果，这里显示它的位置、大小、修改时间，以及各插件挂上来的信息。")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func inspectorRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 10.5, design: monospaced ? .monospaced : .default))
-                .textSelection(.enabled)
-                .lineLimit(3)
-                .truncationMode(.middle)
-        }
-    }
 
     // MARK: 计数（R04：并入底坞左侧，不再单独占一条 36pt 快捷栏）
 

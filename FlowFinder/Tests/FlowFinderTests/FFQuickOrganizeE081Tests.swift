@@ -70,7 +70,7 @@ final class FFQuickOrganizeE081Tests: XCTestCase {
     /// 五枚预设与 AI 条上方药丸必须同源：不允许两处各写一份文案/顺序。
     @MainActor
     func testPreviewPresetsMatchAIBarRules() {
-        let rules = ExpandableDetailsBar.quickOrganizeRules
+        let rules = FFQuickOrganizeCatalog.rules
         XCTAssertEqual(rules.count, 5)
         XCTAssertEqual(rules.filter(\.isAI).count, 1,
                        "只有「发票与截图归集」走 AI 语义")

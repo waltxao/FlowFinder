@@ -1,6 +1,34 @@
 import SwiftUI
 import AppKit
 
+/// C5：任务对象路径存在性由模型后台预计算，SwiftUI body 不再同步触盘。
+@MainActor
+final class FFTaskLocationAvailabilityModel: ObservableObject {
+    @Published private(set) var existingPaths: Set<String> = []
+    private var generation = 0
+
+    func refresh(paths: [String]) {
+        let unique = Set(paths)
+        guard !unique.isEmpty else {
+            existingPaths = []
+            return
+        }
+        generation += 1
+        let current = generation
+        Task.detached(priority: .utility) {
+            let existing = Set(unique.filter { FileManager.default.fileExists(atPath: $0) })
+            await MainActor.run { [weak self] in
+                guard let self, self.generation == current else { return }
+                self.existingPaths = existing
+            }
+        }
+    }
+
+    func contains(_ path: String) -> Bool {
+        existingPaths.contains(path)
+    }
+}
+
 /// R08d（2026-12-03，Plan 05）· 方案 10A：任务中心卡片的液态玻璃工作台。
 ///
 /// 旧实现把 `TaskPanelWindowController` 的 AppKit 四列表格借给卡片，灰底 + 等宽排布，
@@ -13,6 +41,9 @@ import AppKit
 /// 双数据源保持不变（`FFTaskService.shared.$tasks` + `TaskSchedulerManager.shared.$allTasks`），
 /// 老 `TaskPanelWindowController` 一律不删（⌘0 独立窗仍走它，有既有单测）。
 struct FFTaskCenterCardSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
 
     /// 四段筛选。
     enum Stage: String, CaseIterable, Identifiable {
@@ -53,6 +84,7 @@ struct FFTaskCenterCardSwiftUIView: View {
     @State private var expandedRowID: String?
     @ObservedObject private var service = FFTaskService.shared
     @ObservedObject private var scheduler = TaskSchedulerManager.shared
+    @StateObject private var locationAvailability = FFTaskLocationAvailabilityModel()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -63,7 +95,7 @@ struct FFTaskCenterCardSwiftUIView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         if !activeRows.isEmpty {
-                            sectionCard("进行中", rows: activeRows, accent: Color(nsColor: FFAccent.current))
+                            sectionCard("进行中", rows: activeRows, accent: Color(nsColor: accentStore.color))
                         }
                         if !historyRows.isEmpty {
                             sectionCard("历史记录", rows: historyRows, accent: Color.secondary)
@@ -77,6 +109,13 @@ struct FFTaskCenterCardSwiftUIView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { TaskSchedulerManager.shared.refreshTasks() }
+        .task(id: locationPaths) {
+            locationAvailability.refresh(paths: locationPaths)
+        }
+    }
+
+    private var locationPaths: [String] {
+        rows.compactMap(\.locationPath)
     }
 
     // MARK: - 顶部工具条
@@ -133,8 +172,8 @@ struct FFTaskCenterCardSwiftUIView: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Text("\(rows.count)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
             VStack(spacing: 1) {
                 ForEach(rows) { row in
@@ -169,15 +208,15 @@ struct FFTaskCenterCardSwiftUIView: View {
                             .truncationMode(.middle)
                         if row.isUndone {
                             Text("已撤销")
-                                .font(.system(size: 9))
+                                .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
+                                .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.primary.opacity(0.07)))
                         }
                     }
                     Text(row.summary)
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -185,12 +224,12 @@ struct FFTaskCenterCardSwiftUIView: View {
                 Spacer(minLength: 8)
                 if row.isActive {
                     Text("\(Int(row.progress * 100))%")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .fixedSize()
                     actionButton("stop.circle", tooltip: "取消任务") { cancel(row) }
                 } else {
-                    if let path = row.locationPath, FileManager.default.fileExists(atPath: path) {
+                    if let path = row.locationPath, locationAvailability.contains(path) {
                         actionButton("scope", tooltip: "定位到该任务的对象") { onReveal?(path) }
                     }
                     if canUndo(row) {
@@ -210,7 +249,7 @@ struct FFTaskCenterCardSwiftUIView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.08))
                         Capsule()
-                            .fill(Color(nsColor: FFAccent.current))
+                            .fill(Color(nsColor: accentStore.color))
                             .frame(width: max(2, geo.size.width * row.progress))
                     }
                 }
@@ -238,7 +277,7 @@ struct FFTaskCenterCardSwiftUIView: View {
         let (symbol, tint): (String, Color) = {
             if row.isUndone { return ("arrow.uturn.backward.circle", .secondary) }
             if row.isFailed { return ("exclamationmark.circle.fill", .red) }
-            if row.isActive { return ("arrow.triangle.2.circlepath", Color(nsColor: FFAccent.current)) }
+            if row.isActive { return ("arrow.triangle.2.circlepath", Color(nsColor: accentStore.color)) }
             return ("checkmark.circle.fill", Color(nsColor: FFDesign.Color.srgb(0.13, 0.65, 0.35, alpha: 1)))
         }()
         Image(systemName: symbol)
@@ -263,11 +302,11 @@ struct FFTaskCenterCardSwiftUIView: View {
     private func detailLine(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Text(label)
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
                 .frame(width: 26, alignment: .leading)
             Text(value)
-                .font(.system(size: 9.5, design: .monospaced))
+                .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
                 .truncationMode(.middle)
@@ -279,14 +318,14 @@ struct FFTaskCenterCardSwiftUIView: View {
         VStack(spacing: 10) {
             Image(systemName: "checklist")
                 .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .frame(width: 56, height: 56)
                 .background(Circle().fill(Color.primary.opacity(0.045)))
             Text("暂无后台任务")
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 13, weight: .semibold))
             Text("复制、移动、查重或同步任务会在此实时显示")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)

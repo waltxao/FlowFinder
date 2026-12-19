@@ -82,6 +82,52 @@ public enum FFDeckTrackMath {
         max(1, visibleCount - lockedCount)
     }
 
+    /// **W8-4（P0 · FB-012）**：最小滑动距离（Minimal Scroll）求新起点。
+    ///
+    /// 设计真源的规则（SSOT 规则 2）：
+    ///   · 点视口内已可见的卡 → **一个像素都不滑**，只切焦点高亮；
+    ///   · 点右侧视口外的卡 → 滑到「刚好让它落进最右槽」；
+    ///   · 点左侧视口外的卡 → 滑到「刚好让它落进最左槽」。
+    ///
+    /// 为什么必须这样：旧实现按「焦点 - 槽位偏移」重算起点，点一枚视口内第 2 张卡
+    /// 会把整个窗口推一格 —— 用户看到的是「我点的卡跑了」。最小滑动距离的语义是
+    /// 「花最少的位移把目标带进视野」，所以已可见时位移为 0。
+    ///
+    /// - Parameters:
+    ///   - target: 目标卡在轨道中的下标。
+    ///   - trackStart: 当前视口起点。
+    ///   - freeVisibleSlots: 自由区可见槽位数（不含锁定卡）。
+    ///   - lockedCount: 锁定卡数量（视口起点不得低于它）。
+    ///   - totalCards: 轨道总卡数。
+    /// - Returns: 新的 `trackStart`（已夹紧到 `[lockedCount, maxTrackStart]`）。
+    public static func minimalTrackStart(target: Int,
+                                         trackStart: Int,
+                                         visibleCount: Int,
+                                         lockedCount: Int,
+                                         totalCards: Int) -> Int {
+        let locked = max(0, min(lockedCount, max(0, totalCards - 1)))
+        let freeSlots = max(1, trackVisibleCount(visibleCount: visibleCount, lockedCount: locked))
+        let maxStart = maxTrackStart(totalCards: totalCards,
+                                     visibleCount: visibleCount,
+                                     lockedCount: locked)
+        let trackEnd = trackStart + freeSlots - 1
+        let newStart: Int
+        if target >= locked, target >= trackStart, target <= trackEnd {
+            // 已可见 → 不动。
+            newStart = trackStart
+        } else if target > trackEnd {
+            // 右侧：滑到刚好落入最右槽。
+            newStart = target - (freeSlots - 1)
+        } else if target < trackStart {
+            // 左侧：滑到刚好落入最左槽。
+            newStart = target
+        } else {
+            // 落在锁定区（target < locked）：锁定卡常驻可见，同样不动。
+            newStart = trackStart
+        }
+        return max(locked, min(maxStart, newStart))
+    }
+
     /// 轨道可滑动的最大起点。
     public static func maxTrackStart(totalCards: Int, visibleCount: Int, lockedCount: Int) -> Int {
         max(lockedCount, totalCards - trackVisibleCount(visibleCount: visibleCount, lockedCount: lockedCount))

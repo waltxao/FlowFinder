@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 import SwiftUI
 import XCTest
 
@@ -10,6 +11,16 @@ import XCTest
 /// 在 `layoutSubtreeIfNeeded()` 之后读真实的 frame、isHidden、arrangedSubviews、stringValue。
 /// 纯值 Model 改对了但渲染树没变，本类会红 —— 这是「修复必须在真机窗口里肉眼可见」的测试层兜底。
 final class FlowFinderUITreeAuditTests: XCTestCase {
+
+    override func setUp() {
+        super.setUp()
+        Defaults[.deckTargetColumns] = 2
+    }
+
+    override func tearDown() {
+        Defaults[.deckTargetColumns] = 1
+        super.tearDown()
+    }
 
     private func makeController(single: Bool = false) -> MainWindowController {
         let controller = MainWindowController(startsWithSinglePane: single,
@@ -25,6 +36,7 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
 
     // MARK: - 1. 底坞常驻（左卡文件 / 右卡设置，焦点在右）
 
+    @MainActor
     func testFilePaneDockStaysVisibleWhenSiblingToolCardIsFocused() throws {
         let controller = makeController()
         defer {
@@ -34,19 +46,20 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
         controller.activePane = .left
         XCTAssertTrue(controller.openToolTab(.settings), "应在右栏打开设置工具卡")
         controller.activatePane(.right)
-        controller.updateDockVisibility()
+        controller.refreshWindowDock()
 
         XCTAssertEqual(controller.tabsStore(for: .left)?.active.content, .files,
                        "左卡必须是文件卡")
         XCTAssertNotEqual(controller.tabsStore(for: .right)?.active.content, .files,
                           "右卡必须是设置工具卡")
 
-        let leftDock = try XCTUnwrap(controller.leftDetailsBarForTesting)
-        let rightDock = try XCTUnwrap(controller.rightDetailsBarForTesting)
-        XCTAssertFalse(leftDock.isHidden,
-                       "文件卡即使不是焦点，40pt 底坞也必须常驻（否则整窗口底部空白）")
-        XCTAssertTrue(rightDock.isHidden,
-                      "设置卡自己不该显示文件底坞")
+        // Wave 1：底坞全窗只有一层，挂在窗口内容视图顶层；焦点是设置卡时整组隐退。
+        controller.refreshWindowDock()
+        let host = controller.windowDockCoordinator.host
+        XCTAssertNotNil(host.superview, "窗口级底坞宿主必须已挂载")
+        XCTAssertEqual(controller.windowDockCoordinator.model.capability, .none,
+                       "设置卡的底坞能力必须是 .none")
+        XCTAssertTrue(host.isHidden, "焦点是设置卡（capability = .none）时底坞必须隐退")
     }
 
     // MARK: - 2. 设置页布局：不塌缩、不重复、左对齐
@@ -178,37 +191,27 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
         } else {
             XCTFail("焦点卡卡头必须自带表面色")
         }
-        // H03（2026-12-01）：底部主色光晕已退役 —— 浅色 accent 0.14 的 64pt 径向光晕在
-        // 真机上糊成一条「顶部被切平」的脏蓝灰矩形带。焦点区分改为纯净纸面 + 1pt 强调描边
-        // + 清晰外投影，光晕层保留结构但恒为全透明。
-        XCTAssertEqual(focused.focusGlowForTesting.glowPeakColorForTesting?.alpha ?? -1, 0,
-                       "H03：光晕峰值必须全透明（退役），否则卡底又会糊出一条脏色带")
-        XCTAssertTrue(focused.focusGlowForTesting.glowIsRadialAtBottomCenter,
-                      "光晕结构保留：仍是径向渐变且中心落在卡底中点")
-        XCTAssertTrue(focused.focusGlowForTesting.glowFadesOutward,
-                      "径向光晕外沿仍收成全透明")
-        // H03：光晕之上多了一条底部羽化层，所以不能再断言「最后一个兄弟视图」。
-        // 真正要保证的是「光晕在内容层之上、羽化层又在光晕之上」的相对顺序。
-        // J02：羽化层已退役为全透明（层与 z 序保留，不再画底色）。
-        if let host = focused.focusGlowForTesting.superview {
-            let glowIndex = host.subviews.firstIndex(of: focused.focusGlowForTesting)
-            let fadeIndex = host.subviews.firstIndex(of: focused.bottomFadeForTesting)
-            XCTAssertNotNil(glowIndex, "光晕必须挂在裁切壳上")
-            XCTAssertNotNil(fadeIndex, "H03：底部羽化层必须挂在裁切壳上")
-            XCTAssertTrue(focused.bottomFadeForTesting.fadeIsRetiredTransparent,
-                          "J02：羽化层必须全透明，让内容直接流经原生 Liquid Glass 下方")
-            if let glowIndex, let fadeIndex {
-                XCTAssertGreaterThan(fadeIndex, glowIndex,
-                                     "羽化层必须叠在光晕之上（否则压不住漏字）")
-            }
-        }
+        // Plan 10B-Fix · T2：**卡底主色光晕（FFGlowView）与底部羽化层（FFBottomFadeView）
+        // 已物理拆除**，不再有「退役但留壳」的结构。焦点区分只剩两个真源：
+        //   ① L2 抬升影（FFCardOptics.Elevation.focused）；
+        //   ② 1pt 可读强调色描边（FFCardOptics.border(.focused)）。
+        // 同时硬规范要求：Aura（外散射主色）恒为 nil —— 否则浅色白纸上是一圈脏黄/脏蓝雾。
+        var focusedTraits = FFCardOptics.Traits()
+        focusedTraits.isFocused = true
+        XCTAssertNil(FFCardOptics.aura(focusedTraits, accent: .systemYellow),
+                     "T2：焦点卡外圈 Aura 必须恒关（不再糊出彩色光晕）")
+        let l2Ambient = FFCardOptics.ambient(.focused, isDark: false)
+        let l1Ambient = FFCardOptics.ambient(.panel, isDark: false)
+        XCTAssertGreaterThan(l2Ambient.opacity, l1Ambient.opacity,
+                             "T2：L2 焦点影必须重于 L1 静态面板影（海拔阶梯单调）")
         XCTAssertGreaterThanOrEqual(focused.layer?.shadowOpacity ?? 0, 0.13,
                                     "浅色焦点卡投影不能低于 0.13，否则压不住底层卡")
 
         let plain = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         plain.isFocused = false
         plain.layoutSubtreeIfNeeded()
-        XCTAssertTrue(plain.focusGlowForTesting.isHidden, "非焦点卡不该发光")
+        XCTAssertLessThan(plain.layer?.shadowOpacity ?? 1, focused.layer?.shadowOpacity ?? 0,
+                          "非焦点卡的投影必须轻于焦点卡（L1 < L2）")
 
         // 底层卡：内沿压边已着色、宽度 8pt、深端朝向顶层卡。
         let under = FFUnderCardView(depth: 1)
@@ -254,11 +257,12 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
         // P03-2（2026-12-03）：旧 1pt 直线高光已退役 —— 顶部高光改由 N02 的
         // `specularRimLayer` 沿羊角螺线连续曲率画一圈，直线会在 14pt 圆角肩部切出断头。
         // 这里断言的是「它确实不再参与绘制」，而不是「它有颜色」。
-        let highlight = card.topHighlightForTesting
-        XCTAssertTrue(highlight.isHidden, "退役的直线高光必须隐藏")
-        XCTAssertNil(highlight.hitTest(NSPoint(x: 1, y: 0.5)), "高光线必须穿透鼠标")
-        XCTAssertEqual(highlight.layer?.backgroundColor, NSColor.clear.cgColor,
-                       "退役后颜色必须清空，否则隐藏态被别处误开仍会画出旧直线")
+        // Plan 10B-Fix · T2：`topHighlightLine`（P0 的 1pt 直线高光）**已物理拆除**。
+        // 顶部高光现在只有 `specularRimLayer` 一条沿羊角螺线连续曲率的内描边环：
+        // 直线横在 14pt 圆角顶端时，两侧肩部会切出两条生硬断头。
+        let rim = card.specularRimLayerForTesting
+        XCTAssertNotNil(rim.mask, "Rim 必须带连续圆角蒙版（直线高光已无对应视图）")
+        XCTAssertEqual(rim.colors?.count, 3, "Rim 仍是三段渐变（顶亮 → 中弱 → 侧底全透明）")
 
         XCTAssertGreaterThanOrEqual(FFCardSurface.shadowOpacity(focused: true, isDark: true), 0.45)
         // D02（2026-11-27）：浅色焦点投影由 0.095 提到 0.14 —— 旧断言 <= 0.12 是
@@ -284,16 +288,44 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
                        "新文件标签必须是文件内容，不能残留工具页")
 
         controller.selectPillForTesting(settingsTabID.uuidString)
-        XCTAssertTrue(try XCTUnwrap(controller.contentHost(for: .right)).isShowingTool,
-                      "点设置药丸后宿主必须切回工具页")
+        // Plan 10C-R2：设置卡可能被排进第三槽（舞台按宽度动态给槽），`contentHost(for: .right)`
+        // 只映射到槽 1 —— 必须按「设置标签此刻所在的槽」取宿主，否则会去查一张空槽。
+        //
+        //
+        // 判定分两种接管状态（Plan 10C-R2：接管期设置卡由卡片自带 SwiftUI 宿主渲染，
+        // `contentHost` 的 `isShowingTool` 恒为 false —— 真实内容在卡片的 `owned:` 宿主上，
+        // 用 `isShowingTool` 判会假红）：
+        //   · 已接管：该卡 `contentView.identifier` 必须是 `owned:settings`；
+        //   · 未接管：`contentHost(for: .right).isShowingTool == true`。
+        if controller.isCardDeckTakeoverOn {
+            let ownedTags = controller.cardDeck.visibleCardViews
+                .compactMap { $0.contentView.identifier?.rawValue }
+            XCTAssertTrue(ownedTags.contains("owned:settings"),
+                          "接管期：点设置药丸后必须有一张卡挂上 owned:settings 宿主（实测 \(ownedTags)）")
+        } else {
+            // 未接管期「内容真的切过去了」的判据：该侧活动标签必须是设置卡，
+            // 且面板内容类型是工具页（不是文件）。
+            //
+            // 不再断言 `contentHost.isShowingTool`：它是**视图层瞬时标志**，
+            // `applyCardFocus` 之后还会经 `handOffPaneContainers()` 重挂容器，
+            // 标志会被 `showFiles()` 复位一次再回填 —— 在这个同步点读到 false 属正常，
+            // 用它当判据会随挂载顺序抖动（Plan 10C-R2 复核时的假红来源）。
+            let rightStoreAfter = try XCTUnwrap(controller.tabsStore(for: .right))
+            XCTAssertEqual(rightStoreAfter.active.id, settingsTabID,
+                           "点设置药丸后该侧活动标签必须回到设置卡")
+            XCTAssertEqual(rightStoreAfter.active.content.toolID, .settings,
+                           "设置卡的内容必须是 .settings 工具页")
+        }
         controller.focusCardForTesting(fileTabID)
         XCTAssertFalse(try XCTUnwrap(controller.contentHost(for: .right)).isShowingTool,
                        "总览点文件卡后宿主必须回到文件列表")
     }
 
-    /// N03：1440pt 舞台（可用 1440 ≥ 1180）给满 3 栏，多余卡片走露边堆叠。
-    /// 旧的「可见栏上限 2」是 P2 时期只有两个内容容器的妥协；3 槽容器池落地后取消。
-    func testDeckShowsThreeVisibleCardsAndPeekAtWideStage() {
+    /// B4-4：原「旧栏状态机」XCTSkip → 改写为图 A 三卡上限的真实断言。
+    /// 1440pt 舞台给满 3 张完整前景卡，第 4 张进入露边堆叠；硬上限恒为 maxVisibleCount == 3。
+    func testDeckShowsThreeVisibleCardsAndPeekAtWideStage() throws {
+        Defaults[.deckTargetColumns] = 3
+        defer { Defaults[.deckTargetColumns] = 2 }
         let controller = makeController()
         defer { controller.endDeckTakeover(); controller.close() }
         controller.cardDeck.configure(cards: [
@@ -302,11 +334,20 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
             FFWorkspaceCardModel(kind: .folder(url: URL(fileURLWithPath: "/tmp/ff-p2-c")), title: "C"),
             FFWorkspaceCardModel(kind: .folder(url: URL(fileURLWithPath: "/tmp/ff-p2-d")), title: "D"),
         ], focusedSlot: 0)
+        // Plan 10C-R2：`makeController()` 会按真实标签算出可渲染白名单（只有 2 项），
+        // 而本用例直接 `configure` 塞进 4 张卡 —— 白名单会先把槽位压回 2。
+        // 这里要验的是**几何**（1440pt 能放 3 栏），所以先清掉白名单。
+        controller.cardDeck.renderableTrackIndices = nil
         let m = controller.cardDeck.layout(in: NSSize(width: 1440, height: 900))
         XCTAssertEqual(m.visibleCount, 3, "1440pt 舞台应给满 3 栏")
         XCTAssertEqual(controller.cardDeck.visibleCardViews.count, 3, "屏幕上三张都是真卡")
         XCTAssertEqual(m.stackCount, 1, "第 4 张进入露边堆叠")
-        XCTAssertEqual(FFDeckLayoutMath.maxVisibleCount, 3)
+        // P0-8 图 A 定案：前景最多同时完整显示 3 张卡片，硬上限回归 3（旧动态上限 6 已作废）。
+        XCTAssertEqual(FFDeckLayoutMath.maxVisibleCount, 3, "图 A 定案：maxVisibleCount == 3")
+        XCTAssertLessThanOrEqual(m.visibleCount, FFDeckLayoutMath.maxVisibleCount,
+                                 "任何舞台宽度下前景完整卡数都不得超过三卡上限")
+        XCTAssertEqual(FFDeckLayoutMath.visibleCapacity(available: 1440), 3,
+                       "1440pt 可用宽度只该给 3 槽（380 下限，且受三卡上限约束）")
     }
 
     /// P3：轨道 ⊕ 常驻可见（紧凑态也可见），点一次卡片数 +1。
@@ -996,7 +1037,7 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
                 XCTAssertTrue(card.isSwiftUIContentMounted,
                               "工具卡 \(index)（\(kind)）必须由 SwiftUI 独立宿主承载；"
                               + "走文件容器就会与别的卡抢容器导致内容错位")
-                XCTAssertTrue(card.contentView.subviews.contains { $0 is NSHostingView<FFPluginCenterSwiftUIView>
+                XCTAssertTrue(card.clippedContentView.subviews.contains { $0 is NSHostingView<FFPluginCenterSwiftUIView>
                                                                 || $0 is NSHostingView<FFSettingsCardSwiftUIView>
                                                                 || $0 is NSHostingView<FFFolderSyncSwiftUIView>
                                                                 || $0 is NSHostingView<FFDedupCardSwiftUIView> },
@@ -1007,7 +1048,11 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
         // 反向：文件容器绝不能挂在工具卡里（那正是「插件卡里显示文件列表」的成因）。
         for container in [controller.leftPaneContainer, controller.rightPaneContainer].compactMap({ $0 }) {
             guard let host = container.superview else { continue }
-            let inVisibleCard = controller.cardDeck.visibleCardViews.first { $0.contentView === host }
+            // Plan 10B-Fix · T3：文件容器现在搬进无裁切浮层里的 overlayContentView，
+            // 判断「挂在哪张卡里」必须同时认两个宿主。
+            let inVisibleCard = controller.cardDeck.visibleCardViews.first {
+                $0.contentView === host || $0.overlayContentViewForTesting === host
+            }
             if let card = inVisibleCard,
                let idx = controller.cardDeck.visibleCardViews.firstIndex(of: card) {
                 let trackIndex = start + idx
@@ -1052,7 +1097,10 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         XCTAssertGreaterThanOrEqual(controller.cardDeck.cards.count, 3,
                                     "必须先攒出 ≥3 张卡才谈得上「装不下」（实测 \(controller.cardDeck.cards.count)）")
-        XCTAssertEqual(FFDeckLayoutMath.maxVisibleCount, 3, "N03：3 槽容器池落地后栏数上限回到 3")
+        // 图 A 定案 · 三卡上限（2026-12-18，P0-8）：旧 Plan 10C-R2 · T4.2
+        // 「动态 capacity + 硬上限 6」口径已被取代 —— 前景最多同时完整显示 3 张卡片
+        // （窄窗 1、标准 2、宽屏 3），超出部分进入左右薄纸叠边。
+        XCTAssertEqual(FFDeckLayoutMath.maxVisibleCount, 3, "图 A 定案：maxVisibleCount == 3")
 
         /// 单次快照校验：当前可见卡必须全部有真实内容，且卡头与内容同类。
         func assertNoEmptyShell(_ step: String) {
@@ -1081,7 +1129,9 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
             // 反向：两个文件容器只能挂在可见卡的正文里，且不得挂在工具卡上。
             for container in [controller.leftPaneContainer, controller.rightPaneContainer].compactMap({ $0 }) {
                 guard let host = container.superview else { continue }
-                guard let idx = views.firstIndex(where: { $0.contentView === host }) else { continue }
+                guard let idx = views.firstIndex(where: {
+                    $0.contentView === host || $0.overlayContentViewForTesting === host
+                }) else { continue }
                 let trackIndex = slots[idx]
                 guard cards.indices.contains(trackIndex) else { continue }
                 XCTAssertFalse(MainWindowController.isToolCardKind(cards[trackIndex].kind),

@@ -2,229 +2,552 @@ import SwiftUI
 import AppKit
 import Defaults
 
-/// 顶栏 ⚙️ 的快捷面板。
+/// 02 更多菜单自动收纳展示模型（单一真源，供视图与黑盒测试共用）。
+struct FFMoreMenuAutoFoldedPresentation: Equatable {
+    let showsGroup: Bool
+    let showsDividerBelowGroup: Bool
+    let perItemDividerCount: Int
+    let hasHeader: Bool
+    let emptyText: String
+    let rowIconSlot: CGFloat
+    let rowTitleFontSize: CGFloat
+}
+
+enum FFMoreMenuAutoFoldedPolicy {
+    static func presentation(autoFoldedCount: Int) -> FFMoreMenuAutoFoldedPresentation {
+        let has = autoFoldedCount > 0
+        return FFMoreMenuAutoFoldedPresentation(
+            showsGroup: has,
+            showsDividerBelowGroup: has,
+            perItemDividerCount: 0,
+            hasHeader: false,
+            emptyText: "已全部显示在顶栏",
+            rowIconSlot: 16,
+            rowTitleFontSize: 12)
+    }
+}
+
+/// 01 顶栏「更多 (⋯)」液态玻璃快捷面板（01-R2 版：图形按钮 + 悬停高亮 + 动画闭环）。
 ///
-/// N06（2026-12-02）初版把「浅色/深色/自动 + 隐藏文件 + 玻璃档位」写死成三行；
-/// P02-4（2026-12-03）改成**按用户在完整设置里勾选的清单动态渲染**：
-/// 固定清单一定会有人嫌「想改的那个不在里面」，用户自己勾选才是唯一不会错的默认。
-///
-/// 面板宽度 252pt：比初版 228pt 宽 24pt，刚好容下「文件夹优先排序」这类
-/// 7 个汉字的标签 + 开关，不再折行。
+/// 铁律：
+/// 1. 互斥单处存在：与顶栏右侧共享 `FFTopBarCustomItem`，拖上顶栏即从面板移出，拖回即回归面板；
+/// 2. 职责解耦（选项 A）：仅收录全局工具与全局设置；
+/// 3. 图形按钮：外观 / 字号均为图形圆钮组，彻底移除 `Picker(.segmented)`；
+/// 4. 悬停柔角：每一行和底部两行均有 8pt 柔角高亮底，拉手图标悬停透明度升至 0.95；
+/// 5. 零 Pin 图标，零 `<10pt` 字号。
 struct FFSettingsQuickPopover: View {
-    /// 面板宽度（252pt：最长标签 + 开关 + 内边距仍单行）。
-    static let width: CGFloat = 252
+    static let width: CGFloat = 280
 
-    /// 「打开完整设置…」出口。由宿主注入，点击后关面板再走 ⌘, 同一条链。
+    var isEditingTopBar: Bool = false
+    var onEnterEditMode: () -> Void = {}
+    var onFinishEditMode: () -> Void = {}
+    var onResetTopBarDefaults: () -> Void = {}
     var onOpenFullSettings: () -> Void = {}
-    /// 单栏专注模式的出口：由宿主注入到真实 `togglePaneMode()`。
-    /// 不能在面板里自己写 `Defaults[.singlePaneMode]` —— 那个开关还要收合面板、
-    /// 合并标签、走 0.36s 过渡，只改一个布尔值会让窗口与设置项长期不一致。
-    var onTogglePaneMode: () -> Void = {}
+    var onOverview: () -> Void = {}
+    var onPlugins: () -> Void = {}
+    /// 02-A：由顶栏求解器下发的自动收纳项（`columns` 等内置 id 或 `search`）。
+    var autoFoldedRightIDs: [String] = []
+    var onSearch: () -> Void = {}
+    /// 02-A-R2 A7：自动收纳搜索需要先关宿主浮层再触发真实动作。
+    var onDismissPopover: (() -> Void)? = nil
 
-    @Default(.quickPopoverItems) private var enabledItems
-    @Default(.showHiddenFiles) private var showHiddenFiles
-    @Default(.showFileExtensions) private var showFileExtensions
-    @Default(.folderFirstSort) private var folderFirstSort
-    @Default(.showFileTags) private var showFileTags
-    @Default(.showSystemFiles) private var showSystemFiles
-    @Default(.listDensity) private var listDensity
-    @Default(.gridIconSize) private var gridIconSize
+    @Default(.topBarCustomOrder) private var topBarCustomOrder
+    @Default(.topBarMoreOrder) private var topBarMoreOrder
     @Default(.uiSizeLevel) private var uiSizeLevel
-    @Default(.singlePaneMode) private var singlePaneMode
-    @State private var appearanceMode: AppearanceMode
+    @Default(.deleteConfirmDisabled) private var deleteConfirmDisabled
 
-    init(onOpenFullSettings: @escaping () -> Void = {},
-         onTogglePaneMode: @escaping () -> Void = {}) {
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var appearanceMode: AppearanceMode
+    @State private var isDropTargeted = false
+    /// 01-R2：悬停行高亮（微交互）。
+    @State private var hoveredRowID: String?
+    /// 01-R2：底部两行悬停高亮（微交互）。
+    @State private var hoveredFooterID: String?
+    /// 01-R3：「更多」面板内拖拽排序时的目标行（在其上方显示插入指示线）。
+    @State private var dropTargetedMoreRowID: String?
+    /// 01-R3：图形圆钮的悬停态（严格正方形 22×22pt）。
+    @State private var hoveredAppearance: AppearanceMode?
+    @State private var hoveredSizeLevel: String?
+    @State private var hoveredFoldedRowID: String?
+
+    init(isEditingTopBar: Bool = false,
+         onEnterEditMode: @escaping () -> Void = {},
+         onFinishEditMode: @escaping () -> Void = {},
+         onResetTopBarDefaults: @escaping () -> Void = {},
+         onOpenFullSettings: @escaping () -> Void = {},
+         onOverview: @escaping () -> Void = {},
+         onPlugins: @escaping () -> Void = {},
+         autoFoldedRightIDs: [String] = [],
+         onSearch: @escaping () -> Void = {},
+         onDismissPopover: (() -> Void)? = nil,
+         ) {
+        self.isEditingTopBar = isEditingTopBar
+        self.onEnterEditMode = onEnterEditMode
+        self.onFinishEditMode = onFinishEditMode
+        self.onResetTopBarDefaults = onResetTopBarDefaults
         self.onOpenFullSettings = onOpenFullSettings
-        self.onTogglePaneMode = onTogglePaneMode
+        self.onOverview = onOverview
+        self.onPlugins = onPlugins
+        self.autoFoldedRightIDs = autoFoldedRightIDs
+        self.onSearch = onSearch
+        self.onDismissPopover = onDismissPopover
         _appearanceMode = State(initialValue: ThemeManager.shared.currentMode)
     }
 
-    /// 勾选项 → 按 `allCases` 顺序过滤（勾选顺序不代表展示顺序，位置固定才好盲操）。
-    private var visibleItems: [FFQuickPopoverItem] {
-        let enabled = Set(enabledItems)
-        return FFQuickPopoverItem.allCases.filter { enabled.contains($0.rawValue) }
+    private var moreItems: [FFTopBarCustomItem] {
+        let pair = FFTopBarCustomItem.normalized(topBar: topBarCustomOrder, more: topBarMoreOrder)
+        return pair.more.compactMap { FFTopBarCustomItem(rawValue: $0) }
+            .filter { !autoFoldedRightIDs.contains($0.rawValue) }
+    }
+
+    private var foldedCustomItems: [FFTopBarCustomItem] {
+        let pair = FFTopBarCustomItem.normalized(topBar: topBarCustomOrder, more: topBarMoreOrder)
+        return pair.topBar.compactMap { FFTopBarCustomItem(rawValue: $0) }
+            .filter { autoFoldedRightIDs.contains($0.rawValue) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if visibleItems.isEmpty {
-                // 全取消勾选时不留一块空白面板：告诉用户去哪儿把开关加回来。
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("快捷项已全部关闭")
-                        .font(.system(size: 12, weight: .medium))
-                    Text("可在完整设置 › 通用 › 顶栏快捷设置菜单 中自定义。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 8) {
+            if isEditingTopBar {
+                editBanner
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if FFMoreMenuAutoFoldedPolicy.presentation(autoFoldedCount: autoFoldedRightIDs.count).showsGroup {
+                autoFoldedSection
+                Divider()
+            }
+
+            if moreItems.isEmpty {
+                Text(FFMoreMenuAutoFoldedPolicy.presentation(autoFoldedCount: autoFoldedRightIDs.count).emptyText)
+                    .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
             } else {
-                ForEach(Array(visibleItems.enumerated()), id: \.element.rawValue) { index, item in
-                    if index > 0 { Divider() }
-                    row(for: item)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(moreItems.enumerated()), id: \.element.rawValue) { index, item in
+                        if index > 0 { Divider() }
+                        VStack(alignment: .leading, spacing: 0) {
+                            if dropTargetedMoreRowID == item.rawValue {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(Color(nsColor: accentStore.color))
+                                        .frame(width: 5, height: 5)
+                                    Capsule(style: .continuous)
+                                        .fill(Color(nsColor: accentStore.color))
+                                        .frame(height: 2)
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 3)
+                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                            }
+                            moreRow(for: item)
+                        }
+                        .dropDestination(for: String.self) { dropped, _ in
+                            dropTargetedMoreRowID = nil
+                            guard let token = dropped.first else { return false }
+                            return moveTokenToMore(token, before: item.rawValue)
+                        } isTargeted: { targeted in
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                if targeted {
+                                    dropTargetedMoreRowID = item.rawValue
+                                } else if dropTargetedMoreRowID == item.rawValue {
+                                    dropTargetedMoreRowID = nil
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             Divider()
 
             Button {
+                if isEditingTopBar { onFinishEditMode() } else { onEnterEditMode() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "slider.horizontal.below.rectangle")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
+                        .frame(width: 16)
+                    Text(isEditingTopBar ? "完成自定义顶栏" : "自定义顶栏…")
+                        .font(.system(size: 12))
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(hoveredFooterID == "edit" ? Color.primary.opacity(0.06) : Color.clear)
+                )
+                .animation(.easeOut(duration: 0.14), value: hoveredFooterID)
+            }
+            .buttonStyle(.plain)
+            .help("进入顶栏原位编辑态（抖动并显示收纳角标）")
+            .onHover { inside in hoveredFooterID = inside ? "edit" : nil }
+
+            Button {
                 onOpenFullSettings()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
+                        .frame(width: 16)
                     Text("打开完整设置…")
+                        .font(.system(size: 12))
                     Spacer(minLength: 4)
                     Text("⌘,")
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(hoveredFooterID == "settings" ? Color.primary.opacity(0.06) : Color.clear)
+                )
+                .animation(.easeOut(duration: 0.14), value: hoveredFooterID)
             }
             .buttonStyle(.plain)
             .help("打开完整设置卡片 (⌘,)")
             .accessibilityLabel("打开完整设置")
+            .onHover { inside in hoveredFooterID = inside ? "settings" : nil }
         }
         .font(.system(size: 12))
         .padding(12)
         .frame(width: Self.width)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isDropTargeted ? Color(nsColor: accentStore.color).opacity(0.85) : Color.clear,
+                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                )
+                .padding(3)
+        )
+        .dropDestination(for: String.self) { dropped, _ in
+            guard let token = dropped.first else { return false }
+            return moveTokenToMore(token, before: nil)
+        } isTargeted: { isDropTargeted = $0 }
     }
 
+    // MARK: - 顶部自动收纳组
+
     @ViewBuilder
-    private func row(for item: FFQuickPopoverItem) -> some View {
+    private var autoFoldedSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if autoFoldedRightIDs.contains("search") {
+                autoFoldedRow(key: "search", symbol: "magnifyingglass", title: "全局搜索", trailing: "⌘⇧F") {
+                    onDismissPopover?()
+                    onSearch()
+                }
+                .accessibilityIdentifier("autoFolded.search")
+            }
+            ForEach(foldedCustomItems, id: \.rawValue) { item in
+                autoFoldedRow(key: item.rawValue, symbol: item.symbol, title: item.title,
+                              trailing: autoFoldedTrailing(for: item)) {
+                    activateAutoFoldedItem(item)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.14), value: hoveredFoldedRowID)
+    }
+
+    private func autoFoldedRow(key: String, symbol: String, title: String,
+                               trailing: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
+                    .frame(width: 16)
+                Text(title).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                if let trailing {
+                    Text(trailing).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            .contentShape(Rectangle())
+            .padding(.horizontal, 6).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(hoveredFoldedRowID == key ? Color.primary.opacity(0.06) : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in hoveredFoldedRowID = inside ? key : nil }
+        .animation(.easeOut(duration: 0.14), value: hoveredFoldedRowID)
+    }
+
+    private func autoFoldedTrailing(for item: FFTopBarCustomItem) -> String? {
         switch item {
+        case .overview: return "⌘⇧E"
+        case .plugins: return nil
+        case .search: return "⌘⇧F"
         case .appearance:
-            // 分段：浅色 / 深色 / 自动 —— 与设置卡「主题」分区读写同一份 appearance_mode。
-            Picker("外观", selection: $appearanceMode) {
-                ForEach(AppearanceMode.allCases, id: \.rawValue) { mode in
-                    Text(mode.title).tag(mode)
-                }
+            switch appearanceMode {
+            case .light: return "浅色"
+            case .dark: return "深色"
+            case .system: return "跟随系统"
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .onChange(of: appearanceMode) { _, newValue in
-                ThemeManager.shared.applyMode(newValue)
-            }
-            .help("浅色 / 深色 / 跟随系统")
-            .accessibilityLabel("外观模式")
-            // 设置卡里改外观时，若这个 Popover 正开着，分段也要跟着走。
-            // 两边都只订阅 ThemeManager 广播，不互相引用——否则打开顺序会决定谁是真源。
-            .onReceive(NotificationCenter.default.publisher(for: .appearanceChanged)) { note in
-                let mode = (note.userInfo?["mode"] as? AppearanceMode)
-                    ?? ThemeManager.shared.currentMode
-                if appearanceMode != mode { appearanceMode = mode }
-            }
-
-        case .paneMode:
-            Toggle("单栏专注模式", isOn: paneModeBinding)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("把窗口收成单栏（⌘⇧\\ 或顶栏分栏钮同一条链）")
-                .accessibilityLabel("单栏专注模式")
-
-        case .showHiddenFiles:
-            Toggle("显示隐藏文件", isOn: $showHiddenFiles)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("在列表中显示以点开头的隐藏文件 (⌘⇧.)")
-                .accessibilityLabel("显示隐藏文件")
-
-        case .showFileExtensions:
-            Toggle("显示文件后缀", isOn: $showFileExtensions)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("文件名后面显示 .txt / .png 这类后缀")
-                .accessibilityLabel("显示文件后缀")
-
-        case .folderFirstSort:
-            Toggle("文件夹优先排序", isOn: $folderFirstSort)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("文件夹排在文件前面，与访达一致")
-                .accessibilityLabel("文件夹优先排序")
-
-        case .showFileTags:
-            Toggle("显示文件标签", isOn: $showFileTags)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("在列表与网格中显示标签色点")
-                .accessibilityLabel("显示文件标签")
-
-        case .showSystemFiles:
-            Toggle("显示系统文件", isOn: $showSystemFiles)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("显示 .DS_Store、.localized 等系统文件")
-                .accessibilityLabel("显示系统文件")
-
-        case .listDensity:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("列表行距")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Picker("列表行距", selection: $listDensity) {
-                    Text("紧凑").tag("compact")
-                    Text("标准").tag("standard")
-                    Text("宽松").tag("relaxed")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("列表行距")
-            }
-
-        case .gridIconSize:
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text("网格图标")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Text("\(Int(gridIconSize))pt")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                Slider(value: $gridIconSize, in: 48...160, step: 8)
-                    .controlSize(.small)
-                    .accessibilityLabel("网格图标大小")
-            }
-
-        case .uiSizeLevel:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("界面字号")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Picker("界面字号", selection: sizeLevelBinding) {
-                    ForEach(FFSizeLevel.allCases, id: \.rawValue) { level in
-                        Text(level.title).tag(level.rawValue)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("界面字号")
-            }
+        case .uiSizeLevel: return FFSizeLevel(rawValue: uiSizeLevel)?.title
+        case .confirmDelete: return confirmDeleteBinding.wrappedValue ? "开" : "关"
         }
     }
 
-    /// 单栏开关：读取真实状态，写入走宿主注入的 `togglePaneMode()`。
-    private var paneModeBinding: Binding<Bool> {
-        Binding(
-            get: { singlePaneMode },
-            set: { newValue in
-                guard newValue != singlePaneMode else { return }
-                onTogglePaneMode()
-            }
-        )
+    private func activateAutoFoldedItem(_ item: FFTopBarCustomItem) {
+        switch item {
+        case .overview: onOverview()
+        case .plugins: onPlugins()
+        case .search: onSearch()
+        case .appearance: ThemeManager.shared.applyMode(ThemeManager.shared.currentMode.toggled)
+        case .uiSizeLevel:
+            let all = FFSizeLevel.allCases
+            if let current = FFSizeLevel(rawValue: uiSizeLevel),
+               let idx = all.firstIndex(of: current) { FFSizePreference.current = all[(idx + 1) % all.count] }
+        case .confirmDelete: confirmDeleteBinding.wrappedValue.toggle()
+        }
+    }
+    // MARK: - 编辑横幅
+
+    private var editBanner: some View {
+        HStack(spacing: 6) {
+            Text("正在自定义顶栏")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(nsColor: accentStore.readableForeground()))
+            Spacer(minLength: 4)
+            Button("恢复默认") { onResetTopBarDefaults() }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.08)))
+
+            Button("完成") { onFinishEditMode() }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color)))
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule(style: .continuous).fill(Color(nsColor: accentStore.color)))
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(Color(nsColor: accentStore.color).opacity(0.12)))
     }
 
-    /// 界面字号：读写都经 `FFSizePreference`，写入时带 `.ffSizePreferenceChanged` 通知。
-    private var sizeLevelBinding: Binding<String> {
-        Binding(
-            get: { uiSizeLevel },
-            set: { raw in
-                guard let level = FFSizeLevel(rawValue: raw) else { return }
-                FFSizePreference.current = level
-                uiSizeLevel = raw
-            }
+    // MARK: - 行（带悬停柔角 + 拉手图标）
+
+    private func moreRow(for item: FFTopBarCustomItem) -> some View {
+        let hovered = hoveredRowID == item.rawValue
+        return HStack(spacing: 8) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
+                .frame(width: 16)
+
+            rowControl(for: item)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark).opacity(hovered ? 0.95 : 0.55))
+                .frame(width: 18, height: 18)
+                .help("上下拖动调整顺序，或直接拖到顶栏成为独立按钮")
+                .accessibilityLabel("拖动 \(item.title)")
+                .animation(.easeOut(duration: 0.14), value: hovered)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(hovered ? Color.primary.opacity(0.06) : Color.clear)
         )
+        .animation(.easeOut(duration: 0.14), value: hoveredRowID)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hoveredRowID = inside ? item.rawValue : nil
+        }
+        .draggable(item.dragToken)
+    }
+
+    // MARK: - 行内主控件（选项 A 解耦，图形按钮组）
+
+    @ViewBuilder
+    private func rowControl(for item: FFTopBarCustomItem) -> some View {
+        switch item {
+        case .overview:
+            Button { onOverview() } label: {
+                HStack(spacing: 6) {
+                    Text(item.title).font(.system(size: 12)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("⌘⇧E").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+
+        case .plugins:
+            Button { onPlugins() } label: {
+                HStack(spacing: 6) {
+                    Text(item.title).font(.system(size: 12)).lineLimit(1)
+                    Spacer(minLength: 4)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            .help("插件中心")
+
+        case .search:
+            Button { onSearch() } label: {
+                HStack(spacing: 6) {
+                    Text(item.title).font(.system(size: 12)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("⌘⇧F").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            .help("全局搜索 (⌘⇧F)")
+
+        case .appearance:
+            HStack(spacing: 8) {
+                Text(item.title).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                appearanceGraphicButtons
+            }
+
+        case .uiSizeLevel:
+            HStack(spacing: 8) {
+                Text(item.title).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                sizeLevelGraphicButtons
+            }
+
+        case .confirmDelete:
+            HStack(spacing: 8) {
+                Text(item.title).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                Toggle("", isOn: confirmDeleteBinding)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            .help("移动或删除文件前弹出确认提示")
+        }
+    }
+
+    // MARK: - 图形圆钮组（外观 / 字号）
+
+    private var appearanceGraphicButtons: some View {
+        HStack(spacing: 2) {
+            appearanceModeButton(systemName: "sun.max.fill", mode: .light, tooltip: "浅色模式")
+            appearanceModeButton(systemName: "moon.fill", mode: .dark, tooltip: "深色模式")
+            appearanceModeButton(systemName: "circle.lefthalf.filled", mode: .system, tooltip: "跟随系统外观")
+        }
+        .padding(2)
+        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: appearanceMode)
+        .onReceive(NotificationCenter.default.publisher(for: .appearanceChanged)) { note in
+            let mode = (note.userInfo?["mode"] as? AppearanceMode)
+                ?? ThemeManager.shared.currentMode
+            if appearanceMode != mode { appearanceMode = mode }
+        }
+        .accessibilityLabel("外观模式")
+    }
+
+    private func appearanceModeButton(
+        systemName: String,
+        mode: AppearanceMode,
+        tooltip: String
+    ) -> some View {
+        let isActive = appearanceMode == mode
+        let isHovered = hoveredAppearance == mode
+        return Button {
+            appearanceMode = mode
+            ThemeManager.shared.applyMode(mode)
+        } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(
+                    isActive
+                        ? Circle().fill(Color(nsColor: accentStore.color).opacity(0.92))
+                        : Circle().fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .foregroundStyle(isActive
+                                 ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
+                                 : Color.primary)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredAppearance = mode }
+            else if hoveredAppearance == mode { hoveredAppearance = nil }
+        }
+        .animation(.easeOut(duration: 0.14), value: hoveredAppearance)
+        .help(tooltip)
+    }
+
+    private func sizeLevelButton(_ level: FFSizeLevel) -> some View {
+        let isActive = uiSizeLevel == level.rawValue
+        let isHovered = hoveredSizeLevel == level.rawValue
+        // 按钮内 "A" 字形字号：紧凑档 10pt，舒适档 11.5pt，大号档 13pt —— 视觉三档阶梯。
+        let fontSize: CGFloat
+        switch level {
+        case .compact: fontSize = 10
+        case .comfortable: fontSize = 11.5
+        case .large: fontSize = 13
+        @unknown default: fontSize = 11.5
+        }
+        return Button {
+            FFSizePreference.current = level
+            uiSizeLevel = level.rawValue
+        } label: {
+            Text("A")
+                .font(.system(size: fontSize, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(
+                    isActive
+                        ? Circle().fill(Color(nsColor: accentStore.color).opacity(0.92))
+                        : Circle().fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .foregroundStyle(isActive
+                                 ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
+                                 : Color.primary)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredSizeLevel = level.rawValue }
+            else if hoveredSizeLevel == level.rawValue { hoveredSizeLevel = nil }
+        }
+        .animation(.easeOut(duration: 0.14), value: hoveredSizeLevel)
+        .help("切换为\(level.title)字号")
+    }
+
+    private var sizeLevelGraphicButtons: some View {
+        HStack(spacing: 2) {
+            ForEach(FFSizeLevel.allCases, id: \.rawValue) { level in
+                sizeLevelButton(level)
+            }
+        }
+        .padding(2)
+        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: uiSizeLevel)
+        .accessibilityLabel("全局字号")
+    }
+
+    // MARK: - 动作
+
+    private func moveTokenToMore(_ token: String, before target: String?) -> Bool {
+        guard let item = FFTopBarCustomItem.fromDragToken(token) else { return false }
+        let next = FFTopBarCustomItem.moveToMore(
+            item.rawValue, before: target,
+            topBar: topBarCustomOrder, more: topBarMoreOrder
+        )
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+            topBarCustomOrder = next.topBar
+            topBarMoreOrder = next.more
+        }
+        return true
+    }
+
+    static func readableIconColor(isDark: Bool) -> Color {
+        isDark ? Color.white.opacity(0.65) : Color.primary.opacity(0.65)
+    }
+
+    private var confirmDeleteBinding: Binding<Bool> {
+        Binding(get: { !deleteConfirmDisabled }, set: { deleteConfirmDisabled = !$0 })
     }
 }

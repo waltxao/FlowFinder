@@ -18,6 +18,15 @@ final class FFContinuousCornerView: NSView {
 
     override var mouseDownCanMoveWindow: Bool { allowsWindowDrag }
 
+    /// P0-8：有效外观变化时通知宿主（槽位容器据此按自身 `effectiveAppearance` 重解析动态背景色）。
+    /// 仅由需要响应外观的专业容器设置；普通圆角容器保持 nil 零开销。
+    var onEffectiveAppearanceChange: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onEffectiveAppearanceChange?()
+    }
+
     /// 连续曲率圆角半径（设为高度一半即胶囊形；0 表示不裁圆角）
     var continuousCornerRadius: CGFloat = 0 {
         didSet {

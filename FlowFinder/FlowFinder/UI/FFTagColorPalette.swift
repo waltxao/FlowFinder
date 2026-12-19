@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// 标签选色器（统一入口）。
 ///
@@ -53,16 +54,24 @@ enum FFTagColorPalette {
     @discardableResult
     static func present(from anchor: NSView,
                         currentColor: TagColor,
-                        onPick: @escaping (TagColor) -> Void) -> NSPopover {
+                        onPick: @escaping (TagColor) -> Void) -> FFGlassPopoverPanel {
         let controller = FFTagColorPopoverController(current: currentColor, onPick: onPick)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
-        popover.contentViewController = controller
-        controller.popover = popover
-        popover.contentSize = controller.preferredContentSize
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-        return popover
+        // W4B-2：`NSPopover` → 无箭角 `FFGlassPopoverPanel`。
+        //
+        // 旧 `.maxY` 边会在色板上方画一个朝上的硬三角箭角 —— 与 16pt 连续圆角的
+        // 玻璃底并排时，那条接缝是整块浮层里最扎眼的像素。
+        let size = controller.preferredContentSize
+        let panel = FFGlassPopoverPanel(content: AnyView(FFAppKitViewBox(view: controller.view)), size: size)
+        // P0-6：`controller` 是局部变量，按钮 target 不持有它；弹层显示期间必须强引用，
+        // 否则 `show` 返回即被 ARC 释放，色板点击无响应。dismiss 时面板自动释放该引用。
+        panel.retainContentController(controller)
+        controller.popover = panel
+        let anchorRect = anchor.convert(anchor.bounds, to: nil)
+        let screenRect = anchor.window?.convertToScreen(anchorRect) ?? anchorRect
+        panel.show(anchoredTo: screenRect,
+                   side: .above,
+                   gap: FFGlassPopoverGeometry.gap(overDock: false))
+        return panel
     }
 }
 
@@ -76,7 +85,7 @@ final class FFTagColorPopoverController: NSViewController {
     private let onPick: (TagColor) -> Void
 
     /// 由 `FFTagColorPalette.present` 注入，用于选完立即收起弹层。
-    weak var popover: NSPopover?
+    weak var popover: FFGlassPopoverPanel?
 
     private(set) var colorButtons: [NSButton] = []
 
@@ -171,8 +180,10 @@ final class FFTagColorPopoverController: NSViewController {
         guard let color = TagColor(rawValue: sender.tag) else { return }
         onPick(color)
         // 瞬时弹层在点击外部才关；选完主动收起，避免挡住下一处操作。
+        // P0-6：走面板的 dismiss()（orderOut + 清空内容控制器强引用）；无箭角 NSPanel 没有
+        // 关闭钮，旧 performClose(_:) 在无边框面板上只是蜂鸣、并不会收起。
         if let popover {
-            popover.performClose(nil)
+            popover.dismiss()
         } else {
             dismiss(nil)
         }

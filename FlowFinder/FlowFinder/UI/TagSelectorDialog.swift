@@ -20,7 +20,7 @@ final class FFWrapContainerView: NSView {
 
     private func configureWrapBehavior() {
         translatesAutoresizingMaskIntoConstraints = false
-        // 高度必须优先贴合内容（R4-31）。FFModalSheet 用 defaultHigh 把 footer 钉在
+        // 高度必须优先贴合内容（R4-31）。旧模态窗用 defaultHigh 把 footer 钉在
         // 窗口底边，约束求解拿不定主意时会把本容器拉高，药丸周围就出现大片空白。
         // 不能设成 required：调用方还会加 `height >= 26` 的最小高度约束，required 会和它冲突。
         setContentHuggingPriority(NSLayoutConstraint.Priority.defaultHigh + 1, for: .vertical)
@@ -98,9 +98,16 @@ final class FFWrapContainerView: NSView {
 
 // MARK: - TagSelectorDialog
 
-/// 标签选择对话框：搜索框 + 已选药丸区 + 推荐药丸区
-/// 继承 FFModalSheet，确定后调用 TagBridge.shared.setTags
-class TagSelectorDialog: FFModalSheet {
+/// 标签选择对话框：搜索框 + 已选药丸区 + 推荐药丸区。
+///
+/// Wave 4B · W4B-1.1：**不再继承旧实心壳**，改为自建 L2 液态玻璃工作表。
+///
+/// 为什么保留这个类而不是改写成纯 SwiftUI：`suggestedChipsForTesting` 与整条
+/// 「搜索 + 已选胶囊池 + 推荐胶囊池 + 新建」的 AppKit 交互已被既有单测覆盖
+/// （`FFTagSelectorDialogTests` 断言推荐胶囊的 layer 颜色），纯 SwiftUI 重写会
+/// 把那批断言全部作废。这里只替换**外壳**：玻璃底 + 20pt 连续圆角 + 独立 NSPanel，
+/// 内容区与全部业务逻辑一字未改。
+class TagSelectorDialog: FFGlassSheetHost {
 
     /// 当前已选标签
     private var selectedTags: [Tag] = []
@@ -134,9 +141,11 @@ class TagSelectorDialog: FFModalSheet {
         let bodyView = NSView()
         // 使用闭包持有盒延迟注入 self 依赖（Swift 6 严格模式禁止 super.init 前捕获 self）
         let box = FFClosureBox()
+        // Wave 4B · W4B-1.1：外壳换成 `FFGlassSheetHost`（原生液态玻璃 AppKit 宿主），
+        // 内容区 `bodyView` 与全部业务逻辑不变。
         super.init(title: FFNaming.editTagsBase,
                    bodyView: bodyView,
-                   primaryButton: ("确定", .default),
+                   primaryButton: (title: "确定", isDestructive: false),
                    secondaryButton: "取消",
                    primaryAction: { box.closure?() })
 

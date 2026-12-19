@@ -80,12 +80,12 @@ extension MainWindowController {
         }
         showTagRuleSkipToast(count: count, side: side)
     }
-
-    /// 当前是否有「已按规则更新 N 项 · 撤销」toast 正在显示。
+    /// 当前是否有「已按规则更新 N 项 · 撤销」Toast 正在显示。
+    ///
+    /// Wave 4A · W4A-2.1：数据源从旧的 `FFTagRuleToast`（AppKit 实心块）改为
+    /// `FFGlassToastManager` 的在屏列表。判据只看「有没有带撤销动作的那一条」。
     private var isTagRuleApplyToastVisible: Bool {
-        guard let toast = tagRuleToast, !toast.isHidden, toast.mode == .applied,
-              tagRuleToastRunID != nil else { return false }
-        return true
+        FFGlassToastManager.shared.visible.contains { $0.actionTitle != nil && $0.kind == .success }
     }
 
     private func flushPendingSkipToastIfNeeded() {
@@ -95,91 +95,60 @@ extension MainWindowController {
         showTagRuleSkipToast(count: count, side: side)
     }
 
+    /// 规则运行成功 → 卡片级液态玻璃 Toast（锚在底坞上方 12pt，绝不遮挡卡头）。
+    ///
+    /// 旧实现是一条 34pt 实心块钉在卡片**顶部** 12pt 处 —— 直接压在标题与面包屑上，
+    /// 而这恰恰是用户最需要看清的位置。SSOT 把卡片级 Toast 的锚点定在底坞上方 12pt：
+    /// 那里本来就是「操作反馈区」，不遮任何需要读的东西。
     private func showTagRuleToast(runID: UUID, count: Int, side: PaneSide) {
-        guard let toast = prepareTagRuleToast(side: side) else { return }
         tagRuleToastRunID = runID
-        toast.configure(count: count)
-        scheduleTagRuleToastHide()
+        FFGlassToast.show(
+            kind: .success,
+            title: "已按规则更新 \(count) 项",
+            scope: toastScope(for: side),
+            actionTitle: "撤销"
+        ) { [weak self] in
+            self?.undoTagRuleRunFromToast()
+        }
     }
 
+    /// 超限跳过提示 → 卡片级 Toast + 「查看规则」。
     private func showTagRuleSkipToast(count: Int, side: PaneSide) {
-        guard let toast = prepareTagRuleToast(side: side) else { return }
         tagRuleToastRunID = nil
-        toast.configureSkipped(count: count)
-        scheduleTagRuleToastHide()
-    }
-
-    /// 复用/创建 toast 并挂到对应栏顶部；调用方负责配置内容。
-    private func prepareTagRuleToast(side: PaneSide) -> FFTagRuleToast? {
-        let wrapper = paneWrapper(for: side)
-        guard let host = (wrapper?.isHidden == false ? wrapper : nil) ?? window?.contentView else {
-            return nil
+        FFGlassToast.show(
+            kind: .warning,
+            title: "超过 \(count) 项，本轮未自动运行",
+            message: "可手动前往规则页运行",
+            scope: toastScope(for: side),
+            actionTitle: "查看规则"
+        ) { [weak self] in
+            self?.openTagRulesForManualRun()
         }
-        tagRuleToastHideWork?.cancel()
-
-        let toast: FFTagRuleToast
-        if let existing = tagRuleToast {
-            toast = existing
-            if toast.superview !== host {
-                toast.removeFromSuperview()
-                host.addSubview(toast)
-                installTagRuleToastConstraints(toast, in: host)
-            }
-        } else {
-            let created = FFTagRuleToast()
-            created.onUndo = { [weak self] in self?.undoTagRuleRunFromToast() }
-            created.onOpenRules = { [weak self] in self?.openTagRulesForManualRun() }
-            host.addSubview(created)
-            installTagRuleToastConstraints(created, in: host)
-            tagRuleToast = created
-            toast = created
-        }
-        toast.translatesAutoresizingMaskIntoConstraints = false
-        toast.isHidden = false
-        toast.alphaValue = 1
-        return toast
     }
 
-    private func scheduleTagRuleToastHide() {
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.tagRuleToast?.isHidden = true
-            self.tagRuleToastHideWork = nil
-            // 排队中的超限提示在可撤销 toast 消失后再显示。
-            self.flushPendingSkipToastIfNeeded()
-        }
-        tagRuleToastHideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    /// 某一侧对应的 Toast 作用域。
+    ///
+    /// 规则运行是针对**这一侧的目录卡**，所以必须是卡片级 ——
+    /// 用窗口级会让对侧卡片也盖上一层 Scrim，用户会以为「整个窗口都在处理这件事」。
+    private func toastScope(for side: PaneSide) -> FFGlassDialogScope {
+        if let cardID = boundTabID(slot: side == .left ? 0 : 1) { return .card(cardID) }
+        return .window
     }
 
-    /// 立即收起 toast（撤销/跳转时），并把排队中的超限提示放出来。
-    private func hideTagRuleToastAndFlushPending() {
-        tagRuleToastHideWork?.cancel()
-        tagRuleToastHideWork = nil
-        tagRuleToast?.isHidden = true
-        flushPendingSkipToastIfNeeded()
-    }
-
-    /// 超限 toast 的「查看规则」：跳到标签管理 → 全部规则，用户可在那里立即运行。
+    /// 超限 Toast 的「查看规则」：跳到标签管理 → 全部规则，用户可在那里立即运行。
     private func openTagRulesForManualRun() {
-        hideTagRuleToastAndFlushPending()
         FFTagManagerToolPage.shared.pendingSection = .rules
         _ = AppCoordinator.shared.openTool(.tagManager, in: self)
     }
 
-    private func installTagRuleToastConstraints(_ toast: FFTagRuleToast, in host: NSView) {
-        toast.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            toast.centerXAnchor.constraint(equalTo: host.centerXAnchor),
-            toast.topAnchor.constraint(equalTo: host.topAnchor, constant: 12),
-            toast.heightAnchor.constraint(equalToConstant: FFTagRuleToast.preferredHeight),
-            toast.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
-        ])
-    }
 
     private func undoTagRuleRunFromToast() {
         guard let runID = tagRuleToastRunID else { return }
-        hideTagRuleToastAndFlushPending()
+        // Wave 4A · W4A-2.1：旧的 `hideTagRuleToastAndFlushPending()` 已随实心 Toast 退役。
+        // 现在「收起提示」由 manager 自己做（点动作按钮即 dismiss），
+        // 这里只需把排队中的超限提示放出来 —— 那是业务语义，不是视图行为。
+        tagRuleToastRunID = nil
+        flushPendingSkipToastIfNeeded()
         // 撤销逐项写 xattr，不能卡主线程。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = TagRuleService.shared.undo(runID: runID)
@@ -198,14 +167,10 @@ extension MainWindowController {
         case .showConflicts(let skips):
             FFTagUndoConflictSheet.present(skips: skips, from: window)
         case .showError(let message):
-            let alert = NSAlert()
-            alert.messageText = "无法撤销"
-            alert.informativeText = message
-            if let window {
-                alert.beginSheetModal(for: window)
-            } else {
-                alert.runModal()
-            }
+            FFGlassToast.show(kind: .error,
+                                            title: "无法撤销",
+                                            message: message,
+                                            scope: .window)
         }
     }
 
@@ -310,16 +275,13 @@ extension MainWindowController {
 
     private func presentSessionPrompt(_ prompt: (volume: String, reason: TagSessionReason),
                                       in window: NSWindow?) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = TagSessionPromptPolicy.title(for: prompt.reason)
-        alert.informativeText = "\(TagSessionPromptPolicy.message(for: prompt.reason))\n卷：\(prompt.volume)"
-        alert.addButton(withTitle: "好")
-        if let window {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
-        }
+        // 「这个卷只支持本会话标签」是一条**长期有效**的告知，不是要用户决策的事。
+        // 弹模态会让用户以为必须点掉才能继续操作，实际它只是解释为什么标签重启后消失。
+        FFGlassToast.show(
+            kind: .info,
+            title: TagSessionPromptPolicy.title(for: prompt.reason),
+            message: "\(TagSessionPromptPolicy.message(for: prompt.reason)) 卷：\(prompt.volume)",
+            scope: .window)
     }
 
     /// 当前 sheet 结束：继续展示排队中的会话提示（每次只弹一个，下一个等它结束）。
@@ -721,34 +683,21 @@ extension MainWindowController {
     // MARK: - Quick Look
 
     func handleQuickLook() {
-        // Q00 P0-1（2026-12-03）：必须读「当前活动槽位」的视图模型，不能用 activePaneViewModel。
-        // activePaneViewModel 只认 PaneSide 二元（left/right），卡片流接管后第三张卡 / 换绑中的
-        // 容器都读不到正确面板 —— 实测日志里出现 `side=right / selectedCount=0`，空格预览直接不弹。
+        // 空格 = 轻量悬浮预览窗：不改卡片长廊、不改栏数、不改舞台滚动。
+        let overlay = FFQuickLookOverlayPanel.shared
+        if overlay.isShown { overlay.dismiss(); return }
         let slot = activePaneSlot
         let selected = viewModel(slot: slot).selectedFiles
-        FFDebug.log("handleQuickLook slot=\(slot) selectedCount=\(selected.count)")
-        guard !selected.isEmpty else { return }
-
-        // 获取当前面板所有可预览的文件（排除文件夹）
+        guard let firstSelected = selected.first else { return }
         let previewableFiles = viewModel(slot: slot).files.filter { !$0.isDirectory }
-        let paths = previewableFiles.map { $0.path }
-        FFDebug.log("handleQuickLook previewableCount=\(previewableFiles.count) firstSelected=\(selected.first?.path ?? "nil")")
-
-        // 找到当前选中文件的索引
-        let currentPath = selected.first?.path
-        let currentIndex = paths.firstIndex(of: currentPath ?? "") ?? 0
-
-        FFDebug.log("handleQuickLook -> preview tab files=\(paths.count) idx=\(currentIndex)")
-        // L1 第三轴批 3：预览改为工具标签页（QLPreviewView），窗口显式传参。
-        FFPreviewToolPage.shared.pendingFiles = paths
-        FFPreviewToolPage.shared.pendingIndex = currentIndex
-        // 预览标签会被 placement policy 放到另一栏；记住发起预览的这一栏，
-        // 胶片条 / ←→ 换图才有地方反向同步选中行。
-        previewSourceSide = activePane
-        // J03③：把这次可预览集合钉成快照。接管期容器会按可见槽位换绑，源 VM 随时
-        // 可能被 restoreSession 换成别的卡的会话，反向同步只能靠这份快照定位。
-        previewPlaylist = previewableFiles
-        _ = AppCoordinator.shared.openTool(.preview, in: self)
+        var paths = previewableFiles.map(\.path)
+        if paths.isEmpty { paths = [firstSelected.path] }
+        let currentIndex = paths.firstIndex(of: firstSelected.path) ?? 0
+        guard let window else { return }
+        overlay.show(in: window, paths: paths, startingAt: currentIndex) { [weak self] path in
+            guard let self else { return }
+            self.openPreviewCardForDoubleClick(url: URL(fileURLWithPath: path))
+        }
     }
 
     /// L04（Plan 09 · M2）：从底坞展开卡 / 任何内部入口开一张**预览卡**。
@@ -944,8 +893,9 @@ extension MainWindowController {
 /// 单飞行：同一时刻只展示一个提示，显示期间的重复候选丢弃（同批次不会产生第二个不同候选）。
 /// 动作闭包由 MainWindowController 注入，本类只负责取值与按钮语义。
 final class TagSyncPromptController {
-    weak var alert: NSAlert?
     private var isPresenting = false
+    /// 本次提示对应的合并目标（供回调取用；`FFGlassDialog` 是值类型，闭包直接捕获即可）。
+    private var mergeTargets: [String] = []
 
     func present(candidate: TagRenameCandidate,
                  folder: String,
@@ -956,49 +906,61 @@ final class TagSyncPromptController {
                  onIgnore: @escaping () -> Void) {
         guard !isPresenting else { return }
         isPresenting = true
+        self.mergeTargets = mergeTargets
+        _ = window
 
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "检测到外部标签改名"
-        alert.informativeText = TagSyncPromptText.informativeText(candidate) + "\n目录：\(folder)"
-        alert.addButton(withTitle: TagSyncPromptText.renameTitle(candidate))
-
-        var targetPopup: NSPopUpButton?
+        // Wave 4A · W4A-3.2：窗口级 L1 三钮（改名 / 合并 / 忽略）。
+        //
+        // 旧实现用 `NSAlert.accessoryView` 塞 `NSPopUpButton` 选合并目标 ——
+        // 下拉框在玻璃弹窗里既不自洽，也让「改名为 X / 合并到 Y / 忽略」三个动作
+        // 的层级变得含混（用户以为在选「要合并到哪个」，其实还要先点按钮）。
+        // 现在把可合并目标列进内凹井，按钮直接给出「合并到第一个目标」，
+        // 目标只有一个时这就是唯一选项；多个时井里能看清全部候选。
+        var model = FFGlassDialogModel(
+            title: "检测到外部标签改名",
+            message: TagSyncPromptText.informativeText(candidate) + "\n目录：\(folder)",
+            iconSymbol: "arrow.triangle.branch")
+        // W4B-0.6：可**单选**的目标列表。旧实现是只读列表 + 强制取 first，
+        // 用户无法选第 2 个及以后的目标 —— 那是功能缺失，不是样式取舍。
+        let selection = FFGlassSelectionDraft()
         if !mergeTargets.isEmpty {
-            alert.addButton(withTitle: TagSyncPromptText.mergeTitle)
-            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26),
-                                      pullsDown: false)
-            popup.addItems(withTitles: mergeTargets)
-            popup.setAccessibilityLabel("选择要合并到的标签")
-            alert.accessoryView = popup
-            targetPopup = popup
+            model.well = .selectableList(mergeTargets, selectedIndex: selection.indexBinding)
         }
-        alert.addButton(withTitle: TagSyncPromptText.ignoreTitle)
-        self.alert = alert
+        var buttons: [FFGlassDialogButton] = [
+            .primary(TagSyncPromptText.renameTitle(candidate)) { },
+        ]
+        if !mergeTargets.isEmpty {
+            buttons.append(FFGlassDialogButton(title: TagSyncPromptText.mergeTitle,
+                                               role: .secondary) { })
+        }
+        buttons.append(.cancel(TagSyncPromptText.ignoreTitle) { })
+        model.buttons = buttons
 
-        let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+        FFGlassDialogHost.present(model, scope: .window) { [weak self] index in
             guard let self else { return }
             self.isPresenting = false
-            self.alert = nil
-            switch TagSyncPromptText.action(for: response, hasMergeTargets: !mergeTargets.isEmpty) {
-            case .rename:
-                onRename()
-            case .merge:
-                onMerge(targetPopup?.titleOfSelectedItem ?? mergeTargets[0])
-            case .ignore:
-                onIgnore()
-            case .cancel:
-                // Esc / 取消 / 关闭窗口：不写标签库、不改标签，等下一次外部事件。
-                break
+            let action: TagSyncPromptAction
+            if index == 0 {
+                action = .rename
+            } else if !mergeTargets.isEmpty && index == 1 {
+                action = .merge
+            } else if index == buttons.count - 1 {
+                action = .ignore
+            } else {
+                // Esc / 点 Scrim：不写标签库、不改标签，等下一次外部事件。
+                action = .cancel
             }
-        }
-
-        if let window, window.attachedSheet == nil {
-            alert.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            // 已有 sheet 占用窗口时用应用级 modal，避免 beginSheet 冲突。
-            handle(alert.runModal())
+            switch action {
+            case .rename: onRename()
+            case .merge:
+                // 取用户真正选中的那一项（默认第 0 项）。
+                let picked = self.mergeTargets.indices.contains(selection.index)
+                    ? self.mergeTargets[selection.index]
+                    : (self.mergeTargets.first ?? "")
+                onMerge(picked)
+            case .ignore: onIgnore()
+            case .cancel: break
+            }
         }
     }
 }
-

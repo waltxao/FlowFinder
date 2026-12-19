@@ -23,7 +23,13 @@ enum FFGlassMetrics {
     /// 极细高光边（单层，不叠套娃）。
     static let hairlineWidth: CGFloat = 0.5
     /// 焦点卡描边（比 hairline 略粗一档，用于表达「这张在编辑」）。
-    static let focusBorderWidth: CGFloat = 1.0
+    /// Wave 4A · W4A-0.2：焦点描边 **1.0 → 1.5pt**，与 `FFCardOptics.focusedBorderWidth` 同源。
+    ///
+    /// 两处各写一个值必然漂移：SwiftUI 侧（`FFWorkspaceCardView:137`）读这里，
+    /// AppKit 侧（`FFCardOptics.border`）读 `focusedBorderWidth`。
+    /// 之前一个 1.0 一个 1.5，同一张卡在 SwiftUI/AppKit 两条渲染路径下描边粗细不同 ——
+    /// 真机上表现为「切焦点时描边忽然变细」。SSOT 定稿 1.5pt，这里直接对齐。
+    static let focusBorderWidth: CGFloat = FFCardOptics.focusedBorderWidth
     /// 顶栏控件统一高度（Finder 顶栏胶囊/圆钮就是 30pt 档）。
     static let toolbarControlHeight: CGFloat = 30
     /// 顶栏控件内图标基准尺寸（14pt .medium，清晰不闷）。
@@ -52,6 +58,9 @@ extension View {
 
 /// macOS 26 Finder 顶栏的独立玻璃圆钮（侧栏开关 / 撤销 / 设置都是这一款）。
 struct FFFinderGlassCircleButton: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let systemName: String
     let tooltip: String
     var isActive: Bool = false
@@ -63,7 +72,7 @@ struct FFFinderGlassCircleButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: FFGlassMetrics.toolbarGlyphSize, weight: .medium))
-                .foregroundStyle(isActive ? Color(nsColor: FFAccent.current) : Color.primary)
+                .foregroundStyle(isActive ? Color(nsColor: accentStore.color) : Color.primary)
                 .frame(width: diameter, height: diameter)
                 .contentShape(Circle())
         }
@@ -106,6 +115,9 @@ struct FFGlassCapsuleDivider: View {
 
 /// 连体胶囊内部的无底色按钮（不叠第二层玻璃，靠外层胶囊提供材质）。
 struct FFGlassCapsuleItemButton: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let systemName: String
     let tooltip: String
     var isActive: Bool = false
@@ -116,7 +128,7 @@ struct FFGlassCapsuleItemButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: FFGlassMetrics.toolbarGlyphSize, weight: .medium))
-                .foregroundStyle(isActive ? Color(nsColor: FFAccent.current) : Color.primary)
+                .foregroundStyle(isActive ? Color(nsColor: accentStore.color) : Color.primary)
                 .frame(width: 32, height: FFGlassMetrics.toolbarControlHeight)
                 .contentShape(Rectangle())
         }
@@ -131,6 +143,9 @@ struct FFGlassCapsuleItemButton: View {
 
 /// 卡片页头：类型图标 + 标题 + 可选计数 + 右侧动作区。
 struct FFCardPageHeader<Accessory: View>: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let iconName: String
     let title: String
     var subtitle: String = ""
@@ -152,8 +167,8 @@ struct FFCardPageHeader<Accessory: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: iconName)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color(nsColor: FFAccent.current))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color(nsColor: accentStore.color))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(title)
@@ -161,14 +176,14 @@ struct FFCardPageHeader<Accessory: View>: View {
                         .lineLimit(1)
                     if !countText.isEmpty {
                         Text(countText)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -182,19 +197,27 @@ struct FFCardPageHeader<Accessory: View>: View {
 
 /// 指标徽章：一个数字 + 一行标签（设置/插件/同步/查重四张卡顶部的 3 格统一走它）。
 struct FFMetricBadge: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let value: String
     let label: String
-    var tint: Color = Color(nsColor: FFAccent.current)
+    /// 可选的显式色（查重卡等场景给固定语义色）。nil = 跟随响应式强调色。
+    var explicitTint: Color? = nil
+
+    /// 最终色：显式优先，否则读 `accentStore` —— 属性初始化器里不能读实例属性，
+    /// 因此改在这里解析（`body` 里读它会自然建立 `@ObservedObject` 依赖）。
+    private var resolvedTint: Color { explicitTint ?? Color(nsColor: accentStore.color) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
                 .font(.system(size: 16, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(tint)
+                .foregroundStyle(resolvedTint)
                 .lineLimit(1)
             Text(label)
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -211,6 +234,10 @@ struct FFMetricBadge: View {
 
 /// 操作胶囊按钮（ArcZip 底部操作条那种饱满胶囊）。
 struct FFCapsuleActionButton: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    @State private var isHovered = false
     let title: String
     var systemImage: String? = nil
     var isProminent: Bool = false
@@ -222,55 +249,67 @@ struct FFCapsuleActionButton: View {
             HStack(spacing: 5) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11, weight: .semibold))
                 }
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
             }
-            .foregroundStyle(isProminent ? Color.white : Color.primary)
+            .foregroundStyle(isProminent
+                             ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
+                             : Color.primary)
             .padding(.horizontal, 12)
             .frame(height: 26)
             .background(
                 Capsule(style: .continuous)
                     .fill(isProminent
-                          ? AnyShapeStyle(Color(nsColor: FFAccent.current))
+                          ? AnyShapeStyle(Color(nsColor: accentStore.color))
                           : AnyShapeStyle(.regularMaterial))
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(Color.primary.opacity(isProminent ? 0 : 0.10),
+                    .strokeBorder(Color.primary.opacity(isProminent ? 0 : (isHovered ? 0.18 : 0.10)),
                                   lineWidth: FFGlassMetrics.hairlineWidth)
             )
             .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
+        .scaleEffect(isHovered && !isDisabled ? 1.02 : 1.0)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 }
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.4 : 1.0)
     }
 }
 
-/// 空态：图标 + 一句标题 + 一句下一步（中性，不用感叹号，不劝退）。
+/// 空态：图标 + 清晰标题 + 可读下一步提示 + 可选主动作按钮（中性，不用感叹号）。
 struct FFEmptyStateView: View {
     let systemImage: String
     let title: String
     var nextStep: String = ""
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Image(systemName: systemImage)
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 32, weight: .light))
                 .foregroundStyle(.secondary)
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
             if !nextStep.isEmpty {
                 Text(nextStep)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
+            if let actionTitle, let action {
+                FFCapsuleActionButton(title: actionTitle, isProminent: true, action: action)
+                    .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(20)
+        .padding(24)
     }
 }

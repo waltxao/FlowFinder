@@ -1,0 +1,1364 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FlowFinder（流方达）· 原生 macOS 卡片式文件工作台</title>
+  <meta name="description" content="FlowFinder（流方达）是一款原生 macOS 文件管理器，采用 Swift / AppKit 与 Rust Core 构建。当前为 V0.8.1-Alpha 技术预览，GPL-3.0 开源，插件系统 SDK v1 已公开。" />
+  <link rel="icon" type="image/png" href="images/app-icon.png" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6fa;
+      --bg-mesh-1: rgba(59, 130, 246, 0.14);
+      --bg-mesh-2: rgba(168, 85, 247, 0.11);
+      --bg-mesh-3: rgba(14, 165, 233, 0.09);
+      --surface: rgba(255, 255, 255, 0.78);
+      --surface-strong: rgba(255, 255, 255, 0.92);
+      --surface-solid: #ffffff;
+      --surface-muted: rgba(15, 23, 42, 0.045);
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --specular: rgba(255, 255, 255, 0.85);
+      --accent: #2563eb;
+      --accent-2: #7c3aed;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --accent-ring: rgba(37, 99, 235, 0.28);
+      --warn-bg: rgba(255, 247, 237, 0.92);
+      --warn-border: rgba(249, 115, 22, 0.38);
+      --warn-pill-bg: rgba(234, 88, 12, 0.14);
+      --warn-text: #9a3412;
+      --code-bg: #0c1017;
+      --code-header: #131924;
+      --code-text: #e2e8f0;
+      --code-key: #7dd3fc;
+      --code-str: #86efac;
+      --code-num: #fbbf24;
+      --code-comment: #64748b;
+      --shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 12px 32px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+      --shadow-xl: 0 32px 80px rgba(15, 23, 42, 0.15), 0 8px 24px rgba(15, 23, 42, 0.08);
+      --radius-xl: 24px;
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --max: 1140px;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #090b10;
+      --bg-mesh-1: rgba(59, 130, 246, 0.17);
+      --bg-mesh-2: rgba(168, 85, 247, 0.14);
+      --bg-mesh-3: rgba(14, 165, 233, 0.10);
+      --surface: rgba(20, 24, 33, 0.74);
+      --surface-strong: rgba(24, 29, 40, 0.92);
+      --surface-solid: #141821;
+      --surface-muted: rgba(255, 255, 255, 0.06);
+      --text: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.17);
+      --specular: rgba(255, 255, 255, 0.10);
+      --accent: #60a5fa;
+      --accent-2: #a78bfa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --accent-ring: rgba(96, 165, 250, 0.35);
+      --warn-bg: rgba(124, 45, 18, 0.26);
+      --warn-border: rgba(251, 146, 60, 0.42);
+      --warn-pill-bg: rgba(251, 146, 60, 0.20);
+      --warn-text: #fed7aa;
+      --code-bg: #07090e;
+      --code-header: #0e131d;
+      --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
+      --shadow-md: 0 18px 44px rgba(0, 0, 0, 0.44);
+      --shadow-xl: 0 38px 96px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(920px 520px at 15% -6%, var(--bg-mesh-1), transparent 60%),
+        radial-gradient(840px 480px at 86% -4%, var(--bg-mesh-2), transparent 58%),
+        radial-gradient(640px 400px at 50% 24%, var(--bg-mesh-3), transparent 62%);
+      background-attachment: fixed;
+      color: var(--text);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; }
+
+    /* Sticky Glass Navigation */
+    .nav-wrap {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      background: color-mix(in srgb, var(--bg) 72%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      max-width: var(--max);
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 700;
+      font-size: 15.5px;
+      letter-spacing: -0.02em;
+    }
+    .brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+    }
+    .brand-sub {
+      font-weight: 500;
+      color: var(--text-muted);
+      font-size: 13.5px;
+      margin-left: 2px;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+    .nav-links a {
+      transition: color 140ms ease;
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .theme-btn:hover {
+      color: var(--text);
+      border-color: var(--accent-ring);
+    }
+    .nav-cta {
+      padding: 7px 15px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #2563eb, #6d28d9);
+      color: #ffffff !important;
+      font-weight: 600;
+      font-size: 12.5px;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.30);
+      transition: transform 150ms ease, box-shadow 150ms ease;
+    }
+    .nav-cta:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.40);
+    }
+
+    .container {
+      max-width: var(--max);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Prominent Alpha Banner */
+    .alpha-banner {
+      margin-top: 22px;
+      padding: 14px 18px;
+      border-radius: var(--radius-md);
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      backdrop-filter: blur(16px);
+      color: var(--warn-text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      font-size: 13.5px;
+      line-height: 1.55;
+      box-shadow: var(--shadow-sm);
+    }
+    .alpha-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .alpha-pill {
+      flex-shrink: 0;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--warn-pill-bg);
+      border: 1px solid var(--warn-border);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .alpha-link {
+      flex-shrink: 0;
+      font-size: 12.5px;
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      opacity: 0.92;
+      white-space: nowrap;
+    }
+    .alpha-link:hover { opacity: 1; }
+
+    /* Hero */
+    .hero {
+      padding: 58px 0 36px;
+      text-align: center;
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 14px 5px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 22px;
+      box-shadow: var(--shadow-sm), inset 0 1px 0 var(--specular);
+    }
+    .eyebrow-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #3b82f6, #a855f7);
+      box-shadow: 0 0 10px rgba(99, 102, 241, 0.7);
+      margin-left: 4px;
+    }
+    h1 {
+      margin: 0 auto;
+      max-width: 820px;
+      font-size: clamp(36px, 5.4vw, 62px);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      font-weight: 780;
+    }
+    .gradient-text {
+      background: linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #0ea5e9 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    html[data-theme="dark"] .gradient-text {
+      background: linear-gradient(135deg, #60a5fa 0%, #c084fc 55%, #38bdf8 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      margin: 20px auto 0;
+      max-width: 650px;
+      font-size: 17px;
+      color: var(--text-secondary);
+      line-height: 1.7;
+    }
+    .hero-actions {
+      margin-top: 30px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 24px;
+      border-radius: 999px;
+      font-size: 14.5px;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+      transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease, border-color 160ms ease;
+    }
+    .btn:hover { transform: translateY(-1.5px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #6d28d9);
+      color: #ffffff;
+      border-color: transparent;
+      box-shadow: 0 10px 26px rgba(37, 99, 235, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .btn-primary:hover {
+      box-shadow: 0 14px 34px rgba(37, 99, 235, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+    }
+    .btn-secondary {
+      background: var(--surface-strong);
+      color: var(--text);
+      backdrop-filter: blur(14px);
+      box-shadow: var(--shadow-sm), inset 0 1px 0 var(--specular);
+    }
+    .btn-secondary:hover {
+      border-color: var(--accent-ring);
+    }
+
+    .hero-meta {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px 20px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .hero-meta span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Interactive Real-Device Showcase */
+    .showcase-wrap {
+      margin: 46px auto 0;
+      max-width: 1060px;
+    }
+    .showcase-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      box-shadow: var(--shadow-sm);
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 7px 15px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 550;
+      cursor: pointer;
+      transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active {
+      background: var(--surface-solid);
+      color: var(--text);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.10), 0 0 0 1px var(--border);
+    }
+    html[data-theme="dark"] .seg-btn.active {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+
+    .stage-frame {
+      position: relative;
+      padding: 12px;
+      border-radius: 26px;
+      background: linear-gradient(180deg, var(--surface-strong), var(--surface));
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-xl), inset 0 1px 0 var(--specular);
+      backdrop-filter: blur(20px);
+    }
+    .stage-viewport {
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      background: var(--surface-solid);
+      cursor: zoom-in;
+      aspect-ratio: 1400 / 900;
+    }
+    .stage-viewport img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: opacity 220ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .stage-viewport:hover img {
+      transform: scale(1.008);
+    }
+    .zoom-hint {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.68);
+      backdrop-filter: blur(12px);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      opacity: 0.88;
+      pointer-events: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      transition: opacity 160ms ease;
+    }
+    .stage-viewport:hover .zoom-hint { opacity: 1; }
+
+    .stage-caption {
+      margin-top: 14px;
+      padding: 0 6px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      text-align: left;
+    }
+    .stage-caption strong { color: var(--text); }
+    .stage-tag {
+      font-size: 11.5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+    }
+
+    /* Sections */
+    section { padding: 84px 0 0; }
+    .section-head {
+      margin-bottom: 30px;
+      max-width: 720px;
+    }
+    .section-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: clamp(26px, 3.2vw, 36px);
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+    }
+    .section-head p {
+      margin: 10px 0 0;
+      color: var(--text-secondary);
+      font-size: 15.5px;
+    }
+
+    /* Bento Grid */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .bento-card {
+      position: relative;
+      padding: 24px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      backdrop-filter: blur(16px);
+      box-shadow: var(--shadow-sm), inset 0 1px 0 var(--specular);
+      transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+    }
+    .bento-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-md), inset 0 1px 0 var(--specular);
+    }
+    .bento-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      background: var(--accent-soft);
+      color: var(--accent);
+      margin-bottom: 16px;
+      border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    }
+    .bento-card h3 {
+      margin: 0 0 8px;
+      font-size: 16.5px;
+      font-weight: 680;
+      letter-spacing: -0.015em;
+    }
+    .bento-card p {
+      margin: 0;
+      font-size: 13.8px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+
+    /* Gallery Mini Strip */
+    .gallery-strip {
+      margin-top: 22px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .thumb-card {
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+      transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+    }
+    .thumb-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--accent-ring);
+      box-shadow: var(--shadow-md);
+    }
+    .thumb-card img {
+      display: block;
+      width: 100%;
+      aspect-ratio: 1400 / 900;
+      object-fit: cover;
+      border-bottom: 1px solid var(--border);
+    }
+    .thumb-meta {
+      padding: 13px 16px;
+    }
+    .thumb-meta h4 {
+      margin: 0 0 3px;
+      font-size: 14px;
+      font-weight: 650;
+    }
+    .thumb-meta p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Plugin SDK Section */
+    .plugin-split {
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: 20px;
+      align-items: start;
+    }
+    .glass-panel {
+      padding: 24px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      backdrop-filter: blur(16px);
+      box-shadow: var(--shadow-sm), inset 0 1px 0 var(--specular);
+    }
+    .slot-list {
+      display: grid;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .slot-item {
+      padding: 13px 14px;
+      border-radius: var(--radius-md);
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .slot-item strong {
+      display: block;
+      font-size: 13.5px;
+      margin-bottom: 2px;
+    }
+    .slot-item p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+    .slot-constraint {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-muted);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .perm-row {
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+    .perm-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+    }
+    .perm-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .perm-chip {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+      font-size: 11.5px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-solid);
+      color: var(--text-secondary);
+    }
+
+    /* Code Window */
+    .code-window {
+      border-radius: var(--radius-lg);
+      background: var(--code-bg);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .code-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--code-header);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .code-dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .code-dots span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+    }
+    .code-dots span:nth-child(1) { background: #ff5f57; }
+    .code-dots span:nth-child(2) { background: #febc2e; }
+    .code-dots span:nth-child(3) { background: #28c840; }
+    .code-filename {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .copy-btn {
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.07);
+      color: #e2e8f0;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .copy-btn:hover {
+      background: rgba(255, 255, 255, 0.15);
+      border-color: rgba(255, 255, 255, 0.30);
+    }
+    .code-body {
+      padding: 18px 20px;
+      overflow-x: auto;
+    }
+    .code-body pre {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--code-text);
+    }
+    .tok-k { color: var(--code-key); }
+    .tok-s { color: var(--code-str); }
+    .tok-n { color: var(--code-num); }
+    .tok-c { color: var(--code-comment); }
+
+    .builtin-strip {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .builtin-pill {
+      font-size: 12px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 550;
+    }
+
+    /* Download Section */
+    .download-shell {
+      position: relative;
+      padding: 34px;
+      border-radius: var(--radius-xl);
+      border: 1px solid var(--border-strong);
+      background:
+        radial-gradient(520px 260px at 0% 0%, var(--bg-mesh-1), transparent 65%),
+        radial-gradient(520px 260px at 100% 100%, var(--bg-mesh-2), transparent 65%),
+        var(--surface-strong);
+      backdrop-filter: blur(20px);
+      box-shadow: var(--shadow-md), inset 0 1px 0 var(--specular);
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 28px;
+      align-items: center;
+    }
+    .download-shell h3 {
+      margin: 0 0 10px;
+      font-size: 24px;
+      letter-spacing: -0.02em;
+    }
+    .download-shell p {
+      margin: 0 0 14px;
+      color: var(--text-secondary);
+      font-size: 14.5px;
+    }
+    .download-warn {
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+      font-size: 13px;
+      line-height: 1.55;
+      margin-bottom: 18px;
+    }
+    .artifact-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .artifact-pill {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    /* Lightbox Modal */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(6, 9, 16, 0.86);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      position: relative;
+      max-width: min(1280px, 94vw);
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .lightbox-inner img {
+      max-width: 100%;
+      max-height: 78vh;
+      border-radius: 16px;
+      box-shadow: 0 32px 90px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+    .lightbox-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      color: #e2e8f0;
+      font-size: 13.5px;
+    }
+    .lightbox-close {
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.10);
+      color: #ffffff;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .lightbox-close:hover { background: rgba(255, 255, 255, 0.20); }
+
+    /* Footer */
+    footer {
+      margin-top: 84px;
+      border-top: 1px solid var(--border);
+      padding: 32px 0 48px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+    .footer-links a:hover { color: var(--text); }
+
+    @media (max-width: 920px) {
+      .bento-grid, .gallery-strip, .plugin-split, .download-shell {
+        grid-template-columns: 1fr;
+      }
+      .nav-links { display: none; }
+      .alpha-banner { flex-direction: column; align-items: flex-start; }
+      .download-shell { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="nav-wrap">
+    <header class="nav">
+      <a class="brand" href="#">
+        <img src="images/app-icon.png" alt="FlowFinder 图标" width="30" height="30" />
+        <span>FlowFinder<span class="brand-sub">流方达</span></span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#showcase">真机预览</a>
+        <a href="#features">核心设计</a>
+        <a href="#plugins">插件 SDK v1</a>
+        <a href="#download">下载与安装</a>
+        <a href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+      <div class="nav-right">
+        <button class="theme-btn" id="page-theme-toggle" type="button" aria-label="切换页面深浅色">
+          <span id="theme-icon">◐</span>
+          <span id="theme-label">深浅色</span>
+        </button>
+        <a class="nav-cta" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha" target="_blank" rel="noreferrer">V0.8.1-Alpha</a>
+      </div>
+    </header>
+  </div>
+
+  <main class="container">
+    <div class="alpha-banner" role="alert">
+      <div class="alpha-left">
+        <span class="alpha-pill">V0.8.1-Alpha 技术预览</span>
+        <div>
+          <strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件操作。</strong>
+          测试前请做好备份；本版本已切换为 GPL-3.0 开源协议，并率先公开插件系统 SDK v1。
+        </div>
+      </div>
+      <a class="alpha-link" href="#download">首次打开提示处理 →</a>
+    </div>
+
+    <section class="hero" id="showcase">
+      <div class="hero-eyebrow">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        <span>原生 macOS 文件管理器 · Swift / AppKit + Rust Core · GPL-3.0</span>
+      </div>
+      <h1>克制、快速的<br /><span class="gradient-text">卡片式文件工作台</span></h1>
+      <p class="hero-sub">
+        告别厚重的 WebView 与凌乱的窗口堆叠。以液态玻璃质感与「侧边薄纸叠边」卡片轨道重塑目录浏览，由 Rust Core 驱动毫秒级扫描与 APFS 零拷贝，并开放插件系统按需扩展。
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha" target="_blank" rel="noreferrer">
+          下载 V0.8.1-Alpha 预览版
+        </a>
+        <a class="btn btn-secondary" href="PLUGIN-GUIDE.md">
+          插件适配指南 (SDK v1) →
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">
+          GitHub 源码
+        </a>
+      </div>
+      <div class="hero-meta">
+        <span>Apple Silicon 原生构建</span>
+        <span>·</span>
+        <span>开源协议 GPL-3.0</span>
+        <span>·</span>
+        <span>0 WebView · 0 遥测</span>
+      </div>
+
+      <!-- Interactive Real-Device Screenshot Showcase -->
+      <div class="showcase-wrap">
+        <div class="showcase-controls">
+          <div class="segmented" role="tablist" aria-label="切换真机功能视图">
+            <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-scene="hero">双栏卡片工作台</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-scene="preview">内联预览与编辑</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-scene="plugin">插件中心 · SDK v1</button>
+          </div>
+          <div class="segmented" role="group" aria-label="切换截图深浅色外观">
+            <button class="seg-btn active" type="button" data-shot-mode="light">☀ 浅色外观</button>
+            <button class="seg-btn" type="button" data-shot-mode="dark">☾ 深色外观</button>
+          </div>
+        </div>
+
+        <div class="stage-frame">
+          <div class="stage-viewport" id="stage-viewport" title="点击放大查看高清真机截图">
+            <img id="stage-img" src="images/hero-light.png" alt="FlowFinder 双栏卡片工作台真机截图" loading="eager" />
+            <span class="zoom-hint">⤢ 点击放大查看高清原图</span>
+          </div>
+          <div class="stage-caption">
+            <div>
+              <strong id="stage-title">双栏卡片工作台 · 液态玻璃舞台</strong>
+              <span id="stage-desc"> — 完整前景卡并排呈现，顶部药丸轨联动切换，底部悬浮底坞随时展示状态与快捷入口。</span>
+            </div>
+            <span class="stage-tag" id="stage-badge">实机运行截图 · 沙盒测试目录</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="section-head">
+        <div class="section-kicker">Architecture &amp; Craft</div>
+        <h2>为原生 macOS 打造的每一个细节</h2>
+        <p>所有界面与底层能力均围绕「少干扰、可预测、响应快」构建，既保留访达肌肉记忆，又补齐重度文件工作流。</p>
+      </div>
+
+      <div class="bento-grid">
+        <article class="bento-card">
+          <div class="bento-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="16" rx="2.5"/><path d="M18 6h1.5A1.5 1.5 0 0 1 21 7.5v9A1.5 1.5 0 0 1 19.5 18H18"/></svg>
+          </div>
+          <h3>侧边薄纸叠边轨道</h3>
+          <p>按窗宽自动呈现 1 / 2 / 3 张完整前景卡，多余卡片退至左右两侧化为磨砂薄纸叠边，绝不露残卡、不抢视线。</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <h3>Swift/AppKit + Rust Core</h3>
+          <p>界面与液态玻璃材质由原生 AppKit / SwiftUI 呈现；<code>getattrlistbulk</code> 目录读取、APFS CoW 克隆与 BLAKE3 查重由 Rust Core 承担。</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          </div>
+          <h3>双模式预览与编辑</h3>
+          <p>空格弹出居中 QuickLook 浮窗不打乱轨道；双击可在来源卡右侧展开正式预览与文本编辑卡，关闭后平滑回到原位。</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          </div>
+          <h3>5 个零重启官方插件</h3>
+          <p>内置终端抽屉、中转暂存篮、BLAKE3 重复文件查重、双向目录同步、标签规则自动化，在插件中心一键启停、立即生效。</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+          </div>
+          <h3>原生标签与智能文件夹</h3>
+          <p>直接读写 macOS 原生 <code>xattr</code> 标签与标准 <code>.savedSearch</code> 智能文件夹，与系统访达双向互通，无需私密数据库锁定。</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <h3>本地优先 · GPL-3.0 开源</h3>
+          <p>所有文件扫描、路径穿越防护与规则引擎完全离线运行。核心代码以 GPL-3.0 协议公开，欢迎社区审计与共建。</p>
+        </article>
+      </div>
+
+      <!-- Quick visual comparison thumbnails -->
+      <div class="gallery-strip">
+        <div class="thumb-card" data-open-lightbox="hero">
+          <img class="sync-shot" data-scene-img="hero" src="images/hero-light.png" alt="双栏卡片工作台" loading="lazy" />
+          <div class="thumb-meta">
+            <h4>双栏卡片工作台</h4>
+            <p>侧栏磁盘用量、双目录并排对比与悬浮底坞</p>
+          </div>
+        </div>
+        <div class="thumb-card" data-open-lightbox="preview">
+          <img class="sync-shot" data-scene-img="preview" src="images/preview-card-light.png" alt="内联预览与文本编辑" loading="lazy" />
+          <div class="thumb-meta">
+            <h4>内联预览与编辑卡</h4>
+            <p>来源卡右侧无缝展开，支持文本实时编辑与保存</p>
+          </div>
+        </div>
+        <div class="thumb-card" data-open-lightbox="plugin">
+          <img class="sync-shot" data-scene-img="plugin" src="images/plugin-center-light.png" alt="插件中心与扩展管理" loading="lazy" />
+          <div class="thumb-meta">
+            <h4>插件中心与沙盒扫描</h4>
+            <p>内置插件零重启开关 + 第三方扩展目录管理</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="plugins">
+      <div class="section-head">
+        <div class="section-kicker">Plugin SDK v1 · Open Spec</div>
+        <h2>插件系统率先公开，约束清晰、视觉统一</h2>
+        <p>
+          FlowFinder 开放 <code>plugin.json</code> 清单规范、严格路径沙盒、权限白名单与四大 UI 挂载点。插件仅输出结构化数据，由宿主按统一液态玻璃与深浅色规范渲染。
+        </p>
+      </div>
+
+      <div class="plugin-split">
+        <div class="glass-panel">
+          <h3 style="margin:0;font-size:17px">四大标准 UI 挂载点</h3>
+          <div class="slot-list">
+            <div class="slot-item">
+              <div>
+                <strong><code>DockActionProvider</code> · 底坞动作</strong>
+                <p>在底部悬浮坞注入快捷操作按钮，按当前选中 UTI 与数量自动触发。</p>
+              </div>
+              <span class="slot-constraint">最多 2 按钮</span>
+            </div>
+            <div class="slot-item">
+              <div>
+                <strong><code>DockInspectorWidget</code> · 详情检查器</strong>
+                <p>在检查器内追加结构化元数据键值对，禁止注入自定义 HTML/CSS。</p>
+              </div>
+              <span class="slot-constraint">仅单选生效</span>
+            </div>
+            <div class="slot-item">
+              <div>
+                <strong><code>WorkspaceToolCard</code> · 工作区工具卡</strong>
+                <p>作为标准异构卡片无缝融入主轨道，与其他目录卡并排协同。</p>
+              </div>
+              <span class="slot-constraint">最小宽 300pt</span>
+            </div>
+            <div class="slot-item">
+              <div>
+                <strong><code>RuleAndAISkillProvider</code> · 规则与技能</strong>
+                <p>扩展自动化文件整理规则节点与本地技能动作，严格校验权限声明。</p>
+              </div>
+              <span class="slot-constraint">权限强对齐</span>
+            </div>
+          </div>
+
+          <div class="perm-row">
+            <div class="perm-label">当前开放权限白名单（默认禁止联网，任何未授权写盘一律拦截）</div>
+            <div class="perm-chips">
+              <span class="perm-chip">fs.read.selected</span>
+              <span class="perm-chip">fs.write.confirmed</span>
+              <span class="perm-chip">network.none</span>
+            </div>
+          </div>
+
+          <div class="builtin-strip" aria-label="官方内置插件">
+            <span class="builtin-pill">内置终端</span>
+            <span class="builtin-pill">中转暂存篮</span>
+            <span class="builtin-pill">重复文件查重</span>
+            <span class="builtin-pill">双向目录同步</span>
+            <span class="builtin-pill">标签规则自动化</span>
+          </div>
+
+          <p style="margin:18px 0 0;font-size:13.5px">
+            <a href="PLUGIN-GUIDE.md" style="color:var(--accent);font-weight:650">阅读完整插件适配指南（docs/PLUGIN-GUIDE.md）→</a>
+          </p>
+        </div>
+
+        <div class="code-window">
+          <div class="code-bar">
+            <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="code-filename">plugin.json</span>
+            <button class="copy-btn" type="button" data-copy="manifest-json">复制</button>
+          </div>
+          <div class="code-body">
+            <pre id="manifest-json">{
+  <span class="tok-k">"id"</span>: <span class="tok-s">"com.example.plugin.image-info"</span>,
+  <span class="tok-k">"name"</span>: <span class="tok-s">"图片元信息"</span>,
+  <span class="tok-k">"version"</span>: <span class="tok-s">"1.0.0"</span>,
+  <span class="tok-k">"runtime"</span>: <span class="tok-s">"wasm"</span>,
+  <span class="tok-k">"entry"</span>: <span class="tok-s">"plugin.wasm"</span>,
+  <span class="tok-k">"slots"</span>: [
+    <span class="tok-s">"DockActionProvider"</span>,
+    <span class="tok-s">"DockInspectorWidget"</span>
+  ],
+  <span class="tok-k">"triggers"</span>: {
+    <span class="tok-k">"uti"</span>: [<span class="tok-s">"public.png"</span>, <span class="tok-s">"public.jpeg"</span>],
+    <span class="tok-k">"minSelection"</span>: <span class="tok-n">1</span>
+  },
+  <span class="tok-k">"permissions"</span>: [
+    <span class="tok-s">"fs.read.selected"</span>,
+    <span class="tok-s">"network.none"</span>
+  ]
+}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="download-shell">
+        <div>
+          <div class="section-kicker" style="margin-bottom:6px">Pre-release · V0.8.1-Alpha</div>
+          <h3>下载 V0.8.1-Alpha 技术预览</h3>
+          <p>
+            提供 Apple Silicon 原生 <code>.dmg</code> 镜像、<code>.zip</code> 压缩包与 <code>.sha256</code> 校验文件。
+          </p>
+          <div class="download-warn">
+            <strong>⚠ 重要提示：</strong>当前为早期技术预览版，<strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件</strong>。本版本尚未进行苹果官方 Developer ID 公证，首次打开如提示「无法验证开发者」，请执行右侧终端命令解除隔离属性。
+          </div>
+          <div class="artifact-pills">
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha.dmg</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha.zip</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha.sha256</span>
+          </div>
+          <div class="hero-actions" style="justify-content:flex-start;margin-top:0">
+            <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha" target="_blank" rel="noreferrer">
+              前往 GitHub Releases 下载
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/issues" target="_blank" rel="noreferrer">
+              提交 Bug 反馈
+            </a>
+          </div>
+        </div>
+
+        <div class="code-window">
+          <div class="code-bar">
+            <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="code-filename">macOS 首次打开解除隔离</span>
+            <button class="copy-btn" type="button" data-copy="unblock-cmd">复制</button>
+          </div>
+          <div class="code-body">
+            <pre id="unblock-cmd"><span class="tok-c"># 1. 将 FlowFinder.app 拖入「应用程序」</span>
+<span class="tok-c"># 2. 如提示「无法验证开发者」，执行以下命令：</span>
+xattr -cr /Applications/FlowFinder.app</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha 技术预览（可能存在大量 bug）</div>
+      <div class="footer-links">
+        <a href="PLUGIN-GUIDE.md">插件适配指南</a>
+        <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/waltxao/FlowFinder/blob/main/LICENSE" target="_blank" rel="noreferrer">GPL-3.0</a>
+        <a href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Fullscreen Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="真机截图高清预览">
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="" />
+      <div class="lightbox-bar">
+        <span id="lightbox-caption"></span>
+        <button class="lightbox-close" id="lightbox-close" type="button">关闭 (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var scenes = {
+        hero: {
+          title: '双栏卡片工作台 · 液态玻璃舞台',
+          desc: ' — 完整前景卡并排呈现，顶部药丸轨联动切换，底部悬浮底坞随时展示状态与快捷入口。',
+          badge: '实机运行截图 · 沙盒测试目录',
+          light: 'images/hero-light.png',
+          dark: 'images/hero-dark.png'
+        },
+        preview: {
+          title: '内联预览与文本编辑卡',
+          desc: ' — 双击文件在来源卡右侧平滑展开独立预览/编辑卡，支持代码与文本实时修改保存。',
+          badge: '实机运行截图 · 沙盒测试目录',
+          light: 'images/preview-card-light.png',
+          dark: 'images/preview-card-dark.png'
+        },
+        plugin: {
+          title: '插件中心 · Plugin SDK v1',
+          desc: ' — 5 个官方内置插件零重启启停，并支持扫描本地第三方扩展目录与隔离坏插件。',
+          badge: '实机运行截图 · 插件中心',
+          light: 'images/plugin-center-light.png',
+          dark: 'images/plugin-center-dark.png'
+        }
+      };
+
+      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var pageTheme = prefersDark ? 'dark' : 'light';
+      var shotMode = pageTheme;
+      var currentScene = 'hero';
+
+      var root = document.documentElement;
+      var stageImg = document.getElementById('stage-img');
+      var stageTitle = document.getElementById('stage-title');
+      var stageDesc = document.getElementById('stage-desc');
+      var stageBadge = document.getElementById('stage-badge');
+      var themeLabel = document.getElementById('theme-label');
+      var themeIcon = document.getElementById('theme-icon');
+
+      function applyPageTheme(mode) {
+        pageTheme = mode;
+        root.setAttribute('data-theme', mode);
+        themeLabel.textContent = mode === 'dark' ? '浅色模式' : '深色模式';
+        themeIcon.textContent = mode === 'dark' ? '☀' : '☾';
+      }
+
+      function renderStage() {
+        var s = scenes[currentScene];
+        var nextSrc = s[shotMode];
+        stageImg.style.opacity = '0.65';
+        stageImg.src = nextSrc;
+        stageImg.alt = s.title + '（' + (shotMode === 'dark' ? '深色' : '浅色') + '）';
+        stageTitle.textContent = s.title;
+        stageDesc.textContent = s.desc;
+        stageBadge.textContent = s.badge;
+        setTimeout(function () { stageImg.style.opacity = '1'; }, 80);
+
+        document.querySelectorAll('[data-scene]').forEach(function (btn) {
+          var active = btn.getAttribute('data-scene') === currentScene;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-shot-mode]').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-shot-mode') === shotMode);
+        });
+        document.querySelectorAll('.sync-shot').forEach(function (img) {
+          var sc = img.getAttribute('data-scene-img');
+          if (scenes[sc]) img.src = scenes[sc][shotMode];
+        });
+      }
+
+      document.getElementById('page-theme-toggle').addEventListener('click', function () {
+        var next = pageTheme === 'dark' ? 'light' : 'dark';
+        applyPageTheme(next);
+        shotMode = next;
+        renderStage();
+      });
+
+      document.querySelectorAll('[data-scene]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          currentScene = btn.getAttribute('data-scene');
+          renderStage();
+        });
+      });
+
+      document.querySelectorAll('[data-shot-mode]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          shotMode = btn.getAttribute('data-shot-mode');
+          renderStage();
+        });
+      });
+
+      // Lightbox
+      var lightbox = document.getElementById('lightbox');
+      var lightboxImg = document.getElementById('lightbox-img');
+      var lightboxCaption = document.getElementById('lightbox-caption');
+
+      function openLightbox(sceneKey) {
+        var s = scenes[sceneKey || currentScene];
+        lightboxImg.src = s[shotMode];
+        lightboxImg.alt = s.title;
+        lightboxCaption.textContent = s.title + ' · ' + (shotMode === 'dark' ? '深色外观' : '浅色外观');
+        lightbox.classList.add('open');
+      }
+      function closeLightbox() {
+        lightbox.classList.remove('open');
+      }
+
+      document.getElementById('stage-viewport').addEventListener('click', function () {
+        openLightbox(currentScene);
+      });
+      document.querySelectorAll('[data-open-lightbox]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          var key = el.getAttribute('data-open-lightbox');
+          currentScene = key;
+          renderStage();
+          openLightbox(key);
+        });
+      });
+      document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
+      lightbox.addEventListener('click', function (e) {
+        if (e.target === lightbox) closeLightbox();
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && lightbox.classList.contains('open')) closeLightbox();
+      });
+
+      // Copy buttons
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var el = document.getElementById(btn.getAttribute('data-copy'));
+          if (!el) return;
+          var text = el.innerText;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              var prev = btn.textContent;
+              btn.textContent = '已复制 ✓';
+              setTimeout(function () { btn.textContent = prev; }, 1500);
+            });
+          }
+        });
+      });
+
+      applyPageTheme(pageTheme);
+      renderStage();
+    })();
+  </script>
+</body>
+</html>

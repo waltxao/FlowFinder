@@ -302,6 +302,8 @@ enum FFDesign {
         static let sm = FFDesign.Font.system(11)
         /// 10 regular：徽标、计数、快捷键提示
         static let xs = FFDesign.Font.system(10)
+        /// 全仓可读字号底线（macOS HIG 最小 10pt，禁止再新增 9/9.5pt 文字）
+        static let minReadablePointSize: CGFloat = 10
         /// 12 等宽：路径、大小、日期列
         static let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     }

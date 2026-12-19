@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 // MARK: - 搜索结果 → 智能文件夹条件
 
@@ -557,7 +558,7 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
     private let messageLabel = NSTextField(labelWithString: "")
     private let saveButton = NSButton(title: "", target: nil, action: nil)
 
-    private var tagPopover: NSPopover?
+    private var tagPopover: FFGlassPopoverPanel?
     private var isSyncingDraft = false
     private var hasAttemptedSave = false
     private weak var sheetParent: NSWindow?
@@ -673,7 +674,7 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = action == .create ? "新建智能文件夹" : "编辑智能文件夹"
-        // N07 步骤 2：与 FFModalSheet / FFTagRemovalSheet 统一视觉口径 —— 透明标题栏 +
+        // N07 步骤 2：与旧的模态窗 / FFTagRemovalSheet 统一视觉口径 —— 透明标题栏 +
         // 12pt 连续曲率实体背景。此前 contentView 是裸 NSView，同一应用里智能文件夹编辑器
         // 与其它 sheet 的圆角/底色不一致。
         window.titlebarAppearsTransparent = true
@@ -775,7 +776,7 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
         contentStack = stack
 
         // N07 步骤 2：内容容器换成 FFDynamicBackgroundView（12pt 连续曲率 + 动态窗口底色），
-        // 与 FFModalSheet / FFTagRemovalSheet 同源。stack 上边距额外让出透明标题栏高度。
+        // 与旧的模态窗 / FFTagRemovalSheet 同源。stack 上边距额外让出透明标题栏高度。
         let content = FFDynamicBackgroundView()
         content.fillCornerRadius = FFDesignTokens.Modal.cornerRadius
         content.addSubview(stack)
@@ -915,11 +916,20 @@ final class FFSmartFolderEditorSheetController: NSWindowController,
             let orphaned = selection.subtracting(names).sorted()
             self.draft.tags = names.filter { selection.contains($0) } + orphaned
         }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = picker
-        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
-        tagPopover = popover
+        // W4B-2：无箭角液态玻璃浮层（16pt 连续圆角 + 6pt 间隙）。
+        tagPopover?.dismiss()
+        let size = picker.preferredContentSize
+        let panel = FFGlassPopoverPanel(content: AnyView(FFAppKitViewBox(view: picker.view)), size: size)
+        // P0-6：`picker` 是局部控制器，复选框 target 不持有它；弹层显示期间由面板强引用，
+        // 关闭时（onDismiss / dismiss / close）自动清空，避免勾选回调悬空。
+        panel.retainContentController(picker)
+        let anchorRect = sender.convert(sender.bounds, to: nil)
+        let screenRect = sender.window?.convertToScreen(anchorRect) ?? anchorRect
+        panel.onDismiss = { [weak self] in self?.tagPopover = nil }
+        panel.show(anchoredTo: screenRect,
+                   side: .above,
+                   gap: FFGlassPopoverGeometry.gap(overDock: false))
+        tagPopover = panel
     }
 
     @objc private func saveTapped() {

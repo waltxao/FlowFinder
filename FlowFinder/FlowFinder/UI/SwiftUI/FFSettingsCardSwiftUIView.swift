@@ -114,6 +114,9 @@ enum FFSettingsNavigationLayout: Equatable {
 /// 因此与旧 AppKit 设置页共享同一份配置，不存在两套设置。
 struct FFSettingsCardSwiftUIView: View {
 
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+
     // MARK: - G08：偏好走 Defaults 声明的强类型键
 
     // 这三个开关原来用 `boolBinding`（只写值、不发通知），拨完「显示隐藏文件」
@@ -130,7 +133,10 @@ struct FFSettingsCardSwiftUIView: View {
     @Default(.showSystemFiles) private var showSystemFiles
     @Default(.listDensity) private var listDensity
     @Default(.uiSizeLevel) private var uiSizeLevel
-    @Default(.quickPopoverItems) private var quickPopoverItems
+    @Default(.deleteConfirmDisabled) private var deleteConfirmDisabled
+    /// P14+P19：顶栏常驻列表与「更多」收纳列表与 01 顶栏共用同一对 Defaults 真源。
+    @Default(.topBarCustomOrder) private var topBarCustomOrder
+    @Default(.topBarMoreOrder) private var topBarMoreOrder
     /// P02-3：设置卡出现时消费一次「目标分区」，用完清零（一次性语义）。
     @ObservedObject private var navState = FFSettingsNavigationState.shared
 
@@ -247,7 +253,17 @@ struct FFSettingsCardSwiftUIView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let mode = FFSettingsNavigationLayout.mode(forWidth: geo.size.width)
+            // Plan 10C-R3 · A2（2026-12-09）：`GeometryReader` 首帧宽度是 **0**（宿主还没
+            // 拿到 Auto Layout 的 frame），此时 `mode(forWidth: 0)` 会判成 `.iconRail`、
+            // 并且正文里所有 `maxWidth: .infinity` 都拿不到可用宽 —— 真机上表现为
+            // 设置卡首帧「白屏闪一下」或顶栏上方冒出一块无归属的白方块（宿主把
+            // 0 宽的 SwiftUI 树按 intrinsic size 反推到卡外）。
+            //
+            // 回退口径：宽度 ≤ 1 时按 600pt（宽卡档）排版，保证首帧就有完整正文；
+            // 一旦真实宽度到位（第 1 帧之后）立刻按真实宽度重排。选 600 而不是 0：
+            // 0 会让「宽/窄两档」都退化成最窄排布，视觉上比闪一下更糟。
+            let resolvedWidth = geo.size.width > 1 ? geo.size.width : 600
+            let mode = FFSettingsNavigationLayout.mode(forWidth: resolvedWidth)
             // Plan 09.4 · P0-6：**始终保持左右分栏** —— 窄卡不再把 8 个一级分类
             // 整块垂直堆到正文上方（旧实现吃掉近 40% 可视高度，8 项还要上下滚）。
             //
@@ -265,7 +281,18 @@ struct FFSettingsCardSwiftUIView: View {
                 }
                 detailScroll
             }
+            // Plan 10C-R3 · A2：两档排布都必须**吃满**宿主矩形。
+            // 旧实现靠 `HStack` 的自然尺寸，宿主如果给的是 0×0（首帧）或比内容大，
+            // HStack 就停在左上角一小块，右侧与下方留出一整片「没有归属的白」——
+            // 那正是顶栏上方那块白方块的观感来源。
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        // Plan 10C-R3 · A2：根视图显式吃满 + 背景交给外层卡壳。
+        //
+        // `maxWidth/maxHeight: .infinity` 是 NSHostingView 的 intrinsic size 反推的
+        // 唯一对冲：没有它，`sizingOptions = []` 之外任何一条路径拿到「内容自然尺寸」
+        // 都会把托管视图顶出卡片矩形（飘到顶栏上方）。
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // R06（2026-12-03，Plan 05）· 撤掉 `Self.cardSurface` 硬铺实底。
         //
         // 原来的理由（H06）是「卡片落在窗口玻璃上，表单底色被壁纸透出来」。那一层已经由
@@ -316,24 +343,49 @@ struct FFSettingsCardSwiftUIView: View {
     ///
     /// 全仓铁律仍然成立：没有横向滚动、没有横向胶囊条。
     private var iconRail: some View {
-        FFCardGlassSubcard {
-            ScrollView {
-                VStack(spacing: 4) {
+        // Plan 10B · T6：玻璃子卡**内容自适应高度**，不再通天撑满。
+        //
+        // 旧实现把 `ScrollView` 直接套进 `FFCardGlassSubcard`：ScrollView 会吃掉
+        // 父级给的全部可用高度，于是 8 项图标下方拖出一大片空玻璃框（真机上「关于」
+        // 下面那块空框比导航本身还高）。现在用 `ViewThatFits(in: .vertical)`：
+        // 装得下就按内容自然高度；装不下才退回内部滚动。`Spacer(minLength: 0)`
+        // 放在子卡**外面**，把余量推到子卡下方而不是撑进子卡内部。
+        VStack(spacing: 0) {
+            FFCardGlassSubcard {
+                ViewThatFits(in: .vertical) {
+                    railStack(spacing: 4)
+                    ScrollView { railStack(spacing: 4) }.scrollIndicators(.never)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: FFSettingsNavigationLayout.iconRailWidth)
+        .padding(.leading, 8)
+        .padding(.vertical, 8)
+    }
+
+    /// 窄卡图标轨的内容（两种排布共用同一份，避免上下两处漂移）。
+    private func railStack(spacing: CGFloat) -> some View {
+        VStack(spacing: spacing) {
                     ForEach(visibleCategories) { section in
                         Button {
                             selection = section
                         } label: {
                             Image(systemName: section.symbol)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 13, weight: .semibold))
                                 .frame(width: 28, height: 28)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(selection == section
-                                              ? Color(nsColor: FFAccent.current).opacity(0.18)
+                                              ? Color(nsColor: accentStore.color).opacity(0.18)
                                               : Color.clear)
                                 )
+                                // B3：图标轨的选中图标与宽栏 `sidebarStack` 同源 —— 走
+                                // `readableForeground()`（黄 `#FFCC00` 原色在白磨砂上约 1.4:1，
+                                // 13pt semibold 的小图标会糊成一块亮黄）。
+                                // 底衬仍是原色 0.18 的柔光块：那是面，不是字。
                                 .foregroundStyle(selection == section
-                                                 ? Color(nsColor: FFAccent.current)
+                                                 ? Color(nsColor: accentStore.readableForeground())
                                                  : Color.secondary)
                                 .contentShape(Rectangle())
                         }
@@ -341,17 +393,12 @@ struct FFSettingsCardSwiftUIView: View {
                         .help(section.title)
                         .accessibilityLabel(section.title)
                         .accessibilityIdentifier("settings-section-\(section.rawValue)")
-                    }
-                }
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
             }
-            .scrollIndicators(.never)
         }
-        .frame(width: FFSettingsNavigationLayout.iconRailWidth)
-        .padding(.leading, 8)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
     }
+
     private var sectionSidebar: some View {
         // R06（2026-12-03，Plan 05）：左侧导航边栏包进 `FFCardGlassSubcard` ——
         // 8 个分类落在一块统一的玻璃子卡里（圆角 12 连续曲率 + 顶部柔光边），
@@ -359,43 +406,19 @@ struct FFSettingsCardSwiftUIView: View {
         // 宽度 148 → 144：子卡自身左右各 10pt 内边距，视觉边线与正文对齐后
         // 实际可用宽度与旧版一致，但观感从「散装列表」变成「一块导航面板」。
         // 选中态用强调色玻璃胶囊 + 实心图标徽标，未选中保持次级色。
-        FFCardGlassSubcard {
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(visibleCategories) { section in
-                        Button {
-                            selection = section
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: section.symbol)
-                                    .frame(width: 16)
-                                Text(section.title)
-                                    .font(.system(size: 12))
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(selection == section
-                                          ? Color(nsColor: FFAccent.current).opacity(0.16)
-                                          : Color.clear)
-                            )
-                            .foregroundStyle(selection == section
-                                             ? Color(nsColor: FFAccent.current)
-                                             : Color.primary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("settings-section-\(section.rawValue)")
-                    }
+        //
+        // Plan 10B · T6：与 `iconRail` 同构 —— 子卡内容自适应高度，余量推到子卡下方。
+        // 旧实现 `ScrollView` 直接吃满父级高度，8 项下面拖出一整块空玻璃框。
+        VStack(spacing: 0) {
+            FFCardGlassSubcard {
+                ViewThatFits(in: .vertical) {
+                    sidebarStack
+                    ScrollView { sidebarStack }.scrollIndicators(.never)
                 }
-                .padding(4)
             }
-            .scrollIndicators(.never)
+            Spacer(minLength: 0)
         }
         .frame(width: FFSettingsNavigationLayout.fullSidebarWidth)
-        .scrollIndicators(.never)
         // S06（2026-12-04，Plan 06）：补 10pt 外边距，让子卡真正「浮」起来。
         // 旧写法帧宽写死 144 且四边零外边距，子卡边界直接贴在卡壳与表单之间 ——
         // 真机看是「一块贴死的浅色方块」，读不出 5A 方案的悬浮玻璃边栏。
@@ -405,6 +428,45 @@ struct FFSettingsCardSwiftUIView: View {
         .padding(.vertical, 10)
     }
 
+
+    /// 宽卡导航栏的内容（两种排布共用同一份）。
+    private var sidebarStack: some View {
+        VStack(spacing: 2) {
+            ForEach(visibleCategories) { section in
+                Button {
+                    selection = section
+                } label: {
+                    HStack(spacing: 8) {
+                        // Plan 10B · T4：图标走强调色的**可读前景**版本。
+                        // `accentStore.color` 在黄色 `#FFD60A` 下对白纸只有约 1.4:1，
+                        // 图标会糊成一块亮黄；`readableForeground` 保色相压明度，
+                        // 同一枚「选中」在琥珀金下依然认得出是黄色，但边界清楚了。
+                        Image(systemName: section.symbol)
+                            .frame(width: 16)
+                            .fontWeight(FFIcon.defaultSwiftUIWeight)
+                        Text(section.title)
+                            .font(.system(size: 12))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(selection == section
+                                  ? Color(nsColor: accentStore.color).opacity(0.16)
+                                  : Color.clear)
+                    )
+                    .foregroundStyle(selection == section
+                                     ? Color(nsColor: accentStore.readableForeground())
+                                     : Color.primary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-section-\(section.rawValue)")
+            }
+        }
+        .padding(4)
+    }
     private var detailScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -489,6 +551,10 @@ struct FFSettingsCardSwiftUIView: View {
                     Text("图标").tag("grid")
                 }
                 .pickerStyle(.segmented)
+                // B3：`.segmented` 的选中块恒取系统强调色（不是 App 的 `accent_color`）。
+                // 深色下系统默认蓝在磨砂底上会读作「灰蓝死块」，与整页主题色脱节 ——
+                // 这里显式 tint 到 `accentStore.color`，与左侧导航、色板圆点走同一支色。
+                .tint(Color(nsColor: accentStore.color))
                 Toggle("显示隐藏文件", isOn: $showHiddenFiles)
                 Toggle("文件夹优先排序", isOn: $folderFirstSort)
                 // T09（Plan 07）：默认关 —— 递归统计大目录会让列表卡顿，必须是显式选择。
@@ -511,6 +577,7 @@ struct FFSettingsCardSwiftUIView: View {
                     Text("宽松").tag("relaxed")
                 }
                 .pickerStyle(.segmented)
+                .tint(Color(nsColor: accentStore.color))
             }
             quickPopoverSection
         }
@@ -519,39 +586,50 @@ struct FFSettingsCardSwiftUIView: View {
     }
 
     // MARK: - P02-4：顶栏 ⚙️ 快捷菜单自定义
-
-    /// 用户勾选「齿轮里放哪几项」。顺序恒按 `FFQuickPopoverItem.allCases`，
-    /// 这样勾选顺序不会把菜单顺序搅乱（每次打开都一样的位置，肌肉记忆才成立）。
     private var quickPopoverSection: some View {
-        // P0-5（2026-12-03 用户裁定）：标题里不允许再出现齿轮 Emoji —— 生产 UI 只用文字，
-        // 图标一律走 SF Symbol / Lucide，Emoji 在不同系统版本上字重与基线都会漂。
-        settingsGroup("顶栏快捷设置菜单") {
-            Text("勾选后，点顶栏设置按钮弹出的快捷面板里就会显示这些开关。")
+        // P14+P19：设置页直接读写 01 顶栏同一对存储；每个项恰在一处，顺序由
+        // FFTopBarCustomItem 的互斥移动函数落盘，不再维护脱节的旧 10 项列表。
+        settingsGroup("顶栏与『更多』面板") {
+            Text("勾选后常驻顶栏右侧，未勾选将收纳在顶栏『更多』面板中。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            ForEach(FFQuickPopoverItem.allCases) { item in
-                Toggle(item.title, isOn: quickPopoverBinding(item))
+            ForEach(FFTopBarCustomItem.allCases) { item in
+                Toggle(item.title, isOn: topBarCustomBinding(item))
+                    .accessibilityIdentifier("settings-topbar-pin-\(item.rawValue)")
             }
-            Button("恢复默认快捷项") {
-                quickPopoverItems = FFQuickPopoverItem.defaultRawValues
+            Button("恢复默认布局") {
+                let defaults = FFTopBarCustomItem.resetToDefaults()
+                topBarCustomOrder = defaults.topBar
+                topBarMoreOrder = defaults.more
             }
+            .accessibilityIdentifier("settings-topbar-restore-defaults")
         }
     }
 
-    /// P0-5：直接读写 `@Default` 属性，不再绕过属性包装器直连 `Defaults[...]`。
-    /// 旧写法在 SwiftUI 里不会触发视图失效（`Defaults` 的下标访问不进依赖图），
-    /// 于是勾选后开关要等下次重绘才变色；走 `@Default` 才能保证即时反馈。
-    private func quickPopoverBinding(_ item: FFQuickPopoverItem) -> Binding<Bool> {
+    /// P14+P19：勾选 = 常驻顶栏右侧；取消 = 收纳进「更多」。
+    /// 两条方向都走 FFTopBarCustomItem 的规范化移动函数，保持两存储严格互斥且全集无遗漏。
+    private func topBarCustomBinding(_ item: FFTopBarCustomItem) -> Binding<Bool> {
         Binding(
-            get: { quickPopoverItems.contains(item.rawValue) },
-            set: { on in
-                var keys = quickPopoverItems
-                if on {
-                    if !keys.contains(item.rawValue) { keys.append(item.rawValue) }
+            get: {
+                let pair = FFTopBarCustomItem.normalized(topBar: topBarCustomOrder,
+                                                          more: topBarMoreOrder)
+                return pair.topBar.contains(item.rawValue)
+            },
+            set: { pinned in
+                let next: (topBar: [String], more: [String])
+                if pinned {
+                    next = FFTopBarCustomItem.moveToTopBar(item.rawValue,
+                                                         before: nil,
+                                                         topBar: topBarCustomOrder,
+                                                         more: topBarMoreOrder)
                 } else {
-                    keys.removeAll { $0 == item.rawValue }
+                    next = FFTopBarCustomItem.moveToMore(item.rawValue,
+                                                       before: nil,
+                                                       topBar: topBarCustomOrder,
+                                                       more: topBarMoreOrder)
                 }
-                quickPopoverItems = keys
+                topBarCustomOrder = next.topBar
+                topBarMoreOrder = next.more
             }
         )
     }
@@ -673,17 +751,22 @@ struct FFSettingsCardSwiftUIView: View {
                         .help(Self.swatchHelp(forSwatchID: id))
                         .accessibilityLabel(Self.swatchHelp(forSwatchID: id))
                     }
-                    // G04：自定义取色直接走 macOS 原生 `ColorPicker`（点开即系统色板），
-                    // 不再自绘色轮；预设圆点全部保留，自定义只是附加入口。
-                    // G12 A 档已把旧库 `Libraries/macColorPicker/` 整体移出仓库，
-                    // 同名 `ColorPicker` 冲突消失，这里直接用裸名解析到 SwiftUI 原生控件。
-                    // H06：不再给原生 ColorPicker 钉死 22×22 —— 那个尺寸是给自绘色块用的，
-                    // 系统色井有自己的一套内边距与描边，硬框会把色井压扁、圆环缺角。
-                    // `.fixedSize()` 让控件按系统固有尺寸摆放，与预设圆点同高。
-                    ColorPicker("自定义颜色", selection: customAccentBinding, supportsOpacity: false)
-                        .labelsHidden()
-                        .fixedSize()
-                        .help("自定义颜色…")
+                    // G04：自定义取色仍走 macOS 原生取色面板（点开即系统 `NSColorPanel`），
+                    // 不自绘色轮；预设圆点全部保留，自定义只是附加入口。
+                    //
+                    // Plan 10C-R3 · F4：入口从原生 `ColorPicker` 换成自建的圆形彩球。
+                    // 原生控件在 macOS 上恒为 ~44pt 宽的圆角药丸，塞进这一行 22pt 色点里
+                    // 会直接把整条网格撑出子卡右边界（用户实测「自定义色冲出卡外」）。
+                    // 彩球直径严格 22pt，与 9 枚预设圆点等大、同一套选中环。
+                    FFCircularColorPickerButton(
+                        selectedHex: accentHex,
+                        isCustomSelected: !Self.accentSwatches.contains {
+                            $0.lowercased() == accentHex.lowercased()
+                        },
+                        diameter: 22,
+                        helpText: "自定义颜色…",
+                        onPickHex: applyCustomAccent
+                    )
                         .accessibilityIdentifier("settings-accent-custom-color")
                 }
                 Text("强调色用于选中态、焦点描边与主要按钮；自定义取色与预设圆点写同一份设置。")
@@ -704,6 +787,7 @@ struct FFSettingsCardSwiftUIView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .tint(Color(nsColor: accentStore.color))
                 Text("影响侧栏、列表与详情区的正文尺寸；卡片与底坞的几何不随之缩放。")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -755,10 +839,14 @@ struct FFSettingsCardSwiftUIView: View {
         accentSwatchIDs.map { resolvedHex(forSwatchID: $0) }
     }
 
-    /// G04 回归锚点：强调色区的自定义入口必须是 macOS 原生 `ColorPicker`，
+    /// G04 回归锚点：强调色区的自定义入口必须弹 **macOS 原生取色面板**，
     /// 不是自绘色轮/色块。旧 `Libraries/macColorPicker/`（669 行）已在 G12 A 档
     /// 清理中移入废纸篓；这里留一个编译期可达的布尔常量，供单测钉死这件事，
     /// 避免后续有人把它换回手搓色板而没有人拦得住。
+    ///
+    /// Plan 10C-R3 · F4：控件由原生 `ColorPicker` 换成自建的 `FFCircularColorPickerButton`，
+    /// 但**弹出的仍是系统 `NSColorPanel.shared`**（同一套原生面板，只是入口画成了 22pt
+    /// 圆形彩球）。因此这条契约依然成立，值保持 true。
     static let accentCustomColorUsesNativePicker = true
 
     /// 预设圆点清单（供单测核对：数量与取值必须跟 AppKit 设置页同源同形）。
@@ -780,25 +868,16 @@ struct FFSettingsCardSwiftUIView: View {
         TagColor.allCases.filter { $0 != .none }.compactMap { $0.hex }
     }
 
-    /// G04：原生 `ColorPicker` 的双向绑点。
+    /// G04 / Plan 10C-R3 · F4：自定义强调色的唯一写入口。
     ///
-    /// 读：把存储 hex 解成 NSColor（解不出就退回当前强调色）；
-    /// 写：归一成带 `#` 的 6 位小写 hex，走 `FFAccent.set` 同一条出口 ——
-    /// 于是自定义取色与 6 枚预设圆点写的是**同一份** UserDefaults，
-    /// 并广播 `.accentColorChanged` 让全应用即时刷新。
-    /// 这里不用 `@Default(.accentHex)`：原键存的是裸 hex 字符串，
-    /// 而 ColorPicker 需要 `Color`，中间必须过一层 `FFAccent` 的默认色回退逻辑。
-    private var customAccentBinding: Binding<Color> {
-        Binding(
-            get: { Color(nsColor: NSColor(hex: accentHex) ?? FFAccent.current) },
-            set: { newValue in
-                let ns = NSColor(newValue).usingColorSpace(.sRGB) ?? FFAccent.current
-                let hex = "#" + ns.ffHexString
-                guard hex.lowercased() != accentHex.lowercased() else { return }
-                accentHex = hex
-                FFAccent.set(hex: hex)
-            }
-        )
+    /// 规则与旧 `ColorPicker` 绑定完全一致：归一成带 `#` 的 6 位小写 hex，走
+    /// `FFAccent.set` 同一条出口 —— 于是自定义取色与 9 枚预设圆点写的是**同一份**
+    /// UserDefaults，并广播 `.accentColorChanged` 让全应用即时刷新。
+    /// （`NSColorPanel` 拖色环会每帧回调，等值守卫把重复值挡在重绘之外。）
+    private func applyCustomAccent(_ hex: String) {
+        guard hex.lowercased() != accentHex.lowercased() else { return }
+        accentHex = hex
+        FFAccent.set(hex: hex)
     }
 
     // MARK: - 安全与确认
@@ -818,6 +897,7 @@ struct FFSettingsCardSwiftUIView: View {
                     Text("移动").tag(FFDragBehavior.alwaysMove)
                 }
                 .pickerStyle(.segmented)
+                .tint(Color(nsColor: accentStore.color))
             }
         }
         // R06：撤掉 Form 自带的 grouped 不透明底（那是设置卡发灰的第二个来源，
@@ -826,23 +906,31 @@ struct FFSettingsCardSwiftUIView: View {
 
     // MARK: - 网络存储
 
+    /// 网络存储：两块子卡**严格同构**（Plan 10C · T4）。
+    ///
+    /// 旧实现的结构是 `VStack { VStack { settingsGroup("连接参数") } ; 裸 FFSMBManagerPanelView }`：
+    /// ① 多一层嵌套 `VStack` 让「连接参数」子卡的左右边线与外层 padding 叠加成 16+16；
+    /// ② `FFSMBManagerPanelView` 是裸 AppKit 面板，自带 15pt 标题与自己的外边距，
+    ///    结果它的左沿比「连接参数」子卡再缩进一档、圆角也不一致 —— 真机上两张卡
+    ///    「一张贴左、一张缩进」，右边缘同样错位。
+    ///
+    /// 现在两块都走**同一个** `settingsGroup`：同一份 10pt 内边距、同一个圆角 12 与
+    /// 同一层 `FFCardGlassSubcard` 材质；SMB 面板自己的外标题与多余外边距由它内部的
+    /// `showsOwnHeader` 关掉，标题交给 `settingsGroup("SMB 网络共享")` 统一排。
     private var networkSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 14) {
-                settingsGroup("连接参数") {
-                    TextField("默认域", text: smbDomainBinding)
-                        .textFieldStyle(.roundedBorder)
-                    Toggle("断线自动重连", isOn: boolBinding(FFUserDefaultsKeys.smbAutoReconnect, default: false))
-                }
+        VStack(alignment: .leading, spacing: 14) {
+            settingsGroup("连接参数") {
+                TextField("默认域", text: smbDomainBinding)
+                    .textFieldStyle(.roundedBorder)
+                Toggle("断线自动重连", isOn: boolBinding(FFUserDefaultsKeys.smbAutoReconnect, default: false))
             }
-        // R06：撤掉 Form 自带的 grouped 不透明底（那是设置卡发灰的第二个来源，
-        // 第一个是外层硬铺的 cardSurface）。撤掉后表单直接落在卡壳磨砂上。
-
             // N07：已连接服务器列表 + 「添加服务器」原先只活在旧 AppKit 设置页里，
             // 用户点齿轮进新设置卡就看不到自己的挂载。这里原样嵌入同一个面板，
             // 不另写一份列表逻辑，两处口径与行为完全一致。
-            FFSMBManagerPanelView()
-                .frame(minHeight: FFSMBManagerPanelView.minHeight)
+            settingsGroup("SMB 网络共享") {
+                FFSMBManagerPanelView()
+                    .frame(minHeight: FFSMBManagerPanelView.minHeight)
+            }
         }
     }
 
@@ -850,12 +938,9 @@ struct FFSettingsCardSwiftUIView: View {
 
     private var shortcutsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // P22：只读区仅展示真正不可改的两条固定键；可在下方录制的键（⌘F / ⇧⌘D / ⌘K / ⌘0）不再重复。
             settingsGroup("常用（只读）") {
-                shortcutRow("搜索当前目录", "⌘F")
                 shortcutRow("全局搜索", "⇧⌘F")
-                shortcutRow("重复文件扫描", "⇧⌘D")
-                shortcutRow("AI 输入条", "⌘K")
-                shortcutRow("任务中心", "⌘0")
                 shortcutRow("前往文件夹", "⇧⌘G")
             }
             // G08：这里原来只是一张只读表 —— 卡片里看得到、改不了，
@@ -995,7 +1080,7 @@ struct FFSettingsCardSwiftUIView: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .frame(width: 18)
                     .foregroundStyle(.secondary)
                 Text(title).font(.system(size: 12.5))
@@ -1007,12 +1092,12 @@ struct FFSettingsCardSwiftUIView: View {
                     .truncationMode(.tail)
                 if showsChevron {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 } else {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 14)
@@ -1031,6 +1116,7 @@ struct FFSettingsCardSwiftUIView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .tint(Color(nsColor: accentStore.color))
             Text("更新源：\(updaterStatusText)")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -1072,7 +1158,7 @@ struct FFSettingsCardSwiftUIView: View {
 
                 HStack(spacing: 5) {
                     Image(systemName: "line.3.horizontal.decrease")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
                     TextField("筛选组件…", text: $creditsKeyword)
                         .textFieldStyle(.plain)
@@ -1164,7 +1250,7 @@ struct FFSettingsCardSwiftUIView: View {
                 }
                 Spacer(minLength: 8)
                 Text(component.license)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
@@ -1279,6 +1365,7 @@ struct FFSettingsCardSwiftUIView: View {
                     reloadTags()
                 } label: {
                     Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.borderless)
                 .help("删除标签「\(tag.name)」")
@@ -1313,16 +1400,18 @@ struct FFSettingsCardSwiftUIView: View {
                 .buttonStyle(.plain)
                 .help(color.displayName)
             }
-            ColorPicker("", selection: Binding(
-                get: { Color(nsColor: NSColor(hex: selectedHex) ?? .controlAccentColor) },
-                set: { newValue in
-                    let ns = NSColor(newValue).usingColorSpace(.sRGB) ?? .controlAccentColor
-                    onPick("#" + ns.ffHexString)
-                }
-            ), supportsOpacity: false)
-            .labelsHidden()
-            .fixedSize()
-            .help("自定义颜色…")
+            // Plan 10C-R3 · F4：14pt 圆形彩球，与左侧 7 枚预设色点严格等大。
+            // 旧的原生 `ColorPicker` 是 ~44pt 宽药丸，把这一行从「8 个小圆点」
+            // 撑成「7 个圆点 + 一块砖」，窄卡下还会顶出子卡边框。
+            FFCircularColorPickerButton(
+                selectedHex: selectedHex,
+                isCustomSelected: !TagColor.allCases.contains {
+                    ($0.hex ?? "").lowercased() == selectedHex.lowercased()
+                },
+                diameter: 14,
+                helpText: "自定义颜色…",
+                onPickHex: onPick
+            )
         }
     }
 
@@ -1443,10 +1532,11 @@ struct FFSettingsCardSwiftUIView: View {
         )
     }
 
+    /// P06：走 @Default 属性包装器，快捷面板 / 删除弹窗写回时完整设置卡立即失效重绘。
     private var confirmDeleteBinding: Binding<Bool> {
         Binding(
-            get: { !Defaults[.deleteConfirmDisabled] },
-            set: { Defaults[.deleteConfirmDisabled] = !$0 }
+            get: { !deleteConfirmDisabled },
+            set: { deleteConfirmDisabled = !$0 }
         )
     }
 
@@ -1480,6 +1570,10 @@ struct FFSettingsCardSwiftUIView: View {
 /// 描边在浅色下折算约 148 级、深色下约 105 级，两种外观都能一眼看出方框。
 /// 勾选态直接铺强调色 + 白勾，和系统一致但更实。
 struct FFSettingsCheckboxToggleStyle: ToggleStyle {
+    /// Plan 10C · T1：勾选框的强调色同样必须走响应式真源 ——
+    /// 这个 style 是独立类型（不是设置卡的一部分），所以它自己订阅 `accentStore`。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+
     /// 方框边长（与系统 14pt checkbox 同尺寸，行高不会被撑开）。
     static let side: CGFloat = 14
     static let corner: CGFloat = 4
@@ -1510,10 +1604,14 @@ struct FFSettingsCheckboxToggleStyle: ToggleStyle {
         let shape = RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
         ZStack {
             if isOn {
-                shape.fill(Color(nsColor: FFAccent.current))
+                // Plan 10B · T4：勾选态 `✓` 走 `onAccentForeground`。
+                // 旧实现写死 `.white`：强调色换成系统黄 `#FFD60A` 后，白勾压在亮黄上
+                // 对比度只有约 1.5:1，真机上勾选框读作「一块亮黄」——用户以为没勾上。
+                // 现在按强调色相对亮度二选一：亮色配深墨 `#1A1A1A`，其余配纯白。
+                shape.fill(Color(nsColor: accentStore.color))
                 Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color)))
             } else {
                 // Plan 09.1 Fix 7：未勾选态的描边不能只靠 primary@0.35。
                 // 实测（2026-12-07 真机 04/26 设置卡）：浅色纸上描边落在 (204,204,204)，

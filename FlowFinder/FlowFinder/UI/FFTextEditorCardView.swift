@@ -400,13 +400,16 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
             contentArea.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
             contentArea.leadingAnchor.constraint(equalTo: leadingAnchor),
             contentArea.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // R05：正文吃满到卡底 —— 信息胶囊浮在右下角之上，不再切掉 22pt 内容高度。
+            // R05：正文吃满到卡底 —— 信息胶囊浮在正文之上，不再切掉 22pt 内容高度。
             // 卡片内正文滚动到最底时，胶囊是覆盖层而非「压住最后一行」：胶囊自身
-            // 只占 22pt 高、贴右下 10pt，且 `infoBar` 不参与命中（见 hitTest）。
+            // 只占 22pt 高，且 `infoBar` 不参与命中（见 hitTest）。
             contentArea.bottomAnchor.constraint(equalTo: bottomAnchor),
 
+            // P1-8：旧偏移 -8 让「共 1 行 · UTF-8」胶囊正好压在窗口级底坞右下圆钮上。
+            // 抬到底坞安全区之上（-60 = 22pt 胶囊 + 底坞圆钮占位 + 呼吸间距），
+            // 预览卡默认宽度下不再与任何底坞圆钮重叠。
             infoBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            infoBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            infoBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -60),
             infoBar.heightAnchor.constraint(equalToConstant: 22),
 
             infoLabel.leadingAnchor.constraint(equalTo: infoBar.leadingAnchor, constant: 9),
@@ -1035,19 +1038,38 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
             onRequestClose()
             return
         }
-        let alert = NSAlert()
-        alert.messageText = "还有未保存的修改"
-        alert.informativeText = "关闭后这些修改会丢失。"
-        alert.addButton(withTitle: "保存并关闭")
-        alert.addButton(withTitle: "直接关闭")
-        alert.addButton(withTitle: "取消")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            if saveNow() { onRequestClose() }
-        case .alertSecondButtonReturn:
-            onRequestClose()
-        default:
-            break
+        // Wave 4A · W4A-3.1：卡片级 L1 三钮确认。
+        //
+        // 旧实现是 `runModal()` —— 那会在主线程开独立 run loop，
+        // 单测里必须专门绕开，且无法做成玻璃观感。
+        // 现在三钮顺序按「保存并关闭 / 直接关闭 / 取消」，主操作是保存。
+        var model = FFGlassDialogModel(
+            title: "还有未保存的修改",
+            message: "关闭后这些修改会丢失。",
+            iconSymbol: "exclamationmark.triangle.fill")
+        model.buttons = [
+            .primary("保存并关闭") { },
+            .destructive("直接关闭") { },
+            .cancel { },
+        ]
+        let scope: FFGlassDialogScope = {
+            if let wc = window?.windowController as? MainWindowController,
+               let cardID = wc.cardDeck.focusedCardIDForQA {
+                return .card(cardID)
+            }
+            return .window
+        }()
+        FFGlassDialogHost.present(model, scope: scope) { [weak self] index in
+            guard let self else { return }
+            switch index {
+            case 0:
+                if self.saveNow() { onRequestClose() }
+            case 1:
+                onRequestClose()
+            default:
+                // 取消：什么都不做，编辑内容原样保留。
+                break
+            }
         }
     }
 

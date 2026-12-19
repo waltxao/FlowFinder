@@ -7,8 +7,9 @@
 //! （不同文件系统的时间戳精度不同，2 秒容差可吸收 FAT/exFAT 的 2 秒粒度）。
 //! 精确模式由调用方决定是否进一步算 BLAKE3，本模块不擅自读全文件。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -67,30 +68,74 @@ fn relative_path(root: &Path, full: &Path) -> String {
         .unwrap_or_else(|_| full.to_string_lossy().replace('\\', "/"))
 }
 
+fn mtime_secs(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn collect(root: &Path) -> Result<BTreeMap<String, (u64, u64, bool)>, String> {
     // 返回 path -> (size, mtime_secs, is_directory)；目录 size 记 0。
     if !root.is_dir() {
         return Err(format!("不是目录: {}", root.display()));
     }
     let mut out = BTreeMap::new();
+    // P0-3：记录已访问真实目录的 (st_dev, st_ino)，防止任何形式的目录环。
+    let mut visited: HashSet<(u64, u64)> = HashSet::new();
+    if let Ok(meta) = fs::metadata(root) {
+        visited.insert((meta.dev(), meta.ino()));
+    }
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries = fs::read_dir(&dir).map_err(|e| format!("读取失败 {}: {}", dir.display(), e))?;
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if dir == root => return Err(format!("读取失败 {}: {}", dir.display(), e)),
+            Err(e) => {
+                // 子目录不可读：记录警告并跳过该子树，不中止整次比对。
+                log::warn!("folder_sync: 跳过不可读目录 {}: {}", dir.display(), e);
+                continue;
+            }
+        };
         for entry in entries {
-            let entry = entry.map_err(|e| format!("读取条目失败: {}", e))?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    log::warn!("folder_sync: 跳过无法读取的条目 (dir={}): {}", dir.display(), e);
+                    continue;
+                }
+            };
             let path = entry.path();
-            let meta = entry.metadata().map_err(|e| format!("读取元数据失败 {}: {}", path.display(), e))?;
-            let is_dir = meta.is_dir();
+            // P0-3：用 symlink_metadata（lstat）读取条目自身，软链不再被 `entry.metadata()` 穿透成目录。
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) => {
+                    log::warn!("folder_sync: 跳过无法读取元数据的条目 {}: {}", path.display(), e);
+                    continue;
+                }
+            };
+            let file_type = meta.file_type();
+            if file_type.is_symlink() {
+                // 断链（目标无法解析）→ 记录警告并跳过，不中断整次 collect()。
+                if let Err(e) = fs::metadata(&path) {
+                    log::warn!("folder_sync: 跳过断链/不可读取的符号链接 {}: {}", path.display(), e);
+                    continue;
+                }
+                // 有效符号链接：按条目自身记为非目录，不跟随、不递归。
+                out.insert(relative_path(root, &path), (meta.len(), mtime_secs(&meta), false));
+                continue;
+            }
+            let is_dir = file_type.is_dir();
             let size = if is_dir { 0 } else { meta.len() };
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            out.insert(relative_path(root, &path), (size, mtime, is_dir));
+            out.insert(relative_path(root, &path), (size, mtime_secs(&meta), is_dir));
             if is_dir {
-                stack.push(path);
+                let key = (meta.dev(), meta.ino());
+                if visited.insert(key) {
+                    stack.push(path);
+                } else {
+                    log::warn!("folder_sync: 目录已访问，跳过以防环 {}", path.display());
+                }
             }
         }
     }
@@ -299,6 +344,80 @@ mod tests {
         assert_eq!(s.right_only, 1);
         assert_eq!(s.identical, 1);
         assert_eq!(s.actionable_count(), 2);
+    }
+
+    /// P0-3 回归：指向祖先/自身的循环软链不得死循环，正常条目照常比对。
+    #[test]
+    fn cyclic_symlinks_do_not_loop_and_entry_is_not_traversed() {
+        let l = tmp("cycle-l");
+        let r = tmp("cycle-r");
+        write(&l.join("a.txt"), "aaa");
+        write(&r.join("a.txt"), "aaa");
+        let sub = l.join("sub");
+        fs::create_dir(&sub).unwrap();
+        write(&sub.join("inner.txt"), "iii");
+        std::os::unix::fs::symlink(&l, sub.join("loop_to_root")).unwrap();
+        std::os::unix::fs::symlink(&sub, sub.join("loop_to_self")).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let left = l.clone();
+        let right = r.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(compare(&left, &right));
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .expect("含循环软链的目录比对必须有限时间返回，不得死循环");
+        let entries = result.unwrap();
+        let a = entries.iter().find(|e| e.relative_path == "a.txt").unwrap();
+        assert_eq!(a.status, SyncStatus::Identical);
+        let inner = entries.iter().find(|e| e.relative_path == "sub/inner.txt").unwrap();
+        assert_eq!(inner.status, SyncStatus::LeftOnly);
+        // 软链本身按条目记录且不当作目录；绝不能出现穿透其后的子路径。
+        let loop_entry = entries
+            .iter()
+            .find(|e| e.relative_path == "sub/loop_to_root")
+            .expect("有效软链本身应被记录为一条非目录条目");
+        assert!(!loop_entry.is_directory, "软链不得被当作目录");
+        assert!(
+            entries.iter().all(|e| !e.relative_path.contains("loop_to_root/")),
+            "不得穿透循环软链递归"
+        );
+    }
+
+    /// P0-3 回归：断链只告警跳过，不得让整次 collect()/compare() 失败。
+    #[test]
+    fn broken_symlink_is_skipped_without_aborting_compare() {
+        let l = tmp("broken-l");
+        let r = tmp("broken-r");
+        write(&l.join("keep.txt"), "keep");
+        write(&r.join("keep.txt"), "keep");
+        std::os::unix::fs::symlink("/nonexistent/flowfinder-folder-sync-target", l.join("broken_link")).unwrap();
+
+        let entries = compare(&l, &r).expect("断链不得中断整次比对");
+        let keep = entries.iter().find(|e| e.relative_path == "keep.txt").unwrap();
+        assert_eq!(keep.status, SyncStatus::Identical);
+        assert!(
+            entries.iter().all(|e| e.relative_path != "broken_link"),
+            "断链应被告警跳过，不进入差异结果"
+        );
+    }
+
+    /// P0-3：指向真实目录的有效软链不得被穿透递归。
+    #[test]
+    fn symlink_to_directory_is_not_recursed_into() {
+        let l = tmp("dirlink-l");
+        let r = tmp("dirlink-r");
+        let outside = tmp("dirlink-outside");
+        write(&outside.join("secret.txt"), "s");
+        write(&l.join("a.txt"), "a");
+        std::os::unix::fs::symlink(&outside, l.join("linked_dir")).unwrap();
+
+        let entries = compare(&l, &r).unwrap();
+        assert!(entries.iter().any(|e| e.relative_path == "a.txt"));
+        assert!(entries.iter().all(|e| !e.relative_path.contains("linked_dir/")), "软链目录不得被穿透");
+        let link = entries.iter().find(|e| e.relative_path == "linked_dir").unwrap();
+        assert!(!link.is_directory);
     }
 
     #[test]

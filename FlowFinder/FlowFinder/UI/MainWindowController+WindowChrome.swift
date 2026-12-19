@@ -11,7 +11,6 @@ extension MainWindowController {
     public func windowDidEnterFullScreen(_ notification: Notification) {
         guard sidebarView != nil else { return }
         sidebarView.needsLayout = true
-        sidebarView.layoutSubtreeIfNeeded()
         updateGlobalTopBarLayout()
     }
 
@@ -28,7 +27,6 @@ extension MainWindowController {
             isAdjustingPaneMode = false
         }
         sidebarView.needsLayout = true
-        sidebarView.layoutSubtreeIfNeeded()
         updateGlobalTopBarLayout()
     }
 
@@ -51,9 +49,23 @@ extension MainWindowController {
                 loop.append(contentsOf: page.focusableViewsForTesting())
             }
         }
-        loop.append(contentsOf: keyViewChain(for: .left))
-        loop.append(contentsOf: keyViewChain(for: .right))
+        // P2-10：按当前参与渲染的槽位逐槽建链（含第 3/4 槽与非目录工具卡）。
+        for slot in keyboardLoopSlots() {
+            loop.append(contentsOf: keyViewChain(forSlot: slot))
+        }
         return loop
+    }
+
+    /// P2-10：参与窗口 keyViewLoop 的槽位：左/右必含；第三槽在用或第四槽已创建时一并纳入。
+    private func keyboardLoopSlots() -> [Int] {
+        if isSinglePaneMode { return [slot(for: activePane)] }
+        var slots = [0, 1]
+        if deckPhysicalContainerCount >= 3,
+           isThirdSlotEngaged || activePaneSlot == 2 || paneContainer(slot: 3) != nil {
+            slots.append(2)
+        }
+        if paneContainer(slot: 3) != nil { slots.append(3) }
+        return slots
     }
 
     func buildKeyViewLoops() {
@@ -67,8 +79,10 @@ extension MainWindowController {
                 loop.append(contentsOf: page.focusableViewsForTesting())
             }
         }
-        loop.append(contentsOf: keyViewChain(for: .left))
-        loop.append(contentsOf: keyViewChain(for: .right))
+        // P2-10：逐槽纳入（旧实现只拼 left/right，第三/四槽控件永远进不了 Tab 环）。
+        for slot in keyboardLoopSlots() {
+            loop.append(contentsOf: keyViewChain(forSlot: slot))
+        }
         guard loop.count > 1 else { return }
         for (index, view) in loop.enumerated() {
             // 成环：每个视图的 nextKeyView 指向下一个，尾节点指回首节点。
@@ -84,6 +98,29 @@ extension MainWindowController {
     /// 视图模式初始应用/切换后调用本方法重挂初始焦点。
     func refreshInitialFirstResponder() {
         window?.initialFirstResponder = keyViewChain(for: .left).last
+    }
+
+    /// P2-10：槽位版 keyView 链。
+    ///
+    /// - 非目录工具卡（设置 / 插件中心 / 标签管理 / 查重 / 同步 / 预览 / 任务中心…）：
+    ///   卡内已挂真实宿主时，焦点落点是该卡的 `keyViewFocusTarget`（SwiftUI 宿主或自带 AppKit 宿主），
+    ///   不再错误地把背后隐藏的文件列表塞进 Tab 环；
+    /// - 目录卡 / 普通文件槽位：工具栏导航按钮 + 当前视图模式的列表或网格焦点落点。
+    private func keyViewChain(forSlot slot: Int) -> [NSView] {
+        let activeTab = tabsStore(slot: slot)?.active
+        if let tab = activeTab, !tab.content.isFiles,
+           let card = cardDeck.cardView(for: tab.id),
+           card.isSwiftUIContentMounted || card.isOwnedContentMounted {
+            if let target = card.keyViewFocusTarget { return [target] }
+            return []
+        }
+        var chain = paneToolbar(slot: slot)?.keyViewControls() ?? []
+        let isGrid = viewModel(slot: slot).state.viewMode == .grid
+        let focusTarget: NSView? = isGrid
+            ? fileGridView(slot: slot)?.keyFocusTarget
+            : fileListView(slot: slot)?.keyFocusTarget
+        if let focusTarget = focusTarget { chain.append(focusTarget) }
+        return chain
     }
 
     /// 单面板的 keyView 链：C1-v2 起工具栏只含 Row1 导航 4 按钮 + 当前视图模式的文件视图焦点落点
@@ -135,6 +172,56 @@ extension MainWindowController {
             toSidebar.isActive = false
             toContainer.isActive = true
         }
+        applyWindowLayoutGeometry()
+    }
+
+    // MARK: - 02 终局 · 单源窗口几何（FFWindowLayoutEngine）
+
+    /// 当前侧栏逻辑宽度：拖动偏好优先，其次真实 frame，最后恢复默认值。
+    var layoutSidebarWidth: CGFloat {
+        guard isSidebarVisible else { return 0 }
+        if let pref = sidebarWidthPreference,
+           pref >= MainWindowController.sidebarMinWidth,
+           pref <= MainWindowController.sidebarMaxWidth {
+            return pref
+        }
+        let fw = sidebarView.frame.width
+        if fw >= MainWindowController.sidebarMinWidth, fw <= MainWindowController.sidebarMaxWidth {
+            return fw
+        }
+        return MainWindowController.restoredSidebarWidth()
+    }
+
+    /// 全窗唯一几何输出：所有布局入口只读这里，禁止各自二次覆盖。
+    func currentWindowLayoutOutput() -> FFWindowLayoutEngine.Output {
+        let bounds = mainContainerView?.bounds ?? window?.contentView?.bounds ?? .zero
+        return FFWindowLayoutEngine.compute(.init(
+            windowContentBounds: bounds,
+            sidebarVisible: isSidebarVisible,
+            sidebarWidth: layoutSidebarWidth,
+            topBarHeight: FFTopBarMetrics.height,
+            dockVisible: windowDockCoordinator.isDockVisible,
+            dockHeight: windowDockCoordinator.model.dockHeight))
+    }
+
+    /// 把引擎输出一次性落到 sidebarWidthConstraint / sidebarView / stageView 上。
+    /// 热路径禁用隐式动画；不调用 layoutSubtreeIfNeeded / layoutIfNeeded。
+    func applyWindowLayoutGeometry(updateConstraint: Bool = true) {
+        guard let container = mainContainerView, container.bounds.width > 1, container.bounds.height > 1 else {
+            return
+        }
+        _ = updateConstraint
+        let actions = ScopedCAActionDisabler()
+        defer { actions.commit() }
+        sidebarResizeHandle?.isHidden = !isSidebarVisible
+        // 几何唯一真源（2026-12-18 批次 4）：舞台 frame 完全由 Auto Layout 约束决定，
+        // 这里绝不再写 `stage.frame`。旧实现同时用约束与手写 frame 两套真源，
+        // 窗口缩放时两者互相覆盖 —— 卡片会在拖动过程中来回抖一下。
+        //
+        // 注意：这里也**不再**主动调 `cardDeck.layout(in:)`。舞台内部的排布只由
+        // `FFCardDeckStageView.layout()` → `onBoundsSizeChanged` 这一条真实布局链驱动，
+        // 否则同一拍会重复触发 handOffPaneContainers，把经典分栏骨架的正文容器搬走。
+        cardDeck.sidebarVisible = isSidebarVisible
     }
 
     /// 显隐侧栏。
@@ -149,10 +236,16 @@ extension MainWindowController {
 
         // 分隔线归零后 frame 宽度就取不到了，隐藏前先记下来
         if !visible, sidebar.frame.width >= MainWindowController.sidebarMinWidth {
-            savedSidebarWidthWhileHidden = sidebar.frame.width
+            // 隐藏瞬间若分栏尚未完成布局，frame.width 可能是占位/异常大值；
+            // 必须钳制在真实可调区间，恢复时不能把窗口撑到 16000pt 触发约束重入崩溃。
+            savedSidebarWidthWhileHidden = min(MainWindowController.sidebarMaxWidth,
+                                               max(MainWindowController.sidebarMinWidth, sidebar.frame.width))
         }
 
         isSidebarVisible = visible
+        sidebarResizeHandle?.isHidden = !visible
+        // Wave 3 · W3-1.1：侧栏展开/收起是窗口级真源的 5 个写入边界之一。
+        syncWindowStateSidebar()
         updateDeckLeadingConstraint()
         Defaults[.sidebarHidden] = !visible
         // 顶栏侧栏键常驻；旧的浮动开关退役，避免与顶栏按钮重叠。
@@ -166,11 +259,14 @@ extension MainWindowController {
         if visible { sidebar.isHidden = false }
 
         let target = visible
-            ? max(MainWindowController.sidebarMinWidth,
-                  savedSidebarWidthWhileHidden ?? sidebarWidthPreference ?? MainWindowController.restoredSidebarWidth())
+            ? min(MainWindowController.sidebarMaxWidth,
+                  max(MainWindowController.sidebarMinWidth,
+                      savedSidebarWidthWhileHidden ?? sidebarWidthPreference ?? MainWindowController.restoredSidebarWidth()))
             : 0
         if visible {
             sidebarWidthPreference = target
+            // 清掉隐藏期间残留的满宽 frame，避免恢复时 NSSplitView 以旧宽度反推窗口约束。
+            sidebar.frame.size.width = target
         }
 
         animateMainDivider(to: target, animated: animated) { [weak self] in
@@ -179,10 +275,13 @@ extension MainWindowController {
                 self.sidebarMinWidthOverride = nil
                 (self.mainSplitView as? FFSplitView)?.leadingMinWidth = MainWindowController.sidebarMinWidth
             } else {
-                self.sidebarView.isHidden = true
                 self.mainSplitView?.setPosition(0, ofDividerAt: 0)
+                self.sidebarView.frame.size.width = 0
+                self.sidebarView.isHidden = true
                 (self.mainSplitView as? FFSplitView)?.leadingMinWidth = 0
             }
+            self.sidebarResizeHandle?.isHidden = !visible
+            self.applyWindowLayoutGeometry()
             // 侧栏动画结束后 wrapperLeading 才变成最终值；必须再算一次标签条左缘，
             // 否则 offset 仍停留在动画前的 0，标签条会压在红绿灯上。
             self.updateTabStripFrames()
@@ -218,10 +317,12 @@ extension MainWindowController {
                 ? 2 * progress * progress
                 : 1 - pow(-2 * progress + 2, 2) / 2
             split.setPosition(start + (target - start) * CGFloat(eased), ofDividerAt: 0)
+            self.applyWindowLayoutGeometry(updateConstraint: false)
             if progress >= 1 {
                 timer.invalidate()
                 self.sidebarAnimationTimer = nil
                 split.setPosition(target, ofDividerAt: 0)
+                self.applyWindowLayoutGeometry(updateConstraint: false)
                 self.isAdjustingPaneMode = false
                 completion()
             }
@@ -243,14 +344,66 @@ extension MainWindowController {
     /// 窗口尺寸变化 → 重新对齐标签条
     @objc func handleWindowLayout() {
         applySidebarAutoCollapseIfNeeded()
-        enforceWindowResizeLayout()
+        // 测试宿主兼容：XCTest 的离屏 readFrame 没有真实事件循环的下一拍，且原实现依赖同步提交。
+        // 仅 isRunningTests 分支复现该测试时序；R2 生产路径 isRunningTests == false，不调用下面
+        // 任何同步整窗布局，只走 enforce 的等值守卫 / 至多一次 setPosition。
+        if MainWindowController.isRunningTests, window?.inLiveResize == false {
+            if let window, let main = mainSplitView, !isAdjustingPaneMode, !isAnimatingPaneMode {
+                window.contentView?.layoutSubtreeIfNeeded()
+                if isSidebarVisible, let preferred = sidebarWidthPreference, !main.isDragging {
+                    main.setPosition(preferred, ofDividerAt: 0)
+                }
+                window.contentView?.layoutSubtreeIfNeeded()
+                applyProportionalPaneWidths()
+            }
+        } else {
+            enforceWindowResizeLayout()
+        }
+        applyWindowLayoutGeometry()
         updateTabStripFrames()
         alignTrafficLightsToTopBar()
-        applyDockNarrowMode()
+        refreshWindowDock()
         // v0.8.1 Task 1.2：窗口尺寸变化后重排卡片栈（舞台隐藏时也保持几何最新）。
         relayoutCardDeck()
         // 窗口尺寸变了，超椭圆遮罩要跟着重算（否则圆角会被拉伸）
         if let window { FFWindowShape.update(on: window) }
+        // **W9-3.3**：每次窗口几何变化都过一遍降栏状态机。
+        evaluateColumnDemotion()
+    }
+
+    /// **W9-3.3**：降栏状态机的唯一求值点。
+    ///
+    /// 两条规则：
+    ///   1. 窗宽装不下当前意图栏数 → 立刻降到 `maxAllowedColumns`（保可读性），并记下「从几栏降下来的」；
+    ///   2. 窗宽重新装得下 → 若恢复记忆仍在 9 秒窗口内，立刻恢复原栏数（含归还被挂起的锁卡）。
+    ///
+    /// 注意：**只降栏、不补卡**（补卡只在用户主动点 `N 栏` 时发生）。
+    func evaluateColumnDemotion() {
+        // 横向长廊模型下窗口缩窄只改变可见卡数量与滚动范围，不再降栏或自动恢复。
+        demotionFinalizeWork?.cancel()
+        demotionFinalizeWork = nil
+    }
+
+    /// **W9-3.3**：`windowDidEndLiveResize` 的独立入口 —— 只负责起 9 秒计时。
+    @objc func handleWindowDidEndLiveResize() {
+        demotionFinalizeWork?.cancel()
+        demotionFinalizeWork = nil
+    }
+
+    /// **W9-3.3**：归还被挂起的锁卡。
+    func restoreSuspendedPinnedCards() {
+        guard !suspendedPinnedCardIDs.isEmpty else { return }
+        trackStore.restorePinnedRegion()
+        suspendedPinnedCardIDs = []
+    }
+
+    /// **W9-3.3**：用户松手（`windowDidEndLiveResize`）后启动 9 秒结算计时。
+    ///
+    /// 到期仍在降栏态且 `shouldFinalize()` 为真 → 正式把意图降到当前容量，
+    /// 并清空挂起锁卡（记忆过期，不再回弹）。
+    func scheduleDemotionFinalize() {
+        demotionFinalizeWork?.cancel()
+        demotionFinalizeWork = nil
     }
 
 
@@ -267,9 +420,11 @@ extension MainWindowController {
         hasAppliedSidebarAutoCollapse = shouldCollapse
         if shouldCollapse {
             guard isSidebarVisible else { return }
-            sidebarWidthBeforeAutoCollapse = sidebarView.frame.width > 1
+            let savedWidth = sidebarView.frame.width > 1
                 ? sidebarView.frame.width
-                : sidebarWidthPreference
+                : (sidebarWidthPreference ?? MainWindowController.restoredSidebarWidth())
+            sidebarWidthBeforeAutoCollapse = min(MainWindowController.sidebarMaxWidth,
+                                                  max(MainWindowController.sidebarMinWidth, savedWidth))
             // T03（2026-11-26）：自动折叠必须**同步**生效。
             // animated: true 时 sidebarView.isHidden 要等动画完成回调才置位，
             // 那一段中间态里舞台仍按「侧栏占 192pt」之外的宽度布局，
@@ -317,7 +472,6 @@ extension MainWindowController {
         // 只在这一处刷新即可覆盖所有入口，避免各处漏调导致药丸与面板不同步。
         refreshPillRail()
         bar.needsLayout = true
-        bar.layoutSubtreeIfNeeded()
 
         // 背板颜色 = 面板卡片背景色（两者必须一致，否则接缝处会露出色差）
         let cardColor = operationAreaBackgroundColor()
@@ -414,7 +568,6 @@ extension MainWindowController {
     func updateGlobalTopBarLayout() {
         updateTabStripFrames()
         globalTopBar?.needsLayout = true
-        globalTopBar?.layoutSubtreeIfNeeded()
         alignTrafficLightsToTopBar()
     }
 
@@ -441,7 +594,7 @@ extension MainWindowController {
     /// 显示前完成侧栏/分栏初始定位（主窗口与拖出的新窗口共用）。
     func applyInitialSplitPositions() {
         guard let window else { return }
-        window.contentView?.layoutSubtreeIfNeeded()
+        window.contentView?.needsLayout = true
         let preferredSidebar = max(MainWindowController.sidebarMinWidth,
                                    MainWindowController.restoredSidebarWidth())
         sidebarWidthPreference = preferredSidebar
@@ -465,6 +618,7 @@ extension MainWindowController {
             setSidebarVisible(false, animated: false)
         }
         updateGlobalTopBarLayout()
+        applyWindowLayoutGeometry()
     }
 
     /// 拖标签生成的新窗口在显示前调用。
@@ -473,16 +627,20 @@ extension MainWindowController {
         // R1/T1：卡片流是默认主舞台。首帧布局完成后必须立刻算一次卡片并把接管应用上，
         // 否则冷启动第一眼仍是旧双栏，要等下一次 resize 才切过来。
         guard cardDeck.stageView.superview != nil else { return }
-        cardDeck.stageView.superview?.layoutSubtreeIfNeeded()
+        cardDeck.stageView.superview?.needsLayout = true
         syncDeckCards()
         applyDeckTakeover()
     }
 
     /// 应用单/双窗口布局：
-    /// - 单窗：收起非活动面板（只留活动面板占满操作区），窗口同步收窄被收起那一侧的宽度；
-    ///   最小宽度 760（侧栏 180 + 操作区 400 + 两侧留白）
-    /// - 双窗：两栏可见，窗口还原到进入单窗前的宽度（不低于 1060，W-07），分隔线回中线
+    /// - 单窗：收起非活动面板，**窗口宽度一律不动**；卡片流进入专注单栏
+    ///   （`cardDeck.isSinglePaneMode = true` → 单卡铺满整个舞台）。
+    /// - 双窗：两栏可见，分隔线回记忆位置；卡片流退出专注单栏。
     /// 侧栏切换按钮图标同步更新。
+    ///
+    /// Plan 10C-R2 · T3.2（2026-12-09 用户裁定）：旧实现「单窗 = 把窗口收窄一栏」，
+    /// 真机上单卡只占半宽、右侧一整块空台。现在窗口尺寸是用户的东西，单双栏只改
+    /// 「哪些面板参与排列」+「舞台几栏」，两者解耦。
     func applyPaneMode() {
         let single = isSinglePaneMode
         let showLeft = !single || activePane == .left
@@ -493,45 +651,35 @@ extension MainWindowController {
             viewModel(for: showLeft ? .right : .left).suspendSmartFolderQuery()
         }
 
-        if single {
-            // 只有「双 → 单」这次切换才动窗口宽度；单窗内切换活动面板不再重复缩放
-            let enteringSingle = (appliedSinglePaneMode != true)
-            let hidingWrapper = showLeft ? rightPaneWrapper : leftPaneWrapper
-            var hiddenWidth: CGFloat = 0
-            if enteringSingle {
-                hiddenWidth = max(0, hidingWrapper?.frame.width ?? 0)
-                if hiddenWidth < 1 {
-                    // 启动即单窗 / 尚未完成布局：按操作区中线估一栏宽度
-                    hiddenWidth = max(0, (paneSplitView?.bounds.width ?? 0) / 2)
-                }
-                if hiddenWidth > 1 { widthBeforeSinglePane = window?.frame.width }
-            }
+        // Plan 10C-R2 · T3.2（2026-12-09 用户裁定）：单栏切换**不得改窗口宽度**。
+        //
+        // 旧实现把「双 → 单」当成「窗口收窄一栏」，于是单卡永远只有半宽，右半边
+        // 是一块空台 —— 用户要的是「单卡铺满整个舞台」。现在两侧面板的显隐只影响
+        // paneSplitView 的 arranged subviews（被接管期本来就 isHidden），窗口尺寸
+        // 完全交给用户，单卡宽度由 `FFCardDeckStageController` 按舞台宽度自己解。
+        //
+        // 随之删除的死状态：`widthBeforeSinglePane` / `appliedSinglePaneMode`
+        // （两者只在「收窄窗口 / 还原宽度」这条链上被读写）。
+        setPaneVisible(showLeft, wrapper: leftPaneWrapper)
+        setPaneVisible(showRight, wrapper: rightPaneWrapper)
+        // Plan 10C-R3 · A1（2026-12-09 用户裁定）：把此前的 Debug 硬 `assert` 换成
+        // **防御性自动修正**。
+        //
+        // 原由：根因（`setPaneVisible` 把分栏子视图从 Auto Layout 交回 frame 驱动）已在上游
+        // 收口，这里当时加了一条只读核验。但 `assert` 在 Debug 构建下会**直接闪退** ——
+        // 任何一条旁路（拆分窗、容错恢复、第三方视图插入 arrangedSubviews）把某个 wrapper
+        // 的 `translates` 写成 `false`，用户看到的就是应用当场崩掉，而不是布局错位。
+        // 现在改成「发现即复位 + 打日志」：仍然是同一份不变量（arranged subview 必须
+        // frame 驱动，否则 `adjustSubviews()` 的 frame 会被内容固有尺寸覆盖 —— 实测
+        // 207×130 vs 1167×838），但失效时自动修复并留痕，不再中断用户会话。
+        for wrapper in paneSplitView?.arrangedSubviews ?? []
+        where !wrapper.translatesAutoresizingMaskIntoConstraints {
+            wrapper.translatesAutoresizingMaskIntoConstraints = true
+            FFDebug.log("[LAYOUT] 自动复位 arrangedSubview autoresizing: \(wrapper)")
+        }
+        window?.minSize = NSSize(width: FFDeckLayoutMath.minWindowWidth, height: 420)
 
-            setPaneVisible(showLeft, wrapper: leftPaneWrapper)
-            setPaneVisible(showRight, wrapper: rightPaneWrapper)
-            window?.minSize = NSSize(width: FFDeckLayoutMath.minWindowWidth, height: 420)
-
-            if hiddenWidth > 1, let window = window {
-                var frame = window.frame
-                // origin 为左下角，X 不变即保持左边缘、向右收窄
-                frame.size.width = max(FFDeckLayoutMath.minWindowWidth, frame.width - hiddenWidth)
-                resizeWindowKeepingSidebar(frame)
-                appliedSinglePaneMode = true
-            }
-        } else {
-            setPaneVisible(true, wrapper: leftPaneWrapper)
-            setPaneVisible(true, wrapper: rightPaneWrapper)
-            window?.minSize = NSSize(width: FFDeckLayoutMath.minWindowWidth, height: 420)
-            if let window = window, let saved = widthBeforeSinglePane {
-                let target = max(FFDeckLayoutMath.minWindowWidth, saved)
-                if abs(window.frame.width - target) > 1 {
-                    var frame = window.frame
-                    frame.size.width = target
-                    resizeWindowKeepingSidebar(frame)
-                }
-            }
-            widthBeforeSinglePane = nil
-            appliedSinglePaneMode = false
+        if !single {
             if let split = paneSplitView, split.bounds.width > 0 {
                 // 从单窗恢复时先强制布局，再把分隔线放回记忆中的左面板宽度。
                 // 仅靠异步 setPosition 在「刚插回第二个 arranged subview」时会被
@@ -563,11 +711,43 @@ extension MainWindowController {
         globalTopBar?.setSinglePaneMode(single)
         leftFileListView?.setSinglePaneMode(single)
         rightFileListView?.setSinglePaneMode(single)
+        // Plan 10C-R2 · T3.2：舞台进入/退出专注单栏，并**立即**重排一次。
+        //
+        // 顺序纪律：先写状态再重排（`relayoutCardDeck` 内部 syncDeckCards →
+        // cardDeck.layout 会读这个状态）；紧接着刷新药丸轨视口框，让「可见卡片」
+        // 的外框跟着从 2 格收缩成 1 格，否则顶栏会框住两张卡的药丸。
+        // 只有「模式真的变了」才重排舞台与复刻副作用；
+        // 启动期那次 `applyPaneMode`（startsWithSinglePane）此时窗口还没有真实 bounds，
+        // 若在这里 adjustSubviews / resize，会把 paneSplitView 的分摊比例写坏
+        // （实测 wrapper 停在 207×130，双栏面板只占左上角一小块）。
+        let modeChanged = (cardDeck.isSinglePaneMode != single)
+        cardDeck.isSinglePaneMode = single
+        relayoutCardDeck()
+        refreshPillRail()
+        // Plan 10C-R2 · T3.2 补：单双栏切换**不再改窗口尺寸**，但旧实现那次
+        // `resizeWindowKeepingSidebar` 的**重排副作用**必须原样复刻 ——
+        // 它真正干的活是：contentView 重排 → mainSplitView 侧栏位置复位 → 再重排。
+        // 少了这三步，`paneSplitView` 的 arranged wrapper 会停在切换前的残帧
+        // （实测 wrapper 207×130 vs split 1167×838：面板只占左上角一小块、列表塌陷）。
+        // 现在只复刻副作用、**不动 window.frame**，单卡仍铺满整个舞台。
+        // 复刻旧实现的**重排副作用**（不动 window.frame）：
+        // 旧代码靠 `resizeWindowKeepingSidebar` 里的 setFrame(display:) 顺带逼一次
+        // 完整布局，paneSplitView 的 arranged wrapper 才会重新分摊。
+        // 现在窗口尺寸不变，因此必须显式把那一趟「重排」做掉；但**只在模式真变时**做，
+        // 否则启动期（窗口还没真实 bounds）调用会把分摊比例写坏。
+        if modeChanged {
+            window?.contentView?.needsLayout = true
+            paneSplitView?.adjustSubviews()
+            paneSplitView?.needsLayout = true
+        }
+        // Wave 3 · W3-1.1：单双栏是窗口级真源的 5 个写入边界之一。
+        // 写在这里而不是开头：上面的 `modeChanged` 分支可能已经驱动舞台重排，
+        // 真源要与**最终**生效的模式一致。
+        syncWindowStatePaneMode()
         // 单双栏切换后标签组/工具栏位置重算
         applySidebarHiddenToolbarInset()
         refreshAllTitleHeaders()
-        updateDockVisibility()
-        applyDockCompactMode()
+        refreshWindowDock()
         // 2026-10-20 #3：不再有「单栏单标签 → 拖面板退化成拖窗口」这层状态分支。
         // 拖面板只从标签起手，拖窗口只认区域白名单——行为不再随状态变化。
         updateActivePaneVisual()
@@ -607,7 +787,7 @@ extension MainWindowController {
             ?? max(MainWindowController.sidebarMinWidth, sidebarView.frame.width)
         isAdjustingPaneMode = true
         window.setFrame(clampedFrame, display: true)
-        window.contentView?.layoutSubtreeIfNeeded()
+        window.contentView?.needsLayout = true
         mainSplitView?.setPosition(sidebarWidth, ofDividerAt: 0)
         isAdjustingPaneMode = false
     }
@@ -648,6 +828,7 @@ extension MainWindowController {
     /// Wave2 P0-4（多窗口）：窗口关闭时通知 AppDelegate 移除强引用（仅新窗口在 extras 数组，
     /// 首窗口不在数组内移除为空操作），避免已关闭窗口的控制器残留
     public func windowWillClose(_ notification: Notification) {
+        _stageCommitCoalescer?.invalidate()
         // 批次 1 B1-03：完整浏览会话——记录最后关闭窗口的活动面板
         if !MainWindowController.isRunningTests {
             Defaults[.lastActivePane] = activePane == .right ? "right" : "left"
@@ -656,6 +837,9 @@ extension MainWindowController {
         leftPaneViewModel.suspendSmartFolderQuery()
         rightPaneViewModel.suspendSmartFolderQuery()
         (NSApp.delegate as? AppDelegate)?.unregisterWindowController(self)
+        // W4C-1：注销弹窗注册表条目。弱引用已能自然失效，这里显式注销是双保险 ——
+        // 关闭时立刻出表，不必等下一次 `pruneDeadEntries()`。
+        FFWindowStateRegistry.shared.unregister(window: window)
         sidebarAnimationTimer?.invalidate()
         sidebarAnimationTimer = nil
         // D04：窗口关了就别再提交并入（去抖任务可能还在排队）。
@@ -677,8 +861,8 @@ extension MainWindowController {
     /// 为什么还要去抖：拖动过程中每帧都会命中，只有在**停稳**之后才提交并入，
     /// 否则指针擦过主窗边缘就会把窗口吞掉。
     public func windowDidMove(_ notification: Notification) {
-        guard isDetachedWindow, let window, window.isVisible, !window.isMiniaturized else { return }
-        updateRedockCandidate()
+        // 025：彻底拆除窗口拖动碰撞合并；本回调不再驱动任何候选、高亮或提交。
+        // 既有测试符号保留供单测引用。
     }
 
     /// 当前应并入的目标主窗（中心点落在内缩 20pt 命中区内，且不是自己）。

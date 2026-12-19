@@ -225,4 +225,102 @@ final class FFAppSettingsTests: XCTestCase {
         XCTAssertEqual(FFSMBStatusText.reconnected(volume: "Team"), "「Team」已重新连接")
         XCTAssertEqual(FFSMBStatusText.failed(volume: "Team"), "「Team」重连失败")
     }
+
+    // MARK: - P0-4：SMB 密码只进钥匙串
+
+    func testSMBURLCredentialParsingAndSanitizing() {
+        guard let url = FFSMBURL.build(server: "server.local", port: "445", share: "Team Docs",
+                                       user: "alice", password: "p@ss:word/密", domain: "WORKGROUP"),
+              let parsed = FFSMBURL.parse(url.absoluteString) else {
+            return XCTFail("SMB URL 应可构造并解析")
+        }
+        XCTAssertEqual(parsed.user, "alice")
+        XCTAssertEqual(parsed.password, "p@ss:word/密")
+        XCTAssertEqual(parsed.host, "server.local")
+        XCTAssertEqual(parsed.share, "Team Docs")
+        XCTAssertEqual(parsed.credentialAccount, "alice@server.local/Team Docs")
+        let expectedSanitized = FFSMBURL.build(server: "server.local", port: "445", share: "Team Docs",
+                                               user: "alice", password: "", domain: "WORKGROUP")?.absoluteString
+        XCTAssertEqual(parsed.sanitizedURL, expectedSanitized)
+        XCTAssertFalse(parsed.sanitizedURL.contains("p@ss"))
+        XCTAssertFalse(parsed.sanitizedURL.contains("p%40ss"))
+        // 挂载时临时把钥匙串密码编码回 URL，可与原始带密码串完全还原
+        XCTAssertEqual(FFSMBURL.injecting(password: "p@ss:word/密", into: parsed.sanitizedURL), url.absoluteString)
+        // 无 userinfo 的普通 SMB URL 不误判
+        let plain = FFSMBURL.parse("smb://192.168.1.20:445/Public")
+        XCTAssertEqual(plain?.user, "")
+        XCTAssertNil(plain?.password)
+        XCTAssertEqual(plain?.host, "192.168.1.20")
+        XCTAssertEqual(plain?.share, "Public")
+        XCTAssertEqual(plain?.sanitizedURL, "smb://192.168.1.20:445/Public")
+    }
+
+    func testSMBConnectionStoreNeverPersistsPassword() {
+        let fake = FFSMBTestCredentialStore()
+        guard let rawURL = FFSMBURL.build(server: "nas.local", port: "445", share: "Team",
+                                          user: "alice", password: "TopSecret123", domain: "WORKGROUP")?.absoluteString else {
+            return XCTFail("SMB URL 应可构造")
+        }
+        let conn = FFSavedSMBConnection(url: rawURL, mountPoint: "/Volumes/Team", volumeName: "Team")
+        FFSMBConnectionStore.save(conn, defaults: defaults, credentials: fake)
+
+        let stored = FFSMBConnectionStore.load(defaults: defaults, credentials: fake)
+        XCTAssertEqual(stored.count, 1)
+        XCTAssertEqual(stored[0].url, "smb://WORKGROUP;alice@nas.local:445/Team")
+        XCTAssertFalse(stored[0].url.contains("TopSecret123"))
+
+        // UserDefaults 里序列化后的原始字节不得出现明文密码，也不得有 password 字段
+        guard let data = defaults.data(forKey: FFSMBConnectionStore.storageKey),
+              let json = String(data: data, encoding: .utf8) else {
+            return XCTFail("UserDefaults 应存在序列化列表")
+        }
+        XCTAssertFalse(json.contains("TopSecret123"), "UserDefaults 序列化输出不得包含明文密码")
+        XCTAssertFalse(json.contains("password"), "持久化结构不得包含密码字段")
+        XCTAssertEqual(fake.saved["alice@nas.local/Team"], "TopSecret123", "密码应存入独立凭据存储")
+
+        // 只在真正挂载时临时取回密码并拼进本次挂载 URL
+        XCTAssertEqual(FFSMBConnectionStore.mountURLString(for: stored[0], credentials: fake), rawURL)
+
+        // 移除保存的连接时同步清理钥匙串条目
+        FFSMBConnectionStore.remove(url: stored[0].url, defaults: defaults, credentials: fake)
+        XCTAssertNil(fake.saved["alice@nas.local/Team"])
+        XCTAssertTrue(FFSMBConnectionStore.load(defaults: defaults, credentials: fake).isEmpty)
+    }
+
+    func testSMBLegacyPlaintextPreferencesAreMigratedToKeychainAndCleared() {
+        let fake = FFSMBTestCredentialStore()
+        let legacyURL = "smb://WORKGROUP;alice:LegacySecret@nas.local:445/Team"
+        let legacy = [FFSavedSMBConnection(url: legacyURL, mountPoint: "/Volumes/Team", volumeName: "Team")]
+        guard let legacyData = try? JSONEncoder().encode(legacy) else { return XCTFail("编码失败") }
+        defaults.set(legacyData, forKey: FFSMBConnectionStore.storageKey)
+        XCTAssertTrue((String(data: legacyData, encoding: .utf8) ?? "").contains("LegacySecret"))
+
+        let loaded = FFSMBConnectionStore.load(defaults: defaults, credentials: fake)
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded[0].url, "smb://WORKGROUP;alice@nas.local:445/Team")
+        XCTAssertEqual(loaded[0].mountPoint, "/Volumes/Team")
+        XCTAssertEqual(fake.saved["alice@nas.local/Team"], "LegacySecret", "遗留明文密码应迁移进钥匙串")
+
+        guard let afterData = defaults.data(forKey: FFSMBConnectionStore.storageKey),
+              let afterJSON = String(data: afterData, encoding: .utf8) else {
+            return XCTFail("迁移后 UserDefaults 应有列表")
+        }
+        XCTAssertFalse(afterJSON.contains("LegacySecret"), "遗留明文密码必须从 UserDefaults 清除")
+        // 再次加载保持幂等、不再重复写凭据
+        fake.saved.removeAll()
+        let second = FFSMBConnectionStore.load(defaults: defaults, credentials: fake)
+        XCTAssertEqual(second, loaded)
+        XCTAssertTrue(fake.saved.isEmpty)
+    }
+}
+
+/// P0-4 单测用内存凭据存储：不触碰真实登录钥匙串。
+private final class FFSMBTestCredentialStore: FFSMBCredentialStoring {
+    var saved: [String: String] = [:]
+    func save(password: String, account: String) -> Bool {
+        saved[account] = password
+        return true
+    }
+    func load(account: String) -> String? { saved[account] }
+    func delete(account: String) { saved.removeValue(forKey: account) }
 }

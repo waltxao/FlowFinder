@@ -44,6 +44,13 @@ extension MainWindowController {
                 self.closeCardFromOverview(id)
                 self.refreshCardOverviewIfVisible()
             },
+            onBatchClose: { [weak self] ids in
+                guard let self else { return }
+                for id in ids {
+                    self.closeCardFromOverview(id)
+                }
+                self.refreshCardOverviewIfVisible()
+            },
             onToggleLock: { [weak self] id in
                 guard let self else { return }
                 self.toggleCardLock(id)
@@ -60,6 +67,14 @@ extension MainWindowController {
                       let to = self.cardTrackIndex(target) else { return }
                 self.handleCardReorder(source, to: to)
                 _ = from
+                self.refreshCardOverviewIfVisible()
+            },
+            // Wave 3 · W3-3.2：总览尾部虚线占位卡 → 新建一张卡片。
+            // 这里**不关总览**：用户通常在总览里连着建好几张（铺成一组工作区），
+            // 建完一张就把他弹出去会让「连续新建」变成「建一张 → 重开总览」的循环。
+            onAddCard: { [weak self] in
+                guard let self else { return }
+                _ = self.openOrFocusNewCard()
                 self.refreshCardOverviewIfVisible()
             },
             onDismiss: { [weak self] in self?.hideCardOverview() },
@@ -109,14 +124,10 @@ extension MainWindowController {
         globalTopBar?.setOverviewActive(false)
         guard let overlay = cardOverview else { return }
         cardOverview = nil
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.18
-            overlay.animator().alphaValue = 0
-        }, completionHandler: {
-            overlay.removeFromSuperview()
-        })
-        // 锁屏 / 离屏时动画回调不触发，总览遮罩会留在窗口上吞掉点击；补兜底（removeFromSuperview 幂等）。
-        FFMotion.settle(after: 0.18) {
+        // Plan 10C-R2 · 2.1：改走宿主自带的 Exposé 出场（0.86 缩放 + 淡出 + spring）。
+        // `animateOut` 内部已带 `FFMotion.settle` 兜底（锁屏 / 离屏时动画回调不触发，
+        // 遮罩会留在窗口上吞点击），所以这里不再叠第二层 alpha 动画与兜底。
+        overlay.animateOut {
             overlay.removeFromSuperview()
         }
     }
@@ -150,44 +161,47 @@ extension MainWindowController {
     /// 工具卡注入一句当前真实状态；无内容时如实显示空态，不再画假骨架。
     func cardOverviewSwiftUITiles() -> [FFCardOverviewSwiftUIView.Tile] {
         var tiles: [FFCardOverviewSwiftUIView.Tile] = []
-        let visibleCount = cardDeck.metrics.visibleCount
-        let lockedCount = cardDeck.userPinnedCount
         // N03：总览覆盖全部参与渲染的槽位（第三栏有标签时也要出磁贴）。
         for slot in activeSlots {
             guard let store = tabsStore(slot: slot) else { continue }
-            let side = side(forSlot: slot)
             for (index, tab) in store.tabs.enumerated() {
-                let focused = slot == activePaneSlot && index == store.activeIndex
-                let kind = cardKind(for: tab)
-                let locked = isCardPinned(tab.id)
-                let preview = overviewPreviewEntries(for: side, tab: tab, isActiveTab: focused)
-                // N05：副标题绝不再把目录路径错写进工具卡 —— 工具卡给它的真实身份，
-                // 目录卡才给路径。此前一律 `tab.state.path`，设置卡下方显示的是工作目录。
-                let subtitle = tab.isFileTab ? tab.state.path : Self.cardSubtitle(for: tab)
-                // N05：锁位状态与「已满锁可替换」由同一条 FFCardLockPolicy 裁定。
-                let trackIndex = cardTrackIndex(tab.id)
-                let lockAction = trackIndex.map {
-                    FFCardLockPolicy.action(index: $0, lockedCount: lockedCount, visibleCount: visibleCount)
-                }
-                tiles.append(FFCardOverviewSwiftUIView.Tile(
-                    id: tab.id,
-                    title: tab.title,
-                    subtitle: subtitle,
-                    isFocused: focused,
-                    isLocked: locked,
-                    kindIcon: overviewKindIcon(for: kind),
-                    itemCountText: preview.countText,
-                    previewRows: preview.rows,
-                    // P0-7：带上路径做一致性校验 —— 卡片导航到新目录后旧缩略图必须失效，
-                    // 否则总览会出现「标题 Documents、缩略图 Desktop」的张冠李戴。
-                    snapshot: FFCardSnapshotCache.shared.image(for: tab.id, path: tab.state.path),
-                    canClose: store.canClose && !locked,
-                    canToggleLockSlot: lockAction == .replaceLockedSlot,
-                    isReorderable: !locked && Self.canTearOffCard(kind: kind)
-                ))
+                tiles.append(overviewTile(for: tab, index: index, slot: slot, store: store))
             }
         }
         return tiles
+    }
+
+    /// 构造单张总览磁贴（全量刷新与冷卡增量回填共用）。
+    private func overviewTile(for tab: PaneTabSession,
+                              index: Int,
+                              slot: Int,
+                              store: PaneTabsStore) -> FFCardOverviewSwiftUIView.Tile {
+        let visibleCount = cardDeck.metrics.visibleCount
+        let lockedCount = cardDeck.userPinnedCount
+        let side = side(forSlot: slot)
+        let focused = slot == activePaneSlot && index == store.activeIndex
+        let kind = cardKind(for: tab)
+        let locked = isCardPinned(tab.id)
+        let preview = overviewPreviewEntries(for: side, tab: tab, isActiveTab: focused)
+        let subtitle = tab.isFileTab ? tab.state.path : Self.cardSubtitle(for: tab)
+        let trackIndex = cardTrackIndex(tab.id)
+        let lockAction = trackIndex.map {
+            FFCardLockPolicy.action(index: $0, lockedCount: lockedCount, visibleCount: visibleCount)
+        }
+        return FFCardOverviewSwiftUIView.Tile(
+            id: tab.id,
+            title: tab.title,
+            subtitle: subtitle,
+            isFocused: focused,
+            isLocked: locked,
+            kindIcon: overviewKindIcon(for: kind),
+            itemCountText: preview.countText,
+            previewRows: preview.rows,
+            snapshot: FFCardSnapshotCache.shared.image(for: tab.id, path: tab.state.path),
+            canClose: store.canClose && !locked,
+            canToggleLockSlot: lockAction == .replaceLockedSlot,
+            isReorderable: !locked && Self.canTearOffCard(kind: kind),
+            canToggleLock: windowState.canLockFocusedCard || locked)
     }
 
     /// N05：打开总览前把「当前可见的活卡」截成低成本缩略图（宽 ≤560px，内存可控）。
@@ -213,11 +227,16 @@ extension MainWindowController {
                    min(FFCardOverviewSwiftUIView.maxAspect, ratio))
     }
 
-    /// N05：总览内改动了卡片状态（锁定 / 关闭 / 重排）后重建一次浮层。
+    /// N05：总览内改动了卡片状态（锁定 / 关闭 / 重排）后刷新浮层。
+    ///
+    /// Plan 10C-R2 · 2.1：由「hide + show」改为**原地刷新** —— 旧实现每次都让缩略图
+    /// 闪一下、Exposé 入场动画重播一次，读作「点一下整个面板跳了一下」。
+    /// `update(tiles:savedSets:)` 只换数据、不碰 rootView、不重播入场。
     func refreshCardOverviewIfVisible() {
-        guard cardOverview != nil else { return }
-        hideCardOverview()
-        showCardOverview()
+        guard let overlay = cardOverview else { return }
+        // C2：状态刷新不再同步全量重抓图；图片按路径一致性缓存读取。
+        overlay.update(tiles: cardOverviewSwiftUITiles(),
+                       savedSets: FFSavedCardSetStore.shared.sets)
     }
 
     /// N05：总览里关掉一张卡（走既有 closePill 管线，保证标签库与舞台同步）。
@@ -268,9 +287,20 @@ extension MainWindowController {
                     }
                     return (Array(rows), "")
                 }
+                let cardID = tab.id
                 FFCardSnapshotCache.shared.prefetchEntries(forPath: tab.state.path) { [weak self] _ in
-                    guard let self, self.cardOverview != nil else { return }
-                    self.refreshCardOverviewIfVisible()
+                    DispatchQueue.main.async {
+                        guard let self, self.cardOverview != nil,
+                              let located = self.locateCardSlot(cardID),
+                              let store = self.tabsStore(slot: located.slot),
+                              store.tabs.indices.contains(located.index) else { return }
+                        let target = store.tabs[located.index]
+                        let tile = self.overviewTile(for: target,
+                                                     index: located.index,
+                                                     slot: located.slot,
+                                                     store: store)
+                        self.cardOverview?.updateTile(tile)
+                    }
                 }
             }
             return ([], toolStatusText(for: tab))

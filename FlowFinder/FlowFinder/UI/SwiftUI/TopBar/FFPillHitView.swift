@@ -48,6 +48,8 @@ final class FFPillHitView: NSView, FFRegionAware {
     private(set) var isDragging = false
     /// F02：按下时是否落在关闭钮命中区（松手仍在区内才算关闭，否则算选卡）。
     private(set) var pressedOnClose = false
+    /// W4B-0.9：按下时是否落在锁图标命中区。
+    private(set) var pressedOnLock = false
     /// F02：按压态（SwiftUI 据此做 0.97 微缩反馈）。
     private(set) var isPressed = false
     private var mouseDownScreenPoint: NSPoint?
@@ -106,7 +108,56 @@ final class FFPillHitView: NSView, FFRegionAware {
     /// 面板只剩一张卡时为 false）/ 焦点卡或悬停才显形。
     /// 少了 canClose 这条，最后一张卡会画出一个点了没反应的 ✕。
     var isCloseHitAvailable: Bool {
-        !compact && spec.canClose && (spec.isFocused || isHovered)
+        // R3：非圆点胶囊（最小 56pt）恒保留可点 ×；焦点或悬停即命中。
+        guard !compact, spec.canClose else { return false }
+        return spec.isFocused || isHovered
+    }
+
+    // MARK: - 测试入口（W4C-7）
+
+    /// 在给定本地坐标上执行一次与 `mouseUp` 完全相同的点击判定。
+    ///
+    /// **W4C-7 为什么要这个**：旧测试只断言了 `lockHitRect` 的几何，从未真的驱动一次点击 ——
+    /// 那等于「造了一把锁，从没试过钥匙」。这里把 `mouseUp` 的判定分支原样暴露出来，
+    /// 让测试能传入锁热区中心点并**真断言回调被触发**。
+    ///
+    /// 判定顺序与 `mouseUp` 保持一字不差：关闭 → 解锁 → 选卡（三者互斥）。
+    func handleClickAtForTesting(_ local: NSPoint) {
+        if compact {
+            guard bounds.contains(local) else { return }
+            performCompactClick()
+            return
+        }
+        if !compact, isLockHitAvailable, lockHitRect.contains(local) {
+            onToggleLock?()
+        } else if !compact, isCloseHitAvailable, closeHitRect.contains(local) {
+            onClose?()
+        } else if bounds.contains(local) {
+            // A5：紧缩胶囊 <48pt 隐藏内联锁标后整枚点击只切焦点。
+            onSelect?()
+        }
+    }
+
+    // MARK: - 锁图标热区（W4B-0.9）
+
+    /// 锁图标命中区（视图本地坐标）。
+    ///
+    /// **W4B-0.9 修复的点击失效**：`FFPillRailSwiftUIView` 给 `lock.fill` 写了
+    /// `Button(action: onToggleLock)`，但宿主 `FFPillRailHostingView.hitTest` 恒返回 `nil`，
+    /// 所有鼠标事件都由本类拦截；而本类的 `mouseDown` / `mouseUp` 只判过关闭钮热区。
+    /// 结果：点顶栏胶囊上的锁图标**完全无响应**（SwiftUI 那枚 Button 永远收不到事件）。
+    /// 现在补一个与视觉同几何的热区，在 AppKit 侧接管。
+    ///
+    /// 几何：与 `closeHitRect` 同一尾部位置 —— 锁定时关闭钮不画，那个位置画的就是锁，
+    /// 两者互斥，因此复用同一段尾部空间是正确且不会打架的。
+    var lockHitRect: NSRect { closeHitRect }
+
+    /// 此刻锁热区是否可点：锁定态 + 允许加锁 + 非紧凑。
+    ///
+    /// `spec.canLock` 是单栏禁止加锁的真源（Wave 3 W3-3.1）；
+    /// 少了它，单栏模式下会画出一个点了没反应的锁。
+    var isLockHitAvailable: Bool {
+        !compact && spec.isLocked && spec.canLock
     }
 
     // MARK: - 悬停
@@ -141,6 +192,8 @@ final class FFPillHitView: NSView, FFRegionAware {
         // F02：先记住按下时是否在关闭钮上，松手时再判一次，二者都在才算关闭。
         let local = convert(event.locationInWindow, from: nil)
         pressedOnClose = isCloseHitAvailable && closeHitRect.contains(local)
+        // W4B-0.9：锁热区同样在按下时记账，松手须仍在区内才算一次解锁。
+        pressedOnLock = isLockHitAvailable && lockHitRect.contains(local)
         onPressChanged?(spec.id, true)
     }
 
@@ -162,14 +215,24 @@ final class FFPillHitView: NSView, FFRegionAware {
             mouseDownScreenPoint = nil
             isPressed = false
             pressedOnClose = false
+            pressedOnLock = false
         }
         // F02：拖拽结束前先撤掉按压态反馈。
         onPressChanged?(spec.id, false)
         guard isDragging else {
             let local = convert(event.locationInWindow, from: nil)
+            if compact {
+                guard bounds.contains(local) else { return }
+                performCompactClick()
+                return
+            }
             // F02 真缺陷修复：旧实现 mouseUp 恒走 onSelect，全文件从未调用 onClose，
             // 点关闭钮只会变成选卡。这里按命中区判定，命中即真关闭。
-            if isCloseHitAvailable, pressedOnClose, closeHitRect.contains(local) {
+            // W4B-0.9：锁热区优先于选卡 —— 否则点锁图标会变成「切到这张卡」。
+            // 三条互斥分支：关闭 → 解锁 → 选卡。命中任一即 return，绝不叠加。
+            if isLockHitAvailable, pressedOnLock, lockHitRect.contains(local) {
+                onToggleLock?()
+            } else if isCloseHitAvailable, pressedOnClose, closeHitRect.contains(local) {
                 onClose?()
             } else if bounds.contains(local) {
                 onSelect?()
@@ -178,6 +241,21 @@ final class FFPillHitView: NSView, FFRegionAware {
         }
         isDragging = false
         onDragEnded?(spec.id, NSEvent.mouseLocation)
+    }
+
+    /// 02-A：24pt 与 <24pt 共用。未聚焦先切换；已聚焦才关闭或解锁，单栏禁锁时退回选卡。
+    private func performCompactClick() {
+        guard spec.isFocused else {
+            onSelect?()
+            return
+        }
+        if spec.isLocked && spec.canLock {
+            onToggleLock?()
+        } else if spec.canClose {
+            onClose?()
+        } else {
+            onSelect?()
+        }
     }
 
     // MARK: - 拖文件切卡

@@ -55,7 +55,7 @@ final class FFChromeIconTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("FlowFinder/UI")
         let chromeFiles = ["PaneToolbar.swift", "PaneTabs.swift", "FFToolsBar.swift",
-                           "SidebarView.swift", "ExpandableDetailsBar.swift",
+                           "SidebarView.swift",
                            "MainWindowController.swift"]
         for file in Set(chromeFiles) {
             let source = try String(contentsOf: uiDir.appendingPathComponent(file), encoding: .utf8)

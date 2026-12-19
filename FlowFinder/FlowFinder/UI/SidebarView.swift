@@ -1,4 +1,5 @@
 import Cocoa
+import SwiftUI
 
 // MARK: - Sidebar Notifications
 
@@ -282,6 +283,8 @@ class SidebarView: NSView, FFRegionAware {
     /// 当前高亮的标签 id（来自活动面板 tagFilters）。
     private var highlightedTagIds: Set<String> = []
     private var sidebarHost: FFSidebarHostingView?
+    /// 暂存篮玻璃浮层面板（点击侧栏底部暂存篮卡片展开/收起）。
+    private var dropStackPopover: FFGlassPopoverPanel?
     /// v0.8.1 Task 3.1：底部 Drop Stack 暂存篮（设计系统 .drop-stack-box）。
     private(set) var dropStackView: FFDropStackView!
     /// 智能文件夹行容器（标题下方，随 `.smartFoldersDidChange` 重建）
@@ -393,6 +396,9 @@ class SidebarView: NSView, FFRegionAware {
         // B3 SF-2：智能文件夹分区。`+` 只发 `.createSmartFolderRequested`（编辑器由 Task 3 接管），
         // 行点击只发 `.openSmartFolderRequested`（结果页由 Task 4 接管）。
         noteTokens.append(ffObserveSelector(.smartFoldersDidChange, selector: #selector(handleSmartFoldersDidChange(_:))))
+        // Plan 10B-Fix · T4：磁盘快照更新 → 卷容量行即时重读（与底坞同源同步）。
+        noteTokens.append(ffObserveSelector(FFDiskSpaceProvider.didUpdateNotification,
+                                            selector: #selector(handleDiskSpaceSnapshotUpdated(_:))))
         // Q04：内置插件开关 —— 中转暂存篮停用后整块从侧栏消失，内容视口随之拉长。
         noteTokens.append(ffObserveSelector(.ffPluginsDidChange, selector: #selector(handlePluginsDidChange(_:))))
         sidebarModel.dropStackPluginEnabled = FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.dropStackID)
@@ -562,6 +568,8 @@ class SidebarView: NSView, FFRegionAware {
         validateFavoritesAvailability()
         // 监听标签数据源刷新通知，更新标签显示
         noteTokens.append(ffObserveSelector(.sidebarTagsDidRefresh, selector: #selector(refreshTagDisplay)))
+        noteTokens.append(ffObserveSelector(FFVolumeEjectService.didEjectNotification,
+                                            selector: #selector(handleVolumeEjected(_:))))
 
         // 2026-10-21：主题按钮已迁到全局顶栏，侧栏不再监听外观变更。
 
@@ -632,6 +640,20 @@ class SidebarView: NSView, FFRegionAware {
         sidebarModel.onAddSmartFolder = { [weak self] in
             self?.addSmartFolderTapped()
         }
+        // QA-P0 · P01：位置分区「+」与主菜单共用同一条连接服务器流程；向本窗控制器派发动作，
+        // 不在这里另造弹窗/挂载逻辑。
+        sidebarModel.onAddServer = { [weak self] in
+            guard let self else { return }
+            NSApp.sendAction(
+                #selector(MainWindowController.menuConnectServer(_:)),
+                to: self.window?.windowController,
+                from: self
+            )
+        }
+        // 外置卷推出唯一出口：SwiftUI 行尾推出钮与旧 AppKit 右键菜单同走这里。
+        sidebarModel.onEjectVolume = { [weak self] path in
+            self?.ejectVolume(atPath: path)
+        }
 
         host.onSelectPlace = { [weak self, weak host] index in
             guard let self else { return }
@@ -669,8 +691,41 @@ class SidebarView: NSView, FFRegionAware {
             self.requestOpenSmartFolder(readable[index])
         }
         host.onDropStackActivate = { [weak self] in
+            self?.toggleDropStackPopover()
+        }
+        sidebarModel.onOpenDropStackPopover = { [weak self] in
+            self?.toggleDropStackPopover()
+        }
+        sidebarModel.onDropStackArchive = { [weak self] in
             guard let self else { return }
+            self.dropStackPopover?.dismiss()
+            NotificationCenter.default.post(name: .dropStackRequestZip, object: self.dropStackView)
+        }
+        sidebarModel.onDropStackMoveAll = { [weak self] in
+            guard let self else { return }
+            self.dropStackPopover?.dismiss()
             NotificationCenter.default.post(name: .dropStackRequestFlush, object: self.dropStackView)
+        }
+        sidebarModel.onDropStackClear = { [weak self] in
+            guard let self else { return }
+            self.dropStackView.store.clear()
+            self.dropStackView.refresh()
+            self.syncSidebarModel()
+            self.dropStackPopover?.dismiss()
+        }
+        sidebarModel.onDropStackRemove = { [weak self] name in
+            guard let self,
+                  let item = self.dropStackView.store.items.first(where: { $0.name == name }) else { return }
+            _ = self.dropStackView.store.remove(path: item.path)
+            self.dropStackView.refresh()
+            self.syncSidebarModel()
+        }
+        sidebarModel.onDropStackMoveOne = { [weak self] name in
+            guard let self else { return }
+            self.dropStackPopover?.dismiss()
+            NotificationCenter.default.post(name: .dropStackRequestFlush,
+                                            object: self.dropStackView,
+                                            userInfo: ["name": name])
         }
         // F04 真缺陷修复：宿主此前只有点击，没有任何 NSDraggingDestination 业务出口 ——
         // 往收藏 / 位置 / 标签 / Drop Stack 拖文件 100% 无反应。
@@ -785,6 +840,8 @@ class SidebarView: NSView, FFRegionAware {
     /// F04：拖到位置 / 智能文件夹 = 搬文件（同卷移动、跨卷复制；⌘ 反转）。
     /// 走 `CoreBridge` 的既有 FFI，不新造 IO 路径；完成后广播文件系统变更让面板刷新。
     private func moveOrCopy(urls: [URL], toDirectory destination: String) {
+        // 智能文件夹的 .savedSearch 是配置文件而非目录：绝不允许把用户文件搬进该路径。
+        if (destination as NSString).pathExtension.lowercased() == "savedsearch" { return }
         let forceCopy = NSEvent.modifierFlags.contains(.command)
         var moved = 0
         // volumeIdentifier 是 Any 类型（NSUUID / NSString 都可能），不能直接 ==；
@@ -840,13 +897,9 @@ class SidebarView: NSView, FFRegionAware {
         let places = placesDataSource.devices.map { dev -> FFSidebarPlaceRow in
             let used: Double = dev.totalSize > 0
                 ? Double(dev.totalSize - dev.freeSize) / Double(dev.totalSize) : 0
-            return FFSidebarPlaceRow(id: dev.path,
-                                     name: dev.name,
-                                     path: dev.path,
-                                     isRemovable: dev.isRemovable,
-                                     isNetwork: dev.isNetwork,
-                                     capacityText: Self.capacityText(for: dev),
-                                     usedFraction: min(max(used, 0), 1))
+            return FFSidebarPlaceRow.make(device: dev,
+                                          capacityText: Self.capacityText(for: dev),
+                                          usedFraction: min(max(used, 0), 1))
         } + [Self.trashPlaceRow()]
         let tags = tagsDataSource.allTags().map { tag in
             FFSidebarTagRow(id: tag.id,
@@ -870,14 +923,48 @@ class SidebarView: NSView, FFRegionAware {
                                     isReadable: false)
         }
         let stackItems = dropStackView?.store.items ?? []
+        let missingNames = stackItems.filter(\.isMissing).map(\.name)
+        if sidebarModel.dropStackMissingNames != missingNames {
+            sidebarModel.dropStackMissingNames = missingNames
+        }
         sidebarModel.apply(favorites: favorites,
                            places: places,
                            tags: tags,
                            smartFolders: smart,
                            dropStackCount: stackItems.count,
-                           dropStackNames: stackItems.prefix(3).map { $0.name },
+                           dropStackNames: stackItems.map { $0.name },
+                           dropStackPaths: stackItems.map { $0.path },
                            showsToolPage: isToolPageShown)
         sidebarHost?.refresh()
+    }
+
+    /// 展开或收起暂存篮玻璃浮层（点击侧栏底部暂存篮卡片触发）。
+    private func toggleDropStackPopover() {
+        if let existing = dropStackPopover {
+            existing.dismiss()
+            dropStackPopover = nil
+            return
+        }
+        _ = dropStackView?.store.resolveItems()
+        syncSidebarModel()
+        let contentHeight: CGFloat = sidebarModel.dropStackNames.isEmpty
+            ? 168
+            : min(340, 52 + CGFloat(sidebarModel.dropStackNames.count) * 35)
+        let panel = FFGlassPopoverPanel(
+            content: AnyView(FFDropStackPopoverView(model: sidebarModel)),
+            size: NSSize(width: 320, height: contentHeight)
+        )
+        panel.onDismiss = { [weak self] in self?.dropStackPopover = nil }
+        let anchorView: NSView = sidebarHost ?? self
+        let localRect = sidebarModel.layout.dropStackFrame.isEmpty
+            ? anchorView.bounds
+            : sidebarModel.layout.dropStackFrame
+        let windowRect = anchorView.convert(localRect, to: nil)
+        let screenRect = window?.convertToScreen(windowRect) ?? windowRect
+        panel.show(anchoredTo: screenRect,
+                   side: .trailing,
+                   gap: FFGlassPopoverGeometry.gap(overDock: false))
+        dropStackPopover = panel
     }
 
     /// 「可用 24.3 GB / 245 GB」——H05 精简口径。
@@ -946,9 +1033,10 @@ class SidebarView: NSView, FFRegionAware {
             let readable = smartFolderService.folders
             if readable.indices.contains(index) { return makeSmartFolderMenu(for: readable[index]) }
             let unreadable = smartFolderService.unreadableFolders
-            guard unreadable.indices.contains(index) else { return nil }
+            let unreadableIndex = index - readable.count
+            guard unreadable.indices.contains(unreadableIndex) else { return nil }
             let reveal = NSMenuItem(title: "在 Finder 中显示", action: nil, keyEquivalent: "")
-            reveal.representedObject = unreadable[index]
+            reveal.representedObject = unreadable[unreadableIndex]
             reveal.target = self
             reveal.action = #selector(revealUnreadableSmartFolder(_:))
             menu.addItem(reveal)
@@ -1172,6 +1260,10 @@ class SidebarView: NSView, FFRegionAware {
     }
 
     private func rebuildSmartFolders() {
+        guard sidebarHost == nil || MainWindowController.isRunningTests else {
+            syncSidebarModel()
+            return
+        }
         defer { syncSidebarModel() }
         smartFoldersStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let folders = smartFolderService.folders
@@ -1309,20 +1401,30 @@ class SidebarView: NSView, FFRegionAware {
 
     @objc private func renameSmartFolderMenu(_ sender: NSMenuItem) {
         guard let folder = smartFolder(for: sender.representedObject) else { return }
-        let alert = NSAlert()
-        alert.messageText = "重命名智能文件夹"
-        alert.informativeText = "为「\(folder.name)」输入新名称。"
-        alert.addButton(withTitle: "重命名")
-        alert.addButton(withTitle: "取消")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = folder.name
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
+        // Wave 4A · W4A-3.2：窗口级 L1 液态玻璃弹窗（内凹输入井 + 两枚胶囊钮）。
+        //
+        // 旧实现用 `NSAlert.accessoryView` 塞一个裸 NSTextField ——
+        // 那个输入框没有井、没有细边，在玻璃底上直接漂浮，与全仓控件风格断裂。
+        // 现在输入框坐进内凹井，与快捷键输入、新建文件名的观感统一。
         let service = smartFolderService
-        runSmartFolderAlert(alert) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
+        let currentName = folder.name
+        let draft = FFGlassDialogDraft()
+        draft.text = currentName
+        var model = FFGlassDialogModel(
+            title: "重命名智能文件夹",
+            message: "为「\(currentName)」输入新名称。",
+            iconSymbol: "pencil.circle.fill")
+        model.well = .text(draft.textBinding, placeholder: "名称")
+        model.buttons = [
+            .cancel { },
+            .primary("重命名") { },
+        ]
+        FFGlassDialogHost.present(model, scope: .window) { [weak self] index in
+            guard index == 1 else { return }
+            let newName = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !newName.isEmpty, newName != currentName else { return }
             do {
-                _ = try service.rename(folder, to: field.stringValue)
+                _ = try service.rename(folder, to: newName)
             } catch {
                 self?.presentSmartFolderError("无法重命名智能文件夹", error: error)
             }
@@ -1331,16 +1433,19 @@ class SidebarView: NSView, FFRegionAware {
 
     @objc private func deleteSmartFolderMenu(_ sender: NSMenuItem) {
         guard let folder = smartFolder(for: sender.representedObject) else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "删除「\(folder.name)」？"
-        alert.informativeText = "仅从侧栏移除这个智能文件夹，不会删除任何文件。"
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
-        alert.buttons.first?.hasDestructiveAction = true
+        // Wave 4A · W4A-3.2：窗口级 L1，破坏性操作走红色徽标 + 红色主钮。
         let service = smartFolderService
-        runSmartFolderAlert(alert) { response in
-            guard response == .alertFirstButtonReturn else { return }
+        var model = FFGlassDialogModel(
+            title: "删除「\(folder.name)」？",
+            message: "仅从侧栏移除这个智能文件夹，不会删除任何文件。",
+            iconSymbol: "trash.fill",
+            isDestructive: true)
+        model.buttons = [
+            .cancel { },
+            .destructive("删除") { },
+        ]
+        FFGlassDialogHost.present(model, scope: .window) { index in
+            guard index == 1 else { return }
             service.delete(folder)
         }
     }
@@ -1364,22 +1469,12 @@ class SidebarView: NSView, FFRegionAware {
         rebuildSmartFolders()
     }
 
-    private func runSmartFolderAlert(_ alert: NSAlert,
-                                     completion: @escaping (NSApplication.ModalResponse) -> Void) {
-        if let window {
-            alert.beginSheetModal(for: window, completionHandler: completion)
-        } else {
-            completion(alert.runModal())
-        }
-    }
-
     private func presentSmartFolderError(_ message: String, error: Error) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = message
-        alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "好")
-        runSmartFolderAlert(alert) { _ in }
+        // Wave 4A · W4A-2：侧栏智能文件夹的失败回执走窗口级 Toast。
+        FFGlassToast.show(kind: .error,
+                                        title: message,
+                                        message: error.localizedDescription,
+                                        scope: .window)
     }
 
     // 任务 F10-3: 设备区域已迁移至 MainWindowController，SidebarView 不再监听卷挂载/卸载通知（v0.6.6）
@@ -1530,6 +1625,8 @@ class SidebarView: NSView, FFRegionAware {
 
     /// N00 测试钩子：当前侧栏高亮行对应的路径（未高亮为 nil）。
     var sidebarSelectedPathForTesting: String? { sidebarModel.selectedPath }
+    var highlightedTagIdsForTesting: Set<String> { highlightedTagIds }
+    var sidebarTagsForTesting: [FFSidebarTagRow] { sidebarModel.tags }
     /// N00 测试钩子：收藏条数（验证「拖入目录才加收藏、拖入文件不加」）。
     var favoriteCountForTesting: Int { favoritesStore.items.count }
     /// N00 测试钩子：收藏里是否含某路径。
@@ -1556,12 +1653,14 @@ class SidebarView: NSView, FFRegionAware {
     }
 
     private func reloadFavorites(selecting favoriteID: String? = nil) {
-        favoritesOutlineView.reloadData()
-        // 分区为 group item，需显式展开才会显示子行
-        favoritesOutlineView.expandItem(nil, expandChildren: true)
-        favoritesOutlineView.explicitContentHeight = favoritesDataSource.contentHeight
-        if let favoriteID = favoriteID {
-            selectFavorite(id: favoriteID)
+        if sidebarHost == nil || MainWindowController.isRunningTests {
+            favoritesOutlineView.reloadData()
+            // 分区为 group item，需显式展开才会显示子行
+            favoritesOutlineView.expandItem(nil, expandChildren: true)
+            favoritesOutlineView.explicitContentHeight = favoritesDataSource.contentHeight
+            if let favoriteID = favoriteID {
+                selectFavorite(id: favoriteID)
+            }
         }
         syncSidebarModel()
     }
@@ -1617,6 +1716,30 @@ class SidebarView: NSView, FFRegionAware {
         refreshPlaces()
     }
 
+    @objc private func handleVolumeEjected(_ notification: Notification) {
+        handleVolumesChanged()
+    }
+
+    /// 统一推出出口：错误态弹窗给出具体中文原因，绝不静默吞错。
+    private func ejectVolume(atPath path: String) {
+        let volumeName = FFVolumeDisplayName.displayName(forPath: path)
+        FFVolumeEjectService.shared.ejectVolume(atPath: path) { [weak self] result in
+            switch result {
+            case .success:
+                FFDebug.log("[SIDEBAR] 已推出 path=\(path)")
+                self?.handleVolumesChanged()
+            case .failure(let error):
+                NSSound.beep()
+                FFDebug.log("[SIDEBAR] 推出失败 path=\(path) reason=\(error.userMessage)")
+                FFGlassDialogPresenter.shared.presentAlert(
+                    title: "无法推出「\(volumeName)」",
+                    message: error.userMessage,
+                    iconSymbol: "exclamationmark.triangle.fill",
+                    scope: .window)
+            }
+        }
+    }
+
     // MARK: - 位置分区（2026-10-18 #4）
 
     /// 后台加载设备列表，回调在主线程重建行（采集期间保留上次结果，不闪烁）
@@ -1627,6 +1750,10 @@ class SidebarView: NSView, FFRegionAware {
     }
 
     private func rebuildPlaceRows() {
+        guard sidebarHost == nil || MainWindowController.isRunningTests else {
+            syncSidebarModel()
+            return
+        }
         defer { syncSidebarModel() }
         placesRowsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for dev in placesDataSource.devices {
@@ -1674,15 +1801,20 @@ class SidebarView: NSView, FFRegionAware {
     @objc private func emptyTrashPlace(_ sender: Any?) {
         let trash = FFAliasHelper.trashPath
         guard let window else { NSSound.beep(); return }
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = "确定要永久清倒废纸篓中的所有项目吗？"
-        alert.informativeText = "此操作无法撤销。"
-        alert.addButton(withTitle: "取消")
-        let confirm = alert.addButton(withTitle: FFNaming.trashDisplayName == "废纸篓" ? "清倒废纸篓" : "清倒")
-        confirm.hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertSecondButtonReturn else { return }
+        // Wave 4A · W4A-3.2：窗口级 L1，破坏性主钮（红），默认焦点在取消。
+        _ = window
+        var model = FFGlassDialogModel(
+            title: "确定要永久清倒废纸篓中的所有项目吗？",
+            message: "此操作无法撤销。",
+            iconSymbol: "trash.slash.fill",
+            isDestructive: true)
+        model.buttons = [
+            .cancel { },
+            .destructive(FFNaming.trashDisplayName == "废纸篓" ? "清倒废纸篓" : "清倒") { },
+        ]
+        model.blocksScrimDismiss = true
+        FFGlassDialogHost.present(model, scope: .window) { [weak self] index in
+            guard index == 1 else { return }
             let names = (try? FileManager.default.contentsOfDirectory(atPath: trash)) ?? []
             DispatchQueue.global(qos: .userInitiated).async {
                 var failures: [String] = []
@@ -1699,13 +1831,20 @@ class SidebarView: NSView, FFRegionAware {
                                                 userInfo: ["paths": [trash]])
                 DispatchQueue.main.async {
                     guard let self, !failures.isEmpty, let window = self.window else { return }
-                    let failureAlert = NSAlert()
-                    failureAlert.messageText = "部分项目未能清倒"
-                    failureAlert.informativeText = "以下项目因权限或系统保护无法删除：\n"
-                        + failures.prefix(10).joined(separator: "\n")
-                    failureAlert.alertStyle = .warning
-                    failureAlert.addButton(withTitle: "好")
-                    failureAlert.beginSheetModal(for: window) { _ in }
+                    let detail = failures.prefix(10).joined(separator: "\n")
+                    FFGlassToast.show(
+                        kind: .warning,
+                        title: "部分项目未能清倒（\(failures.count) 项）",
+                        message: "因权限或系统保护无法删除",
+                        scope: .window,
+                        actionTitle: "查看详情"
+                    ) {
+                        FFGlassDialogPresenter.shared.presentAlert(
+                            title: "未能清倒的项目",
+                            message: detail,
+                            iconSymbol: "exclamationmark.triangle.fill",
+                            scope: .window)
+                    }
                 }
             }
         }
@@ -1713,10 +1852,7 @@ class SidebarView: NSView, FFRegionAware {
 
     @objc private func ejectPlace(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
-        if !NSWorkspace.shared.unmountAndEjectDevice(atPath: path) {
-            NSSound.beep()
-            FFDebug.log("[SIDEBAR] 推出失败 path=\(path)")
-        }
+        ejectVolume(atPath: path)
     }
 
     @objc private func handlePlaceRowClick(_ sender: NSClickGestureRecognizer) {
@@ -1742,13 +1878,26 @@ class SidebarView: NSView, FFRegionAware {
             // 没有窗口时（理论上不会发生）退化为只删侧栏条目，至少不让菜单失效
             tagsDataSource.removeTag(id: tagId)
             tagFlowView.updateTags(tagsDataSource.allTags())
+            syncSidebarModel()
             return
         }
         TagRemovalCoordinator.begin(tag: tag, in: hostWindow) { [weak self] _ in
             guard let self else { return }
             self.tagsDataSource.removeTag(id: tagId)
             self.tagFlowView.updateTags(self.tagsDataSource.allTags())
+            self.syncSidebarModel()
         }
+    }
+
+    /// Plan 10B-Fix · T4：磁盘快照落库 → 重载卷容量（后台采集，主线程只替换数据源）。
+    ///
+    /// 与底坞同源：两边都监听 `FFDiskSpaceProvider.didUpdateNotification`，
+    /// 因此「侧栏 64.0 GB / 底坞 65.6 GB」这种跨面板数字漂移在结构上不可能再出现。
+    @objc private func handleDiskSpaceSnapshotUpdated(_ note: Notification) {
+        // 只在真的已经显示过卷行后重读：首帧那轮由 `refreshPlaces()` 自己负责，
+        // 否则会与它撞成两次并发 `listVolumes`（Rust 侧会 spawn 两组 mount/df）。
+        guard !placesDataSource.devices.isEmpty else { return }
+        refreshPlaces()
     }
 
     /// 标签数据源刷新后更新标签流视图显示
@@ -1786,8 +1935,12 @@ class SidebarView: NSView, FFRegionAware {
             syncSidebarModel()
             tagFlowView.setHighlightedTagIds(Set(tagFilters.map(\.id)))
         } else if let tagFilter = notification.userInfo?["tagFilter"] as? Tag {
+            highlightedTagIds = [tagFilter.id]
+            syncSidebarModel()
             tagFlowView.setHighlightedTagIds([tagFilter.id])
         } else {
+            highlightedTagIds = []
+            syncSidebarModel()
             tagFlowView.setHighlightedTagIds([])
         }
     }
@@ -1816,6 +1969,7 @@ class SidebarView: NSView, FFRegionAware {
         FFCreateTagDialog.showCreateTagDialogAndSave(on: window) { [weak self] _ in
             guard let self = self else { return }
             self.tagFlowView.updateTags(self.tagsDataSource.allTags())
+            self.syncSidebarModel()
         }
     }
 
@@ -2050,10 +2204,30 @@ class SidebarDataSourceBase: NSObject, NSOutlineViewDataSource, NSOutlineViewDel
                 // 会卡住主线程布局；测试只关心布局与命中，不需要真实图标。
                 imageView.image = NSImage(named: NSImage.folderName)
             } else {
-                let workspaceIcon = NSWorkspace.shared.icon(forFile: fav.path)
+                // **W5-0.7**：**清零主线程同步 `NSWorkspace.shared.icon(forFile:)`**。
+                //
+                // 这条路径在慢外置盘 / 网络卷 / TCC 未授权位置上单次可达数十毫秒，
+                // 而它跑在侧栏**每一行**的 `configure` 里 —— 侧栏一展开就把主线程拖住。
+                // 现在：主线程只读内存缓存（纯查表），未命中先给 SF Symbol 兜底，
+                // 真图由后台队列回填后刷新该行。
                 let iconSide = SidebarMetrics.rowIconSize
-                workspaceIcon.size = NSSize(width: iconSide, height: iconSide)
-                imageView.image = workspaceIcon
+                if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: fav.path,
+                                                                            pointSize: iconSide) {
+                    imageView.image = cached
+                } else {
+                    // 未命中缓存：先给 SF Symbol 兜底（立即可见、无 I/O），后台回填真图。
+                    //
+                    // 回填不做 per-cell 路径校验：侧栏行是 `NSTableCellView` 复用，
+                    // 而每次 `configure` 都会重设 `imageView.image`（缓存命中路径），
+                    // 即使用户滚动复用了这一行，下一帧也会被正确图覆盖。
+                    // 反之若在这里加不可靠的身份判断，反而可能永远不替换。
+                    imageView.image = FFIcon.image(.folder, size: iconSide)
+                    ThumbnailManager.shared.fetchWorkspaceIcon(for: fav.path,
+                                                               pointSize: iconSide) { [weak imageView] image in
+                        guard let imageView, let image else { return }
+                        imageView.image = image
+                    }
+                }
             }
             imageView.contentTintColor = nil
 
@@ -2578,13 +2752,19 @@ class DeviceSidebarDataSource: SidebarDataSourceBase {
                     || fsType.lowercased().contains("nfs")
                     || fsType.lowercased().contains("afp")
 
+                let traits = FFSidebarDevicePolicy.traits(
+                    for: URL(fileURLWithPath: vol.path, isDirectory: true),
+                    isNetwork: isNetwork)
                 newDevices.append(DeviceItem(
                     name: volName,
                     path: vol.path,
-                    isRemovable: vol.isRemovable,
+                    isRemovable: traits.isRemovable,
                     isNetwork: isNetwork,
                     totalSize: totalSize,
-                    freeSize: freeSize
+                    freeSize: freeSize,
+                    isEjectable: traits.isEjectable,
+                    isInternal: traits.isInternal,
+                    isLocal: traits.isLocal
                 ))
                 newInfo[vol.path] = DeviceExtendedInfo(
                     fileSystemType: fsType,
@@ -2703,7 +2883,7 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
     var ffRegion: FFRegion { .panel }
     private var trackingArea: NSTrackingArea?
     private var hoverTimer: Timer?
-    private var popover: NSPopover?
+    private var popover: FFGlassPopoverPanel?
 
     private let iconView = NSImageView()
     private let nameField = NSTextField(labelWithString: "")
@@ -2889,7 +3069,7 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         // B9: 鼠标移出，取消定时器并隐藏气泡
         hoverTimer?.invalidate()
         hoverTimer = nil
-        popover?.performClose(nil)
+        popover?.dismiss()
     }
 
     // MARK: - Popover (悬停气泡)
@@ -2898,13 +3078,10 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
     private func showPopover() {
         guard let info = deviceInfo else { return }
         // 若已有气泡先关闭
-        popover?.performClose(nil)
+        popover?.dismiss()
 
-        let pop = NSPopover()
-        pop.behavior = .transient
-        pop.animates = true
-
-        let vc = NSViewController()
+        // W4B-2：无箭角液态玻璃浮层（16pt 连续圆角 + 6pt 间隙）。
+        // 旧 `.maxX` 边会在容量卡左侧画一个硬三角箭角。
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 130))
 
         let formatter = ByteCountFormatter()
@@ -2945,10 +3122,15 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
             textView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
         ])
 
-        vc.view = container
-        pop.contentViewController = vc
-        pop.show(relativeTo: self.bounds, of: self, preferredEdge: .maxX)
-        popover = pop
+        let panel = FFGlassPopoverPanel(content: AnyView(FFAppKitViewBox(view: container)),
+                                        size: NSSize(width: 240, height: 130))
+        let anchorRect = convert(bounds, to: nil)
+        let screenRect = window?.convertToScreen(anchorRect) ?? anchorRect
+        panel.onDismiss = { [weak self] in self?.popover = nil }
+        panel.show(anchoredTo: screenRect,
+                   side: .trailing,
+                   gap: FFGlassPopoverGeometry.gap(overDock: false))
+        popover = panel
     }
 
     /// cell 复用时清理资源
@@ -2956,7 +3138,7 @@ class DeviceCellView: NSTableCellView, FFRegionAware {
         super.prepareForReuse()
         hoverTimer?.invalidate()
         hoverTimer = nil
-        popover?.performClose(nil)
+        popover?.dismiss()
     }
 }
 

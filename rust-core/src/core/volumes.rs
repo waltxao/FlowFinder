@@ -125,6 +125,32 @@ pub struct VolumeHealth {
 
 pub struct VolumeManager;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(dead_code)]
+struct VolumeEjectAttributes {
+    removable: bool,
+    ejectable: bool,
+    internal: bool,
+}
+
+/// 统一卷可推出策略：行数据与 UI 按钮共用（网络卷可推出，根卷永不可推出）。
+fn is_ejectable_volume(is_removable: bool, is_ejectable: bool, is_network: bool, is_root_volume: bool) -> bool {
+    (is_removable || is_ejectable || is_network) && !is_root_volume
+}
+
+/// 解析 `diskutil info -plist` 的 Internal / Removable / Ejectable 字段。
+#[allow(dead_code)]
+fn parse_volume_attributes(bytes: &[u8]) -> Option<VolumeEjectAttributes> {
+    let value = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
+    let dict = value.as_dictionary()?;
+    let bool_value = |key: &str| dict.get(key).and_then(|v| v.as_boolean());
+    Some(VolumeEjectAttributes {
+        removable: bool_value("Removable")?,
+        ejectable: bool_value("Ejectable")?,
+        internal: bool_value("Internal").unwrap_or(false),
+    })
+}
+
 impl Default for VolumeManager {
     fn default() -> Self {
         VolumeManager::new()
@@ -256,6 +282,13 @@ impl VolumeManager {
             || fs_lower.contains("afp")
             || fs_lower.contains("webdav");
 
+        let is_root_volume = mount_point == "/";
+        // 不再把全部 /Volumes/* 盲标为可推出；本地卷的 Internal/Removable/Ejectable
+        // 真源由 Swift 侧 URLResourceKey 读取（FFSidebarDevicePolicy.traits(for:)）。
+        // Rust 只保留网络卷可推出，且根卷永不可推出。
+        let removable = false;
+        let ejectable = is_ejectable_volume(false, false, is_network, is_root_volume);
+
         Some(VolumeInfo {
             path: mount_point.to_string(),
             name,
@@ -263,8 +296,8 @@ impl VolumeManager {
             total_capacity: total,
             used_space: used,
             free_space: free,
-            is_removable: mount_point.starts_with("/Volumes"),
-            is_ejectable: mount_point.starts_with("/Volumes"),
+            is_removable: removable,
+            is_ejectable: ejectable,
             is_network,
             mount_point: mount_point.to_string(),
             filesystem,
@@ -750,5 +783,41 @@ mod tests {
         assert!(!health.path.is_empty());
         // Should have some status
         assert!(!health.overall_status.is_empty());
+    }
+
+    #[test]
+    fn test_volume_eject_policy_matches_swift_policy() {
+        assert!(!is_ejectable_volume(false, false, false, false));
+        assert!(!is_ejectable_volume(true, true, false, true));
+        assert!(!is_ejectable_volume(false, false, true, true));
+        assert!(is_ejectable_volume(false, true, false, false));
+        assert!(is_ejectable_volume(false, false, true, false));
+    }
+
+    #[test]
+    fn test_parse_diskutil_internal_volume_is_not_ejectable() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Internal</key><true/><key>Removable</key><false/><key>Ejectable</key><false/>
+</dict></plist>"#;
+        let attrs = parse_volume_attributes(xml).expect("plist parse");
+        assert!(attrs.internal);
+        assert!(!attrs.removable);
+        assert!(!attrs.ejectable);
+        assert!(!is_ejectable_volume(attrs.removable, attrs.ejectable, false, false));
+    }
+
+    #[test]
+    fn test_parse_diskutil_external_volume_is_ejectable() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Internal</key><false/><key>Removable</key><false/><key>Ejectable</key><true/>
+</dict></plist>"#;
+        let attrs = parse_volume_attributes(xml).expect("plist parse");
+        assert!(!attrs.internal);
+        assert!(attrs.ejectable);
+        assert!(is_ejectable_volume(attrs.removable, attrs.ejectable, false, false));
     }
 }

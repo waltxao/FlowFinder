@@ -74,59 +74,37 @@ final class FFDockVisibilityTests: XCTestCase {
         return controller
     }
 
-    /// R1/T3：底坞显隐的判据从「是否焦点」改成「这一侧的活动标签是不是文件」。
+    /// Wave 1：底坞是**全窗唯一**的一层，焦点卡决定它停在哪。
     ///
-    /// 旧口径的后果：点右侧工具卡时，左侧文件卡（非焦点）与右侧工具卡（非文件）
-    /// 同时被隐藏，整窗口底部空白。现在非焦点的文件卡照样保留底坞，只轻度降权。
-    func testDockShowsForEveryFilePaneNotOnlyFocusedOne() {
+    /// 旧口径按面板分「焦点侧 44pt / 非焦点侧 28pt 小药丸」，于是全窗同时存在两条底坞；
+    /// 现在非焦点卡根本没有底坞可画 —— 「两张底坞同时亮」在结构上不可能再出现。
+    @MainActor
+    func testWindowDockHostIsSingleAndUnclipped() {
         let controller = makeController()
         defer { controller.close() }
-        controller.activatePane(.left)
-
-        XCTAssertFalse(controller.leftDetailsBarForTesting?.isHidden ?? true)
-        XCTAssertFalse(controller.leftToolsHost.isHidden)
-        XCTAssertFalse(controller.rightDetailsBarForTesting?.isHidden ?? true,
-                       "右卡也是文件卡：非焦点同样保留 40pt 底坞")
-        XCTAssertFalse(controller.rightToolsHost.isHidden)
-        XCTAssertEqual(controller.leftDetailsBarForTesting?.alphaValue ?? 0, 1.0, accuracy: 0.001)
-        XCTAssertEqual(controller.rightDetailsBarForTesting?.alphaValue ?? 0, 0.88, accuracy: 0.001,
-                       "非焦点一侧只做轻度降权")
-
-        controller.activatePane(.right)
-        XCTAssertFalse(controller.leftDetailsBarForTesting?.isHidden ?? true)
-        XCTAssertFalse(controller.leftToolsHost.isHidden)
-        XCTAssertFalse(controller.rightDetailsBarForTesting?.isHidden ?? true)
-        XCTAssertFalse(controller.rightToolsHost.isHidden)
-        XCTAssertEqual(controller.rightDetailsBarForTesting?.alphaValue ?? 0, 1.0, accuracy: 0.001)
+        let host = controller.windowDockCoordinator.host
+        XCTAssertNotNil(host.superview, "窗口级底坞宿主必须已挂到内容视图")
+        XCTAssertTrue(host.superview === controller.window?.contentView,
+                      "宿主必须直接挂在窗口内容视图顶层")
+        XCTAssertFalse(host.clipsForTesting, "宿主不得裁切")
+        XCTAssertFalse(host.hostingClipsForTesting, "内容层不得裁切")
     }
 
-    /// v0.8.1 Task 2.1：底坞高度固定 40pt，单/双栏不再分档（只缩拉手与动作钮）。
-    func testDualAndSinglePaneShareCollapsedDockHeight40() {
-        let dual = makeController(single: false)
-        defer { dual.close() }
-        dual.applyDockCompactMode()
-        XCTAssertEqual(dual.leftDetailsBarForTesting?.currentHeight,
-                       FFDockLayoutContract.collapsedHeight)
-
-        let single = makeController(single: true)
-        defer { single.close() }
-        single.applyDockCompactMode()
-        XCTAssertEqual(single.leftDetailsBarForTesting?.currentHeight,
-                       FFDockLayoutContract.collapsedHeight)
-    }
-
-    func testToolTabHidesItsPaneDock() {
+    /// 宿主全窗只有一份：内容视图的直接子视图里不允许第二层底坞。
+    @MainActor
+    func testOnlyOneDockHostInWindow() {
         let controller = makeController()
         defer { controller.close() }
-        controller.activatePane(.left)
-        guard let store = controller.leftTabsStore else { return XCTFail("缺少标签") }
-        var tool = PaneTabSession(state: PaneState())
-        tool.content = .tool(.settings)
-        store.replaceAll([tool], activeIndex: 0)
-        controller.applyActiveTabContent(side: .left)
+        let hosts = (controller.window?.contentView?.subviews ?? [])
+            .filter { $0 is FFWindowDockOverlayHost }
+        XCTAssertEqual(hosts.count, 1, "窗口内容视图下必须恰好一个底坞宿主")
+    }
 
-        XCTAssertTrue(controller.leftDetailsBarForTesting?.isHidden ?? false)
-        XCTAssertTrue(controller.leftToolsHost.isHidden)
-        FFSettingsPaneHost.shared.detach()
+    /// v0.8.1：底坞高度契约收敛成单一 44pt，单/双栏不再分档。
+    func testDockHeightContractIsSingleValue() {
+        XCTAssertEqual(FFUnifiedDockMetrics.pillHeight, 44)
+        XCTAssertEqual(FFUnifiedDockMetrics.height(for: .focusedIdle), 44)
+        XCTAssertEqual(FFUnifiedDockMetrics.height(for: .focusedSelected), 44)
+        XCTAssertEqual(FFUnifiedDockMetrics.height(for: .filtering), 44)
     }
 }

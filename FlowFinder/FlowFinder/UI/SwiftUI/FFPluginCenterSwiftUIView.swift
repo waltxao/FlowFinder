@@ -11,6 +11,9 @@ import AppKit
 /// 3. 内置插件的开关是零重启即时生效的：切换后立刻广播，卡头 / 侧栏 / 起始页同时显隐。
 struct FFPluginCenterSwiftUIView: View {
 
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+
     /// 顶部三档筛选。
     private enum Segment: String, CaseIterable, Identifiable {
         case all, builtin, thirdParty
@@ -164,6 +167,31 @@ struct FFPluginCenterSwiftUIView: View {
         }
     }
 
+    /// P03：第三方扩展的搜索过滤。与内置同一个关键词（去首尾空白、忽略大小写），
+    /// 匹配清单名称 / id / 运行时显示名；被拒目录按目录名与拒绝原因匹配。
+    private var filteredThirdPartyPlugins: [FFValidatedPlugin] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return report.plugins }
+        return report.plugins.filter { plugin in
+            plugin.manifest.name.localizedCaseInsensitiveContains(trimmed)
+                || plugin.manifest.id.localizedCaseInsensitiveContains(trimmed)
+                || plugin.manifest.runtime.displayName.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    private var filteredThirdPartyRejections: [FFPluginRejection] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return report.rejections }
+        return report.rejections.filter { rejection in
+            rejection.directoryName.localizedCaseInsensitiveContains(trimmed)
+                || rejection.reason.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    private var hasThirdPartyKeyword: Bool {
+        !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var builtinSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader("官方内置",
@@ -200,9 +228,9 @@ struct FFPluginCenterSwiftUIView: View {
                             Text(item.name)
                                 .font(.system(size: 12.5, weight: .semibold))
                             Text("官方内置")
-                                .font(.system(size: 9.5, weight: .medium))
+                                .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 5)
+                                .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(
                                     Capsule(style: .continuous)
@@ -210,9 +238,9 @@ struct FFPluginCenterSwiftUIView: View {
                                 )
                             if !item.isEnabled {
                                 Text("已停用")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(Color(nsColor: FFDesign.Color.srgb(1.0, 0.58, 0.0, alpha: 1)))
-                                    .padding(.horizontal, 5)
+                                    .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
                                     .background(
                                         Capsule(style: .continuous)
@@ -228,11 +256,11 @@ struct FFPluginCenterSwiftUIView: View {
                         HStack(spacing: 6) {
                             // R07：挂载位改成微胶囊标签（旧实现是一行 10.5pt 灰字，读作正文）。
                             Text(item.mountHint)
-                                .font(.system(size: 9.5, weight: .medium))
+                                .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .fixedSize()
-                                .padding(.horizontal, 5)
+                                .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(
                                     Capsule(style: .continuous)
@@ -281,17 +309,24 @@ struct FFPluginCenterSwiftUIView: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader("第三方扩展",
                           detail: "把扩展文件夹放进上面的目录，点「重新扫描」即可。读不出来的会连原因一起列出来。")
-            if report.isEmpty {
+            if hasThirdPartyKeyword && filteredThirdPartyPlugins.isEmpty && filteredThirdPartyRejections.isEmpty {
+                // P03：搜索词非空且两列都无命中，不得回落到「还没有安装」空态误导用户。
+                Text("没有匹配的第三方扩展。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+                    .padding(.vertical, 10)
+                    .accessibilityIdentifier("pluginCenter.thirdParty.noMatch")
+            } else if report.isEmpty {
                 emptyState
             } else {
                 VStack(spacing: 8) {
-                    ForEach(report.plugins) { plugin in
+                    ForEach(filteredThirdPartyPlugins) { plugin in
                         thirdPartyRow(title: plugin.manifest.name,
                                       detail: "\(plugin.manifest.id) · v\(plugin.manifest.version)",
                                       note: plugin.manifest.runtime.displayName,
                                       isRejected: false)
                     }
-                    ForEach(report.rejections) { rejection in
+                    ForEach(filteredThirdPartyRejections) { rejection in
                         thirdPartyRow(title: rejection.directoryName,
                                       detail: "未通过校验",
                                       note: rejection.reason,
@@ -307,7 +342,8 @@ struct FFPluginCenterSwiftUIView: View {
     private var emptyState: some View {
         FFCardGlassSubcard {
             VStack(spacing: 10) {
-                Image(systemName: "puzzlepiece.extension")
+                // Plan 10C-R3 · A4：插件中心统一叠层图标。
+                Image(systemName: "square.3.layers.3d")
                     .font(.system(size: 26, weight: .light))
                     .foregroundStyle(.tertiary)
                 Text("还没有安装第三方扩展")
@@ -342,7 +378,7 @@ struct FFPluginCenterSwiftUIView: View {
     private func thirdPartyRow(title: String, detail: String, note: String, isRejected: Bool) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Circle()
-                .fill(isRejected ? Color.orange : Color(nsColor: FFAccent.current))
+                .fill(isRejected ? Color.orange : Color(nsColor: accentStore.color))
                 .frame(width: 6, height: 6)
                 .padding(.top, 6)
             VStack(alignment: .leading, spacing: 3) {
@@ -354,7 +390,7 @@ struct FFPluginCenterSwiftUIView: View {
                 if !note.isEmpty {
                     Text(note)
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -377,8 +413,8 @@ struct FFPluginCenterSwiftUIView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             Text(detail)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -386,23 +422,30 @@ struct FFPluginCenterSwiftUIView: View {
     /// 彩色圆角图标：内置插件靠颜色 + 符号区分，不用 Emoji。
     private func pluginGlyph(symbol: String, token: String) -> some View {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Self.tint(for: token).opacity(0.18))
+            .fill(tint(for: token).opacity(0.18))
             .frame(width: 30, height: 30)
             .overlay(
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Self.tint(for: token))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint(for: token))
             )
     }
 
-    static func tint(for token: String) -> Color {
+    /// 插件语义色。`default` 分支回到**响应式**强调色 —— 静态方法读不到
+    /// `accentStore`，所以这里改由调用方显式传入（见 `tint(for:accent:)`）。
+    func tint(for token: String) -> Color {
+        Self.tint(for: token, accent: accentStore.color)
+    }
+
+    /// 纯函数版（无响应式依赖），供不需要重算的场景与单测使用。
+    static func tint(for token: String, accent: NSColor) -> Color {
         switch token {
         case "teal": return Color(red: 0.16, green: 0.60, blue: 0.60)
         case "indigo": return Color(red: 0.35, green: 0.38, blue: 0.85)
         case "orange": return Color(red: 0.90, green: 0.52, blue: 0.16)
         case "blue": return Color(red: 0.20, green: 0.50, blue: 0.92)
         case "purple": return Color(red: 0.62, green: 0.35, blue: 0.86)
-        default: return Color(nsColor: FFAccent.current)
+        default: return Color(nsColor: accent)
         }
     }
 
@@ -410,8 +453,14 @@ struct FFPluginCenterSwiftUIView: View {
 
     private func rescan() {
         let manager = FFPluginHostManager.shared
-        report = manager.scan()
-        rootPath = manager.root.path
+        Task.detached(priority: .userInitiated) {
+            let scanned = manager.scan()
+            let scannedRoot = manager.root.path
+            await MainActor.run {
+                report = scanned
+                rootPath = scannedRoot
+            }
+        }
     }
 
     private func revealFolder() {
@@ -445,6 +494,9 @@ extension FFPluginRejection: Identifiable {
 /// 开态读作浅灰粉、与关态亮度几乎相同 —— 用户看不出这个插件到底开没开。
 /// 手绘一层实心胶囊后，开/关两态的亮度差 ≥ 3:1，浅色玻璃上也一眼可辨。
 struct FFAccentCapsuleSwitch: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let isOn: Bool
     var onChange: (Bool) -> Void
 
@@ -458,7 +510,7 @@ struct FFAccentCapsuleSwitch: View {
             onChange(!isOn)
         } label: {
             Capsule(style: .continuous)
-                .fill(isOn ? Color(nsColor: FFAccent.current)
+                .fill(isOn ? Color(nsColor: accentStore.color)
                             : Color.primary.opacity(0.16))
                 .frame(width: Self.width, height: Self.height)
                 .overlay(

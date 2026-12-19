@@ -1,21 +1,60 @@
 import SwiftUI
 import AppKit
+import Defaults
 
 /// T09 · 侧栏 SwiftUI 视图（绞杀者薄壳的「皮」）。
 ///
 /// 视觉口径（用户 2026-11-27 裁定，逐条对应）：
-/// ① 独立 14pt 圆角悬浮玻璃卡 —— 卡与窗口边缘留 8pt 呼吸带，不贴边；
+/// ① 独立 14pt 圆角悬浮玻璃卡 —— Plan 10C-R2 · T1 起**铺满侧栏列**：
+///    12pt 的窗口呼吸带由窗口层（mainSplitView 约束）提供，
+///    右侧 10pt 缝由舞台 leading 约束提供，本视图不再自己缩进（见 FFSidebarMetrics）。
 /// ② 无紫色大标题 —— 品牌区整块删除，首个分区直接起；
 /// ③ 标签改为 7pt 彩色圆点 + 干净文字 —— 彻底去掉实心彩底药丸；
 /// ④ Drop Stack 用柔和玻璃虚线框 —— 去掉原来的硬白实线框。
 ///
 /// 布局真源是 `FFSidebarLayout`：本视图只按它给的 rect 摆放，命中层读同一份，
 /// 因此「看得见的行」与「点得中的区域」逐像素重合。
+/// **W9B-4.3**：分区布局变化回调的持有盒。
+///
+/// 为什么需要盒子：`FFSidebarHostingView.init` 里 `super.init` 之前不能捕获 `self`，
+/// 而回调又必须在 `super.init` 之后才能安全指向宿主 —— 用一个 class 盒子做中转，
+/// 宿主先建盒、`super.init` 后再填 `onChange`，视图只持盒不持宿主。
+final class FFSidebarSectionLayoutBox {
+    var onChange: (() -> Void)?
+    init() {}
+}
+
 struct FFSidebarSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     @ObservedObject var model: FFSidebarViewModel
-    /// 宿主高度：把 AppKit 的左下原点 rect 翻成 SwiftUI 的左上原点。
-    let hostHeight: CGFloat
-    let layout: FFSidebarLayout
+    /// **W7-6**：分区折叠/隐藏态（与 `Defaults` 双向同步；`FFSidebarLayout.compute` 读同一份）。
+    @Default(.sidebarCollapsedSections) private var collapsedSectionRaw: [String]
+    @Default(.sidebarHiddenSections) private var hiddenSectionRaw: [String]
+    @State private var collapsedSections: Set<String> = []
+    @State private var hiddenSections: Set<String> = []
+    /// **W9B-4.3**：分区折叠/隐藏后通知宿主重算布局（由 `FFSidebarHostingView` 注入的盒子）。
+    var sectionLayoutBox: FFSidebarSectionLayoutBox?
+
+    /// **W9B-4.3**：分区布局变化回调（宿主经 `sectionLayoutBox` 注入；此别名便于外部直接赋值）。
+    var onSectionLayoutChanged: (() -> Void)? {
+        get { sectionLayoutBox?.onChange }
+        set { sectionLayoutBox?.onChange = newValue }
+    }
+
+    /// 便捷触发（盒子为空时静默跳过）。
+    private func notifySectionLayoutChanged() {
+        onSectionLayoutChanged?()
+    }
+    /// Plan 10C-R3 · D1：宿主高度与几何快照都改读模型 — 构造入参已删除。
+    ///
+    /// 旧实现是 `let hostHeight: CGFloat` / `let layout: FFSidebarLayout` 两个值型入参，
+    /// 于是「高度或几何变了」只能靠宿主重灌整棵 rootView 送进去，在 `layout()` 同步栈里
+    /// 触发 `_postWindowNeedsUpdateConstraints` 崩掉。现在两个都是 `@Published`，
+    /// 宿主只写模型，SwiftUI 自己 diff。
+    private var hostHeight: CGFloat { model.hostHeight }
+    private var layout: FFSidebarLayout { model.layout }
     /// G03：行图标与墨迹色要按外观选（深色下不能沿用浅色墨），因此显式读环境。
     @Environment(\.colorScheme) private var colorScheme
 
@@ -25,6 +64,11 @@ struct FFSidebarSwiftUIView: View {
             contentLayer
             dropStackLayer
         }
+        // Plan 10C-R2 · T1.1：`outerInset == 0` 后 `cardFrame` 铺满整列，
+        // 本式仍保持「宿主宽 = cardFrame.maxX + outerInset」的原语义
+        // （= size.width），这样以后若再把 outerInset 调回非零也不会突然裁掉卡片。
+        // **W9B-4.3**：启动即从 `Defaults` 同步折叠/隐藏态（与宿主读同一份持久化键）。
+        .onAppear { syncSectionsFromDefaults() }
         .frame(width: layout.cardFrame.maxX + FFSidebarMetrics.outerInset,
                height: hostHeight,
                alignment: .topLeading)
@@ -75,8 +119,10 @@ struct FFSidebarSwiftUIView: View {
             // 现在两层宿主都显式 `masksToBounds = false`（见 FFSidebarHostingView.init），
             // 投影可以溢出到侧栏与工作区之间的呼吸带里完整衰减。
             // 半径 14 → 12 只是让阴影更收敛一点（与右侧卡片同档），不是为规避裁切。
-            .shadow(color: Color.black.opacity(isDark ? 0.46 : 0.13),
-                    radius: 12, x: 0, y: 4)
+            //
+            // Plan 10B-Fix · T2：改走全仓唯一 4 级海拔的 **L1 静态面板** —— 色温、半径、
+            // 向下偏移都来自 `FFCardOptics.Elevation.panel`，不再手写纯黑。
+            .ffElevationShadow(.panel, isDark: isDark)
             .frame(width: layout.cardFrame.width, height: layout.cardFrame.height)
             .position(point(layout.cardFrame))
     }
@@ -126,7 +172,7 @@ struct FFSidebarSwiftUIView: View {
             // H05：收藏区行间插入线 —— 拖到两行接缝时在这里画一条 2pt 主色线。
             if let line = favoriteInsertionLine() {
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(Color(nsColor: FFAccent.current))
+                    .fill(Color(nsColor: accentStore.color))
                     .frame(width: line.width, height: 2)
                     .position(x: line.midX, y: hostHeight - line.midY)
                     .allowsHitTesting(false)
@@ -196,79 +242,193 @@ struct FFSidebarSwiftUIView: View {
         .frame(height: FFSidebarMetrics.dropStackCompactHeight - 12)
     }
 
-    /// 展开态：标题 + 项数 + 前三条文件名。
+    /// 展开态（88pt）：**三层微旋转扇形缩略图叠卡** + 主文案 + 数量角标 + 展开入口。
+    ///
+    /// **W7-7**：旧实现是「标题 + 最多三行文件名」的纯文字列表 ——
+    /// 在 88pt 里读起来像一个小型日志框，完全没有「我暂存了几个东西」的视觉直觉。
+    /// 现在左侧是真实缩略图叠卡（−5° / 0° / +5°），右侧是「首项名 等 N 个项目」。
     private var expandedDropStack: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "tray.and.arrow.down")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.78))
-                Text("暂存篮")
+        HStack(spacing: 10) {
+            fanStackView
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.dropStackPrimaryText)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.primary)
-                Spacer(minLength: 4)
-                Text(model.dropStackCount == 0 ? "" : "\(model.dropStackCount)")
-                    .font(.system(size: 10, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            if model.dropStackNames.isEmpty {
-                Text("拖入暂存，右键批量迁出")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(2)
-            } else {
-                ForEach(model.dropStackNames.prefix(3), id: \.self) { name in
-                    HStack(spacing: 5) {
-                        Image(systemName: "doc")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
-                        Text(name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 4) {
+                    if model.dropStackMissingCount > 0 {
+                        Text("\(model.dropStackMissingCount) 项已失效")
                             .font(.system(size: 10))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .foregroundStyle(Color(nsColor: FFDesign.Color.srgb(1, 59.0 / 255.0, 48.0 / 255.0)))
+                    } else {
+                        Text("点击展开暂存篮")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
                     }
                 }
+                .lineLimit(1)
+                Spacer(minLength: 0)
             }
             Spacer(minLength: 0)
+            // 数量角标 + 展开箭头（提示这里可点）。
+            HStack(spacing: 3) {
+                Text("\(model.dropStackCount)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
         }
+        .frame(maxHeight: .infinity, alignment: .center)
+        .contentShape(Rectangle())
+        .onTapGesture { model.onOpenDropStackPopover?() }
+        .help("展开暂存篮")
+        .accessibilityIdentifier("sidebar.dropStack.expanded")
+    }
+
+    /// 三层扇形叠卡：最多取前 3 项，旋转 −5° / 0° / +5° 交错。
+    ///
+    /// 缩略图走异步缓存（`ThumbnailManager.cachedWorkspaceIcon`），**严禁**同步
+    /// `NSWorkspace.shared.icon` —— 侧栏每帧重算时那会直接卡住主线程。
+    private var fanStackView: some View {
+        ZStack {
+            ForEach(Array(model.dropStackNames.prefix(3).enumerated()), id: \.offset) { index, _ in
+                let angle = Double(index - 1) * 5.0   // −5 / 0 / +5
+                let itemPath = model.dropStackPaths.indices.contains(index) ? model.dropStackPaths[index] : nil
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(index == 1 ? 0.14 : 0.09))
+                    .overlay {
+                        if let itemPath {
+                            FFAsyncIconView(path: itemPath, size: 22)
+                        } else {
+                            // ≤12pt 图标按仓库字重契约必须是 `.semibold`（`medium` 只用于 14–16pt）。
+                            Image(systemName: "doc")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10),
+                                          lineWidth: FFGlassMetrics.hairlineWidth)
+                    )
+                    .frame(width: 30, height: 34)
+                    .rotationEffect(.degrees(angle))
+                    .offset(x: CGFloat(index) * 7 - 7, y: CGFloat(abs(index - 1)) * 2)
+                    .zIndex(index == 1 ? 1 : 0)
+            }
+        }
+        .frame(width: 44, height: 38)
+        .accessibilityHidden(true)
     }
 
     // MARK: - 行视图
 
     private func sectionHeader(title: String) -> some View {
-        HStack(spacing: 4) {
+        // **W7-6**：分区标题行 = 折叠箭头 + 标题 +（标签/智能文件夹的）+ 钮。
+        //
+        // 折叠态持久化在 `Defaults[.sidebarCollapsedSections]`（`FFSidebarLayout.compute`
+        // 早已按它把行高归零，这里只是把**入口**接上 —— 之前只有数据层没有 UI）。
+        let sectionID = Self.sectionID(forTitle: title)
+        let isCollapsed = collapsedSections.contains(sectionID)
+        return HStack(spacing: 4) {
+            // 10pt chevron：展开朝下、折叠朝右（`rotationEffect` 平滑过渡）。
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                .frame(width: 12, height: 12)
+                .animation(.smooth(duration: 0.18), value: isCollapsed)
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 0)
             // E04：标签与智能文件夹分区标题右侧的 + 新建钮（18×18 命中区）。
-            if title == "标签" || title == "智能文件夹" {
+            // **W7-6**：「位置」分区尾 `+` → 连接服务器；标签/智能文件夹各自新建。
+            if title == "标签" || title == "智能文件夹" || title == "位置" {
                 addButton(for: title)
             }
         }
         .padding(.trailing, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { toggleSection(sectionID) }
+        // **W7-6**：右键支持「隐藏此分组」，与设置卡开关共用同一份真源。
+        .contextMenu {
+            Button("隐藏此分组") { hideSection(sectionID) }
+            Button("自定义侧边栏分区…") { model.onCustomizeSidebarSections?() }
+        }
+    }
+
+    /// 分区标题 → 持久化标识（与 `FFSidebarLayout.compute` 的 key 逐字一致）。
+    static func sectionID(forTitle title: String) -> String {
+        switch title {
+        case "个人收藏": return "favorites"
+        case "位置": return "places"
+        case "标签": return "tags"
+        case "智能文件夹": return "smartFolders"
+        default: return title
+        }
+    }
+
+    private func toggleSection(_ id: String) {
+        var current = Defaults[.sidebarCollapsedSections]
+        if let index = current.firstIndex(of: id) { current.remove(at: index) } else { current.append(id) }
+        Defaults[.sidebarCollapsedSections] = current
+        collapsedSections = Set(current)
+        collapsedSectionRaw = current
+        // **W9B-4.3**：立刻通知宿主重算布局（否则点击分区头要等下一次窗口事件才收起）。
+        notifySectionLayoutChanged()
+    }
+
+    /// **W9B-4.3**：从 `Defaults` 同步折叠/隐藏态（`.onAppear` 用）。
+    ///
+    /// 旧实现只在 `toggleSection` 里写 `@State`，从不从持久化读回 —— 重启应用后
+    /// 折叠态「还在 `Defaults` 里、但侧栏是展开的」，点一下反而把它再折一次。
+    func syncSectionsFromDefaults() {
+        collapsedSections = Set(Defaults[.sidebarCollapsedSections])
+        hiddenSections = Set(Defaults[.sidebarHiddenSections])
+    }
+
+    private func hideSection(_ id: String) {
+        var current = Defaults[.sidebarHiddenSections]
+        if !current.contains(id) { current.append(id) }
+        Defaults[.sidebarHiddenSections] = current
+        hiddenSections = Set(current)
+        hiddenSectionRaw = current
+        // **W9B-4.3**：立刻通知宿主重算布局（隐藏分区即刻消失）。
+        notifySectionLayoutChanged()
     }
 
     @ViewBuilder
     private func addButton(for title: String) -> some View {
         Button {
-            if title == "标签" { model.onAddTag?() } else { model.onAddSmartFolder?() }
+            switch title {
+            case "标签": model.onAddTag?()
+            case "位置": model.onAddServer?()
+            default: model.onAddSmartFolder?()
+            }
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 18, height: 18)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(title == "标签" ? "新建标签" : "新建智能文件夹")
+        .help(title == "标签" ? "新建标签" : (title == "位置" ? "连接服务器…" : "新建智能文件夹"))
     }
 
     private func favoriteRow(_ row: FFSidebarFavoriteRow) -> some View {
         HStack(spacing: 8) {
-            rowIcon(path: row.path, isDirectory: true)
+            // Plan 10B-Fix · T4：「个人收藏」分区跟随主题色（Finder 的收藏是彩色图标）。
+            rowIcon(path: row.path, isDirectory: true, accented: true)
+                // Wave 4C · W4C-9 #7：**失效收藏的图标必须与文字同步降暗**。
+                // 旧实现只把文字置 `.tertiary`，图标仍是满亮度亮蓝 ——
+                // 真机上「离线卷目录」读起来像「可用但文字很淡」，语义反了。
+                .opacity(row.isMissing ? 0.35 : 1.0)
             Text(row.name)
                 .font(.system(size: 12, weight: isSelected(path: row.path) ? .medium : .regular))
                 .foregroundStyle(row.isMissing ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
@@ -313,7 +473,7 @@ struct FFSidebarSwiftUIView: View {
                             RoundedRectangle(cornerRadius: Self.capacityBarRadius, style: .continuous)
                                 .fill(Color.primary.opacity(0.10))
                             RoundedRectangle(cornerRadius: Self.capacityBarRadius, style: .continuous)
-                                .fill(Self.capacityBarColor(usedFraction: row.usedFraction))
+                                .fill(capacityBarColor(usedFraction: row.usedFraction))
                                 .frame(width: max(2, geo.size.width * row.usedFraction))
                         }
                     }
@@ -323,6 +483,22 @@ struct FFSidebarSwiftUIView: View {
                 }
             }
             Spacer(minLength: 0)
+            // **W7-6**：外置卷 / DMG 行尾 `eject.fill` 安全推出钮（18×18 命中区）。
+            // 点击只做推出、不触发整行导航 —— 由 `FFSidebarHostingView.hitTest` 放行到 SwiftUI。
+            // 可移除（U 盘/SD）或可弹出（外接 SSD/雷电盘/网络卷），且非系统根卷。
+            if row.canEject {
+                Button {
+                    model.onEjectVolume?(row.path)
+                } label: {
+                    Image(systemName: "eject.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("安全推出「\(row.name)」")
+            }
         }
         // S04（2026-12-04，Plan 06）：选中胶囊必须吃满整行高度。
         // 旧写法只有 .padding(.horizontal, 6) 且不带 maxHeight —— rowHighlight 只贴着
@@ -344,16 +520,27 @@ struct FFSidebarSwiftUIView: View {
     /// 剩余不足 15%（已用 > 85%）转暖橙——满盘是唯一需要用户立刻行动的信号。
     static let capacityWarningThreshold: Double = 0.85
 
-    static func capacityBarColor(usedFraction: Double) -> Color {
-        if usedFraction > capacityWarningThreshold {
+    /// 容量条颜色：正常走**响应式**强调色，满盘转暖橙。
+    ///
+    /// Plan 10C · T1：这个方法必须是实例方法 —— 强调色的唯一真源是
+    /// `accentStore`（`@ObservedObject`），静态方法里读不到实例属性，
+    /// 而退回静态 `FFAccent.current` 正是「切色后磁盘条停在旧黄」的根因。
+    func capacityBarColor(usedFraction: Double) -> Color {
+        if usedFraction > Self.capacityWarningThreshold {
             return Color(nsColor: FFDesign.Color.srgb(1.0, 0.584, 0.0))
         }
-        return Color(nsColor: FFAccent.current).opacity(0.75)
+        return Color(nsColor: accentStore.color).opacity(0.75)
     }
 
     /// 标签行：7pt 彩色圆点 + 干净文字 + 右侧计数。**没有实心彩底药丸**。
     private func tagRow(_ row: FFSidebarTagRow) -> some View {
-        HStack(spacing: 7) {
+        // Wave 4C · W4C-9 #5：**标签行文字必须与其它三类分区像素级齐平**。
+        //
+        // 旧写法 `HStack(spacing: 7)` + 7pt 圆点 → 前导占位 7 + 7 = 14pt，
+        // 而「个人收藏 / 位置 / 智能文件夹」用 `HStack(spacing: 8)` + 16pt 图标
+        // → 24pt。于是标签文字整体**左偏 10pt**，真机上一眼就能看出没对齐。
+        // 现在把圆点包进 16×16 居中框 + 8pt 间距 = 24pt，与其它三类同一条垂直线。
+        HStack(spacing: 8) {
             Circle()
                 .fill(tagColor(row.colorHex))
                 .frame(width: FFSidebarMetrics.tagDotSize, height: FFSidebarMetrics.tagDotSize)
@@ -361,6 +548,7 @@ struct FFSidebarSwiftUIView: View {
                     Circle().strokeBorder(Color.primary.opacity(row.colorHex.isEmpty ? 0.30 : 0),
                                           lineWidth: FFGlassMetrics.hairlineWidth)
                 )
+                .frame(width: 16, height: 16, alignment: .center)
             Text(row.name)
                 .font(.system(size: 12, weight: row.isFiltered ? .semibold : .regular))
                 .foregroundStyle(.primary)
@@ -389,7 +577,7 @@ struct FFSidebarSwiftUIView: View {
     private func smartFolderRow(_ row: FFSidebarSmartFolderRow) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(row.isReadable ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                 .frame(width: 16, height: 16)
             Text(row.isReadable ? row.name : "\(row.name)（无法读取）")
@@ -427,10 +615,10 @@ struct FFSidebarSwiftUIView: View {
         ZStack {
             if isSelected(path: path) {
                 RoundedRectangle(cornerRadius: FFGlassMetrics.rowRadius, style: .continuous)
-                    .fill(Color(nsColor: FFAccent.current).opacity(0.16))
+                    .fill(Color(nsColor: accentStore.color).opacity(0.16))
             } else if model.pressedRowID == path {
                 RoundedRectangle(cornerRadius: FFGlassMetrics.rowRadius, style: .continuous)
-                    .fill(Color(nsColor: FFAccent.current).opacity(0.09))
+                    .fill(Color(nsColor: accentStore.color).opacity(0.09))
             } else if model.hoveredRowID == path {
                 RoundedRectangle(cornerRadius: FFGlassMetrics.rowRadius, style: .continuous)
                     .fill(Color.primary.opacity(0.05))
@@ -440,7 +628,7 @@ struct FFSidebarSwiftUIView: View {
             // F04：拖文件悬停落点 —— 1.5pt 主色圆角边框。
             if model.dropTargetRowID == path {
                 RoundedRectangle(cornerRadius: FFGlassMetrics.rowRadius, style: .continuous)
-                    .strokeBorder(Color(nsColor: FFAccent.current).opacity(0.85), lineWidth: 1.5)
+                    .strokeBorder(Color(nsColor: accentStore.color).opacity(0.85), lineWidth: 1.5)
             }
         }
     }
@@ -459,10 +647,24 @@ struct FFSidebarSwiftUIView: View {
     ///
     /// G03 第二半仍保留：外接卷未挂载 / 网络卷离线 / TCC 拒绝时，回退到
     /// internaldrive / externaldrive / server.rack，不再出现虚线小方框。
+    /// Plan 10B-Fix · T4：着色分两档。
+    ///
+    /// - `accented == true`（**个人收藏**分区）：走 `accentStore.readableForeground()`，
+    ///   跟随用户选的强调色。浅色下黄色 `#FFD60A` 直接画在近白卡面上只有约 1.4:1，
+    ///   所以必须先压暗到 ≥4.5:1（readableForeground 就是干这个的），否则整列图标糊成亮黄。
+    /// - `accented == false`（**位置**分区：磁盘卷 / 网络卷 / 废纸篓）：保持
+    ///   `FFStandardLocationIcon.resolvedColor(isDark:)` 的中性灰 —— 卷是系统对象，
+    ///   染成主题色会与「我的收藏」混成同一类，用户分不清哪些是盘、哪些是常用目录。
     @ViewBuilder
-    private func rowIcon(path: String, isDirectory: Bool, isNetwork: Bool = false) -> some View {
+    private func rowIcon(path: String,
+                         isDirectory: Bool,
+                         isNetwork: Bool = false,
+                         accented: Bool = false) -> some View {
         let isDark = colorScheme == .dark
-        if let standard = FFStandardLocationIcon.icon(forPath: path, side: 16, isDark: isDark) {
+        let ink = accented ? accentStore.readableForeground() : FFStandardLocationIcon.resolvedColor(isDark: isDark)
+        if let standard = accented
+            ? FFStandardLocationIcon.tintedIcon(forPath: path, side: 16, isDark: isDark, tint: ink)
+            : FFStandardLocationIcon.icon(forPath: path, side: 16, isDark: isDark) {
             Image(nsImage: standard)
                 .resizable()
                 .interpolation(.high)
@@ -471,10 +673,22 @@ struct FFSidebarSwiftUIView: View {
             let symbol = Self.unifiedSymbol(isDirectory: isDirectory,
                                             isNetwork: isNetwork,
                                             path: path)
-            if let image = FFIconInk.matchedToFolder(
+            // P1-12：挂载卷 / 外接盘条目优先用 workspaceIcon(for:) 拿真实磁盘图标。
+            // 旧顺序先问 `FFIconInk.matchedToFolder` —— 它对任何合法 SF Symbol 都返回非空绘制图，
+            // 于是后面的 `else if let fallback = workspaceIcon` 成为永远不可达的死代码，
+            // 外接盘永远显示通用灰符号。现在卷根（非网络卷）先取真实图标：命中缓存当即显示；
+            // 未命中时 workspaceIcon 会触发异步回填并返回 nil，此时才回落到符号图标，
+            // 回填完成后 model.markIconReady 触发重绘，下一帧即换成真实磁盘图标。
+            let prefersWorkspaceIcon = isDirectory && !isNetwork && Self.isVolumeRoot(path)
+            if prefersWorkspaceIcon, let realIcon = workspaceIcon(for: path) {
+                Image(nsImage: realIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 16, height: 16)
+            } else if let image = FFIconInk.matchedToFolder(
                 symbolName: symbol,
                 side: 16,
-                color: FFStandardLocationIcon.resolvedColor(isDark: isDark)
+                color: ink
             ) {
                 Image(nsImage: image)
                     .resizable()
@@ -486,11 +700,13 @@ struct FFSidebarSwiftUIView: View {
                     .interpolation(.high)
                     .frame(width: 16, height: 16)
             } else {
+                // Plan 10B-Fix · T4：15pt 属 14–16pt 档 → .medium。
                 Image(systemName: symbol)
                     .resizable()
                     .scaledToFit()
+                    .fontWeight(.medium)
                     .frame(width: 15, height: 15)
-                    .foregroundStyle(Color(nsColor: FFStandardLocationIcon.resolvedColor(isDark: isDark)))
+                    .foregroundStyle(Color(nsColor: ink))
             }
         }
     }
@@ -532,8 +748,30 @@ struct FFSidebarSwiftUIView: View {
         guard ProcessInfo.processInfo.environment["FF_SKIP_SIDEBAR_ICONS"] != "1" else {
             return NSImage(named: NSImage.folderName)
         }
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        return FFSidebarIconSanity.isUsable(icon) ? icon : nil
+        // Wave 2 · W2-B2：**只查缓存**，绝不在 SwiftUI body 里做同步 LaunchServices 查询。
+        //
+        // 这条判据（`FFSidebarIconSanity.isUsable`）本身要保留 —— 它拦的是
+        // 「未挂载卷返回一张几乎空白的细线占位图」，那是真实缺陷。
+        // 但「取图」这一步必须异步：侧栏一次性有几十行，同步取一次就是几十次查询。
+        // 未命中返回 nil → 调用方回落到符号图标，随后 `task` 里的回填会把真图换上来。
+        guard let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: 16) else {
+            requestSidebarIcon(for: path)
+            return nil
+        }
+        return FFSidebarIconSanity.isUsable(cached) ? cached : nil
+    }
+
+    /// 侧栏工作区图标的异步回填（命中缓存时 `workspaceIcon` 已直接返回，这里只在未命中时跑）。
+    private func requestSidebarIcon(for path: String) {
+        ThumbnailManager.shared.fetchWorkspaceIcon(for: path, pointSize: 16) { icon in
+            guard let icon, FFSidebarIconSanity.isUsable(icon) else { return }
+            // 批次 4（2026-12-18）：图标拿到后必须触发行刷新。
+            // 旧实现只写缓存、指望 body 自己重算 —— 但 SwiftUI 不会因为静态缓存变了就重绘，
+            // 于是外接盘 / 自定义文件夹会永远停在占位图标上。
+            DispatchQueue.main.async {
+                model.markIconReady(path: path)
+            }
+        }
     }
 
     /// 回退符号：单一真源在 `FFStandardLocationIcon.fallbackSymbol(forPath:isDirectory:)`，

@@ -83,7 +83,7 @@ extension MainWindowController {
                 context.duration = FFR1HeroMetrics.transitionDuration
                 context.allowsImplicitAnimation = true
                 height.constant = target
-                header.superview?.layoutSubtreeIfNeeded()
+                header.superview?.needsLayout = true
             }
         } else {
             height.constant = target

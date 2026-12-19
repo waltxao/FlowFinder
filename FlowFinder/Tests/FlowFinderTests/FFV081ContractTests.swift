@@ -15,7 +15,8 @@ final class FFV081ContractTests: XCTestCase {
         XCTAssertEqual(FFDeckLayoutMath.sidebarAutoCollapseWidth, 680)
         XCTAssertEqual(FFDeckLayoutMath.pillCompactWindowWidth, 860)
         XCTAssertEqual(FFDeckLayoutMath.narrowListCardWidth, 520)
-        XCTAssertEqual(FFDeckLayoutMath.minCardWidth, 300)
+        // Plan 10C-R2 · T2：窄卡下限 300 → 380（三列元信息与卡头按钮不再互相挤爆）。
+        XCTAssertEqual(FFDeckLayoutMath.minCardWidth, 380)
         XCTAssertEqual(FFDeckLayoutMath.handleWidth, 10)
     }
 
@@ -28,15 +29,24 @@ final class FFV081ContractTests: XCTestCase {
     }
 
     /// 单栏 / 双栏 / 三栏：窗宽 540 / 820 / 1160 / 1480pt 逐档断言栏数与卡宽下限。
-    /// N03（2026-12-02）：栏数硬上限回到 3（3 槽动态容器池每个槽位都能挂真内容会话），
-    /// 但三栏另有更严的可用宽度门槛 1180pt（每卡 ≥380pt）：
-    ///   1160pt 窗宽 → 可用 1160 < 1180 → 仍是 2 栏；1480pt → 可用 1480 ≥ 1180 → 3 栏。
+    ///
+    /// Plan 10C-R2 · T2：卡宽硬下限 300 → **380**；三栏门槛另按**卡头中档下限 450** 推导 → **1370**
+    /// （= 3×450 + 2×10 柄）。用 380 推会制造 388pt 窄卡，卡头落进窄档、四钮被折叠。因此：
+    ///   1160pt 窗宽 → 可用 1160 < 1370 → **2 栏**（每卡 575，卡头仍在中档）；
+    ///   1480pt 窗宽 → 可用 1480 ≥ 1370 → 3 栏；
+    ///   540 / 820 两档不受影响（1 栏 / 2 栏）。
     func testColumnCountByWindowWidth() {
+        // 三栏门槛 1370（可用宽）：1160 只够 2 栏（每卡 575，仍在卡头中档）；1480 → 3 栏。
+        //
+        // Wave 3 · W3-2.3 口径变更：`preferredCardW` 从「被 `_ =` 忽略」变成「真正参与
+        // 栏数推导」。本用例原来传 620 却期望「按 380 下限均分」的结果 —— 那个组合在
+        // 新语义下自相矛盾（620 > 575，1160 根本放不下两栏）。现在显式传 0（自动等分），
+        // 断言的仍是「按硬下限 380 + 三栏门槛 1370 推导」这条原有契约。
         let cases: [(CGFloat, Int)] = [(540, 1), (820, 2), (1160, 2), (1480, 3)]
         for (width, expected) in cases {
             let m = FFDeckLayoutMath.compute(windowWidth: width,
                                             sidebarVisible: false,
-                                            preferredCardW: 620,
+                                            preferredCardW: 0,
                                             totalCards: 5)
             XCTAssertEqual(m.visibleCount, expected, "窗宽 \(width) 栏数不符")
             XCTAssertGreaterThanOrEqual(m.cardWidth, FFDeckLayoutMath.minCardWidth,
@@ -44,13 +54,29 @@ final class FFV081ContractTests: XCTestCase {
         }
     }
 
-    /// 窗宽再大也不超过 3 栏（N03 定稿硬上限）。
-    func testNeverExceedsThreeColumns() {
+    /// 图 A 定案 · 三卡上限（2026-12-18，P0-8）：取代旧 Plan 10C-R2 · T4.2
+    /// 「解除写死 3 栏、动态解栏、硬上限 6」口径。
+    /// 4000pt 无侧栏 → visibleCapacity 原解为 (4000+10)/390 = 10，现统一钳到
+    /// maxVisibleCount == 3（前景最多同时完整显示 3 张卡片）。
+    func testColumnCountScalesBeyondThree() {
         let m = FFDeckLayoutMath.compute(windowWidth: 4000, sidebarVisible: false,
                                          preferredCardW: 300, totalCards: 9)
+        XCTAssertEqual(m.visibleCount, FFDeckLayoutMath.maxVisibleCount,
+                       "4000pt 舞台封顶到 maxVisibleCount（图 A 三卡上限）")
+        XCTAssertEqual(m.visibleCount, 3, "图 A 三卡上限：4000pt 舞台也不得超过 3 张完整前景卡")
+        XCTAssertEqual(FFDeckLayoutMath.maxVisibleCount, 3, "图 A 定案：maxVisibleCount == 3")
+        // 三栏门槛按「卡头中档下限 450」推导（不是卡宽硬下限 380）：3×450 + 2×10 = 1370。
+        // 用 380 会制造 388pt 的窄卡（卡头落进窄档、四钮被折叠）。
+        XCTAssertEqual(FFDeckLayoutMath.threeColumnMinAvailableWidth, 1370, accuracy: 0.01,
+                       "3×450 + 2×10 = 1370")
+    }
+
+    /// 常规窗宽仍不该被误判成多栏：1400pt 无侧栏 → 3 栏（visibleCapacity(1400)=3）。
+    func testRegularWindowStaysAtThreeColumns() {
+        let m = FFDeckLayoutMath.compute(windowWidth: 1400, sidebarVisible: false,
+                                         preferredCardW: 0, totalCards: 8)
         XCTAssertEqual(m.visibleCount, 3)
-        XCTAssertEqual(FFDeckLayoutMath.maxVisibleCount, 3)
-        XCTAssertEqual(FFDeckLayoutMath.threeColumnMinAvailableWidth, 1180, accuracy: 0.01)
+        XCTAssertEqual(m.cardWidth, (1400 - 2 * FFDeckLayoutMath.handleWidth) / 3, accuracy: 0.5)
     }
 
     /// 单栏时 lockedCount 强制为 0（计划 :41）。
@@ -62,8 +88,11 @@ final class FFV081ContractTests: XCTestCase {
     }
 
     /// 手动加锁上限为 visibleCount - 1。
+    ///
+    /// Plan 10C-R2 · T2：1160 这个宽度在 380 下限下**已变成 3 栏**（3×380 + 2×10 恰好 1160），
+    /// 因此「2 栏 + 1 锁」的夹具改用 1000pt（`visibleCapacity(1000)` = 2）。
     func testLockedCountClamped() {
-        let m = FFDeckLayoutMath.compute(windowWidth: 1160, sidebarVisible: false,
+        let m = FFDeckLayoutMath.compute(windowWidth: 1000, sidebarVisible: false,
                                          preferredCardW: 360, totalCards: 6, userPinnedCount: 9)
         XCTAssertEqual(m.visibleCount, 2)
         XCTAssertEqual(m.lockedCount, 1)
@@ -78,9 +107,11 @@ final class FFV081ContractTests: XCTestCase {
     }
 
     /// 拖回替换：替换 cards[lockedCount]，原卡插入 cards[visibleCount]。
+    ///
+    /// 夹具宽度同上：1160 在 380 下限下已是 3 栏，改用 1000pt 保持「2 栏」前提。
     func testRedockReplacesFirstUnlockedSlot() {
         var cards = ["A", "B", "C", "D", "E"]
-        let metrics = FFDeckLayoutMath.compute(windowWidth: 1160, sidebarVisible: false,
+        let metrics = FFDeckLayoutMath.compute(windowWidth: 1000, sidebarVisible: false,
                                                preferredCardW: 360, totalCards: 5)
         XCTAssertEqual(metrics.visibleCount, 2)
         let slot = FFDeckLayoutMath.redock(incoming: "X", into: &cards, metrics: metrics)
@@ -139,12 +170,15 @@ final class FFV081ContractTests: XCTestCase {
     func testBottomOverlayInsets() {
         // 浮空量 = outerInset(8) + dockFloatingGap(4) = 12：底坞本体距卡片底 12pt。
         let gap = FFDockLayoutContract.dockFloatingGap
-        let float = FFDockLayoutContract.outerInset + gap
+        let breath = FFDockLayoutContract.bottomBreathGap
+        let float = FFDockLayoutContract.outerInset + gap + breath
         XCTAssertEqual(gap, 4)
-        XCTAssertEqual(float, 12)
-        // N00：收起态几何值 44 + 12 = 56 低于焦点档下限 64，实际取 64。
+        XCTAssertEqual(breath, 12)
+        XCTAssertEqual(float, 24, "底边距 + 浮空 + 12pt 呼吸间距")
+        // 收起态几何值 44 + 12 + 12 = 68，高于焦点档下限 64。
         XCTAssertEqual(FFDockLayoutContract.bottomOverlayInset(for: .collapsedPill),
-                       FFDockLayoutContract.focusedMinBottomInset)
+                       max(FFDockLayoutContract.focusedMinBottomInset,
+                           FFDockLayoutContract.collapsedHeight + float))
         XCTAssertEqual(FFDockLayoutContract.bottomOverlayInset(for: .expandedCard),
                        FFDockLayoutContract.expandedHeight + float)
         XCTAssertEqual(FFDockLayoutContract.bottomOverlayInset(for: .collapsedPill, terminalOpen: true),
@@ -252,7 +286,9 @@ final class FFV081ContractTests: XCTestCase {
     func testNineNewSymbolsAreMappedAndExist() {
         let expected: [(FFIconName, String)] = [
             (.lockFill, "lock.fill"),
-            (.puzzlepieceExtension, "puzzlepiece.extension"),
+            // Plan 10C-R3 · A4：语义名 `puzzlepieceExtension` 不变（全仓 8 处引用靠它寻址），
+            // 底层 SF 名统一换成叠层图标（稿 A 定稿）。
+            (.puzzlepieceExtension, "square.3.layers.3d"),
             (.trayAndArrowDown, "tray.and.arrow.down"),
             (.curlybraces, "curlybraces"),
             (.boltFill, "bolt.fill"),

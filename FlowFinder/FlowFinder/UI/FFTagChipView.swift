@@ -26,16 +26,33 @@ final class FFTagChipView: NSView {
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
 
+        // **W6-0A.7**：**名称为空的标签（原生 Finder「仅颜色」标签）不画空心药丸**。
+        //
+        // 旧实现无条件建 `label`（空串）并激活「dot 6 + 间隙 4 + label + 右内衬 6」这一整串约束，
+        // 于是画出一枚「左边一个圆点、右半透明空心」的畸形灰胶囊，悬在名称列右缘 ——
+        // 真机上一眼就是脏点。现在空名时隐藏 label 并把圆点**居中**，宽度收到 14pt。
+        let hasName = !tagItem.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        label.isHidden = !hasName
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 18),
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             dot.centerYAnchor.constraint(equalTo: centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 6),
             dot.heightAnchor.constraint(equalToConstant: 6),
-            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        if hasName {
+            NSLayoutConstraint.activate([
+                dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+                label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 4),
+                label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            ])
+        } else {
+            // 纯色点：完全居中，不留右侧空洞。
+            NSLayoutConstraint.activate([
+                dot.centerXAnchor.constraint(equalTo: centerXAnchor),
+                widthAnchor.constraint(equalToConstant: 14),
+            ])
+        }
 
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)

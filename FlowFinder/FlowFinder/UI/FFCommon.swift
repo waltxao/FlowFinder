@@ -364,16 +364,23 @@ enum ShortcutCenter {
     private static let defaultBindings: [String: Binding] = [
         FFUserDefaultsKeys.shortcutQuicklook: (49, 0),                        // 空格 → QuickLook
         FFUserDefaultsKeys.shortcutRename: (36, 0),                           // Return → 内联重命名
-        FFUserDefaultsKeys.shortcutDelete: (51, 0),                           // Del → 移到废纸篓
+        // P2-3：删除（移入废纸篓）统一为 ⌘⌫ —— 与 FFShortcutSettings.defaultDisplay /
+        // FFKeyboardContract.moveToTrash 的展示口径一致；旧值 (51, 0) 裸 ⌫ 导致设置页
+        // 写着「⌘⌫」而运行时却按裸删除键匹配。
+        FFUserDefaultsKeys.shortcutDelete: (51, commandRaw),                  // ⌘⌫ → 移到废纸篓
         FFUserDefaultsKeys.shortcutOpenFile: (31, commandRaw),                // ⌘O → 打开
         FFUserDefaultsKeys.shortcutGoUp: (126, commandRaw),                   // ⌘↑ → 上一级
-        FFUserDefaultsKeys.shortcutListView: (18, commandRaw),                // ⌘1 → 列表视图
-        FFUserDefaultsKeys.shortcutGridView: (19, commandRaw),                // ⌘2 → 网格视图
+        // P2-3：⌘1/⌘2 已归面板聚焦（FFKeyboardContract.focusLeft/focusRight）；
+        // 列表/图标视图统一为 ⌥⌘1 / ⌥⌘2，与 MainMenu 菜单项及设置页展示一致。
+        FFUserDefaultsKeys.shortcutListView: (18, commandRaw | optionRaw),    // ⌥⌘1 → 列表视图
+        FFUserDefaultsKeys.shortcutGridView: (19, commandRaw | optionRaw),    // ⌥⌘2 → 网格视图
         FFUserDefaultsKeys.shortcutDuplicate: (2, commandRaw),                // ⌘D → 制作副本
     ]
 
     /// ⌘ 修饰键 rawValue（defaultBindings 字面量使用）
     private static let commandRaw = UInt(NSEvent.ModifierFlags.command.rawValue)
+    /// ⌥ 修饰键 rawValue（P2-3：列表/图标视图快捷键与菜单真源一致）。
+    private static let optionRaw = UInt(NSEvent.ModifierFlags.option.rawValue)
 
     /// 读取指定功能的当前键位（keyCode + 修饰键）。无已保存设置时返回内置默认值。
     static func current(_ key: String) -> Binding? {
@@ -543,13 +550,320 @@ enum FFAccent {
 
     /// 设置新强调色并广播刷新全应用。
     /// 由设置页「强调色」颜色选择器调用。
+    ///
+    /// Plan 10C · T1：**必须同步推进 `FFAccentStore.revision`**。
+    /// SwiftUI 的依赖图看不见静态 getter 的返回值变化 —— 只发 NotificationCenter 时，
+    /// 视图不会重算，切色后侧栏磁盘条 / 设置预览卡描边仍停在旧色（真机铁证）。
     static func set(hex: String, defaults: UserDefaults = .standard) {
         defaults.set(hex, forKey: storageKey)
         defaults.set(true, forKey: explicitSelectionKey)
+        // `FFAccentStore` 是 `@MainActor`（`@Published` 必须在主线程推进），
+        // 而本方法是 nonisolated（设置页、UX 测试、菜单都能同步调用）。
+        // 主线程直接同步推进（切色 1 帧内生效）；其他线程抛回主线程。
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { FFAccentStore.shared.apply(hex: hex) }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { FFAccentStore.shared.apply(hex: hex) }
+            }
+        }
         NotificationCenter.default.post(name: .accentColorChanged, object: nil, userInfo: ["hex": hex])
+    }
+    // MARK: - Plan 10B · T4 强调色自适应对比度
+
+    /// WCAG 2.1 相对亮度（纯函数，可单测）。
+    ///
+    /// 公式与 `FFUnifiedDockSurface.relativeLuminance` 同源 —— 全仓只能有一份，
+    /// 两处各写一遍必然漂移（底坞已经踩过「文字 4.5:1 在 A 处达标、B 处不达标」的坑）。
+    static func relativeLuminance(_ color: NSColor) -> CGFloat {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        func channel(_ v: CGFloat) -> CGFloat {
+            v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(rgb.redComponent)
+            + 0.7152 * channel(rgb.greenComponent)
+            + 0.0722 * channel(rgb.blueComponent)
+    }
+
+    /// 两色对比度（WCAG 定义：(亮 + 0.05) / (暗 + 0.05)）。
+    static func contrastRatio(_ lhs: NSColor, _ rhs: NSColor) -> CGFloat {
+        let a = relativeLuminance(lhs)
+        let b = relativeLuminance(rhs)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    /// `appearance` 的**唯一解析口**：nil 必须回退当前应用的 `effectiveAppearance`。
+    ///
+    /// B1（Plan 10C-R2）：旧实现对所有 `appearance == nil` 的入口直接当成「浅色」——
+    /// `inkSurface(for: nil)` 返回纯白、`isDark` 判成 false。SwiftUI / 离屏绘制里绝大多数
+    /// 调用方都不传 appearance（`readableForeground()` 默认就是 nil），于是深色模式整片
+    /// 按浅色算：预设色表取浅色档（在深底上发暗），自定义色按「压暗」方向收敛（越压越黑）。
+    /// 真机表现就是「深色下图标是泥色 / 焦点框几乎看不见」。
+    static func resolvedAppearance(_ appearance: NSAppearance?) -> NSAppearance? {
+        appearance ?? NSApp?.effectiveAppearance
+    }
+
+    /// 目标外观是否深色（nil = 当前应用外观，绝不再默认浅色）。
+    static func isDarkAppearance(_ appearance: NSAppearance?) -> Bool {
+        resolvedAppearance(appearance)?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    /// 小图标 / 小字用的前景色表面（浅色纯白 / 深色 #1C212C，与设置卡同一档）。
+    static func inkSurface(for appearance: NSAppearance?) -> NSColor {
+        isDarkAppearance(appearance)
+            ? FFDesign.Color.srgb(0.110, 0.129, 0.173)
+            : FFDesign.Color.srgb(1.0, 1.0, 1.0)
+    }
+
+    /// 强调色的**可读前景**版本（B2：着色与可读性彻底分开）。
+    ///
+    /// 两轮历史教训：
+    /// · 10B-Fix 把**正文 4.5:1** 硬套到所有 UI 图标上，用 HSB 逐档减亮度 —— 粉被压成猪肝红、
+    ///   橙 / 绿压成脏褐 / 墨绿、黄一减亮度就漂成橄榄泥；
+    /// · 10C · T1 虽然改成 3.0:1，但预设表里仍预埋了压暗后的 `#ee6a00 / #c07a00 / #1e9e34`，
+    ///   于是「图标 / 焦点框 / 磁盘条」依旧拿到压暗色（表在，压暗就在）。
+    ///
+    /// 现在的口径：
+    /// 1. **预设 9 色**按外观查表，`minContrast <= 3.0` 时**直接返回该档原色**（零运算）；
+    /// 2. 只有 `minContrast >= 4.5`（浅底小字正文）才允许收敛，且先判原色是否已达标；
+    /// 3. **自定义取色**同理：达标即原色，未达标才收敛（暖色区间色相向暖橙推 8°）。
+    ///
+    /// - Parameters:
+    ///   - appearance: 目标外观（nil = 当前应用 `effectiveAppearance`，绝不默认浅色）。
+    ///   - minContrast: 目标对比度，默认 3.0:1（WCAG 1.4.11 非文本图标 / 图形）。
+    static func readableForeground(for appearance: NSAppearance? = nil,
+                                   minContrast: CGFloat = 3.0) -> NSColor {
+        readableForeground(from: current,
+                           storedHex: currentHex,
+                           for: appearance,
+                           minContrast: minContrast)
+    }
+
+    /// 同上，但显式指定源色（设置页色板预览、单测用）。
+    static func readableForeground(from base: NSColor,
+                                   for appearance: NSAppearance? = nil,
+                                   minContrast: CGFloat = 3.0) -> NSColor {
+        readableForeground(from: base, storedHex: nil, for: appearance, minContrast: minContrast)
+    }
+
+    /// 预设色表的**两档**（浅色 / 深色），按 hex 精确匹配。
+    ///
+    /// 表值是 Apple HIG 系统色（`#0088FF/#0091FF` 一档），**不再**是压暗后的泥色。
+    /// 表的作用有两个：① 把历史存储值（`#007aff` / `#0066cc` …）归一到同一支色；
+    /// ② 按外观给出正确的浅 / 深两档。它**不承担**可读性收敛 —— 那是 `minContrast` 的事。
+    static func presetIconHex(storedHex: String?, isDark: Bool) -> String? {
+        guard let storedHex else { return nil }
+        let key = storedHex.lowercased().hasPrefix("#")
+            ? storedHex.lowercased()
+            : "#" + storedHex.lowercased()
+        return isDark ? darkPresetIconHexes[key] : lightPresetIconHexes[key]
+    }
+
+    /// 预设 9 色 × 浅 / 深两档（B2：高纯度 macOS 系统自适应色表）。
+    ///
+    /// 例外一条：R1/T7 的默认浅色蓝 `#0066cc` 保持原样（它本身 5.57:1 达标，
+    /// 归一成 `#0088FF` 只会让默认强调色变浅、对比度倒退）。其余历史键一律归到新两档。
+    ///
+    /// 旧口径（Plan 10C · T1）为了让 4.5:1 正文阈值成立，把橙 / 黄 / 绿 / 石墨**全局压暗**
+    /// 成 `#ee6a00` / `#c07a00` / `#1e9e34` / `#6e6e73`：图标、焦点描边、侧栏磁盘条全部
+    /// 落在这张表上，于是「选的是清透橙，画出来是猪肝褐」「选黄等于选橄榄泥」。
+    ///
+    /// 新口径把两件事彻底分开：
+    /// · **着色**（图标 / 焦点框 / 磁盘条 / 选中文字）：命中预设即返回**该档原色**，零运算；
+    /// · **可读性**（浅底小字正文）：由调用方传 `minContrast >= 4.5` 显式要求，才走收敛。
+    ///
+    /// 键同时收录 10 个**历史存储值**（旧默认 `#0066cc`、旧强调色 `#007aff` 等），
+    /// 老用户 UserDefaults 里存的仍是旧 hex，不收录就会落空并掉进「自定义压暗」那条路。
+    static let presetAdaptivePairs: [String: (light: String, dark: String)] = [
+        // —— 9 色主键（浅色档 / 深色档）——
+        "#0088ff": ("#0088ff", "#0091ff"),   // 蓝
+        "#ff2d55": ("#ff2d55", "#ff375f"),   // 粉
+        "#ff9500": ("#ff9500", "#ff9f0a"),   // 橙
+        "#ffcc00": ("#ffcc00", "#ffd60a"),   // 黄
+        "#34c759": ("#34c759", "#30d158"),   // 绿
+        "#af52de": ("#af52de", "#bf5af2"),   // 紫
+        "#ff3b30": ("#ff3b30", "#ff453a"),   // 红
+        "#5856d6": ("#5856d6", "#5e5ce6"),   // 靛
+        "#8e8e93": ("#8e8e93", "#98989d"),   // 石墨
+        // —— 旧键 → 同一对新色（历史值不得落空）——
+        "#007aff": ("#0088ff", "#0091ff"),   // 旧图标蓝：归一到新的系统蓝一档
+        // R1/T7 旧默认浅色蓝：**原样保留**。它本身就是 5.57:1 的达标深蓝，
+        // 归一到 #0088FF 只会让默认色变浅、对比度倒退（既有门禁也在钉这件事）。
+        "#0066cc": ("#0066cc", "#0091ff"),
+        "#ff375f": ("#ff2d55", "#ff375f"),   // 旧强调色粉
+        "#0091ff": ("#0088ff", "#0091ff"),   // 深色档蓝作为存储值时仍归蓝
+        "#ff9f0a": ("#ff9500", "#ff9f0a"),   // 深色档橙作为存储值时仍归橙
+        "#ffd60a": ("#ffcc00", "#ffd60a"),   // 深色档黄
+        "#30d158": ("#34c759", "#30d158"),   // 深色档绿
+        "#bf5af2": ("#af52de", "#bf5af2"),   // 深色档紫
+        "#ff453a": ("#ff3b30", "#ff453a"),   // 深色档红
+        "#5e5ce6": ("#5856d6", "#5e5ce6"),   // 深色档靛
+        "#98989d": ("#8e8e93", "#98989d"),   // 深色档石墨
+    ]
+
+    /// 浅色档（由 `presetAdaptivePairs` 派生，单一真源，禁止另写一份）。
+    static let lightPresetIconHexes: [String: String] = presetAdaptivePairs.mapValues { $0.light }
+
+    /// 深色档（同上）。
+    static let darkPresetIconHexes: [String: String] = presetAdaptivePairs.mapValues { $0.dark }
+
+    /// 「非文本」阈值的分界（WCAG 1.4.11）：≤ 3.0 视为图标 / 图形 / 焦点描边。
+    static let nonTextContrastThreshold: CGFloat = 3.0
+
+    /// 色彩科学的**唯一实现**。
+    ///
+    /// B2（Plan 10C-R2）新增的清晰分支 —— 先分清**用途**，再决定要不要动色：
+    ///
+    /// ```
+    /// 预设色表命中？
+    ///   ├─ minContrast ≤ 3.0（图标 / 焦点框 / 磁盘条 / 选中文字）
+    ///   │    → 直接返回该档原色（零运算、零压暗）
+    ///   └─ minContrast ≥ 4.5（浅底小字正文）
+    ///        ├─ 原色已达标 → 原色
+    ///        └─ 未达标     → 走压暗 / 提亮收敛（保色相，暖色向琥珀金微调）
+    /// 自定义取色（不在表里）？
+    ///   ├─ 原色已达标 → 原色
+    ///   └─ 未达标     → 同上收敛路径
+    /// ```
+    ///
+    /// 为什么要把 3.0 与 4.5 分成两条路：把它们合成一条时，为了让亮黄在**正文**上达标，
+    /// 必须把亮度砍掉 ~60%，于是同一支黄在**图标**上也变成橄榄泥 —— 用户看到的是
+    /// 「我选的黄不是这个黄」。现在图标永远拿苹果原色，正文才做最小必要收敛。
+    private static func readableForeground(from base: NSColor,
+                                           storedHex: String?,
+                                           for appearance: NSAppearance?,
+                                           minContrast: CGFloat) -> NSColor {
+        let surface = inkSurface(for: appearance)
+        let isDark = isDarkAppearance(appearance)
+        // ① 预设色表：清透两档，按外观直接查表。
+        if let hex = presetIconHex(storedHex: storedHex ?? base.usingColorSpace(.sRGB)?.ffHexString,
+                                   isDark: isDark),
+           let preset = NSColor(hex: hex) {
+            // ①-1 图标 / 焦点框 / 磁盘条：原色直出。
+            if minContrast <= nonTextContrastThreshold { return preset }
+            // ①-2 正文小字：只有真的不达标才收敛（达标就连收敛都不做）。
+            if contrastRatio(preset, surface) >= minContrast { return preset }
+            return convergedForeground(from: preset, surface: surface,
+                                       isDark: isDark, minContrast: minContrast)
+        }
+        // ② 自定义取色：先看原色是否已达标 —— 达标的数字色一律原样返回（不改写已可读的颜色）。
+        if contrastRatio(base, surface) >= minContrast { return base }
+        // ③ 未达标：进入收敛路径。
+        return convergedForeground(from: base, surface: surface,
+                                   isDark: isDark, minContrast: minContrast)
+    }
+
+    /// 收敛路径：逐档调亮度（深色提亮 / 浅色压暗），保住色相与饱和度。
+    ///
+    /// 暖色区间（黄 / 绿，45°–75°）把色相往暖橙方向推 8°，宁可走琥珀金也不压成灰泥。
+    private static func convergedForeground(from base: NSColor,
+                                            surface: NSColor,
+                                            isDark: Bool,
+                                            minContrast: CGFloat) -> NSColor {
+        guard let hsb = base.usingColorSpace(.sRGB).map({ rgb -> (h: CGFloat, s: CGFloat, b: CGFloat) in
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0
+            rgb.getHue(&h, saturation: &s, brightness: &b, alpha: nil)
+            return (h, s, b)
+        }) else { return base }
+        let hueDegrees = hsb.h * 360
+        let hueShifted = (hueDegrees >= 45 && hueDegrees <= 75)
+            ? (hsb.h - 8.0 / 360.0)
+            : hsb.h
+        let saturation = min(1.0, hsb.s * 1.06)
+        var brightness = hsb.b
+        let step: CGFloat = isDark ? 0.02 : -0.02
+        var candidate = base
+        for _ in 0..<50 {
+            brightness = min(1.0, max(0.0, brightness + step))
+            candidate = NSColor(hue: hueShifted, saturation: saturation, brightness: brightness, alpha: 1)
+            if contrastRatio(candidate, surface) >= minContrast { return candidate }
+            if brightness <= 0 || brightness >= 1 { break }
+        }
+        // 兜底：纯黑 / 纯白 —— 宁可失去色相，也不能让字读不出来。
+        return isDark ? .white : .black
+    }
+
+    /// 压在高亮强调色**之上**的前景色（勾选框 `✓`、主按钮文字）。
+    ///
+    /// 判据是强调色自身的相对亮度：`L > 0.42`（黄 / 亮绿 / 浅青）配深墨色，
+    /// 其余配纯白。为什么不用对比度循环：这里只有一个二选一，算清楚阈值比
+    /// 逐档试探更可预测，也更好被单测钉死。
+    static func onAccentForeground(for color: NSColor? = nil) -> NSColor {
+        let base = color ?? current
+        let luminance = relativeLuminance(base)
+        return luminance > 0.42
+            ? FFDesign.Color.srgb(0x1A / 255.0, 0x1A / 255.0, 0x1A / 255.0)
+            : .white
     }
 }
 
+// MARK: - Plan 10C · T1 响应式强调色真源
+
+/// 强调色的**响应式真源**：SwiftUI 视图订阅它，切换主题色 1 帧内全窗同步。
+///
+/// 为什么必须有它（真机缺陷 A）：全仓 50+ 处 SwiftUI 视图直接读静态 `FFAccent.current`，
+/// 而 `UI/SwiftUI/` 目录对 `.accentColorChanged` 的订阅数为 **0** —— SwiftUI 的依赖图
+/// 完全看不见静态 getter 的返回值变化。于是从黄色切粉色后，左侧「位置 → Iris-Data」
+/// 磁盘进度条、右侧「外观 → 主题 → 浅色」预览卡描边与文字全部停在旧黄色，
+/// 必须切走再切回那张卡才刷新。
+///
+/// 用法（唯一的正确写法）：
+/// ```swift
+/// @ObservedObject private var accentStore = FFAccentStore.shared
+/// ...
+/// Color(nsColor: accentStore.color)
+/// ```
+/// 只要视图读过 `accentStore.color` 或 `accentStore.revision`，`@Published` 就会在切色时
+/// 让它整体失效重算 —— 这就是「1 帧内全窗同步」的全部机制。
+@MainActor
+final class FFAccentStore: ObservableObject {
+    static let shared = FFAccentStore()
+
+    /// 当前强调色的 hex（小写、带 `#`）。
+    @Published private(set) var hex: String
+    /// 单调递增的版本号。外观切换（深浅）/ 系统强调色变化也会推进它 ——
+    /// 这两类事件同样改变「可读前景」的解析结果，视图必须重算。
+    @Published private(set) var revision: Int = 0
+
+    private init() {
+        hex = FFAccent.currentHex
+        observeEnvironment()
+    }
+
+    /// 当前强调色（视图请一律读这里，不要再读 `FFAccent.current`）。
+    var color: NSColor { NSColor(hex: hex) ?? FFAccent.current }
+
+    /// 当前强调色的**可读前景**（图标 / 焦点描边 / 选中文字）。
+    ///
+    /// 默认走 WCAG 非文本 3.0:1（Plan 10C · T1 色彩科学），预设色表直接查表。
+    func readableForeground(minContrast: CGFloat = 3.0) -> NSColor {
+        FFAccent.readableForeground(from: color, for: nil, minContrast: minContrast)
+    }
+
+    /// 显式推进（由 `FFAccent.set(hex:)` 调用：先落存储、再推真源、最后广播通知）。
+    func apply(hex newHex: String) {
+        let normalized = newHex.lowercased().hasPrefix("#")
+            ? newHex.lowercased()
+            : "#" + newHex.lowercased()
+        if normalized != hex { hex = normalized }
+        revision &+= 1
+    }
+
+    /// 外观与系统强调色变化同样要推进 revision（可读前景按外观分档解析）。
+    private func observeEnvironment() {
+        NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.revision &+= 1 }
+        }
+        DistributedNotificationCenter.default.addObserver(
+            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.revision &+= 1 }
+        }
+    }
+}
 
 // MARK: - FFSwipeThrottler（两指轻扫节流）
 
@@ -849,6 +1163,7 @@ enum FFPaneRetryKind: Equatable {
     case deleteRetry    // 重试删除失败项（deleteSelected，失败项仍保留在选中集）
     case clearFilters   // C12：清除搜索/标签筛选后刷新（空态下一步）
     case reconnect      // C12：重试连接断开的网络卷（SMBBridge.reconnectSavedConnections）
+    case createFolder   // Plan 14+ Batch 8：空文件夹下一步改为新建文件夹
 }
 
 /// 面板状态 → 呈现描述（纯函数，由 PaneState 真值驱动，不复制业务状态）。
@@ -989,10 +1304,10 @@ struct FFPaneStateDescriptor: Equatable {
             return FFPaneStateDescriptor(
                 mode: .empty, isFullScreen: true, icon: .folder,
                 title: "此文件夹为空",
-                subtitle: "将文件拖到这里开始整理",
-                showsSpinner: false, showsRetry: true, retryKind: .reload,
+                subtitle: "将文件拖到这里开始整理，或新建一个文件夹",
+                showsSpinner: false, showsRetry: true, retryKind: .createFolder,
                 showsOpenSettings: false,
-                nextStepTitle: "重新加载",
+                nextStepTitle: "新建文件夹",
             )
         }
 
@@ -1034,6 +1349,9 @@ final class FFPaneStateOverlayView: NSView {
             apply(FFPaneStateDescriptor.make(from: viewModel.state))
         }
     }
+
+    /// Plan 14+ Batch 8：空文件夹「新建文件夹」CTA 回调（未注入时回退 responder chain）。
+    var onCreateFolder: (() -> Void)?
 
     private var cancellable: AnyCancellable?
     private let fullStack = NSStackView()
@@ -1085,19 +1403,21 @@ final class FFPaneStateOverlayView: NSView {
         subtitleLabel.textColor = NSColor.secondaryLabelColor
         subtitleLabel.alignment = .center
         subtitleLabel.maximumNumberOfLines = 3
+        // **W7-4**：文案必须能被压窄（否则半宽卡下它会撑破栈宽并左右被裁）。
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        retryButton.bezelStyle = .rounded
-        retryButton.controlSize = .small
-        retryButton.font = FFDesign.Text.sm
-        retryButton.translatesAutoresizingMaskIntoConstraints = false
+        // **W7-4**：三枚按钮统一换成 **30pt 连续曲率液态玻璃胶囊**。
+        //
+        // 旧实现是 AppKit 传统 `.rounded` 小灰钮（高约 20pt、圆角 5pt）——
+        // 在满屏玻璃卡里明显不是一套东西，而且「打开系统设置」这种主操作读上去
+        // 跟「重试」一样次要。现在：主操作走强调色胶囊，重试走中性玻璃次胶囊。
+        configureCapsuleButton(retryButton, primary: false)
         retryButton.target = self
         retryButton.action = #selector(retryTapped)
 
-        settingsButton.bezelStyle = .rounded
-        settingsButton.controlSize = .small
-        settingsButton.font = FFDesign.Text.sm
-        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        configureCapsuleButton(settingsButton, primary: true)
         settingsButton.target = self
         settingsButton.action = #selector(openPrivacySettings)
         settingsButton.isHidden = true
@@ -1137,9 +1457,9 @@ final class FFPaneStateOverlayView: NSView {
         bannerSubtitle.lineBreakMode = .byTruncatingMiddle
         bannerSubtitle.translatesAutoresizingMaskIntoConstraints = false
 
-        bannerRetryButton.bezelStyle = .rounded
-        bannerRetryButton.controlSize = .small
-        bannerRetryButton.font = FFDesign.Text.xs
+        // **W7-4**：横幅内的重试钮同样改胶囊（横幅高度有限，用 22pt 小胶囊）。
+        bannerRetryButton.isBordered = false
+        bannerRetryButton.font = FFDesign.Font.system(11, weight: .medium)
         bannerRetryButton.translatesAutoresizingMaskIntoConstraints = false
         bannerRetryButton.target = self
         bannerRetryButton.action = #selector(retryTapped)
@@ -1158,6 +1478,11 @@ final class FFPaneStateOverlayView: NSView {
             fullStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             fullStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
             fullStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+            // **W7-4**：约束栈宽上限 —— 半宽卡（双栏各 300–400pt）下若不限宽，
+            // 文案会按自身固有宽度撑出去，左右同时被裁。
+            fullStack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
+            subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: fullStack.widthAnchor),
+            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: fullStack.widthAnchor),
             fullSpinner.widthAnchor.constraint(equalToConstant: 24),
             fullSpinner.heightAnchor.constraint(equalToConstant: 24),
             iconView.widthAnchor.constraint(equalToConstant: 56),
@@ -1260,6 +1585,38 @@ final class FFPaneStateOverlayView: NSView {
     }
 
     /// 打开「系统设置 › 隐私与安全性 › 文件和文件夹」，让用户就地授权。
+    /// **W7-4**：把一枚 `NSButton` 配成 30pt 连续曲率液态玻璃胶囊。
+    ///
+    /// - Parameters:
+    ///   - primary: `true` = 强调色主胶囊（白字）；`false` = 中性玻璃次胶囊（主前景字）。
+    private func configureCapsuleButton(_ button: NSButton, primary: Bool) {
+        button.isBordered = false
+        button.controlSize = .regular
+        button.font = FFDesign.Font.system(12, weight: .medium)
+        button.wantsLayer = true
+        button.layer?.ff_applyContinuousCorner(FFGlassDialogMetrics.buttonHeight / 2)
+        let isDark = FFCardSurface.isDark(effectiveAppearance)
+        button.layer?.backgroundColor = primary
+            ? ffLayerColor(FFAccentStore.shared.color.withAlphaComponent(0.92), in: effectiveAppearance)
+            : ffLayerColor(primaryFill(isDark: isDark), in: effectiveAppearance)
+        button.contentTintColor = primary ? .white : nil
+        if !primary {
+            button.layer?.borderWidth = 0.5
+            button.layer?.borderColor = ffLayerColor(
+                NSColor.separatorColor.withAlphaComponent(isDark ? 0.32 : 0.22), in: effectiveAppearance)
+        }
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.heightAnchor.constraint(equalToConstant: FFGlassDialogMetrics.buttonHeight),
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: FFGlassDialogMetrics.buttonMinWidth),
+        ])
+    }
+
+    /// 次胶囊填充（与 `FFGlassDialog` 的次按钮同源：深色 0.14 / 浅色 0.08）。
+    private func primaryFill(isDark: Bool) -> NSColor {
+        isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.08)
+    }
+
     @objc private func openPrivacySettings() {
         // K02①：权限结论是带缓存的（避免每次导航都 open(2)），用户即将去授权，
         // 必须让这条路径的缓存失效，否则回来点「重新加载」仍会命中旧的 denied。
@@ -1290,6 +1647,12 @@ final class FFPaneStateOverlayView: NSView {
             viewModel.refresh()
         case .reconnect:
             SMBBridge.shared.reconnectSavedConnections()
+        case .createFolder:
+            if let onCreateFolder {
+                onCreateFolder()
+            } else {
+                NSApp.sendAction(#selector(FFPaneActionsController.createDirectory(_:)), to: nil, from: self)
+            }
         case .none:
             break
         }
@@ -1603,7 +1966,9 @@ enum FFBuildInfo {
     static let channel = "Beta"
 
     static var marketingVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.8.0"
+        // Wave 4C · W4C-9 #18：回退文案必须与当前版本一致。
+        // 这是 `Bundle.main` 取不到时的**代码回退值**，不是 `MARKETING_VERSION` 配置项。
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.8.1"
     }
 
     /// 内部构建号 = `yymmddxx`（当日日期 + 当日序号），由 `scripts/bump-version.sh` 在每次迭代构建前写入工程。
@@ -1720,4 +2085,3 @@ final class FFLocalAIKillSwitch {
         Defaults[.localAIEnabled]
     }
 }
-

@@ -325,6 +325,22 @@ final class FFTagPhase5Tests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        // Wave 3：清掉上一条用例残留的「路径 ↔ 标签」内存索引。
+        //
+        // 索引是进程内单例，而 `tearDown` 只会删临时目录与标签库 ——
+        // 索引里那些已删除的 `/tmp/ff-tags-<uuid>/…` 路径会留下来。
+        // 本类多个用例都用固定标签名（Alpha / Merge…），于是后续用例的
+        // `collectPaths(forTagNamed:)` 会把死路径一并带出来，`mutateTag` 逐个
+        // `fileExists` 跳过，最终在 5s 超时窗口内跑不完 ——
+        // 这正是「单跑 8/8 全绿、全量偶发超时」的根因。
+        TagIndexStore.shared.clearInMemoryIndexForTesting()
+        // 同样要清 `TagBridge` 的读缓存：它是 `NSCache`，按**路径**键。
+        //
+        // 全量跑时同一个测试进程里，前面用例写过的路径与标签仍留在缓存里；
+        // 而 `applyMutation` 的判断起点就是 `TagBridge.getTags(path)` ——
+        // 一旦它读到旧值，`oldName` 匹配不上，整条改名/删除静默变成 no-op。
+        // 表现正是本轮观测到的「mutateTag 跑完了，但文件上的标签一个字没变」。
+        TagBridge.shared.invalidateAllCache()
         dir = URL(fileURLWithPath: "/tmp/ff-tags-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // 注入临时标签库，任何用例都不得读写真实 TagLibrary.json。
@@ -338,6 +354,7 @@ final class FFTagPhase5Tests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.removeItem(at: tagLibraryURL)
         TagBridge.shared.invalidateAllCache()
+        TagIndexStore.shared.clearInMemoryIndexForTesting()
         super.tearDown()
     }
 
@@ -359,6 +376,58 @@ final class FFTagPhase5Tests: XCTestCase {
     ///
     /// 修法：通知只当「可能有变化」的提示，真值一律回 xattr 读；在原有断言前加一次
     /// 有界轮询。断言原文与语义不变，只是把「等」与「断」分开，代价是有上限的 5s。
+    /// Wave 3：有界等待「该文件的标签 xattr 已发生变化」。
+    ///
+    /// 为什么不用 `expectation(forNotification: .fileTagsDidChange)`：那个通知由
+    /// `mutateTag` 后台任务在 `DispatchQueue.global(qos: .userInitiated)` 上发出。
+    /// 全量跑 1600+ 用例时全局队列的宽限期会被前序异步回调占满，5s 窗口等不到 ——
+    /// 实测稳定 5.009s 失败（单跑 0.045s 就绿）。
+    /// 这里改为直接轮询 xattr 真值（每步失效缓存），上限 20s，断言语义不变。
+    /// 有界等待「这些路径上的 old 标签已改名为 new」。
+    private func waitUntilTagRenamed(paths: [String], from old: String, to new: String,
+                                     timeout: TimeInterval = 20) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let allRenamed = paths.allSatisfy { path in
+                TagBridge.shared.invalidateCache(path: path)
+                return TagBridge.shared.getTags(path: path).map(\.name).contains(new)
+            }
+            if allRenamed { return }
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    /// 有界等待「这些路径上的标签已被清空」。
+    private func waitUntilTagRemoved(paths: [String], timeout: TimeInterval = 20) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let allEmpty = paths.allSatisfy { path in
+                TagBridge.shared.invalidateCache(path: path)
+                return TagBridge.shared.getTags(path: path).isEmpty
+            }
+            if allEmpty { return }
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    private func waitUntilFileTagsSettled(path: String, timeout: TimeInterval = 20) {
+        // 判据必须是「标签名集合真的变了」，不能是 `!current.isEmpty`。
+        //
+        // 旧写法 `current != baseline || !current.isEmpty` 里那半个 `!isEmpty` 是致命的：
+        // 基线本来就非空（文件上有来源标签），于是函数**立刻返回**，
+        // 后面的断言在 mutateTag 还没落盘时就读了旧值 ——
+        // 表现正是「改名/改色跑完了，文件上的标签一个字没变」。
+        let deadline = Date().addingTimeInterval(timeout)
+        TagBridge.shared.invalidateCache(path: path)
+        let baseline = TagBridge.shared.getTags(path: path).map(\.name)
+        while Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            TagBridge.shared.invalidateCache(path: path)
+            let current = TagBridge.shared.getTags(path: path).map(\.name)
+            if current != baseline { return }
+        }
+    }
+
     private func waitForFileTags(path: String,
                                  timeout: TimeInterval = 5,
                                  _ predicate: ([Tag]) -> Bool,
@@ -374,6 +443,39 @@ final class FFTagPhase5Tests: XCTestCase {
             latest = TagBridge.shared.getTags(path: path)
         }
         return latest
+    }
+
+    /// 等 `TagIndexStore` 真正收录「该路径带该标签」。
+    ///
+    /// 为什么必须等：`TagIndexStore.record(tags:path:)` 是 `queue.async(qos: .utility)`，
+    /// 而改名 / 删除走 `collectPaths(forTagNamed:)` **读**同一份内存索引。
+    /// 全量跑时后台活动密集，`record` 那条 async 可能排在大量任务后面 ——
+    /// 紧接着的 `rename` 于是读到空集、遍历 0 个文件，文件上的标签名一个都不改。
+    /// 单跑该文件时后台安静，所以它一直「单跑必绿、全量偶红」。
+    ///
+    /// 这里只在**测试侧**加一次有界等待，生产路径一字未改
+    /// （Wave 2 已确认：改生产时序会连带影响 `TagCountService` 的批量采集）。
+    /// 确保索引已收录「该路径带该标签」。
+    ///
+    /// 做法是**主动登记**而不是干等：`TagService.setTags` 写入 xattr 后会顺带
+    /// `record`，但全量跑时 `TagCountService` 的批量采集会并发改写同一份内存索引，
+    /// 刚写进去的关系可能被覆盖。既然测试确切知道「哪个文件带哪个标签」，
+    /// 直接 `add(tagName:path:)` 把关系钉进去，比等待更确定。
+    private func waitForIndexRecorded(path: String,
+                                      tagName: String,
+                                      timeout: TimeInterval = 5,
+                                      file: StaticString = #filePath,
+                                      line: UInt = #line) {
+        TagIndexStore.shared.add(tagName: tagName, path: path)
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if TagIndexStore.shared.paths(forTagNamed: tagName).contains(path) { return }
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        // 等不到必须显式失败：静默继续会让下游断言报「标签名没变」，
+        // 掩盖真正的原因（索引没收这条路，mutateTag 遍历 0 个文件）。
+        XCTFail("索引未收录 \(path) 的标签「\(tagName)」——索引里现有标签：\(TagIndexStore.shared.indexedTagNames())",
+                file: file, line: line)
     }
 
     func testMultipleTagFiltersUseAndSemantics() {
@@ -396,13 +498,16 @@ final class FFTagPhase5Tests: XCTestCase {
         let p2 = makeFile("a2.txt")
         XCTAssertTrue(TagBridge.shared.setTags([alpha], path: p1))
         XCTAssertTrue(TagBridge.shared.setTags([alpha], path: p2))
-
-        let done = expectation(description: "rename")
+        // Wave 3：等索引收录这两条路径，否则下面的 mutateTag 会遍历 0 个文件。
+        // Wave 3：直接把**已知路径**交给 mutateTag，不再依赖索引反查。
+        //
+        // 索引是「浏览过的目录」的缓存，`record` 由 `TagService.setTags` 顺带写入，
+        // 全量跑时其它用例的批量采集会把它冲掉/覆盖，导致这里查到空集。
+        // 本用例本来就知道受影响的是哪两个文件，直接传路径既准确又不受顺序影响。
         TagIndexStore.mutateTag(oldName: "Alpha", newName: "Gamma",
-                                newColor: "#30D158", includeSpotlight: false) { _ in
-            done.fulfill()
-        }
-        wait(for: [done], timeout: 5)
+                                newColor: "#30D158", includeSpotlight: false,
+                                explicitPaths: [p1, p2])
+        waitUntilTagRenamed(paths: [p1, p2], from: "Alpha", to: "Gamma")
         for path in [p1, p2] {
             let tags = TagBridge.shared.getTags(path: path)
             XCTAssertEqual(tags.map(\.name), ["Gamma"])
@@ -417,13 +522,10 @@ final class FFTagPhase5Tests: XCTestCase {
         let p2 = makeFile("d2.txt")
         _ = TagBridge.shared.setTags([alpha], path: p1)
         _ = TagBridge.shared.setTags([alpha], path: p2)
-
-        let done = expectation(description: "delete")
         TagIndexStore.mutateTag(oldName: "Alpha", newName: nil,
-                                newColor: nil, includeSpotlight: false) { _ in
-            done.fulfill()
-        }
-        wait(for: [done], timeout: 5)
+                                newColor: nil, includeSpotlight: false,
+                                explicitPaths: [p1, p2])
+        waitUntilTagRemoved(paths: [p1, p2])
         XCTAssertTrue(TagBridge.shared.getTags(path: p1).isEmpty)
         XCTAssertTrue(TagBridge.shared.getTags(path: p2).isEmpty)
     }
@@ -459,14 +561,19 @@ final class FFTagPhase5Tests: XCTestCase {
         let beta = try XCTUnwrap(store.add(name: "MergeBlue-\(UUID().uuidString)", color: .blue))
         let path = makeFile("merge-color.txt")
         XCTAssertTrue(TagBridge.shared.setTags([alpha], path: path))
+        // 等索引收录该路径，否则下面的 rename 会遍历 0 个文件（见 waitForIndexRecorded）。
+        waitForIndexRecorded(path: path, tagName: alpha.name)
 
-        let fileChanged = expectation(forNotification: .fileTagsDidChange, object: nil)
+        // Wave 3：改为有界轮询真值（通知在全局队列被饿死时永远等不到）。
         _ = TagCatalog.shared.rename(id: alpha.id, to: beta.name, includeSpotlight: false)
-        wait(for: [fileChanged], timeout: 5)
-
-        // 通知只当提示，真值回 xattr 读（见 `waitForFileTags` 的 flake 说明）。
-        let tags = waitForFileTags(path: path) { tags in
-            tags.map(\.name) == [beta.name] && tags.first.map { TagColor.fromHex($0.color) } == .blue
+        // 直接等**最终期望态**，不要「先等一次有变化、再等一次具体值」。
+        //
+        // `waitUntilFileTagsSettled` 的判据是「标签集合与基线不同」，它可能在
+        // `mutateTag` 的后台任务真正跑起来之前就先撞上某个中间态并返回；
+        // 两段各 20s 拼起来看着宽松，实际第一段提前返回会让第二段起点更不确定。
+        let tags = waitForFileTags(path: path, timeout: 20) { candidate in
+            candidate.map(\.name) == [beta.name]
+                && candidate.first.map { TagColor.fromHex($0.color) } == .blue
         }
         XCTAssertEqual(tags.map(\.name), [beta.name])
         XCTAssertEqual(tags.first.map { TagColor.fromHex($0.color) }, .blue,
@@ -481,12 +588,13 @@ final class FFTagPhase5Tests: XCTestCase {
         let beta = try XCTUnwrap(store.add(name: "MergeNoneTarget-\(UUID().uuidString)", color: .none))
         let path = makeFile("merge-none.txt")
         XCTAssertTrue(TagBridge.shared.setTags([alpha], path: path))
+        waitForIndexRecorded(path: path, tagName: alpha.name)
 
-        let fileChanged = expectation(forNotification: .fileTagsDidChange, object: nil)
         _ = TagCatalog.shared.rename(id: alpha.id, to: beta.name, includeSpotlight: false)
-        wait(for: [fileChanged], timeout: 5)
-
-        let tags = waitForFileTags(path: path) { $0.first?.color == "" }
+        // 同 merge-color：直接等最终态（名字=目标名 且 颜色为空）。
+        let tags = waitForFileTags(path: path, timeout: 20) { candidate in
+            candidate.map(\.name) == [beta.name] && candidate.first?.color == ""
+        }
         XCTAssertEqual(tags.map(\.name), [beta.name])
         XCTAssertEqual(tags.first?.color, "", "合并进无色标签后，文件标签颜色必须为空（Finder 索引 0）")
 
@@ -503,10 +611,10 @@ final class FFTagPhase5Tests: XCTestCase {
         let tag = try XCTUnwrap(store.add(name: "RecolorNone-\(UUID().uuidString)", color: .green))
         let path = makeFile("recolor-none.txt")
         XCTAssertTrue(TagBridge.shared.setTags([tag], path: path))
+        waitForIndexRecorded(path: path, tagName: tag.name)
 
-        let fileChanged = expectation(forNotification: .fileTagsDidChange, object: nil)
         TagCatalog.shared.recolor(id: tag.id, hex: "")
-        wait(for: [fileChanged], timeout: 5)
+        _ = waitForFileTags(path: path, timeout: 20) { $0.first?.color == "" }
 
         XCTAssertEqual(TagCatalog.shared.tags.first?.color, "", "标签定义应改为无色")
         // 同上：定义改色与文件 xattr 落盘是两段异步，必须分别收敛。

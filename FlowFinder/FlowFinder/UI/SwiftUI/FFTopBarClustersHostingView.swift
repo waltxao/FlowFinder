@@ -19,15 +19,46 @@ import AppKit
 /// SwiftUI 内容于是从 y=28 开始画，中线被推低约 14pt。
 /// 终解：`hosting.safeAreaRegions = []`（macOS 13+）关掉安全区参与布局，
 /// 内容才严格填满宿主 bounds。**只改 frame 不改 safeAreaRegions 是没有用的**。
+/// Plan 10C-R3 · D1：玻璃宿主的**持久化内容盒**。
+///
+/// 为什么需要它：旧实现每次刷新都写 hosting.rootView 新值，那会让 `NSHostingView`
+/// 整树重建并在 AppKit 的 `layout()` 同步栈里回调 `_postWindowNeedsUpdateConstraints`，
+/// macOS 26/27 的 Display Cycle 直接把它升级成不可恢复异常（0.8.1-26120916 崩溃栈铁证）。
+/// 盒子的做法是：`NSHostingView` 的 rootView 只在 init 里赋一次，之后所有刷新都是
+/// 「改盒子的 @Published 值」——SwiftUI 自己 diff，绝不重灌整棵树。
+@MainActor final class FFHostingContentBox<Content: View>: ObservableObject {
+    @Published var content: Content
+    init(_ content: Content) { self.content = content }
+}
+
+/// 盒子的读取层：SwiftUI 订阅盒子，盒子一变就地重算 body。
+struct FFHostingBoxView<Content: View>: View {
+    @ObservedObject var box: FFHostingContentBox<Content>
+    var body: some View { box.content }
+}
+
 class FFGlassHostingView<Content: View>: NSView, FFRegionAware {
 
     /// 顶栏本身是 `.title`（可拖窗口），但里面的按钮必须自己消费点击。
     var ffRegion: FFRegion { .panel }
+    /// 药丸轨等父视图分配的固定尺寸宿主，不向 Auto Layout 汇报固有尺寸。
+    var reportsIntrinsicSize: Bool { true }
 
-    private let hosting: NSHostingView<Content>
+    /// 唯一的可变内容真源（见 `FFHostingContentBox` 的类型注释）。
+    private let box: FFHostingContentBox<Content>
+    /// 最近一次写入的内容副本：供离屏测量台向 SwiftUI 同步问自然尺寸。
+    private var currentContent: Content
+    /// P1：当前内容的量宽结果缓存。仅内容真实改变 / 重置时失效，禁止在 layout 高频读取路径上重建离屏探测视图。
+    private var cachedMeasuredSize: CGSize?
+    /// 只构造一次的宿主：类型固定为「读盒子的视图」，因此永远不需要换 rootView。
+    private let hosting: NSHostingView<FFHostingBoxView<Content>>
 
     init(rootView: Content) {
-        hosting = NSHostingView(rootView: rootView)
+        let box = FFHostingContentBox(rootView)
+        self.box = box
+        self.currentContent = rootView
+        self.cachedMeasuredSize = nil
+        hosting = NSHostingView(rootView: FFHostingBoxView(box: box))
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = true
         wantsLayer = true
@@ -71,36 +102,92 @@ class FFGlassHostingView<Content: View>: NSView, FFRegionAware {
         hosting.frame = bounds
     }
 
-    /// 已量到的最大宽度：NSHostingView 首帧还没跑完布局时会返回 0，
-    /// 一旦出现过非零值就记下来，后续布局永远用最大值，避免「首帧 0 宽 → 玻璃簇溢出宿主」。
-    private var measuredMaxWidth: CGFloat = 0
+    /// 等值守卫：内容与上次相同直接返回；真正改变才写盒、失效量宽缓存、排固有尺寸更新。
+    /// 调用方已是 SwiftUI 值类型，Equatable 内容比较避免每帧重灌。
+    func update(rootView: Content) {
+        guard !Self.isSameContent(currentContent, rootView) else { return }
+        currentContent = rootView
+        cachedMeasuredSize = nil
+        box.content = rootView
+        if reportsIntrinsicSize { scheduleIntrinsicRefresh() }
+    }
+
+    /// `FFPillRailSwiftUIView` 的悬停/拖拽字段均为 Equatable；普通 Content 回退为总是刷新，
+    /// 以保持非轨顶栏的窄态/展开态即时生效。
+    private static func isSameContent(_ current: Content, _ next: Content) -> Bool {
+        if let lhs = current as? FFPillRailSwiftUIView, let rhs = next as? FFPillRailSwiftUIView {
+            return lhs.geometryEquals(rhs)
+        }
+        // 簇视图含闭包/状态，值等值比较不适合作为刷新守卫；保留原每次刷新路径。
+        return false
+    }
+
+    /// 首帧兜底宽：NSHostingView 还没跑完布局时会报 0，
+    /// 一旦出现过非零值就记下来，避免「首帧 0 宽 → 玻璃簇溢出宿主」。
+    ///
+    /// **注意语义已收紧（Plan 10C-R3 · D1）**：这里不再是「历史峰值」而是「回退保险」。
+    /// 旧实现拿它当 forever-max 用，只要出现过一次大值就永久锁死 —— 那正是
+    /// 「切到起始页后 ◧ 仍按 134pt 居中、右飘 20–110pt」的成因：内容明明缩了，
+    /// 宿主却按旧峰值定宽。现在主判据是**当前内容的实测自然宽**，这份缓存只在
+    /// 「实测拿到 0」（首帧 / 内容尚未提交）时兜底。
+    private var measuredFirstWidth: CGFloat = 0
+    /// 最近一次已量到的宽度（异步刷新期间稳定返回上一拍，避免宿主被压成 0）。
+    private var lastKnownWidth: CGFloat = 0
 
     /// SwiftUI 玻璃簇的真实固有宽度（向上取整，避免 0.3pt 的累积缝隙）。
     /// 布局唯一入口：宿主宽度必须 >= 这个值，否则内容会被 SwiftUI 压缩变形。
     var fittingWidth: CGFloat {
-        let intrinsic = hosting.intrinsicContentSize.width
-        let fitting = hosting.fittingSize.width
-        let current = ceil(max(intrinsic, fitting))
-        if current > measuredMaxWidth { measuredMaxWidth = current }
-        return max(current, measuredMaxWidth)
+        guard reportsIntrinsicSize else { return bounds.width }
+        if let cachedMeasuredSize, cachedMeasuredSize.width > 0 {
+            return cachedMeasuredSize.width
+        }
+        if pendingIntrinsicRefresh {
+            return max(lastKnownWidth, measuredFirstWidth)
+        }
+        // 绝不在此同步栈内触发 hosting 的 layoutSubtreeIfNeeded()：
+        // 本方法由 FFGlobalTopBar.layout() 调用，同步重排 NSHostingView 会引发 Display Cycle
+        // 重入（点 + 新建起始页时左簇描述符变化 → resetMeasuredWidth → 卡死）。
+        // 只读 intrinsicContentSize / fittingSize（或上一拍缓存），刷新交给异步 scheduleIntrinsicRefresh。
+        let intrinsicWidth = ceil(max(0, max(hosting.intrinsicContentSize.width,
+                                             hosting.fittingSize.width)))
+        if intrinsicWidth > 0 {
+            cachedMeasuredSize = CGSize(width: intrinsicWidth, height: ceil(cachedMeasuredSize?.height ?? 0))
+            if measuredFirstWidth == 0 { measuredFirstWidth = intrinsicWidth }
+            lastKnownWidth = intrinsicWidth
+            return intrinsicWidth
+        }
+        if reportsIntrinsicSize { scheduleIntrinsicRefresh() }
+        return max(measuredFirstWidth, bounds.width > 1 ? bounds.width : 0)
     }
 
-    /// Q03：把「历史最大宽度」清零。
+    /// Q03 / Plan 10C-R3 · D1：把首帧兜底宽清零。
     ///
-    /// 搜索胶囊展开时右宿主会长到 264pt+，收起后 `measuredMaxWidth` 仍记着那个峰值，
-    /// 于是药丸轨被永久挤窄、再也回不到原来的宽度。收起动画开始时调用本方法，
-    /// 让下一次 `fittingWidth` 重新按真实内容量。
+    /// 现语义：`fittingWidth` 已改为「以当前内容实测为准、可增可减」，因此这条清零
+    /// 不再承担「解除永久峰值」的职责（那部分根因已随判据改写消失），只负责让
+    ///「内容还没提交」的瞬间重新按新内容建立兜底值。
+    /// 副作用必须仍出栈：`invalidateIntrinsicContentSize()` / `needsLayout` 会召回
+    /// 约束更新，而调用方（`setContextDescriptor` / `setSearchExpanded`）常在布局链上。
     func resetMeasuredWidth() {
-        measuredMaxWidth = 0
-        invalidateIntrinsicContentSize()
-        needsLayout = true
+        measuredFirstWidth = 0
+        cachedMeasuredSize = nil
+        if reportsIntrinsicSize { scheduleIntrinsicRefresh() }
     }
 
     /// SwiftUI 玻璃簇的真实固有高度（诊断 / 垂直对齐断言用）。
     /// 注意这是 **SwiftUI 内容** 的高度，不是宿主高度——宿主高度由顶栏布局给定。
     var fittingHeight: CGFloat {
+        guard reportsIntrinsicSize else { return bounds.height }
+        if let cachedMeasuredSize, cachedMeasuredSize.height > 0 {
+            return cachedMeasuredSize.height
+        }
         let intrinsic = hosting.intrinsicContentSize.height
-        return ceil(intrinsic > 0 ? intrinsic : hosting.fittingSize.height)
+        let fitting = hosting.fittingSize.height
+        let fallback = ceil(max(intrinsic, fitting))
+        if fallback > 0 {
+            cachedMeasuredSize = CGSize(width: ceil(cachedMeasuredSize?.width ?? 0), height: fallback)
+            return fallback
+        }
+        return max(hosting.intrinsicContentSize.height, 0)
     }
 
     /// 滚轮回调：宿主自己转发给上层（药丸轨靠它做横向滚动）。
@@ -112,10 +199,54 @@ class FFGlassHostingView<Content: View>: NSView, FFRegionAware {
     }
 
     /// 换内容（侧栏展开态 / 总览激活态变化时刷新图标与高亮）。
-    func update(rootView: Content) {
-        hosting.rootView = rootView
-        invalidateIntrinsicContentSize()
-        needsLayout = true
+    ///
+    /// Plan 10C-R3 · D1：**只写盒子**，绝不碰 `hosting.rootView`。
+    /// 固有尺寸的失效也一并挪出当前调用栈：本方法会在 `PaneTabs.layout()` /
+    /// `FFPillRailView.layout()` 的同步栈内被调用，若当场 `invalidateIntrinsicContentSize()`
+    /// 或 `needsLayout = true`，就会形成 `layout() → update() → needsLayout` 的重入环，
+    /// 正是崩溃栈里 `_postWindowNeedsLayout` 的来源。
+    /// 写盒子的唯一底层出口。`cachedMeasuredSize` 仅在内容实际变化时失效。
+    func applyContent(_ content: Content) {
+        currentContent = content
+        cachedMeasuredSize = nil
+        box.content = content
+        if reportsIntrinsicSize { scheduleIntrinsicRefresh() }
+    }
+
+    /// P2：药丸轨固定宽度，写盒不得向 Auto Layout 排 any 刷新。
+    func applyContentWithoutIntrinsicRefresh(_ content: Content) {
+        currentContent = content
+        cachedMeasuredSize = nil
+        box.content = content
+    }
+
+    /// 是否已排队一次「runloop 尾部的固有尺寸刷新」（去重，多次 update 只排一次）。
+    private var pendingIntrinsicRefresh = false
+
+    /// 把固有尺寸刷新推到下一拍：调用栈之外再量宽，彻底断开 Display Cycle 重入。
+    private func scheduleIntrinsicRefresh() {
+        guard !pendingIntrinsicRefresh else { return }
+        pendingIntrinsicRefresh = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingIntrinsicRefresh = false
+            // 异步下一拍才驱动 NSHostingView 本地布局：已完全脱离外层 layout() 同步栈，
+            // 不会重入 Display Cycle，同时保证新描述符的量宽能真正更新。
+            self.cachedMeasuredSize = nil
+            self.hosting.needsLayout = true
+            self.hosting.layoutSubtreeIfNeeded()
+            let refreshed = ceil(max(0, max(self.hosting.intrinsicContentSize.width,
+                                             self.hosting.fittingSize.width)))
+            if refreshed > 0 {
+                self.cachedMeasuredSize = CGSize(width: refreshed,
+                                                 height: ceil(self.hosting.intrinsicContentSize.height))
+                self.lastKnownWidth = refreshed
+                if self.measuredFirstWidth == 0 { self.measuredFirstWidth = refreshed }
+            }
+            self.invalidateIntrinsicContentSize()
+            self.needsLayout = true
+            self.superview?.needsLayout = true
+        }
     }
 
     /// 测试钩子：本壳声明的区域（必须 .panel，绝不能被当成拖窗口区）。

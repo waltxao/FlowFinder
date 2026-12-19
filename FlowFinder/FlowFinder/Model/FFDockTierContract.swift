@@ -23,6 +23,12 @@ public enum FFDockLayoutContract {
     /// E01（2026-11-27 用户裁定 A）：168 → 245，严格对齐《FlowFinder-底坞交互设计稿-1127.html》。
     /// 245 = 上下内距 12+14 + 顶部工具行 32 + 间隙 11 + 主体 176 —— 缩略图才拖得到 156pt。
     public static let expandedHeight: CGFloat = 245
+    /// 展开卡**自适应上限**（Wave 4B · W4B-0.14）。
+    ///
+    /// 245 是基线而非天花板：详情面板的缩略图画布可拖到 156pt、备注与标签行数会增长，
+    /// 一律按 245 会把下半截直接裁掉。放开到 360 让内容撑开，但不再往上跑 ——
+    /// 底坞吃掉半张卡会压住文件列表，超出部分由面板内部滚动承接。
+    public static let expandedHeightMax: CGFloat = 360
     public static let terminalDrawerHeight: CGFloat = 136
     public static let circleEdge: CGFloat = 40
     /// 药丸右端与 40pt 圆钮左沿之间的间隙。
@@ -36,6 +42,10 @@ public enum FFDockLayoutContract {
     /// 且阴影几乎没有下坠空间；改成 8 + 4 = 12 后药丸真正浮起来，双层阴影才看得出层次。
     /// 注意：内容避让必须用同一个浮空量，否则列表末行会被药丸压掉 4pt。
     public static let dockFloatingGap: CGFloat = 4
+    /// 底坞胶囊与列表最后一行之间的呼吸间距（至少 12pt，末行文件名完整露出）。
+    public static let bottomBreathGap: CGFloat = 12
+    /// 宽卡展开底坞的最大舒适宽度；超过时钳制并水平居中停靠。
+    public static let maxExpandedDockWidth: CGFloat = 680
 
     /// 底坞宽度真源。
     ///
@@ -54,8 +64,10 @@ public enum FFDockLayoutContract {
     ///
     /// H03（2026-12-01）：两侧统一加上 `dockFloatingGap` —— 关闭态 8 → 12，
     /// 抽屉态 144 → 148，让药丸在两种情况下都浮起同样的距离。
-    public static func dockBottomOffset(terminalOpen: Bool) -> CGFloat {
-        let base = terminalOpen ? terminalDrawerHeight : 0
+    public static func dockBottomOffset(terminalOpen: Bool,
+                                        terminalHeight: CGFloat = terminalDrawerHeight) -> CGFloat {
+        // P2-9：可拖拽调高 —— 显式传入当前终端高度；默认值保持契约 136pt，旧调用语义不变。
+        let base = terminalOpen ? max(0, terminalHeight) : 0
         return base + outerInset + dockFloatingGap
     }
 
@@ -73,8 +85,12 @@ public enum FFDockLayoutContract {
     }
 
     /// 列表与滚动条双避让（含终端抽屉：52 / 253 / 188 / 389pt，严禁遮挡末行与滚动条轨道）。
-    public static func bottomOverlayInset(for mode: FFDockMode, terminalOpen: Bool = false) -> CGFloat {
-        bottomOverlayInset(barHeight: height(for: mode), terminalOpen: terminalOpen)
+    public static func bottomOverlayInset(for mode: FFDockMode,
+                                          terminalOpen: Bool = false,
+                                          terminalHeight: CGFloat = terminalDrawerHeight) -> CGFloat {
+        bottomOverlayInset(barHeight: height(for: mode),
+                           terminalOpen: terminalOpen,
+                           terminalHeight: terminalHeight)
     }
 
     /// N00（2026-12-02）：内容避让的**下限**，与「栏高 + 浮空量」取较大值。
@@ -94,10 +110,14 @@ public enum FFDockLayoutContract {
 
     /// 按「实际栏高」算双避让：拖拽过程中的任意中间高度也走同一公式，
     /// 生产代码（FileListView / FileGridView）只允许调这一个出口，不得再写「+8」。
-    public static func bottomOverlayInset(barHeight: CGFloat, terminalOpen: Bool = false) -> CGFloat {
+    public static func bottomOverlayInset(barHeight: CGFloat,
+                                          terminalOpen: Bool = false,
+                                          terminalHeight: CGFloat = terminalDrawerHeight) -> CGFloat {
         // H03（2026-12-01）：必须与 `dockBottomOffset` 用同一个浮空量，
         // 否则药丸上移 4pt 而内容避让没跟上，末行会被压掉 4pt。
-        let geometric = max(0, barHeight) + outerInset + dockFloatingGap + (terminalOpen ? terminalDrawerHeight : 0)
+        // P2-9：终端可拖拽调高后按实际 terminalHeight 避让；默认仍 136pt。
+        let geometric = max(0, barHeight) + outerInset + dockFloatingGap
+            + bottomBreathGap + (terminalOpen ? max(0, terminalHeight) : 0)
         // N00：再与档位下限取大值 —— 终端抽屉打开时几何值必然远大于下限，等价于原公式。
         return max(geometric, minBottomInset(barHeight: barHeight))
     }

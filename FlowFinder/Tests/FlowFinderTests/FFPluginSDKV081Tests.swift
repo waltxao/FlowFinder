@@ -343,7 +343,8 @@ final class FFPluginSDKV081Tests: XCTestCase {
         let all = FFToolTabID.allCases.map(\.rawValue)
         XCTAssertTrue(all.contains("pluginCenter"))
         XCTAssertEqual(FFToolTabID.pluginCenter.title, "插件中心")
-        XCTAssertEqual(FFToolTabID.pluginCenter.symbolName, "puzzlepiece.extension")
+        // Plan 10C-R3 · A4：插件图标统一为叠层 `square.3.layers.3d`（稿 A 定稿）。
+        XCTAssertEqual(FFToolTabID.pluginCenter.symbolName, "square.3.layers.3d")
         XCTAssertEqual(FFTabContent.tool(.pluginCenter).toolID, .pluginCenter)
     }
 

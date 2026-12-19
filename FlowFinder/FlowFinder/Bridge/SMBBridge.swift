@@ -147,9 +147,11 @@ public final class SMBBridge {
 
     /// 刷新已挂载卷列表
     /// 批次 1 B1-08：启动时重连已保存的服务器（设置开关由调用方判断）。
+    /// P0-4：持久化列表只保存去密码 URL；密码只在这一次真正发起挂载请求前从钥匙串临时取出。
     public func reconnectSavedConnections() {
         for saved in FFSMBConnectionStore.load() {
-            mount(url: saved.url, mountPoint: saved.mountPoint) { _ in }
+            let mountURL = FFSMBConnectionStore.mountURLString(for: saved)
+            mount(url: mountURL, mountPoint: saved.mountPoint) { _ in }
         }
     }
 

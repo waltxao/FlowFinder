@@ -31,8 +31,8 @@ extension MainWindowController {
         toolbar?.setGroupBy(state.groupBy)
         sidebarView.refreshToolPageContext()
 
-        // 2026-10-24 工具模块：选中/目录变化自动回详情
-        toolsModule(slot: slot)?.contextDidChange(path: state.path, selection: state.selectedFiles)
+        // Wave 1：工具簇已删除；底坞刷新统一走窗口级协调器（目录/选中变化都要重算载荷）。
+        if slot == activePaneSlot { refreshWindowDock() }
 
         // 见 side 版注释：仅在实例变化时重绑，避免反复 reloadData。
         let paneVM = viewModel(slot: slot)
@@ -61,9 +61,31 @@ extension MainWindowController {
             // N08（2026-12-03）：容器所在槽位未必拥有它此刻渲染的标签（可见槽位动态复用），
             // 所以写回目标按 boundTabID 反查归属槽位，否则第三槽会把左栏目录写进自己的
             // 默认标签（第三槽标签头与内容错位）。
-            let ownerSlot = (isCardDeckTakeoverOn ? boundTabID(slot: slot) : nil)
-                .flatMap { slotFor(tabID: $0) } ?? slot
-            tabsStore(slot: ownerSlot)?.updateActiveState(state)
+            let boundID = isCardDeckTakeoverOn ? boundTabID(slot: slot) : nil
+            let ownerSlot = boundID.flatMap { slotFor(tabID: $0) } ?? slot
+            if let store = tabsStore(slot: ownerSlot) {
+                let active = store.active
+                // 02 专项：状态必须写回「它真正所属的标签」——优先匹配同路径标签，
+                // 防止焦点切换期间把另一张卡的目录覆盖到当前 active/bound 标签上。
+                let matches: (PaneTabSession) -> Bool = {
+                    $0.state.path == state.path && $0.state.smartFolder?.url == state.smartFolder?.url
+                }
+                if matches(active) {
+                    store.updateActiveState(state)
+                } else if let boundID,
+                          let boundIndex = store.tabs.firstIndex(where: { $0.id == boundID }),
+                          matches(store.tabs[boundIndex]) {
+                    store.updateState(at: boundIndex, state)
+                } else if let matchIndex = store.tabs.firstIndex(where: matches) {
+                    store.updateState(at: matchIndex, state)
+                } else if let boundID,
+                          boundID != active.id,
+                          let boundIndex = store.tabs.firstIndex(where: { $0.id == boundID }) {
+                    store.updateState(at: boundIndex, state)
+                } else {
+                    store.updateActiveState(state)
+                }
+            }
         }
 
         // 视图模式切换：只有真正变化才 reload / 重建 key loop。
@@ -80,14 +102,9 @@ extension MainWindowController {
         titleHeader(slot: slot)?.setBreadcrumb(state.path)
         refreshTitleHeaderMode(slot: slot)
 
-        // 问题7修复：刷新状态栏（项目数 + 磁盘可用空间）
-        let detailsBar = detailsBar(slot: slot)
-        let itemCount = state.files.count
-        let detailsDirectoryPath = SmartFolderDisplay.detailsDirectoryPath(
-            path: state.path, smartFolder: state.smartFolder)
-        let diskFree = diskFreeText(for: detailsDirectoryPath)
-        detailsBar?.updateStatus(itemCount: itemCount, diskFree: diskFree,
-                                 currentDirectoryPath: detailsDirectoryPath)
+        // Wave 1：底坞文案（项数 / 可用空间 / 目录名）由窗口级协调器从活会话读，
+        // 这里只负责让它在目录变化后重算一次。
+        if slot == activePaneSlot { refreshWindowDock() }
 
         // 任务 F11-8：状态变化时同步侧边栏标签高亮（仅活动槽位）
         if slot == activePaneSlot {
@@ -104,6 +121,20 @@ extension MainWindowController {
             }
             // N00：焦点面板导航后，侧栏高亮同步跟随。
             syncSidebarFocus()
+        }
+        // P1-11：异步加载完成后回写最新标题与副标题项数（活会话 = 卡头唯一真源）。
+        // 若该槽位此前因在途加载被推迟换绑，加载一结束就异步重试 handOffPaneContainers()，
+        // 让容器正式搬入目标卡；届时目标会话标识（boundTabID）与卡头标题一起同步。
+        if !state.isLoading {
+            refreshLiveHeaderForBoundCard(slot: slot, state: state)
+            if deferredHandoffSlots.contains(slot), deckTakeoverApplied {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.deckTakeoverApplied,
+                          self.deferredHandoffSlots.contains(slot),
+                          !self.viewModel(slot: slot).state.isLoading else { return }
+                    self.handOffPaneContainers()
+                }
+            }
         }
         // Plan 09.2：目录导航状态变化（含 goBack/goForward 的 historyIndex 跳动）是
         // 顶栏 `‹ ›` 可用态的第 ② 个触发源。内部有去重缓存，逐帧调用不会重建玻璃簇。
@@ -146,20 +177,16 @@ extension MainWindowController {
         return context
     }
 
-    /// 指定面板的底栏工具模块。
-    private func toolsModule(for side: PaneSide) -> FFToolsModuleCoordinator? {
-        side == .left ? leftToolsModule : rightToolsModule
-    }
-
-    /// ⌘I：展开当前活动面板的操作区内详情栏；不再创建独立浮层。
+    /// ⌘I：展开当前活动面板的详情卡（窗口级底坞态 3）；不再创建独立浮层。
     func showDetailsForActiveSelection() {
-        let side = activePane
-        let viewModel = side == .left ? leftPaneViewModel : rightPaneViewModel
-        guard let bar = detailsBar(for: side) else { return }
-        // 工具模块打开时，⌘I 先回到详情再展开
-        toolsModule(for: side)?.closeTools()
-        bar.expand()
-        bar.update(with: viewModel.selectedFiles)
+        let viewModel = activePaneViewModel
+        // ⌘I 的语义始终是「显示所选项目的详情」：空选时保持收起摘要条
+        // （否则会弹出一张没有任何项目的详情卡）。空闲态展开仍可点主药丸进入。
+        guard !viewModel.selectedFiles.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        dockExpandInspector()
     }
 
     // MARK: - 标签计数（DESIGN-SPEC §5.2）
@@ -197,7 +224,8 @@ extension MainWindowController {
 
     /// 问题7修复：获取指定路径所在卷的可用磁盘空间。
     /// 后台读取 + 按路径缓存，主线程先拿到 nil（或旧值），不阻塞状态刷新。
-    private func diskFreeText(for path: String) -> String? {
+    /// Wave 1：底坞的「N 项 · X GB 可用」也要读它，改为 internal。
+    func diskFreeText(for path: String) -> String? {
         guard !path.isEmpty else { return nil }
         if let cached = diskFreeCache[path] { return cached }
         guard !diskFreePending.contains(path) else { return nil }
@@ -267,19 +295,34 @@ extension MainWindowController {
         return targets.filter { $0.group == .visible } + targets.filter { $0.group == .stacked }
     }
 
-    private func refreshStatusBars(for path: String) {
-        let text = diskFreeCache[path]
-        // 智能文件夹的磁盘空间按 `.savedSearch` 所在目录缓存/匹配（I5）。
-        // N03：按槽位遍历，第三栏的状态条也要跟着刷新（此前只刷左右两槽）。
-        for slot in [0, 1, 2] {
-            let vm = viewModel(slot: slot)
-            let directoryPath = SmartFolderDisplay.detailsDirectoryPath(
-                path: vm.state.path, smartFolder: vm.state.smartFolder)
-            guard directoryPath == path else { continue }
-            detailsBar(slot: slot)?.updateStatus(itemCount: vm.state.files.count,
-                                                 diskFree: text,
-                                                 currentDirectoryPath: path)
+    /// Plan 10B-Fix · T4：磁盘快照落库后重算全部状态行的可用空间文案。
+    ///
+    /// 侧栏与底坞的读数差（64.0 GB vs 65.6 GB）根因是刷新时机不同步 —— 现在两边都
+    /// 由 `FFDiskSpaceProvider.didUpdateNotification` 驱动，同一份快照同一帧刷新。
+    @objc func handleDiskSpaceSnapshotUpdated(_ note: Notification) {
+        let knownPaths = Set(diskFreeCache.keys).union([0, 1, 2].map { viewModel(slot: $0).state.path })
+        var refreshed: Set<String> = []
+        for path in knownPaths where !path.isEmpty {
+            if let text = Self.readDiskFreeSpace(path) {
+                diskFreeCache[path] = text
+            }
+            refreshed.insert(path)
         }
+        for path in refreshed {
+            refreshStatusBars(for: path)
+        }
+    }
+
+    private func refreshStatusBars(for path: String) {
+        // Wave 1：底坞的可用空间文案由协调器经 `dockDiskFreeText(slot:)` 从
+        // `diskFreeCache` 现读，不再需要逐槽把文案推进三份实例。这里只需确认
+        // 该快照确实属于某个面板当前目录，然后触发一次窗口级刷新。
+        let matched = [0, 1, 2].contains { slot in
+            let vm = viewModel(slot: slot)
+            return SmartFolderDisplay.detailsDirectoryPath(path: vm.state.path,
+                                                           smartFolder: vm.state.smartFolder) == path
+        }
+        if matched { refreshWindowDock() }
     }
 
     /// 判定点击命中的视图属于哪个操作面板。
@@ -290,6 +333,20 @@ extension MainWindowController {
         return side(forSlot: slot)
     }
 
+    /// **W5-0B.1**：沿命中树上溯找到首个 `FFWorkspaceCardView`，返回其卡片 id。
+    ///
+    /// 这是「在任意位置点一张非焦点卡都能切焦点」的关键：卡片内部结构极其多样
+    /// （文件列表 / 网格 / 工具卡 SwiftUI 宿主 / 终端抽屉 / 卡头按钮 / 面包屑 /
+    /// 空状态页 / 卡片内边距），逐个枚举归属视图必然漏。上溯到卡片壳本身则一次覆盖全部。
+    func workspaceCardIDForHitView(_ hit: NSView) -> UUID? {
+        var node: NSView? = hit
+        while let current = node {
+            if let card = current as? FFWorkspaceCardView { return card.cardID }
+            node = current.superview
+        }
+        return nil
+    }
+
     /// N03：命中视图 → 槽位（0/1/2）。第三栏的工具栏/列表/网格/详情栏都能正确归属。
     func paneSlotForHitView(_ hit: NSView) -> Int? {
         func belongs(_ owner: NSView?) -> Bool {
@@ -297,8 +354,9 @@ extension MainWindowController {
             return hit === owner || hit.isDescendant(of: owner)
         }
         for slot in [0, 1, 2] {
+            // Wave 1：底坞已移到窗口顶层，不再属于任何面板的命中归属。
             let owners: [NSView?] = [paneToolbar(slot: slot), fileListView(slot: slot),
-                                     fileGridView(slot: slot), detailsBar(slot: slot)]
+                                     fileGridView(slot: slot)]
             if owners.contains(where: belongs) { return slot }
         }
         return nil
@@ -451,12 +509,10 @@ extension MainWindowController: PaneToolbarDelegate {
         let selected = activePaneViewModel.selectedFiles
         guard selected.count >= 2 else {
             // 选中不足 2 个时提示用户（与 menuBatchRename 的 validateMenuItem 行为一致）
-            let alert = NSAlert()
-            alert.messageText = "批量重命名"
-            alert.informativeText = "请至少选中 2 个文件后再使用批量重命名。"
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "好")
-            if let window = window { alert.beginSheetModal(for: window) { _ in } }
+            FFGlassToast.show(kind: .info,
+                                            title: "批量重命名",
+                                            message: "请至少选中 2 个文件后再使用批量重命名。",
+                                            scope: .window)
             return
         }
         menuBatchRename(nil)
@@ -513,7 +569,12 @@ extension MainWindowController: NSSplitViewDelegate {
     public func splitViewDidResizeSubviews(_ notification: Notification) {
         // 触发布局更新
         if let splitView = notification.object as? NSSplitView {
-            splitView.window?.layoutIfNeeded()
+            // A3：侧栏拖拽/接管重排期间只排下一拍；常规窗口缩放保留原有同步落位语义。
+            if !isAdjustingPaneMode, !isRelayoutingDeck {
+                splitView.window?.layoutIfNeeded()
+            } else {
+                splitView.window?.contentView?.needsLayout = true
+            }
             // 分栏位置变化会改变标签组位置，实时重算。
             updateTabStripFrames()
             // Phase 3：宽度记忆只在用户拖拽松手时写（onResizeDragEnded），
@@ -549,4 +610,3 @@ enum PaneSide: Hashable, CaseIterable {
     case left
     case right
 }
-

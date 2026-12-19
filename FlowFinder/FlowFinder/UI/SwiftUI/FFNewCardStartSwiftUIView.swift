@@ -27,24 +27,15 @@ enum FFRecentFolders {
     static func record(_ path: String) {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: trimmed, isDirectory: &isDir),
-              isDir.boolValue else { return }
         var items = Defaults[.recentFolders].filter { $0 != trimmed }
         items.insert(trimmed, at: 0)
         Defaults[.recentFolders] = Array(items.prefix(maxCount))
-    }
-
-    /// 读列表时顺手丢掉已经不存在的目录（外置卷拔掉后不该留一条死路）。
-    static func liveEntries() -> [String] {
-        let items = load().filter { FileManager.default.fileExists(atPath: $0) }
-        return Array(items.prefix(maxCount))
     }
 }
 
 // MARK: - 常用位置
 
-private struct FFNewCardPlace: Identifiable {
+struct FFNewCardPlace: Identifiable, Equatable {
     let id: String
     let name: String
     let symbol: String
@@ -54,6 +45,124 @@ private struct FFNewCardPlace: Identifiable {
     var detail: String = ""
 }
 
+/// 起始页后台解析结果：常用位置（含卷容量）与最近访问存在性。
+struct FFNewCardStartDataSnapshot: Equatable {
+    let commonPlaces: [FFNewCardPlace]
+    let recents: [String]
+    let diskSnapshots: [String: FFDiskSpaceProvider.Snapshot]
+}
+
+/// 02 终局 · 起始页进程级内存缓存。
+///
+/// 首帧只读这里（冷启动为默认 4 项，零文件 IO）；真正探测磁盘只在后台
+/// `loadFromDisk` 中执行，TTL 15 秒内重复开卡直接复用上次结果。
+@MainActor
+final class FFNewCardStartDataCache {
+    static let shared = FFNewCardStartDataCache()
+    static let ttl: TimeInterval = 15
+
+    private(set) var commonPlaces: [FFNewCardPlace]
+    private(set) var recents: [String]
+    private(set) var diskSnapshots: [String: FFDiskSpaceProvider.Snapshot] = [:]
+    private(set) var refreshCount: Int = 0
+    private var refreshedAt: Date?
+    private let clock: () -> Date
+
+    init(clock: @escaping () -> Date = Date.init) {
+        self.clock = clock
+        self.commonPlaces = Self.defaultPlaces()
+        self.recents = []
+    }
+
+    static func defaultPlaces() -> [FFNewCardPlace] {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        return [
+            FFNewCardPlace(id: home.appendingPathComponent("Desktop").path,
+                           name: "桌面", symbol: "menubar.dock.rectangle",
+                           url: home.appendingPathComponent("Desktop"), detail: "用户目录"),
+            FFNewCardPlace(id: home.appendingPathComponent("Downloads").path,
+                           name: "下载", symbol: "arrow.down.circle",
+                           url: home.appendingPathComponent("Downloads"), detail: "用户目录"),
+            FFNewCardPlace(id: home.appendingPathComponent("Documents").path,
+                           name: "文稿", symbol: "doc.text",
+                           url: home.appendingPathComponent("Documents"), detail: "用户目录"),
+            FFNewCardPlace(id: "/Applications",
+                           name: "应用程序", symbol: "pencil.and.ruler",
+                           url: URL(fileURLWithPath: "/Applications"), detail: "本机应用")
+        ]
+    }
+
+    /// 首帧同步读取：只碰内存，绝不触发文件 IO。
+    func initialFrame(now: Date? = nil) -> (commonPlaces: [FFNewCardPlace], recents: [String]) {
+        (commonPlaces, recents)
+    }
+
+    func needsRefresh(now: Date? = nil) -> Bool {
+        guard let refreshedAt else { return true }
+        return (now ?? clock()).timeIntervalSince(refreshedAt) >= Self.ttl
+    }
+
+    func apply(_ snapshot: FFNewCardStartDataSnapshot, now: Date? = nil) {
+        commonPlaces = snapshot.commonPlaces
+        recents = snapshot.recents
+        diskSnapshots = snapshot.diskSnapshots
+        refreshedAt = now ?? clock()
+        refreshCount += 1
+    }
+
+    func resetForTesting() {
+        commonPlaces = Self.defaultPlaces()
+        recents = []
+        diskSnapshots = [:]
+        refreshedAt = nil
+        refreshCount = 0
+    }
+
+    /// 唯一允许做存在性探测的地方；只从后台异步任务调用。
+    nonisolated static func directoryExistsOnDisk(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// 后台线程执行：探测挂载卷、读取卷名/可用容量，并剔除失效的最近访问。
+    nonisolated static func loadFromDisk(rawRecents: [String],
+                                         now: Date = Date(),
+                                         volumeURLs: [URL]? = nil) -> FFNewCardStartDataSnapshot {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        var items: [FFNewCardPlace] = []
+        func append(_ name: String, _ symbol: String, _ url: URL, detail: String) {
+            guard directoryExistsOnDisk(url.path) else { return }
+            items.append(FFNewCardPlace(id: url.path, name: name, symbol: symbol, url: url, detail: detail))
+        }
+        append("桌面", "menubar.dock.rectangle", home.appendingPathComponent("Desktop"), detail: "用户目录")
+        append("下载", "arrow.down.circle", home.appendingPathComponent("Downloads"), detail: "用户目录")
+        append("文稿", "doc.text", home.appendingPathComponent("Documents"), detail: "用户目录")
+        append("应用程序", "pencil.and.ruler", URL(fileURLWithPath: "/Applications"), detail: "本机应用")
+        let keys: [URLResourceKey] = [.volumeNameKey]
+        let volumes = volumeURLs ?? fm.mountedVolumeURLs(includingResourceValuesForKeys: keys,
+                                                         options: [.skipHiddenVolumes]) ?? []
+        var snapshots: [String: FFDiskSpaceProvider.Snapshot] = [:]
+        for url in volumes {
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            let name = values?.volumeName ?? url.lastPathComponent
+            guard !name.isEmpty else { continue }
+            if let snapshot = FFDiskSpaceProvider.current(forPath: url.path) {
+                snapshots[url.path] = snapshot
+            }
+            let detail = snapshots[url.path]?.availableSuffixText ?? "外置卷"
+            items.append(FFNewCardPlace(id: url.path, name: name, symbol: "externaldrive",
+                                        url: url, detail: detail))
+        }
+        let liveRecents = Array(rawRecents.filter { directoryExistsOnDisk($0) }
+            .prefix(FFRecentFolders.maxCount))
+        _ = now
+        return FFNewCardStartDataSnapshot(commonPlaces: items,
+                                          recents: liveRecents,
+                                          diskSnapshots: snapshots)
+    }
+}
+
 // MARK: - 起始页
 
 /// 起始页正文：居中最大宽 620pt 的单列排版。
@@ -61,6 +170,9 @@ private struct FFNewCardPlace: Identifiable {
 /// 所有动作都通过闭包交给 `MainWindowController`：视图自己不碰标签库、不建卡、
 /// 不改卡片顺序——它只表达「用户选了什么」。
 struct FFNewCardStartSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
 
     /// 选定一个已存在的目录 → 就地替换成目录卡。
     var onOpenFolder: (URL) -> Void
@@ -72,7 +184,9 @@ struct FFNewCardStartSwiftUIView: View {
     var isBuiltinPluginEnabled: (String) -> Bool = { _ in true }
 
     @State private var directInput: String = ""
-    @State private var recents: [String] = FFRecentFolders.liveEntries()
+    @State private var directInputIsDirectory: Bool = false
+    @State private var commonPlaces: [FFNewCardPlace]
+    @State private var recents: [String]
     /// Plan 10A · T4：卷可用空间的**缓存快照**。
     /// `FFDiskSpaceProvider` 命中缓存时同步给值、未命中时后台回填并回调；
     /// 这里存一份触发重绘，保证「首帧显示外置卷 → 一帧后变成 300.4 GB 可用」。
@@ -80,6 +194,19 @@ struct FFNewCardStartSwiftUIView: View {
 
     /// 正文最大宽：再宽就散，再窄三列磁贴会挤成两行。
     static let contentWidth: CGFloat = 620
+
+    init(onOpenFolder: @escaping (URL) -> Void,
+         onOpenSearch: @escaping (String) -> Void,
+         onOpenTool: @escaping (FFToolTabID) -> Void,
+         isBuiltinPluginEnabled: @escaping (String) -> Bool = { _ in true }) {
+        self.onOpenFolder = onOpenFolder
+        self.onOpenSearch = onOpenSearch
+        self.onOpenTool = onOpenTool
+        self.isBuiltinPluginEnabled = isBuiltinPluginEnabled
+        let cached = FFNewCardStartDataCache.shared.initialFrame()
+        _commonPlaces = State(initialValue: cached.commonPlaces)
+        _recents = State(initialValue: cached.recents)
+    }
 
     var body: some View {
         ScrollView {
@@ -105,10 +232,47 @@ struct FFNewCardStartSwiftUIView: View {
         }
         .scrollIndicators(.never)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            recents = FFRecentFolders.liveEntries()
-            prefetchVolumeDiskSpace()
+        .task {
+            await refreshStartData()
         }
+        .task(id: directInput) {
+            await refreshDirectInputExistence()
+        }
+    }
+
+    @MainActor
+    private func refreshStartData() async {
+        let cache = FFNewCardStartDataCache.shared
+        guard cache.needsRefresh() else {
+            commonPlaces = cache.commonPlaces
+            recents = cache.recents
+            diskSnapshots = cache.diskSnapshots
+            return
+        }
+        let rawRecents = FFRecentFolders.load()
+        let snapshot = await Task.detached(priority: .utility) {
+            FFNewCardStartDataCache.loadFromDisk(rawRecents: rawRecents)
+        }.value
+        guard !Task.isCancelled else { return }
+        cache.apply(snapshot)
+        commonPlaces = snapshot.commonPlaces
+        recents = snapshot.recents
+        diskSnapshots = snapshot.diskSnapshots
+    }
+
+    @MainActor
+    private func refreshDirectInputExistence() async {
+        let raw = directInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.hasPrefix("/") || raw.hasPrefix("~") else {
+            if directInputIsDirectory { directInputIsDirectory = false }
+            return
+        }
+        let expanded = (raw as NSString).expandingTildeInPath
+        let exists = await Task.detached(priority: .utility) {
+            FFNewCardStartDataCache.directoryExistsOnDisk(expanded)
+        }.value
+        guard !Task.isCancelled else { return }
+        if directInputIsDirectory != exists { directInputIsDirectory = exists }
     }
 
     // MARK: 直达栏
@@ -120,7 +284,8 @@ struct FFNewCardStartSwiftUIView: View {
     /// 用户不用记规则，看一眼徽标就知道按下回车会发生什么。
     private var directBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            FFCardGlassSearchCapsule(placeholder: "输入目录路径（如 ~/Downloads）或关键词回车进入搜索…",
+            // P1-10：占位文案缩短（旧文案过长，3 栏窄卡下会伸进右侧「路径 / 搜索 ↵」徽标底下）。
+            FFCardGlassSearchCapsule(placeholder: "输入路径或关键词…",
                                      text: $directInput,
                                      systemName: "arrow.right.circle",
                                      fieldIdentifier: "newcard-direct-field",
@@ -131,7 +296,7 @@ struct FFNewCardStartSwiftUIView: View {
                         directInput = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
@@ -149,10 +314,8 @@ struct FFNewCardStartSwiftUIView: View {
     private var modeBadge: some View {
         let raw = directInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let expanded = (raw as NSString).expandingTildeInPath
-        var isDir: ObjCBool = false
         let looksLikeFolder = (raw.hasPrefix("/") || raw.hasPrefix("~"))
-            && FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir)
-            && isDir.boolValue
+            && directInputIsDirectory
         if raw.isEmpty {
             Text("路径 / 搜索 ↵")
                 .font(.system(size: 10.5, weight: .medium))
@@ -168,7 +331,7 @@ struct FFNewCardStartSwiftUIView: View {
         } else {
             Text("在搜索卡片中打开 ↵")
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color(nsColor: FFAccent.current))
+                .foregroundStyle(Color(nsColor: accentStore.color))
                 .lineLimit(1)
                 .fixedSize()
         }
@@ -181,17 +344,29 @@ struct FFNewCardStartSwiftUIView: View {
     }
 
     private func submitDirectInput() {
-        let raw = directInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        submitDirectInput(raw: directInput)
+    }
+
+    /// C3：提交瞬间同步判定本地路径（排除 /Volumes/ 慢网络卷），不再依赖异步缓存竞态。
+    private func submitDirectInput(raw input: String) {
+        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
-        let expanded = (raw as NSString).expandingTildeInPath
         if raw.hasPrefix("/") || raw.hasPrefix("~") {
+            let expanded = (raw as NSString).expandingTildeInPath
+            let isLocalPath = expanded.hasPrefix("/") && !expanded.hasPrefix("/Volumes/")
             var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue {
+            if isLocalPath,
+               FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir),
+               isDir.boolValue {
                 onOpenFolder(URL(fileURLWithPath: expanded))
                 return
             }
         }
         onOpenSearch(raw)
+    }
+
+    func submitDirectInputForTesting(_ input: String) {
+        submitDirectInput(raw: input)
     }
 
     // MARK: 常用位置
@@ -223,14 +398,32 @@ struct FFNewCardStartSwiftUIView: View {
             // 不再把 /Users/wal…o/Desktop 这种被截断的长路径塞进 1 行（真读不出东西）。
             FFCardGlassSubcard {
                 HStack(spacing: 9) {
-                    Image(systemName: place.symbol)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color(nsColor: FFAccent.current))
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color(nsColor: FFAccent.current).opacity(0.12))
-                        )
+                    // Plan 10C · T4：常用位置图标与侧栏标准位置图标**同源**。
+                    // 「应用程序」在 SF Symbols 里没有 A 形笔尺等价符号，必须走自绘模板：
+                    // 这里先取 `FFStandardLocationIcon` 的墨迹图，取不到才回退 SF Symbol。
+                    Group {
+                        if let icon = FFStandardLocationIcon.tintedIcon(
+                            forPath: place.url.path,
+                            side: 15,
+                            isDark: nil,
+                            tint: FFAccent.readableForeground(from: accentStore.color,
+                                                             minContrast: 3.0)) {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 15, height: 15)
+                        } else {
+                            Image(systemName: place.symbol)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: accentStore.color))
+                        }
+                    }
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color(nsColor: accentStore.color).opacity(0.12))
+                    )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(place.name)
                             .font(.system(size: 12, weight: .medium))
@@ -250,67 +443,6 @@ struct FFNewCardStartSwiftUIView: View {
         .help("打开「\(place.name)」")
     }
 
-    /// 常用位置：桌面 / 下载 / 文稿 / 应用程序 + 动态挂载卷。
-    ///
-    /// 卷列表直接读 `FileManager.mountedVolumeURLs`，不碰 `CoreBridge.listVolumes`
-    /// ——后者走后台队列，起始页首帧会被它拖慢。
-    private var commonPlaces: [FFNewCardPlace] {
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser
-        var items: [FFNewCardPlace] = []
-        func append(_ name: String, _ symbol: String, _ url: URL, detail: String) {
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { return }
-            items.append(FFNewCardPlace(id: url.path, name: name, symbol: symbol, url: url, detail: detail))
-        }
-        append("桌面", "menubar.dock.rectangle", home.appendingPathComponent("Desktop"), detail: "用户目录")
-        append("下载", "arrow.down.circle", home.appendingPathComponent("Downloads"), detail: "用户目录")
-        append("文稿", "doc.text", home.appendingPathComponent("Documents"), detail: "用户目录")
-        append("应用程序", "square.grid.2x2", URL(fileURLWithPath: "/Applications"), detail: "本机应用")
-        // 只取卷名：容量已统一由 `FFDiskSpaceProvider` 提供（同一块盘不再两套读数）。
-        let keys: [URLResourceKey] = [.volumeNameKey]
-        let volumes = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys,
-                                           options: [.skipHiddenVolumes]) ?? []
-        for url in volumes {
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            let name = values?.volumeName ?? url.lastPathComponent
-            guard !name.isEmpty else { continue }
-            // R03：外置卷副信息＝可用容量（用户真正关心的「能不能放」），不是路径。
-            // Plan 10A · T4：不再就地读 resourceValues —— 这里原本是第三套读数，
-            // 与侧栏/底坞不是同一个数，也不是同一种格式化。改走统一 Provider 的缓存快照，
-            // 命中不到时先显示「外置卷」，后台读到值后由卷列表下一次刷新补上。
-            // 只读 @State 快照（由 `prefetchVolumeDiskSpace()` 在后台读齐）。
-            // 不在 body 里发请求：body 每帧都会重算，发起后台刷新等于每帧都排队。
-            let detail = diskSnapshots[url.path]?.availableSuffixText ?? "外置卷"
-            items.append(FFNewCardPlace(id: url.path, name: name, symbol: "externaldrive",
-                                        url: url, detail: detail))
-        }
-        return items
-    }
-
-    /// Plan 10A · T4：首帧就把各卷的可用空间读齐（后台读，主线程只收结果）。
-    ///
-    /// 为什么不在 body 里同步读：`commonPlaces` 每次重算都会跑，同步 IO 落在主线程上；
-    /// 失联 SMB 卷的 `resourceValues` 会阻塞数秒（M00 已记录过同类冻结）。
-    /// 这里一次性把挂载卷的读数在后台拿全，状态更新后卡片自然重绘，
-    /// 于是「外置卷」这句话不会停在屏幕上，也不会与侧栏/底坞不一致。
-    private func prefetchVolumeDiskSpace() {
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.volumeNameKey]
-        let volumes = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys,
-                                           options: [.skipHiddenVolumes]) ?? []
-        let paths = volumes.map(\.path)
-        guard !paths.isEmpty else { return }
-        DispatchQueue.global(qos: .utility).async {
-            var result: [String: FFDiskSpaceProvider.Snapshot] = [:]
-            for path in paths {
-                if let snapshot = FFDiskSpaceProvider.current(forPath: path) { result[path] = snapshot }
-            }
-            guard !result.isEmpty else { return }
-            DispatchQueue.main.async { diskSnapshots = result }
-        }
-    }
-
     // MARK: 最近访问
 
     private var recentList: some View {
@@ -321,7 +453,7 @@ struct FFNewCardStartSwiftUIView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "clock")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 16)
                         Text(FFVolumeDisplayName.displayName(forPath: path))
@@ -360,7 +492,8 @@ struct FFNewCardStartSwiftUIView: View {
     private var toolEntries: [ToolEntry] {
         var items: [ToolEntry] = [
             ToolEntry(id: "search", title: "打开搜索卡片", symbol: "magnifyingglass") { onOpenSearch("") },
-            ToolEntry(id: "pluginCenter", title: "插件中心", symbol: "puzzlepiece.extension") { onOpenTool(.pluginCenter) },
+            // Plan 10C-R3 · A4：插件中心统一叠层图标。
+            ToolEntry(id: "pluginCenter", title: "插件中心", symbol: "square.3.layers.3d") { onOpenTool(.pluginCenter) },
             ToolEntry(id: "settings", title: "设置", symbol: "gearshape") { onOpenTool(.settings) }
         ]
         if isBuiltinPluginEnabled("builtin.dedup") {
@@ -399,7 +532,7 @@ private struct FlowChips: View {
                 Button(action: item.action) {
                     HStack(spacing: 6) {
                         Image(systemName: item.symbol)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 11, weight: .semibold))
                         Text(item.title)
                             .font(.system(size: 12))
                             .lineLimit(1)

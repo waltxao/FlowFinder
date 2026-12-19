@@ -1,5 +1,30 @@
 import Cocoa
 
+/// FSEvents 前置过滤（纯函数，供投递口与单测共用）。
+enum FFFileEventFilter {
+    static func normalized(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.path
+    }
+
+    static func isNoise(_ path: String, home: String = NSHomeDirectory()) -> Bool {
+        let p = normalized(path)
+        let h = normalized(home)
+        if p == h + "/Library" || p.hasPrefix(h + "/Library/") { return true }
+        if p == h + "/.Trash" || p.hasPrefix(h + "/.Trash/") { return true }
+        if p.contains("/Library/Caches/") || p.contains("/Caches/") { return true }
+        if p.contains("/.git/objects/") { return true }
+        return false
+    }
+
+    static func matches(_ path: String, roots: [String]) -> Bool {
+        let p = normalized(path)
+        return roots.contains { raw in
+            let r = normalized(raw)
+            return p == r || p.hasPrefix(r.hasSuffix("/") ? r : r + "/")
+        }
+    }
+}
+
 class AppDelegate: NSObject, NSApplicationDelegate {
     var mainWindowController: MainWindowController?
 
@@ -23,7 +48,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AppCoordinator.shared.unregister(controller)
     }
 
+    /// **W9-0**：测试宿主的统一判定（避免多判断条件漂移）。
+    ///
+    /// 三条来源任一命中即视为测试宿主：显式 `FF_TESTING=1`、XCTest 配置路径、XCTest bundle 路径。
+    /// 旧实现散落两处各自的判定，且都晚于 `NSApp.activate()` —— 那正是「测试期抢桌面焦点」的根。
+    private static var isRunningTestHost: Bool {
+        ProcessInfo.processInfo.environment["FF_TESTING"] == "1"
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // **W9-0.1**：离屏测试核心闸门必须放在**最顶部**。
+        //
+        // 旧实现把 `isRunningTests` 的判定放在 `NSApp.activate()` **之后**，于是测试宿主
+        // 启动时先把整个 App 抢到前台（Dock 跳动、菜单栏切换、桌面焦点被夺），
+        // 再「决定不建窗口」—— 用户看到的是「跑个测试把我的桌面踹了一脚」。
+        // `.prohibited` 策略下 App 不出现在 Dock、不接管菜单栏、永不抢焦点。
+        let isRunningTests = Self.isRunningTestHost
+        if isRunningTests {
+            NSApp.setActivationPolicy(.prohibited)
+        }
+        #if DEBUG
+        // 02 终局：开发期主线程卡顿看门狗（测试宿主不启动，Release 为空实现）。
+        if !isRunningTests,
+           ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            FFMainThreadHitchWatchdog.shared.start()
+        }
+        #endif
         // N00（2026-12-02）：悬停提示统一 0.35s 延迟。
         // 系统默认 tooltip 延迟约 1.0–1.5s，全仓一百多个 .help/.toolTip 读起来像「不响应」；
         // 计划要求 350ms。这里必须在任何视图挂 toolTip 之前注册（register 只对尚未取值的键生效，
@@ -58,14 +110,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSSetUncaughtExceptionHandler { exception in
             FFCrashLog.append(name: exception.name.rawValue, reason: exception.reason)
             DispatchQueue.main.async {
-                let alert = NSAlert()
-                alert.alertStyle = .critical
-                alert.messageText = "应用遇到错误"
-                alert.informativeText = "错误：\(exception.name.rawValue)\n\n\(exception.reason ?? "未知错误")\n\n请重启应用。"
-                alert.addButton(withTitle: "重启")
-                alert.addButton(withTitle: "退出")
-                let response = alert.runModal()
-                if response == .alertFirstButtonReturn {
+                // Wave 4A · W4A-3.2：启动/崩溃期没有主窗，走独立液态玻璃模态面板。
+                var model = FFGlassDialogModel(
+                    title: "应用遇到错误",
+                    message: "错误：\(exception.name.rawValue)\n\n\(exception.reason ?? "未知错误")\n\n请重启应用。",
+                    iconSymbol: "exclamationmark.octagon.fill",
+                    isDestructive: true)
+                model.buttons = [
+                    .primary("重启") { },
+                    .destructive("退出") { },
+                ]
+                let panel = FFGlassModalPanel(model: model)
+                // W4B-0.2：按按钮下标判断（0 = 重启，1 = 退出）。
+                // 旧实现用 `.alertFirstButtonReturn` 与面板写入侧的映射互相错位，
+                // 会变成「点重启反而退出」。
+                let index = FFGlassModalResult.buttonIndex(from: NSApp.runModal(for: panel))
+                if index == 0 {
                     AppDelegate.relaunchAndTerminate()
                 } else {
                     NSApp.terminate(nil)
@@ -74,11 +134,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // 任务 S1: 滚动条样式已改为自定义 FFScroller 子类，不再依赖 UserDefaults
-        // 激活应用，确保窗口显示在前台
-        if #available(macOS 14.0, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
+        // **W9-0.1**：激活应用只在非测试宿主下执行 —— 测试期绝不抢桌面焦点。
+        if !isRunningTests {
+            if #available(macOS 14.0, *) {
+                NSApp.activate()
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
 
         // 应用保存的主题
@@ -96,10 +158,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 测试宿主（XCTest）模式跳过主窗口创建：单元测试自建所需窗口。宿主应用的
         // 真实主窗口在测试进程里与用例的窗口/主队列异步块竞态，曾引发窗口释放后
         // AppKit 延迟簿记块悬空访问（NSZombie 实证 _endLiveResize SIGSEGV，运行器崩溃）。
-        // 注意用启动环境变量判定：XCTestBundle 在宿主 app 启动后才注入，
-        // NSClassFromString("XCTestCase") 在本时刻尚不可靠
-        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+        // **W9-0.1**：复用文件顶部的 `Self.isRunningTestHost`（含 FF_TESTING 标记），
+        // 删除此处重复的局部声明 —— 两处判定条件必然漂移，且旧判定漏掉 `FF_TESTING=1`
+        // 这条由 `swift-test.sh` 注入的显式标记。
 
         // 创建主窗口
         if !isRunningTests {
@@ -140,25 +201,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // 巡检进程与正常启动共用一条启动链（这样断言的是**真实**窗口与真实事件循环），
             // 唯一区别是最后跑完一轮断言后自己退出。仅 DEBUG 编译进包。
             #if DEBUG
+            if FFQA02Runner.shouldRun() {
+                FFQA02Runner.run(controller: controller,
+                                 options: FFQA02Runner.options())
+            } else
             if FFQATourRunner.shouldRun() {
                 FFQATourRunner.run(controller: controller,
                                    options: FFQATourRunner.options())
             }
             #endif
 
-            // 确保窗口可见并置前
+            // 确保窗口可见并置前 —— **W9-0**：统一走离屏收口，测试宿主下零像素入屏。
             if let window = controller.window {
-                window.makeKeyAndOrderFront(nil)
-                // macOS 14+: 使用新的 activate() API（旧的 ignoringOtherApps 已废弃且在 macOS 27 上不可靠）
-                if #available(macOS 14.0, *) {
-                    NSApp.activate()
-                } else {
-                    NSApp.activate(ignoringOtherApps: true)
+                MainWindowController.presentWindowRespectingTestMode(window)
+                if !isRunningTests {
+                    if #available(macOS 14.0, *) {
+                        NSApp.activate()
+                    } else {
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
                 }
             }
 
             // 启动后再提示，避免挡住首屏；自检/测试宿主不弹。
-            if ProcessInfo.processInfo.environment["FF_SELFTEST"] != "1" {
+            let isAutomationRun = ProcessInfo.processInfo.environment["FF_SELFTEST"] == "1"
+                || CommandLine.arguments.contains("--qa-02")
+                || CommandLine.arguments.contains("--qa-tour")
+            if !isAutomationRun {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                     self?.warnIfAnotherInstanceIsRunning()
                 }
@@ -200,9 +269,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// B3 I3：切回应用时重新扫描 Saved Searches（FSEvents 不可用/测试沙箱时的兜底）。
     /// `reload()` 只在内容变化时广播，不会每次激活都重建侧栏。
     func applicationDidBecomeActive(_ notification: Notification) {
-        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
-        guard !isRunningTests else { return }
+        // **W9-0.1**：统一判定。测试宿主里「被激活」本身就是不该发生的事，
+        // 因此这里连权限预探与 SmartFolder 重载都跳过 —— 那些都会触碰磁盘、拖慢测试。
+        guard !Self.isRunningTestHost else { return }
         // K02①：用户可能刚从「系统设置 › 隐私与安全性」授权回来，
         // 权限预探结论必须整体失效，否则会一直用旧的 denied 挡住枚举。
         FFDirectoryPermissionPreflight.forgetAll()
@@ -220,15 +289,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard !instances.isEmpty else { return }
         FFDebug.log("[INSTANCE] 检测到其它实例：\(instances.map { "\($0.path) [\($0.version)]" }.joined(separator: " | "))")
 
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "检测到另一个 FlowFinder 正在运行"
-        alert.informativeText = FFInstanceGuard.warningText(for: instances)
-        alert.addButton(withTitle: "继续打开")
-        alert.addButton(withTitle: "退出这个实例")
-        let response = alert.runModal()
+        // Wave 4A · W4A-3.2：多实例检测发生在启动早期，无主窗 → 独立玻璃面板。
+        var model = FFGlassDialogModel(
+            title: "检测到另一个 FlowFinder 正在运行",
+            message: FFInstanceGuard.warningText(for: instances),
+            iconSymbol: "exclamationmark.triangle.fill")
+        model.buttons = [
+            .primary("继续打开") { },
+            .destructive("退出这个实例") { },
+        ]
+        let panel = FFGlassModalPanel(model: model)
+        let response = NSApp.runModal(for: panel)
         FFDebug.log("[INSTANCE] 提示框返回 \(response.rawValue)")
-        if response == .alertSecondButtonReturn {
+        // W4B-0.2：按按钮下标判断（0 = 继续打开，1 = 退出这个实例）。
+        if FFGlassModalResult.buttonIndex(from: response) == 1 {
             NSApp.terminate(nil)
         }
     }
@@ -251,15 +325,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// FSEvents 前置过滤：噪声路径永不广播；非噪声路径按当前打开卡片的活跃目录/卷根匹配。
+    private func activeOpenRoots() -> [String] {
+        var roots = Set<String>()
+        let controllers = AppCoordinator.shared.registeredWindows
+            + [mainWindowController].compactMap { $0 }
+        for controller in controllers {
+            for slot in 0..<3 {
+                guard let store = controller.tabsStore(slot: slot) else { continue }
+                for tab in store.tabs where !tab.isPlaceholder {
+                    let path = tab.state.path
+                    guard !path.isEmpty else { continue }
+                    roots.insert(path)
+                    if path.hasPrefix("/Volumes/") {
+                        let parts = path.split(separator: "/")
+                        if parts.count >= 2 { roots.insert("/" + parts[0] + "/" + parts[1]) }
+                    }
+                }
+            }
+        }
+        return Array(roots)
+    }
+
     /// 主目录 watcher 与 `/Volumes` watcher 的共用投递口：窗口内重复路径只广播一次。
     /// 两个 watcher 回调线程不同（Rust worker / FSEvents 队列），这里统一切主线程。
-    private func deliverFileSystemChange(_ changedPath: String) {
+    func deliverFileSystemChange(_ changedPath: String) {
         guard !changedPath.isEmpty else { return }
-        guard fsEventDeduplicator.accept(path: changedPath) else {
-            FFDebug.log("FSEvents 重复事件已合并: \(changedPath)")
-            return
-        }
-        DispatchQueue.main.async {
+        guard !FFFileEventFilter.isNoise(changedPath) else { return }
+        guard fsEventDeduplicator.accept(path: changedPath) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let roots = self.activeOpenRoots()
+            if !roots.isEmpty, !FFFileEventFilter.matches(changedPath, roots: roots) { return }
             NotificationCenter.default.post(
                 name: .fileSystemDidChange, object: nil,
                 userInfo: ["path": changedPath]
@@ -375,6 +472,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        FFMainThreadHitchWatchdog.shared.stop()
+    }
+
     /// 主窗关掉或最小化后，点 Dock 图标必须能把主窗找回来（GitHub Issue #2）。
     ///
     /// 判据踩过两个坑，都记在这里免得再犯：
@@ -390,14 +491,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// 刚创建、隐藏）都是正常的，不该导致重复开窗。
     func applicationShouldHandleReopen(_ sender: NSApplication,
                                        hasVisibleWindows flag: Bool) -> Bool {
+        // **W9-0.1**：`makeVisibleOffscreen: true` 同时满足两件事 ——
+        //   · 测试期 `FFDragIntegrationTests:341` 强断言 `reopen` 后 `window.isVisible == true`；
+        //   · 靠 `alphaValue = 0` + 离屏 `(-16000, -16000)` + `.prohibited` 策略，屏幕 100% 不可见。
         if let existing = existingMainWindow() {
             if existing.isMiniaturized { existing.deminiaturize(nil) }
-            existing.makeKeyAndOrderFront(nil)
+            MainWindowController.presentWindowRespectingTestMode(
+                existing, makeVisibleOffscreen: true)
         } else {
-            let controller = MainWindowController()
+            let controller = MainWindowController(showImmediately: false)
             registerWindowController(controller)
-            controller.showWindow(nil)
             mainWindowController = controller
+            if let win = controller.window {
+                MainWindowController.presentWindowRespectingTestMode(
+                    win, makeVisibleOffscreen: true)
+            }
         }
         return true
     }

@@ -14,13 +14,16 @@ final class FFInteractionProbeTests: XCTestCase {
 
     @MainActor
     private func makeWindow(_ content: NSView, size: NSSize = NSSize(width: 900, height: 600)) -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+        // **W9-0.4**：离屏原点 —— 探针窗在屏幕外布局，零像素可见。
+        let window = NSWindow(contentRect: NSRect(origin: MainWindowController.offscreenTestOrigin,
+                                                  size: size),
                               styleMask: [.titled],
                               backing: .buffered,
                               defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = content
-        window.makeKeyAndOrderFront(nil)
+        // **W9-0.4**：`makeVisibleOffscreen: true` 保留 backing store，`sendEvent` 仍 100% 有效。
+        MainWindowController.presentWindowRespectingTestMode(window, makeVisibleOffscreen: true)
         content.layoutSubtreeIfNeeded()
         return window
     }
@@ -80,11 +83,11 @@ final class FFInteractionProbeTests: XCTestCase {
         let sidebar = FFSidebarHostingView(model: FFSidebarViewModel())
         XCTAssertTrue(sidebar.acceptsFirstMouse(for: nil), "侧栏首击必须生效")
 
-        let grip = FFDetailsGripHandle(frame: NSRect(x: 0, y: 0, width: 60, height: 12))
-        XCTAssertTrue(grip.acceptsFirstMouse(for: nil), "底坞拉手首击必须生效")
+        // Wave 1：`FFDetailsGripHandle`（旧 AppKit 拉手）已随 ExpandableDetailsBar 一起删除。
 
-        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: 44))
-        XCTAssertTrue(bar.acceptsFirstMouse(for: nil), "底坞卡片首击必须生效")
+        let dockHost = FFWindowDockOverlayHost(model: FFBottomDockViewModel(),
+                                             callbacks: FFBottomDockV2Callbacks())
+        XCTAssertTrue(dockHost.acceptsFirstMouse(for: nil), "底坞宿主首击必须生效")
 
         let circle = FFCircleIconButton(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
         XCTAssertTrue(circle.acceptsFirstMouse(for: nil), "圆钮首击必须生效")
@@ -286,17 +289,15 @@ final class FFInteractionProbeTests: XCTestCase {
 
     @MainActor
     func testRealMouseClickOnExpandedInspectorActionsAndThumbResize() {
-        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 640, height: 245))
-        var cut = 0, paste = 0, moveTo = 0
-        bar.onInspectorCut = { cut += 1 }
-        bar.onInspectorPaste = { paste += 1 }
-        bar.onInspectorMoveTo = { moveTo += 1 }
-        bar.performInspectorActionForTesting(.cut)
-        bar.performInspectorActionForTesting(.paste)
-        bar.performInspectorActionForTesting(.moveTo)
-        XCTAssertEqual(cut, 1, "展开卡剪切必须真接到出口（旧实现空 break）")
-        XCTAssertEqual(paste, 1, "展开卡粘贴必须真接到出口")
-        XCTAssertEqual(moveTo, 1, "展开卡移动到必须真接到出口")
+        // Wave 1：展开卡的三个出口已收进窗口级底坞回调（卡片一侧不再持有动作实现）。
+        // 这里验证回调被真实触发，且三条动作各自可区分。
+        let callbacks = FFBottomDockV2Callbacks()
+        var received: [FFBottomDockAction] = []
+        callbacks.action = { received.append($0) }
+        callbacks.action(.cut)
+        callbacks.action(.paste)
+        callbacks.action(.moveTo)
+        XCTAssertEqual(received, [.cut, .paste, .moveTo], "三条动作必须原样传到宿主")
 
         XCTAssertEqual(FFBottomDockInspectorMetrics.minThumbEdge, 64)
         XCTAssertEqual(FFBottomDockInspectorMetrics.maxThumbEdge, 156)

@@ -136,6 +136,9 @@ struct FFBatchRenameDraft: Equatable {
 /// 入口仍是 `BatchRenameWindowController`（菜单 / 快捷键 / 底坞共用同一个 shared），
 /// 这里只是把它的**内容**换成 SwiftUI —— 外壳窗口、撤销注册、CoreBridge 调用全部不动。
 struct FFBatchRenameSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     @Binding var draft: FFBatchRenameDraft
     var rows: [FFBatchRenamePreviewRow]
     /// 「只看冲突」筛选开关。
@@ -147,7 +150,7 @@ struct FFBatchRenameSwiftUIView: View {
         onlyConflicts ? rows.filter { $0.isConflict } : rows
     }
     private var canRename: Bool { FFBatchRenameDraft.canRename(rows) }
-    private var accent: Color { Color(nsColor: FFAccent.current) }
+    private var accent: Color { Color(nsColor: accentStore.color) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

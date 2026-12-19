@@ -15,7 +15,8 @@ final class FFCardFolderOpsCluster: NSView {
 
     enum Metrics {
         /// 与卡头四钮同档：24pt 高的行。
-        static let height: CGFloat = 24
+        /// **W9-5.3**：24 → **26**，与同排三组玻璃胶囊/圆钮像素级齐平（1209 SSOT `.lg-pill` 26pt）。
+        static let height: CGFloat = 26
         /// 胶囊内图标钮边长（22pt 与 `FFGlassPillCapsule.addIconButton` 同源）。
         static let itemSide: CGFloat = 22
     }
@@ -29,8 +30,8 @@ final class FFCardFolderOpsCluster: NSView {
     private let expandedCapsule = FFGlassPillCapsule(height: Metrics.height)
     /// 中卡：单钮胶囊（点开弹同一组操作）。
     private let collapsedCapsule = FFGlassPillCapsule(height: Metrics.height)
-    /// 中卡单钮（唯一可见按钮）。
-    private(set) var collapsedButton = NSButton()
+    /// 中卡单钮（唯一可见按钮；P14-B3 升级为无底粗线性按钮，自带悬停圆底与按压缩放）。
+    private(set) var collapsedButton: NSButton = FFCapsuleIconButton(frame: .zero)
     /// 宽卡三钮（按档位统一显隐；isHidden 不向下传播，抑制时必须逐个关掉）。
     private var iconButtons: [NSButton] = []
     private let row = NSStackView()
@@ -50,7 +51,11 @@ final class FFCardFolderOpsCluster: NSView {
     // MARK: - 构建
 
     private func build() {
-        // 展开态：三枚图标钮共用一层玻璃（各自带玻璃会在相邻处画出三条竖缝）。
+        // P14-B3（新需求 #2）：移除卡片右上角按钮的液态玻璃壳，改为无底粗线性图标按钮。
+        expandedCapsule.showsGlass = false
+        collapsedCapsule.showsGlass = false
+
+        // 展开态：三枚粗线性图标钮（addIconButton 已统一使用 FFCapsuleIconButton + .bold 图标）。
         let newFolder = expandedCapsule.addIconButton(icon: .folderPlus,
                                                      toolTip: "新建文件夹",
                                                      target: self,
@@ -69,12 +74,12 @@ final class FFCardFolderOpsCluster: NSView {
         iconButtons = [newFolder, info, share]
         expandedCapsule.setAccessibilityIdentifier("cardHeader.ops.expanded")
 
-        // 折叠态：一枚 22pt 图标钮，点开弹「新建文件夹 / 详细信息 / 分享…」。
+        // 折叠态：一枚 22pt 粗线性图标钮，点开弹「新建文件夹 / 详细信息 / 分享…」。
         collapsedButton.isBordered = false
         collapsedButton.bezelStyle = .inline
-        collapsedButton.setButtonType(.momentaryChange)
+        collapsedButton.setButtonType(.momentaryPushIn)
         collapsedButton.imagePosition = .imageOnly
-        collapsedButton.image = FFIcon.template(.folderPlus, size: FFIcon.Metrics.toolbar)
+        collapsedButton.image = FFCardHeaderMetrics.Cluster.clusterIcon(.folderPlus)
         collapsedButton.contentTintColor = .secondaryLabelColor
         collapsedButton.toolTip = "文件夹操作（新建 / 详细信息 / 分享）"
         collapsedButton.target = self

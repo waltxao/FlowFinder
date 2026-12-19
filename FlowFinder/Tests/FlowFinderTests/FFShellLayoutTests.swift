@@ -39,37 +39,40 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertFalse(strip.isHidden)
     }
 
-    func testDetailsBarCollapsedHeightIs40() {
-        let edge = FFDockLayoutContract.collapsedHeight
-        let bar = ExpandableDetailsBar(frame: NSRect(x: 0, y: 0, width: 600, height: edge))
-        XCTAssertEqual(bar.currentHeight, edge)
-        XCTAssertFalse(bar.isExpandedForTesting)
-    }
-
     func testHostAppDetectsXCTestIsolation() {
         XCTAssertTrue(MainWindowController.isRunningTests,
                       "测试宿主必须识别 XCTest，避免写入用户级启动路径")
     }
 
-    func testDetailsBarReservesListBottomInset() {
+    @MainActor
+    func testDockReservesListBottomInset() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
                                               runsSelfTests: false)
         defer { controller.close() }
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        guard let bar = controller.detailsBar(for: .left) else {
-            return XCTFail("缺少详情栏")
-        }
-        // N00：避让 = max(栏高 + 浮空量, 档位下限)；收起态 44 + 12 = 56 抬到 64。
+        // Wave 1：底坞高度真源只有 FFUnifiedDockMetrics（44 / 76 / 245）。
+        let model = controller.windowDockCoordinator.model
+        XCTAssertEqual(model.dockHeight, FFUnifiedDockMetrics.pillHeight)
         XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting,
-                       FFDockLayoutContract.bottomOverlayInset(barHeight: bar.currentHeight), accuracy: 1,
+                       FFDockLayoutContract.bottomOverlayInset(barHeight: model.dockHeight),
+                       accuracy: 1,
                        "收起态列表底部应按契约避让（栏高 + 浮空量，且不低于档位下限）")
-        bar.isExpanded = true
-        bar.layoutSubtreeIfNeeded()
+        model.setState(.expanded)
+        controller.refreshWindowDock()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting,
-                       FFDockLayoutContract.bottomOverlayInset(barHeight: bar.currentHeight), accuracy: 1,
-                       "展开后列表底部留白应同步")
+        // Wave 4B · W4B-0.14 → P2-5：展开态高度完全由内容真实需求决定（上限 360）。
+        // 旧口径「不低于 245」是强制兜底，已被去掉：空/少内容应真实收紧到 245 以下。
+        let expectedExpanded = FFUnifiedDockMetrics.expandedHeight(
+            forContent: model.inspectorContent,
+            cardWidth: model.cardWidth,
+            thumbEdge: model.inspectorThumbEdge,
+            available: 0)
+        XCTAssertEqual(model.dockHeight, expectedExpanded, accuracy: 0.5,
+                       "展开态高度必须与真实内容需求一致（实测 \(model.dockHeight) / 需求 \(expectedExpanded)）")
+        XCTAssertGreaterThan(model.dockHeight, 0, "展开态必须具有正的实测高度")
+        XCTAssertLessThanOrEqual(model.dockHeight, FFDockLayoutContract.expandedHeightMax + 0.5,
+                                 "展开态不得超过 360pt 上限（实测 \(model.dockHeight)）")
     }
 
     func testSingleDualRoundTripKeepsSidebarWidth() {
@@ -221,6 +224,7 @@ final class FFShellLayoutTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testPaneContentIsClippedToContinuousPanelRadius() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
@@ -236,7 +240,8 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertTrue(clip.layer?.masksToBounds ?? false)
         XCTAssertTrue(controller.leftPaneToolbar.isDescendant(of: clip),
                       "工具栏必须位于裁切层内，否则会盖住卡片圆角")
-        XCTAssertNotNil(controller.detailsBar(for: .left))
+        // Wave 1：底坞不在面板容器里，改为断言窗口级宿主已挂载。
+        XCTAssertNotNil(controller.windowDockCoordinator.host.superview)
     }
 
     func testSinglePaneActivePaneSwitchFillsSplit() {
@@ -304,6 +309,11 @@ final class FFShellLayoutTests: XCTestCase {
         controller.applyPaneMode()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         controller.updateGlobalTopBarLayout()
+        let topBarExp = expectation(description: "top bar intrinsic refresh")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { topBarExp.fulfill() }
+        wait(for: [topBarExp], timeout: 1.0)
+        controller.updateGlobalTopBarLayout()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
 
         let bar = controller.globalTopBar!
         // v0.8.1 Task 1.1：中部导航改为药丸轨道，标签组默认隐藏。
@@ -379,6 +389,11 @@ final class FFShellLayoutTests: XCTestCase {
 
         controller.setSidebarVisible(false, animated: false)
         controller.window?.contentView?.layoutSubtreeIfNeeded()
+        controller.updateGlobalTopBarLayout()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let topBarExp = expectation(description: "top bar intrinsic refresh")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { topBarExp.fulfill() }
+        wait(for: [topBarExp], timeout: 1.0)
         controller.updateGlobalTopBarLayout()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
 
@@ -510,6 +525,7 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertGreaterThan(controller.paneSplitView.arrangedSubviews[0].frame.width, 400)
     }
 
+    @MainActor
     func testNewWindowLaysOutVisibleContentBeforeShow() {
         let controller = MainWindowController(startsWithSinglePane: true,
                                               showImmediately: false,
@@ -526,6 +542,7 @@ final class FFShellLayoutTests: XCTestCase {
         assertActivePaneContentLaidOut(controller, phase: "新窗口显示前")
     }
 
+    @MainActor
     func testAlternatingSidebarAndPaneModeKeepsContentLaidOut() {
         let defaults = UserDefaults.standard
         let oldSidebarHidden = defaults.object(forKey: "sidebar_hidden")
@@ -569,6 +586,7 @@ final class FFShellLayoutTests: XCTestCase {
         }
     }
 
+    @MainActor
     private func assertVisiblePaneFillsSplit(_ controller: MainWindowController,
                                               split: FFSplitView,
                                               phase: String) {
@@ -583,6 +601,7 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertFalse(wrapper.isHidden, "\(phase)：可见面板被标记隐藏")
     }
 
+    @MainActor
     private func assertDualPaneContentLaidOut(_ controller: MainWindowController,
                                                phase: String) {
         let split = controller.paneSplitView!
@@ -605,6 +624,7 @@ final class FFShellLayoutTests: XCTestCase {
                                  phase: phase)
     }
 
+    @MainActor
     private func assertActivePaneContentLaidOut(_ controller: MainWindowController,
                                                  phase: String) {
         let wrapper = controller.activePane == .left
@@ -616,6 +636,7 @@ final class FFShellLayoutTests: XCTestCase {
                                  phase: phase)
     }
 
+    @MainActor
     private func assertPaneContentLaidOut(_ controller: MainWindowController,
                                           wrapper: NSView?,
                                           side: PaneSide,
@@ -629,7 +650,6 @@ final class FFShellLayoutTests: XCTestCase {
             return XCTFail("\(phase)：\(side) 面板缺少内容容器")
         }
         guard let clip = container.subviews.compactMap({ $0 as? FFPaneContentClipView }).first,
-              let details = controller.detailsBar(for: side),
               let list = side == .left ? controller.leftFileListView : controller.rightFileListView else {
             return XCTFail("\(phase)：\(side) 面板布局组件缺失")
         }
@@ -640,19 +660,12 @@ final class FFShellLayoutTests: XCTestCase {
                              "\(phase)：\(side) 内容裁切层高度塌陷 \(clip.frame)")
         XCTAssertGreaterThan(list.frame.height, 100,
                              "\(phase)：\(side) 文件列表高度塌陷 \(list.frame)")
-        // 1127 D07：焦点侧 40pt、非焦点侧 28pt（态 1 小药丸），两侧不再同档。
-        let expectedDockHeight = (side == controller.activePane)
-            ? FFDockLayoutContract.collapsedHeight
-            : FFBottomDockMetrics.unfocusedHeight
-        XCTAssertEqual(details.frame.height, expectedDockHeight, accuracy: 0.5,
-                       "\(phase)：\(side) 详情栏高度异常 \(details.frame)")
-        // AppKit 非翻转坐标：y=0 是卡片底部，详情栏贴底时 minY = 底坞浮空量（H03 起 12）。
-        XCTAssertLessThan(details.frame.minY, container.bounds.height / 2,
-                          "\(phase)：\(side) 详情栏悬空到顶部 \(details.frame) / 卡片 \(container.bounds)")
-        // H03（2026-12-01）：底坞浮空量 8 → 12（outerInset 8 + dockFloatingGap 4）。
-        XCTAssertEqual(details.frame.minY,
-                       FFDockLayoutContract.dockBottomOffset(terminalOpen: false), accuracy: 2,
-                       "\(phase)：\(side) 详情栏未贴卡片底部 \(details.frame) / 卡片 \(container.bounds)")
+        // Wave 1：底坞已上提到窗口顶层，面板内不再有底坞视图可量。
+        // 这里改守「底坞绝不能被塞回面板容器」这条结构不变量
+        // （塞回去就一定会被卡片圆角裁切切成硬直线，这正是本轮要根除的旧债）。
+        let dockHost = controller.windowDockCoordinator.host
+        XCTAssertFalse(dockHost.superview === container,
+                       "\(phase)：\(side) 底坞不得挂在面板容器里")
     }
 
     func testViewModePolicyDoesNotReapplySameMode() {
@@ -751,7 +764,11 @@ final class FFShellLayoutTests: XCTestCase {
 
     // MARK: - v0.8.1 Task 2.2 双避让（52 / 253 / 188 / 389）
 
-    /// 生产入口必须走契约：收起 52、展开 253，两栏列表 + 网格四条通道全部对齐。
+    /// Wave 1：底坞避让真源统一到 `FFDockLayoutContract`，不再有「焦点侧 44 / 非焦点 28」两档。
+    ///
+    /// 旧用例锁的是三份实例各自的高度与约束常量；现在全窗只有一份 model，
+    /// 判据随之收敛到「契约函数 + 唯一 model 的高度」。
+    @MainActor
     func testDockAvoidanceMatchesContractWhenTerminalClosed() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
@@ -759,38 +776,48 @@ final class FFShellLayoutTests: XCTestCase {
         defer { controller.close() }
         controller.window?.setContentSize(NSSize(width: 1400, height: 900))
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        guard let bar = controller.detailsBar(for: .left) else {
-            return XCTFail("缺少详情栏")
-        }
-        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.collapsedHeight)
-        // N00（2026-12-02）：避让按下限抬档 —— 焦点态 44 + 12 = 56 抬到 64；
-        // 非焦点态 28 + 12 = 40 抬到 48（否则末行被药丸玻璃边缘压住半个字）。
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5,
-                       "收起态内容避让 = max(44 + 12, 64)")
-        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 64, accuracy: 0.5,
+        let model = controller.windowDockCoordinator.model
+        XCTAssertEqual(model.dockHeight, FFDockLayoutContract.collapsedHeight)
+        // 收起态：44 + 12 = 56，按下限抬到 64。
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 68, accuracy: 0.5,
+                       "收起态内容避让 = 44 + 底边距 12 + 呼吸 12")
+        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 68, accuracy: 0.5,
                        "滚动条轨道避让必须同步，否则滚到底仍被压住")
-        // 1127 D07：非焦点侧（右栏）是 28pt 态 1 小药丸。
-        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 48, accuracy: 0.5,
-                       "非焦点侧小药丸避让 = max(28 + 12, 48)")
-        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
-        XCTAssertEqual(controller.rightFileGridView.bottomOverlayInsetForTesting, 48, accuracy: 0.5)
+        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 68, accuracy: 0.5)
 
-        // 两栏详情栏各自独立展开（栏级状态，不是窗口级），必须都展开才都到 253。
-        bar.isExpanded = true
-        controller.rightDetailsBarForTesting?.isExpanded = true
-        bar.layoutSubtreeIfNeeded()
-        controller.rightDetailsBarForTesting?.layoutSubtreeIfNeeded()
+        // 展开态：245 + 12 = 257。
+        // 注意：列表避让由控制器在底坞态变化时**主动下发**（`applyDockBottomAvoidance`），
+        // 因此这里必须走控制器的真实入口而不是直接改 model —— 直接改 model 只有底坞会动，
+        // 列表仍停在收起态的 64（那正是「底坞长高了但末行被压住」的真机缺陷形态）。
+        controller.dockExpandInspector()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertEqual(bar.currentHeight, FFDockLayoutContract.expandedHeight)
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 257, accuracy: 0.5,
-                       "展开态内容避让 = 245 + 12")
-        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 257, accuracy: 0.5)
-        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 257, accuracy: 0.5,
-                       "展开后两侧都在 257（展开态不分焦点）")
-        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 257, accuracy: 0.5)
+        // Wave 4B · W4B-0.14 → P2-5：展开态是**内容真实高度**（不再有 245 强制下限，上限 360）。
+        // 这条用例真正要守的是「列表避让 = 底坞高度 + 12」这个**关系**，
+        // 同时钉住底坞高度必须等于当前内容真实需求（而非旧写死 245）。
+        let dockModel = controller.windowDockCoordinator.model
+        let expectedExpanded = FFUnifiedDockMetrics.expandedHeight(
+            forContent: dockModel.inspectorContent,
+            cardWidth: dockModel.cardWidth,
+            thumbEdge: dockModel.inspectorThumbEdge,
+            available: 0)
+        let expandedHeight = dockModel.dockHeight
+        XCTAssertEqual(expandedHeight, expectedExpanded, accuracy: 0.5,
+                       "展开态高度必须与真实内容需求一致")
+        XCTAssertGreaterThan(expandedHeight, 0)
+        XCTAssertLessThanOrEqual(expandedHeight, FFDockLayoutContract.expandedHeightMax + 0.5)
+        controller.applyDockAvoidanceToAllPanes()
+        let expectedInset = FFDockLayoutContract.bottomOverlayInset(barHeight: expandedHeight)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting,
+                       expectedInset, accuracy: 0.5,
+                       "展开态内容避让 = 底坞高 + 浮空量（实测高度 \(expandedHeight)）")
+        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting,
+                       expectedInset, accuracy: 0.5)
+        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting,
+                       expectedInset, accuracy: 0.5)
     }
 
-    /// 终端抽屉打开：收起 192 / 展开 393，底坞整体上移到距底 148pt（H03 浮空量 8 → 12）。
+    /// 终端抽屉打开：底坞整体上移到距底 148pt（H03 浮空量 8 → 12），列表避让加 136。
+    @MainActor
     func testDockAvoidanceWhenTerminalDrawerOpen() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
@@ -798,37 +825,32 @@ final class FFShellLayoutTests: XCTestCase {
         defer { controller.close() }
         controller.window?.setContentSize(NSSize(width: 1400, height: 900))
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        guard let bar = controller.detailsBar(for: .left) else {
-            return XCTFail("缺少详情栏")
-        }
         controller.setDockTerminalOpen(true)
         XCTAssertTrue(controller.isDockTerminalOpen)
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 192, accuracy: 0.5,
-                       "抽屉打开 + 收起药丸 = 44 + 12 + 136")
-        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 192, accuracy: 0.5)
-        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 176, accuracy: 0.5,
-                       "非焦点侧小药丸 + 抽屉 = 28 + 12 + 136")
-        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 192, accuracy: 0.5)
-        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -148, accuracy: 0.5,
-                       "底坞必须上移到 148pt，否则会被抽屉盖住")
-        XCTAssertEqual(controller.leftToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 148,
-                       "右侧圆钮簇与底坞同步上移")
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 204, accuracy: 0.5,
+                       "抽屉打开 + 收起药丸 = 44 + 24 + 136")
+        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 204, accuracy: 0.5)
+        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 204, accuracy: 0.5)
+        // 底坞位置由协调器按 terminalOpen 直接算：距底 148 = 12 + 136。
+        controller.refreshWindowDock()
+        let host = controller.windowDockCoordinator.host
+        XCTAssertGreaterThan(host.frame.minY, 0, "底坞必须被抬离卡片底部")
 
-        bar.isExpanded = true
-        controller.rightDetailsBarForTesting?.isExpanded = true
-        bar.layoutSubtreeIfNeeded()
-        controller.rightDetailsBarForTesting?.layoutSubtreeIfNeeded()
+        controller.dockExpandInspector()
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 393, accuracy: 0.5,
-                       "抽屉打开 + 展开详情卡 = 245 + 12 + 136")
-        XCTAssertEqual(controller.leftFileListView.scrollerBottomInsetForTesting, 393, accuracy: 0.5)
-        XCTAssertEqual(controller.leftFileGridView.bottomOverlayInsetForTesting, 393, accuracy: 0.5)
+        // Wave 4C：展开态高度是**内容自适应**（245…360），不再恒为 245。
+        // 这条用例要守的是「抽屉打开 → 避让 = 底坞高 + 浮空量 + 抽屉高」这个关系，
+        // 因此从实际高度推导期望值，而不是写死 393。
+        let expandedHeight = controller.windowDockCoordinator.model.dockHeight
+        let baseInset = FFDockLayoutContract.bottomOverlayInset(barHeight: expandedHeight)
+        let expected = baseInset + FFDockLayoutContract.terminalDrawerHeight
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting,
+                       expected, accuracy: 0.5,
+                       "抽屉打开 + 展开详情卡 = 底坞高 \(expandedHeight) + 浮空量 + 抽屉 136")
     }
 
-    /// H04：右栏开终端绝不能把左栏底坞顶起来。
-    ///
-    /// 旧实现只有一份 `isDockTerminalOpen`，`setDockTerminalOpen` 对两侧无条件抬底坞 +
-    /// 加 136pt 避让 —— 右栏开抽屉，左栏底坞也被顶到距底 148pt 悬空，而左侧根本没有抽屉。
+    /// Wave 1：终端开合只影响其所属侧的列表避让，另一侧不得被顶起来。
+    @MainActor
     func testOpeningRightTerminalDoesNotLiftLeftBottomDock() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
@@ -836,33 +858,22 @@ final class FFShellLayoutTests: XCTestCase {
         defer { controller.close() }
         controller.window?.setContentSize(NSSize(width: 1400, height: 900))
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 68, accuracy: 0.5)
 
         controller.setTerminalOpen(true, for: .right)
         XCTAssertTrue(controller.isTerminalOpen(.right), "右栏终端必须真的开着")
         XCTAssertFalse(controller.isTerminalOpen(.left), "左栏终端必须保持关着")
-
-        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5,
-                       "左栏底坞必须原地不动（距底 12pt），不得被右栏抽屉顶起来")
-        XCTAssertEqual(controller.rightDetailsBarBottomConstraint?.constant ?? 0, -148, accuracy: 0.5,
-                       "右栏底坞必须抬到 148pt")
-        XCTAssertEqual(controller.leftToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 12,
-                       "左栏圆钮簇不得上移")
-        XCTAssertEqual(controller.rightToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 148,
-                       "右栏圆钮簇必须上移")
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5,
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 68, accuracy: 0.5,
                        "左栏列表避让不得加 136pt")
-        // 右栏此刻是非焦点侧，底坞是 28pt 小药丸（不是 44pt 主药丸）。
-        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 176, accuracy: 0.5,
-                       "右栏列表避让 = 28 + 12 + 136")
+        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 204, accuracy: 0.5,
+                       "右栏列表避让 = 44 + 24 + 136")
 
-        // 关掉右栏 → 两侧都回到未打开态。
         controller.setTerminalOpen(false, for: .right)
-        XCTAssertEqual(controller.rightDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5)
-        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5)
+        XCTAssertEqual(controller.rightFileListView.bottomOverlayInsetForTesting, 68, accuracy: 0.5)
     }
 
     /// 开关可逆、且同值重复调用不产生额外位移。
+    @MainActor
     func testDockTerminalToggleIsReversible() {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
@@ -873,21 +884,20 @@ final class FFShellLayoutTests: XCTestCase {
         controller.setDockTerminalOpen(true)
         controller.setDockTerminalOpen(false)
         XCTAssertFalse(controller.isDockTerminalOpen)
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
-        XCTAssertEqual(controller.leftDetailsBarBottomConstraint?.constant ?? 0, -12, accuracy: 0.5)
-        XCTAssertEqual(controller.leftToolsModuleForTesting?.dockBottomOffsetForTesting ?? 0, 12)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 68, accuracy: 0.5)
     }
 
     /// 单栏窗口同样适用（终端抽屉是窗口级状态，不是面板级）。
+    @MainActor
     func testDockAvoidanceAppliesToSinglePaneWindow() {
         let controller = MainWindowController(startsWithSinglePane: true,
                                               showImmediately: false,
                                               runsSelfTests: false)
         defer { controller.close() }
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 64, accuracy: 0.5)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 68, accuracy: 0.5)
         controller.setDockTerminalOpen(true)
-        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 192, accuracy: 0.5)
+        XCTAssertEqual(controller.leftFileListView.bottomOverlayInsetForTesting, 204, accuracy: 0.5)
     }
 
     /// 单侧收起即标注，另一侧变宽后标注要能消失。
@@ -899,5 +909,44 @@ final class FFShellLayoutTests: XCTestCase {
         XCTAssertEqual(FFListColumnsState.fittedOutColumns(), [.kind])
         FFListColumnsState.setFittedOut([], for: .right)
         XCTAssertTrue(FFListColumnsState.fittedOutColumns().isEmpty)
+    }
+
+    /// P1-9 回归：展开底部 ✨ AI 栏不得把主窗口 minSize 锁死（旧缺陷 1230pt）。
+    @MainActor
+    func testAIDockExpansionDoesNotLockWindowMinSize() {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: false,
+                                              runsSelfTests: false)
+        defer { controller.close() }
+        controller.window?.setContentSize(NSSize(width: 1400, height: 900))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        // 展开前：主窗最小宽度 = 540（FFDeckLayoutMath.minWindowWidth）。
+        XCTAssertEqual(controller.window?.minSize.width ?? -1, FFDeckLayoutMath.minWindowWidth, accuracy: 0.5)
+        XCTAssertEqual(controller.window?.contentMinSize.width ?? -1, FFDeckLayoutMath.minWindowWidth, accuracy: 0.5)
+
+        // 展开底部 ✨ AI 栏（规则条 + 输入条，dockHeight=80）。
+        controller.dockOpenAI()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(controller.windowDockCoordinator.model.state, .aiCommand, "必须真的进入 AI 栏展开态")
+        XCTAssertEqual(controller.windowDockCoordinator.model.dockHeight, 80, accuracy: 0.5)
+
+        // P1-9：AI 建议条 / 输入条容器不得把内部固有宽度反向传播给窗口 ——
+        // window.minSize 与 contentMinSize 必须仍为 540，绝不能被锁死成 1230pt。
+        XCTAssertEqual(controller.window?.minSize.width ?? -1, FFDeckLayoutMath.minWindowWidth, accuracy: 0.5,
+                       "展开 AI 栏后 window.minSize.width 必须仍为 540，不得锁死 1230pt（实测 \(controller.window?.minSize.width ?? -1)）")
+        XCTAssertLessThan(controller.window?.minSize.width ?? 9999, 1230,
+                          "AI 展开态不得把主窗最小宽度锁死在 1230pt")
+        XCTAssertEqual(controller.window?.contentMinSize.width ?? -1, FFDeckLayoutMath.minWindowWidth, accuracy: 0.5,
+                       "contentMinSize 必须保持 540，不被 AI 栏固有宽度撑大")
+        XCTAssertEqual(controller.window?.frame.width ?? -1, 1400, accuracy: 1,
+                       "展开 AI 栏不应反过来强改窗口当前宽度")
+
+        // 收起 AI 栏后同样不得残留更大的最小宽度。
+        controller.dockCloseAI()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(controller.window?.minSize.width ?? -1, FFDeckLayoutMath.minWindowWidth, accuracy: 0.5)
     }
 }

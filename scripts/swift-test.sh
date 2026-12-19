@@ -78,8 +78,17 @@ cp "$SRCROOT/UI/SwiftUI/FFFolderSyncSwiftUIView.swift"   "$SRC_SNAPSHOT/sync.swi
 for rel in \
   "UI/MainWindowController+Tabs.swift" \
   "UI/MainWindowController+PaneSlots.swift" \
+  "UI/MainWindowController.swift" \
+  "UI/SidebarView.swift" \
+  "UI/FFCardOptics.swift" \
+  "UI/SwiftUI/FFCardGlassKit.swift" \
+  "UI/SwiftUI/TopBar/FFPillRailSwiftUIView.swift" \
+  "UI/SwiftUI/Sidebar/FFSidebarSwiftUIView.swift" \
   "UI/SwiftUI/BottomDock/FFBottomDockInspectorView.swift" \
-  "UI/SwiftUI/BottomDock/FFUnifiedBottomDockView.swift" \
+  "UI/SwiftUI/BottomDock/FFBottomDockV2View.swift" \
+  "UI/SwiftUI/BottomDock/FFBottomDockV2Overlays.swift" \
+  "UI/SwiftUI/BottomDock/FFBottomDockV2State.swift" \
+  "UI/SwiftUI/BottomDock/FFBottomDockV2Host.swift" \
   "UI/SwiftUI/FFSettingsCardSwiftUIView.swift" \
   "UI/SwiftUI/FFNewCardStartSwiftUIView.swift" \
   "UI/SwiftUI/FFTopBarSearchDropdownSwiftUIView.swift" \
@@ -92,12 +101,21 @@ for rel in \
   "UI/FFTagManagerPage.swift" \
   "UI/FileGridView.swift" \
   "UI/FileListView.swift" \
+  "UI/FFIcon.swift" \
+  "UI/FFIconInk.swift" \
+  "UI/FFCommon.swift" \
   "UI/FFWorkspaceCardView.swift" \
+  "UI/SMBManagerPanel.swift" \
+  "UI/FFStandardLocationIcon.swift" \
+  "UI/FFDeckContentHandoff.swift" \
+  "UI/SwiftUI/FFSMBManagerPanelView.swift" \
+  "UI/SwiftUI/Sidebar/FFSidebarGeometry.swift" \
+  "UI/Controls/FFSidebarResizeHandle.swift" \
+  "UI/Window/MainWindowController+CardGroupShortcuts.swift" \
+  "UI/Window/MainWindowController+CardOverview.swift" \
+  "UI/SwiftUI/TopBar/FFPillRailGeometry.swift" \
   "UI/PaneToolbar.swift" \
   "UI/BreadcrumbBar.swift" \
-  "UI/FFBottomDockHostingView.swift" \
-  "UI/SwiftUI/BottomDock/FFBottomDockHostingView.swift" \
-  "UI/SwiftUI/BottomDock/FFBottomDockSwiftUIView.swift" \
   "UI/SwiftUI/BottomDock/FFBottomDockInspectorView.swift" \
   "UI/SwiftUI/FFPluginCenterSwiftUIView.swift" \
   "UI/SwiftUI/FFSettingsCardSwiftUIView.swift" \
@@ -105,6 +123,38 @@ for rel in \
   flat="${rel//\//__}"
   cp "$SRCROOT/$rel" "$SRC_SNAPSHOT/$flat" 2>/dev/null || true
 done
+# Wave 7 · W7-2/W7-7：新增的两条源码级判据要读 `UI/FFPermissionGate.swift`
+# 与 `project.pbxproj`（pbxproj 用来断言新文件已登记 4 处引用）。
+# 同 R09 原因：测试宿主读外置卷上的文件会卡死，必须走内置 /tmp 快照。
+cp "$SRCROOT/UI/FFPermissionGate.swift" "$SRC_SNAPSHOT/UI__FFPermissionGate.swift" 2>/dev/null || true
+# Wave 8 · W8-4：`FFPillRailHostingView` 的异步覆写删除判据要读这份源码。
+cp "$SRCROOT/UI/SwiftUI/TopBar/FFPillRailHostingView.swift" \
+   "$SRC_SNAPSHOT/UI__SwiftUI__TopBar__FFPillRailHostingView.swift" 2>/dev/null || true
+cp "$ROOT/FlowFinder/FlowFinder.xcodeproj/project.pbxproj" "$SRC_SNAPSHOT/project.pbxproj" 2>/dev/null || true
+
+# Plan 10B-Fix · T4：全量 SwiftUI 图标线宽判据要扫**整个** UI/SwiftUI 目录，
+# 逐条列文件清单会在新增视图时静默漏扫（测试绿但没覆盖到），所以整目录压平拷贝。
+while IFS= read -r f; do
+  rel="${f#$SRCROOT/}"
+  flat="${rel//\//__}"
+  cp "$f" "$SRC_SNAPSHOT/$flat" 2>/dev/null || true
+done < <(find "$SRCROOT/UI/SwiftUI" -name '*.swift' 2>/dev/null)
+# Wave 1：窗口级底坞宿主与协调器在 UI/Window 下，同样整目录压平拷进快照
+# （T3 的裁切判据要读 UI__Window__FFWindowDockOverlayHost.swift，缺快照即 XCTUnwrap 失败）。
+while IFS= read -r f; do
+  rel="${f#$SRCROOT/}"
+  flat="${rel//\//__}"
+  cp "$f" "$SRC_SNAPSHOT/$flat" 2>/dev/null || true
+done < <(find "$SRCROOT/UI/Window" -name '*.swift' 2>/dev/null)
+
+# Plan 10B-Fix · T4 补充：UI/Components 里也有 SwiftUI 图标（卡头插件抽屉的
+# 11/12pt 三枚），只扫 UI/SwiftUI 会让它们静默逃过线宽判据（实测漏了
+# UI/Components/CardHeader/FFCardPluginPillSlot.swift 三处 regular 字重）。
+while IFS= read -r f; do
+  rel="${f#$SRCROOT/}"
+  flat="${rel//\//__}"
+  cp "$f" "$SRC_SNAPSHOT/$flat" 2>/dev/null || true
+done < <(find "$SRCROOT/UI/Components" -name '*.swift' 2>/dev/null)
 echo "== [0/4] 源码快照 → ${SRC_SNAPSHOT}（$(ls -1 "$SRC_SNAPSHOT" | wc -l | tr -d " ") 份）"
 echo "== [1/4] build-for-testing（编译缓存外置：${DERIVED}）"
 xcodebuild build-for-testing -project "$XCODEPROJ" -scheme FlowFinderTests \
@@ -153,6 +203,12 @@ for key, target in d.items():
             if a != '-XCTDisableAggressiveSymbolication']
     args += ['-XCTDisableAggressiveSymbolication', 'YES']
     target['CommandLineArguments'] = args
+    # **W9-0.5**：注入离屏测试标记 —— `AppDelegate` 据此切 `.prohibited` 策略、
+    # 跳过 `NSApp.activate()`，`MainWindowController.isRunningTests` 据此把窗口摆到
+    # `(-16000, -16000)`。缺这两条，整轮测试仍会弹窗抢焦点。
+    env = target.setdefault('EnvironmentVariables', {})
+    env['FF_TESTING'] = '1'
+    env['FF_OFFSCREEN_TESTS'] = '1'
 plistlib.dump(d, open(p, 'wb'))
 PY
 

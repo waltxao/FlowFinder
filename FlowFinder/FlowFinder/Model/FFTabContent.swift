@@ -39,7 +39,8 @@ enum FFToolTabID: String, CaseIterable, Hashable {
         case .preview: return "eye"
         case .welcome: return "hand.wave"
         case .folderSync: return "arrow.triangle.2.circlepath"
-        case .pluginCenter: return "puzzlepiece.extension"
+        // Plan 10C-R3 · A4：插件中心统一叠层图标。
+        case .pluginCenter: return "square.3.layers.3d"
         }
     }
 }

@@ -70,7 +70,7 @@ enum ConnectServerProtocol: Int, CaseIterable {
 // MARK: - ConnectServerDialog
 
 /// 连接服务器对话框：协议 segmented + 服务器地址 + 端口+共享名 + 用户名 + 密码 + 记住密码/自动连接 toggle
-class ConnectServerDialog: FFModalSheet {
+class ConnectServerDialog: FFGlassSheetHost {
 
     // UI 引用
     private var protocolSegmented: NSSegmentedControl!
@@ -100,7 +100,7 @@ class ConnectServerDialog: FFModalSheet {
         let box = FFClosureBox()
         super.init(title: FFNaming.connectServerBase,
                    bodyView: bodyView,
-                   primaryButton: ("连接", .default),
+                   primaryButton: (title: "连接", isDestructive: false),
                    secondaryButton: "取消",
                    primaryAction: { box.closure?() })
 

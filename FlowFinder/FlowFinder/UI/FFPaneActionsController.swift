@@ -272,12 +272,11 @@ final class FFPaneActionsController: NSObject {
             NSSound.beep()
             return
         }
-        let alert = NSAlert()
-        alert.messageText = "操作未完成"
-        alert.informativeText = message
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "好")
-        alert.beginSheetModal(for: window) { _ in }
+        _ = window
+        FFGlassToast.show(kind: .warning,
+                                        title: "操作未完成",
+                                        message: message,
+                                        scope: .window)
     }
 
     /// 当前右键目标（多选时取全部选中项；右键未选中项时只取该项）。
@@ -414,22 +413,22 @@ final class FFPaneActionsController: NSObject {
     }
 
     private func promptCustomBlankFileName(in dir: String) {
-        guard let window = host?.hostWindow else { return }
-        let alert = NSAlert()
-        alert.messageText = "新建空白文件"
-        alert.informativeText = "输入文件名（可带后缀，如 notes.md）。"
-        alert.addButton(withTitle: "创建")
-        alert.addButton(withTitle: "取消")
-        let field = NSTextField(string: "\(FFNaming.untitledFileBase).txt")
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        alert.accessoryView = field
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard host?.hostWindow != nil else { return }
+        // Wave 4A · W4A-3.1：卡片级 L1 液态玻璃弹窗 + 内凹输入井 + 常用后缀快选胶囊。
+        //
+        // 旧实现是 `NSAlert` + `accessoryView` 塞裸 `NSTextField`：
+        // ① 输入框没有井、没有细边，浮在玻璃上读作「一个孤零零的白条」；
+        // ② 用户得自己敲 `.md` 这类后缀，而绝大多数新建文件就是那四五种；
+        // ③ `beginSheetModal` 挂在窗口层，不是「就在这张卡里」。
+        let draft = FFGlassDialogDraft("\(FFNaming.untitledFileBase).txt")
+        let suffixes = [".txt", ".md", ".json", ".swift"]
+        let finish: (Bool) -> Void = { [weak self] confirmed in
+            guard let self, confirmed else { return }
+            let raw = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
             // 三条硬校验：不得含路径分隔符 / 冒号，不得是 . 或 ..，不得为空。
             guard !raw.isEmpty, !raw.contains("/"), !raw.contains(":"),
                   raw != ".", raw != ".." else {
-                self?.presentError("文件名不合法：不得包含 / 或 :，也不能是 . 或 ..")
+                self.presentError("文件名不合法：不得包含 / 或 :，也不能是 . 或 ..")
                 return
             }
             let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
@@ -442,13 +441,43 @@ final class FFPaneActionsController: NSObject {
             do {
                 try Data().write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
                 try? CoreBridge.shared.invalidateCache(path: dir)
-                self?.host?.viewModel?.refresh()
-                self?.host?.reloadPaneData()
-                self?.registerBlankFileUndo(path: path)
+                self.host?.viewModel?.refresh()
+                self.host?.reloadPaneData()
+                self.registerBlankFileUndo(path: path)
             } catch {
-                self?.presentError("无法创建文件：\(error.localizedDescription)")
+                self.presentError("无法创建文件：\(error.localizedDescription)")
             }
         }
+        // 后缀胶囊点一下：替换掉当前草稿的扩展名（保留用户已输入的主名）。
+        let pick: (String) -> Void = { suffix in
+            let current = draft.text as NSString
+            let stem = current.pathExtension.isEmpty
+                ? draft.text
+                : current.deletingPathExtension
+            draft.text = stem + suffix
+        }
+        var model = FFGlassDialogModel(
+            title: "新建空白文件",
+            message: "输入文件名，或点一个常用后缀。",
+            iconSymbol: "doc.badge.plus")
+        model.well = .text(draft.textBinding, placeholder: "文件名")
+        model.accessoryChips = (suffixes, onPick: pick)
+        model.buttons = [
+            .cancel { },
+            .primary("创建") { },
+        ]
+        FFGlassDialogHost.present(model, scope: cardScopeForDialog()) { index in
+            finish(index == 1)
+        }
+    }
+
+    /// 当前卡片的弹窗作用域：能定位到卡片就用卡片级，否则退窗口级。
+    private func cardScopeForDialog() -> FFGlassDialogScope {
+        if let wc = host?.hostWindow?.windowController as? MainWindowController,
+           let cardID = wc.cardDeck.focusedCardIDForQA {
+            return .card(cardID)
+        }
+        return .window
     }
 
     /// 新建空文件的撤销：把刚建的空文件移入废纸篓。
@@ -520,12 +549,10 @@ final class FFPaneActionsController: NSObject {
         FFLog.debug("[F10-10] showInfoMenu clicked, clickedEntry=\(host?.clickedEntry?.path ?? "nil"), fallback selectedFirst=\(host?.viewModel?.selectedFiles.first?.path ?? "nil"), final=\(targetPath ?? "nil")", log: FFLog.ui)
         if targetPath == nil || (targetPath?.isEmpty ?? true) {
             guard let window = host?.hostWindow else { return }
-            let alert = NSAlert()
-            alert.messageText = "显示简介"
-            alert.informativeText = "请先选择一个文件后再查看简介。"
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "好")
-            alert.beginSheetModal(for: window) { _ in }
+            FFGlassToast.show(kind: .info,
+                                            title: "显示简介",
+                                            message: "请先选择一个文件后再查看简介。",
+                                            scope: .window)
             return
         }
         // Wave2 P0-4（多窗口）：object 携带 host 视图身份，接收方据此过滤本窗口通知
@@ -676,6 +703,7 @@ final class FFPaneActionsController: NSObject {
     }
 
     /// 右键「在卡片中预览与编辑」：把单个文本文件送进预览工具页（Task 4.4 再加编辑）。
+    @MainActor
     @objc func previewInCard(_ sender: Any?) {
         let urls = menuTargetURLs()
         guard FFDynamicContextMenuBuilder.showsPreviewInCard(for: urls), let url = urls.first else { return }
@@ -907,19 +935,42 @@ final class FFPaneActionsController: NSObject {
         let oldExt = (originalName as NSString).pathExtension
         let newExt = (newName as NSString).pathExtension
         if !oldExt.isEmpty && oldExt != newExt {
-            let alert = NSAlert()
-            alert.messageText = "是否保留扩展名"
-            alert.informativeText = "原文件名以 \".\(oldExt)\" 结尾，新文件名没有该扩展名。是否仍要使用 \"\(newName)\"？"
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "使用新名称")
-            alert.addButton(withTitle: "取消")
-            if alert.runModal() != .alertFirstButtonReturn {
-                FFDebug.log("[RENAME-DIAG] endInlineRename: 用户在扩展名确认框点了取消")
-                tf.stringValue = originalName
-                restoreFocus()
-                return
+            // Wave 4A · W4A-3.1：卡片级 L1。
+            //
+            // 旧实现 `runModal()` 是同步阻塞：重命名动作会卡在这个模态循环里，
+            // 而且无法玻璃化。改成异步回调后，取消路径同样回滚输入框并还原焦点。
+            var model = FFGlassDialogModel(
+                title: "是否保留扩展名",
+                message: "原文件名以 \".\(oldExt)\" 结尾，新文件名没有该扩展名。是否仍要使用 \"\(newName)\"？",
+                iconSymbol: "questionmark.circle.fill")
+            model.buttons = [
+                .cancel { },
+                .primary("使用新名称") { },
+            ]
+            let scope: FFGlassDialogScope = {
+                if let wc = host?.hostWindow?.windowController as? MainWindowController,
+                   let cardID = wc.cardDeck.focusedCardIDForQA {
+                    return .card(cardID)
+                }
+                return .window
+            }()
+            // 两条分支都在回调里收口：
+            //   确认 → 执行重命名 + 还原焦点；
+            //   取消 → 把输入框还原成原名 + 还原焦点（与 Finder 行为一致）。
+            // 这里显式 `return`：结果尚未产生，绝不能落到下面那句「继续重命名」。
+            let backupName = originalName
+            FFGlassDialogHost.present(model, scope: scope) { [weak self] ok in
+                guard let self else { return }
+                if ok == 1 {
+                    FFDebug.log("[RENAME-DIAG] endInlineRename: 用户确认使用新名称")
+                    self.host?.viewModel?.renameFile(path, to: newName)
+                } else {
+                    FFDebug.log("[RENAME-DIAG] endInlineRename: 用户在扩展名确认框点了取消")
+                    tf.stringValue = backupName
+                }
+                self.restoreFocus()
             }
-            FFDebug.log("[RENAME-DIAG] endInlineRename: 用户在扩展名确认框点了使用新名称")
+            return
         }
 
         FFDebug.log("[RENAME-DIAG] endInlineRename: 调用 renameFile path=\(path) newName=\(newName)")
@@ -979,36 +1030,33 @@ final class FFPaneActionsController: NSObject {
                 guard let self = self, let window = self.host?.hostWindow else { return }
 
                 if successCount == 0 {
-                    let alert = NSAlert()
-                    alert.messageText = "AI 标签生成失败"
-                    alert.informativeText = firstError ?? "未知错误"
-                    alert.alertStyle = .warning
-                    alert.addButton(withTitle: "关闭")
-                    alert.beginSheetModal(for: window)
+                    FFGlassToast.show(kind: .error,
+                                                    title: "AI 标签生成失败",
+                                                    message: firstError ?? "未知错误",
+                                                    scope: .window)
                     return
                 }
 
-                let alert = NSAlert()
+                // AI 标签批处理的回执：成功只是「后台做完了」，不该弹模态。
                 if successCount == totalCount {
-                    alert.messageText = "已为 \(successCount) 个文件生成 AI 标签"
-                    if totalTagsAdded > 0 {
-                        var info = "共添加 \(totalTagsAdded) 个标签。"
-                        if xattrFailCount > 0 {
-                            info += "\n\(xattrFailCount) 个标签写入失败（权限不足或不支持扩展属性）。"
-                        }
-                        alert.informativeText = info
+                    var info = "共添加 \(totalTagsAdded) 个标签。"
+                    if totalTagsAdded == 0 && xattrFailCount > 0 {
+                        info = "标签写入失败（权限不足或不支持扩展属性）。"
+                    } else if totalTagsAdded == 0 {
+                        info = "未识别到可分类的文件类型。"
                     } else if xattrFailCount > 0 {
-                        alert.informativeText = "标签写入失败（权限不足或不支持扩展属性）。"
-                    } else {
-                        alert.informativeText = "未识别到可分类的文件类型。"
+                        info += " \(xattrFailCount) 个标签写入失败。"
                     }
+                    FFGlassToast.show(kind: .success,
+                                                    title: "已为 \(successCount) 个文件生成 AI 标签",
+                                                    message: info,
+                                                    scope: .window)
                 } else {
-                    alert.messageText = "部分文件标签生成失败"
-                    alert.informativeText = "成功 \(successCount) / 总计 \(totalCount)。\n\(firstError ?? "")"
+                    FFGlassToast.show(kind: .warning,
+                                                    title: "部分文件标签生成失败",
+                                                    message: "成功 \(successCount) / 总计 \(totalCount)。\(firstError ?? "")",
+                                                    scope: .window)
                 }
-                alert.alertStyle = totalTagsAdded > 0 ? .informational : .warning
-                alert.addButton(withTitle: "关闭")
-                alert.beginSheetModal(for: window)
 
                 self.host?.reloadPaneData()
             }

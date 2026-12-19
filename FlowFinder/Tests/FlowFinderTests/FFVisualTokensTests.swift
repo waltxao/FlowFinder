@@ -203,4 +203,18 @@ final class FFIconFoundationTests: XCTestCase {
             }
         }
     }
+
+    /// P1-6 回归：卡头固定插件药丸直接以 `definition.iconSymbol`（原始 SF Symbol 名）
+    /// 作为 FFIconName 查语义表。所有 FFBuiltinPlugins.definitions 的图标都必须有映射，
+    /// 解析结果就是该原始符号本身，绝不落回 "questionmark.square.dashed"（[?] 占位）。
+    func testEveryBuiltinPluginIconSymbolResolvesWithoutFallback() {
+        let fallback = "questionmark.square.dashed"
+        for definition in FFBuiltinPlugins.definitions {
+            let resolved = FFIconResolver.symbol(for: FFIconName(definition.iconSymbol))
+            XCTAssertNotEqual(resolved, fallback,
+                              "「\(definition.name)」的图标 \(definition.iconSymbol) 落回了 [?] 占位")
+            XCTAssertEqual(resolved, definition.iconSymbol,
+                           "「\(definition.name)」应解析为定义声明的原始 SF Symbol")
+        }
+    }
 }

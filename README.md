@@ -6,18 +6,31 @@
 
 **流方达** · macOS 原生文件管理器 — Swift & AppKit · Rust Core · 原生双栏
 
-![Version](https://img.shields.io/badge/version-0.8.0--beta-blue)
-![Build](https://img.shields.io/badge/build-26103101-lightgrey)
+![Version](https://img.shields.io/badge/version-V0.8.1--Alpha-orange)
+![Status](https://img.shields.io/badge/status-Technical%20Preview-red)
 ![Platform](https://img.shields.io/badge/platform-macOS-green)
 ![Swift](https://img.shields.io/badge/Swift-5.9+-F05138)
 ![Rust](https://img.shields.io/badge/Rust-2021+-DEA584)
-![License](https://img.shields.io/badge/license-MIT-brightgreen)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载最新版](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2) · 📖 [交接文档（先读 §0）](docs/HANDOVER.md) · 📝 [变更日志](CHANGELOG.md)
+🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📖 [交接文档](docs/HANDOVER.md) · 📝 [变更日志](CHANGELOG.md)
 
-**当前状态：** 0.8.0 Beta · 开发构建 `0.8.0-26103101` · 分支 `feat/v0.9-overhaul` · 最新 Release [`v0.8.0-b2`](https://github.com/waltxao/FlowFinder/releases/tag/v0.8.0-b2)（`26102601`）
+**当前状态：** **`V0.8.1-Alpha` 技术预览** · 开源协议 **`GPL-3.0`** · **插件系统 SDK v1 已公开**
 
 </div>
+
+> ⚠️ **技术预览警告（必读）**
+>
+> 当前版本为 **`V0.8.1-Alpha` 技术预览测试版**，**使用过程中可能存在大量 bug**，部分功能仍在快速迭代中。请勿将其用于唯一重要的生产文件操作；测试前请务必做好备份。
+>
+> **macOS 首次打开提示**：本预览版尚未经过苹果官方 Developer ID 公证。下载解压并拖入「应用程序」后，如提示「无法验证开发者」，请右键打开，或在终端执行：
+> ```bash
+> xattr -cr /Applications/FlowFinder.app
+> ```
+
+> 🧩 **插件系统先公开**
+>
+> FlowFinder 现已公开 Plugin SDK v1 清单规范（`plugin.json`）、四大 UI 挂载点与权限白名单，欢迎提前验证并提交反馈：详见 **[插件适配指南（docs/PLUGIN-GUIDE.md）](docs/PLUGIN-GUIDE.md)**。
 
 ---
 
@@ -553,7 +566,7 @@ A: 先读 [交接文档](docs/HANDOVER.md)，里面写了架构地图、构建�
 
 ## License
 
-MIT License — 详见 [LICENSE](LICENSE) 文件。
+GNU General Public License v3.0 (GPL-3.0) — 详见 [LICENSE](LICENSE) 文件。本项目包含 `STTextView`（GPL-3.0）等第三方开源组件。
 
 ---
 

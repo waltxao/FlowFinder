@@ -441,61 +441,24 @@ extension MainWindowController {
     // MARK: - 文件预览（L1 第三轴）
 
     private func openPreviewToolTab() -> Bool {
-        // P0-3（Plan 09 · M1）：预览卡的「单例」不再是工具级 —— 同一文件才复用，
-        // 不同文件各自成卡（锁定一张看 A、再开一张看 B 做并排对比）。所以 placement
-        // 里查的 key 必须带上目标文件路径，不能只查 `.tool(.preview)`。
         let pendingFiles = FFPreviewToolPage.shared.pendingFiles
         let pendingIndex = FFPreviewToolPage.shared.pendingIndex
         let previewTarget = pendingFiles.indices.contains(pendingIndex) ? pendingFiles[pendingIndex] : nil
         if let previewTarget, let side = sideContainingPreviewTab(for: previewTarget) {
-            if isSinglePaneMode && side != activePane { leaveSinglePaneMode() }
             guard let store = tabsStore(for: side),
                   let host = contentHost(for: side),
                   let index = store.tabs.firstIndex(where: {
                       $0.content.isPreview && ($0.state.path as NSString).standardizingPath
                           == (previewTarget as NSString).standardizingPath
-                  }) else {
-                return addPreviewTab(in: activePane)
-            }
-            let alreadyActive = store.activeIndex == index
+                  }) else { return addPreviewTab(in: activePane) }
             FFPreviewToolPage.shared.attach(to: host)
             activatePane(side)
-            if alreadyActive { applyActiveTabContent(side: side) } else { selectTab(side: side, index: index) }
+            if store.activeIndex != index { selectTab(side: side, index: index) }
+            else { applyActiveTabContent(side: side) }
             return true
         }
-        let placement = FFToolTabPlacementPolicy.placement(
-            tool: .preview,
-            activePane: activePane,
-            contents: paneContents(),
-            isSinglePane: isSinglePaneMode)
-
-        switch placement {
-        case .existing(let side):
-            if isSinglePaneMode && side != activePane {
-                leaveSinglePaneMode()
-            }
-            guard let store = tabsStore(for: side),
-                  let host = contentHost(for: side),
-                  let index = store.tabs.firstIndex(where: { $0.toolID == .preview }) else {
-                return false
-            }
-            let alreadyActive = store.activeIndex == index
-            FFPreviewToolPage.shared.attach(to: host)
-            activatePane(side)
-            if alreadyActive {
-                applyActiveTabContent(side: side)
-            } else {
-                selectTab(side: side, index: index)
-            }
-            return true
-
-        case .newInActivePane(let side), .newInOtherPane(let side):
-            return addPreviewTab(in: side)
-
-        case .splitFromSingle(let activeSide):
-            leaveSinglePaneMode()
-            return addPreviewTab(in: activeSide == .left ? .right : .left)
-        }
+        // 不再按 placement 拆栏/升级单栏；预览卡固定插入在当前卡片右侧。
+        return addPreviewTab(in: activePane)
     }
 
     /// P0-3（Plan 09 · M1）：按**目标文件路径**找已存在的预览标签所在栏。
@@ -513,8 +476,20 @@ extension MainWindowController {
         return nil
     }
 
-    private func addPreviewTab(in side: PaneSide) -> Bool {
+    /// - Parameter wasSinglePaneBeforeSplit: `.splitFromSingle` 分支在调用本方法**之前**
+    ///   已经执行了 `leaveSinglePaneMode()`，此时 `isSinglePaneMode` 恒为 `false`。
+    ///   若不在拆分前捕获真实值传进来，关闭预览卡时永远无法还原单栏模式（W7-1 根因 2）。
+    private func addPreviewTab(in side: PaneSide,
+                               wasSinglePaneBeforeSplit: Bool? = nil) -> Bool {
         guard let store = tabsStore(for: side), let host = contentHost(for: side) else { return false }
+        // **W6-0A.1**：先在**改动任何状态之前**记录快照 —— 顺序很重要：
+        // 一旦先 `store.add` / `applyPaneMode`，`previousTrackStart` 与 `wasSinglePane`
+        // 就已经是「打开后」的值了，关闭时还原到的是错误状态。
+        let sourceCardID = cardDeck.focusedCardIDForQA ?? store.tabs[store.activeIndex].id
+        let previousTrackStart = cardDeck.trackWindow.trackStart
+        // `.splitFromSingle` 进来时单栏已经被关掉了，必须用调用方捕获的真值。
+        let wasSinglePane = wasSinglePaneBeforeSplit ?? isSinglePaneMode
+        let focusIndex = trackIndexOfCard(sourceCardID) ?? (cardDeck.cards.count - 1)
         var state = toolTabState(for: side)
         // P0-3（Plan 09 · M1）：预览标签的 `state.path` 必须是**正在预览的那个文件**，
         // 不是继承来的目录。旧实现直接复用 `toolTabState`（当前目录），于是：
@@ -532,16 +507,79 @@ extension MainWindowController {
         }
         var session = PaneTabSession(state: state)
         session.content = .tool(.preview)
+        let previewCardID = session.id
         store.add(session)
         FFPreviewToolPage.shared.attach(to: host)
-        // P0-6（2026-12-03）：与 addSettingsTab 同构 —— 必须先切 activePane 再 loadActiveTab。
-        // loadActiveTab 内部的 syncDeckCards 用「activePane 那一侧的活动标签」算焦点，
-        // 顺序写反会让刚开的工具卡落在视口外、顶栏药丸仍指着上一张卡（实测：正文是插件中心，
-        // 药丸写「设置」）。
         if activePane != side { activePane = side }
+        // 图 A（2026-12-18）：预览卡关闭要平滑回到来源卡，因此必须在**改动焦点之前**
+        // 记录「源卡 + 打开前的轨道起点」。不记录的话关闭时只能停在预览卡原来的位置。
+        recordPreviewOrigin(previewCardID: previewCardID,
+                            sourceCardID: sourceCardID,
+                            previousTrackStart: previousTrackStart,
+                            wasSinglePane: wasSinglePane)
+        // **W6-0A.1**：**严格插到源目录卡正后方（focusIndex + 1）**，绝不追加到轨道末尾。
+        //
+        // 旧实现 `store.add` + `syncDeckCards` 会把预览卡排到最右 —— 用户按空格看一张图，
+        // 结果它跑到整排卡的最后面，还得横向滚过去找。设计预期是「预览紧挨着它来自的那张卡」。
+        insertPreviewCardAfterSource(previewCardID, sourceCardID: sourceCardID)
+        syncDeckCards()
         loadActiveTab(side: side)
+        // 焦点切到预览卡（并让视口同时包含 [源卡, 预览卡]）。
+        applyCardFocus(cardID: previewCardID)
         activatePane(side)
         return true
+    }
+
+    /// **W7-1（P0 · `FB-003`）**：把预览卡严格插到源目录卡**正后方**。
+    ///
+    /// 旧实现用 `focusIndex + 1 <= deckOrderOverride.count` 做守卫 —— `deckOrderOverride`
+    /// 初始是**空数组**，`focusIndex+1`（通常 ≥1）永远大于 `count`（0），于是走 `append`，
+    /// 得到 `[previewCardID]` 这么一条**只有预览卡**的表；`syncDeckCards()` 之后按
+    /// `rank[id] ?? Int.max` 排序，预览卡 rank 是 0、所有目录卡是 `Int.max` ——
+    /// **预览卡必然排到 index 0**，无论从左卡还是右卡按空格。
+    ///
+    /// 修法：先把 `deckOrderOverride` 补成「当前 `cardDeck.cards` 的完整有序基线」
+    /// （保留已有相对顺序、补齐未入表卡片），再定位源卡的**真实下标** `srcIdx`，
+    /// 把预览卡插到 `srcIdx + 1`。这样 `rank` 对每张卡都有定义，顺序才可控。
+    func insertPreviewCardAfterSource(_ previewCardID: UUID, sourceCardID: UUID) {
+        // ① 以 `cardDeck.cards` 为有序基线补全覆写表。
+        var baseline = cardDeck.cards.map(\.id)
+        // 保留 `deckOrderOverride` 里已存在的相对顺序（用户可能手动拖过卡），
+        // 但只保留仍在轨道中的卡，且不重复。
+        var merged: [UUID] = []
+        for id in deckOrderOverride where baseline.contains(id) && !merged.contains(id) {
+            merged.append(id)
+        }
+        // 未入表的卡按基线顺序补齐（插在其前一张已入表卡之后即可，这里直接按基线扫描）。
+        for id in baseline where !merged.contains(id) {
+            // 找到它在 baseline 里前一张已入表卡的位置，紧跟其后插入。
+            guard let baseIdx = baseline.firstIndex(of: id) else { continue }
+            if baseIdx == 0 {
+                merged.insert(id, at: 0)
+            } else if let prevID = baseline[0..<baseIdx].last(where: { merged.contains($0) }),
+                      let prevIdx = merged.firstIndex(of: prevID) {
+                merged.insert(id, at: prevIdx + 1)
+            } else {
+                merged.append(id)
+            }
+        }
+        // ② 移除旧条目后，按源卡真实下标 +1 插入预览卡。
+        deckOrderOverride = merged.filter { $0 != previewCardID }
+        if let srcIdx = deckOrderOverride.firstIndex(of: sourceCardID) {
+            deckOrderOverride.insert(previewCardID, at: srcIdx + 1)
+        } else {
+            // 源卡不在轨道里（罕见：刚被关掉）→ 退化为插到最前，但绝不重复插入。
+            deckOrderOverride.insert(previewCardID, at: 0)
+        }
+    }
+
+    /// 调试/测试用：预览卡是否紧邻源卡之后。
+    func previewIsDirectlyAfterSource(_ previewCardID: UUID, sourceCardID: UUID) -> Bool {
+        guard let p = cardDeck.cards.firstIndex(where: { $0.id == previewCardID }),
+              let s = cardDeck.cards.firstIndex(where: { $0.id == sourceCardID }) else {
+            return false
+        }
+        return p == s + 1
     }
 
     func syncPreviewPageAttachment() {
@@ -619,14 +657,14 @@ extension MainWindowController {
         if let window = NSApp.mainWindow,
            let controller = window.windowController as? MainWindowController,
            AppCoordinator.shared.openTool(.tagManager, in: controller) {
-            window.makeKeyAndOrderFront(nil)
+            MainWindowController.presentWindowRespectingTestMode(window)
             FFDebug.log("[TAGMGR] opened in main window")
             return true
         }
         for window in NSApp.windows {
             guard let controller = window.windowController as? MainWindowController,
                   AppCoordinator.shared.openTool(.tagManager, in: controller) else { continue }
-            window.makeKeyAndOrderFront(nil)
+            MainWindowController.presentWindowRespectingTestMode(window)
             FFDebug.log("[TAGMGR] opened in looping window")
             return true
         }
@@ -647,7 +685,7 @@ extension MainWindowController {
         for window in NSApp.windows {
             guard let controller = window.windowController as? MainWindowController else { continue }
             if controller.activateExistingSettingsTab() {
-                window.makeKeyAndOrderFront(nil)
+                MainWindowController.presentWindowRespectingTestMode(window)
                 return true
             }
         }

@@ -54,15 +54,13 @@ final class FFFolderSyncToolPage {
             let diff = try FFFolderSyncService.diff(left: left, right: right)
             card.apply(diff)
         } catch {
-            let alert = NSAlert()
-            alert.messageText = "比对失败"
-            alert.informativeText = error.localizedDescription
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "好")
-            if let window = host?.window {
-                alert.beginSheetModal(for: window) { _ in }
-            } else {
-                alert.runModal()
+            // manager 是 `@MainActor`；本方法可能从后台队列被调用，显式跳到主线程。
+            let message = error.localizedDescription
+            DispatchQueue.main.async {
+                FFGlassToast.show(kind: .error,
+                                                title: "比对失败",
+                                                message: message,
+                                                scope: .window)
             }
         }
     }

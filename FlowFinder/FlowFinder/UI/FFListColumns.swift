@@ -139,18 +139,32 @@ enum FFColumnAdaptivePolicy {
         isSinglePane ? 168 : 138
     }
 
+    /// 默认三列（宽）/ 两列合并（窄）—— 只有用户**没自定义额外列**时才用它。
+    static let defaultWideColumns: [FFListColumn] = [.name, .size, .modified]
+    static let defaultNarrowColumns: [FFListColumn] = [.name, .modified]
+
     static func layout(availableWidth: CGFloat,
                        isLocked: Bool,
                        userVisible: [FFListColumn]) -> FFColumnLayout {
-        if isLocked {
-            var columns = userVisible
-            if !columns.contains(.name) { columns.insert(.name, at: 0) }
+        // **W6-0A.6（用户实测 P0）**：**尊重用户显式勾选的列**。
+        //
+        // 旧实现在 `isLocked == false` 时**完全无视 `userVisible`**，硬编码返回
+        // `[.name, .size, .modified]` 或 `[.name, .modified]` —— 于是列头菜单里 7 列全部打勾，
+        // 表格却强行只画 3 列，用户勾了等于没勾（最伤人的那种「假开关」）。
+        //
+        // 现在的判定：只有 `userVisible` **恰好是默认集合**时才走自适应合并；
+        // 只要用户多勾了任何一列（类型 / 创建日期 / 标签 / 说明…），就完整返回 `userVisible`，
+        // 溢出交给横向滚动解决，绝不再静默吞列。
+        var columns = userVisible
+        if !columns.contains(.name) { columns.insert(.name, at: 0) }
+        let isDefaultSet = Set(columns) == Set(defaultWideColumns)
+        if isLocked || !isDefaultSet {
             return FFColumnLayout(columns: columns, combinesSizeAndDate: false)
         }
         if availableWidth >= wideThreshold {
-            return FFColumnLayout(columns: [.name, .size, .modified], combinesSizeAndDate: false)
+            return FFColumnLayout(columns: defaultWideColumns, combinesSizeAndDate: false)
         }
-        return FFColumnLayout(columns: [.name, .modified], combinesSizeAndDate: true)
+        return FFColumnLayout(columns: defaultNarrowColumns, combinesSizeAndDate: true)
     }
 }
 

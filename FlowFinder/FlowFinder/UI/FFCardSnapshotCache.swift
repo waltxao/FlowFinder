@@ -16,8 +16,12 @@ final class FFCardSnapshotCache {
 
     static let shared = FFCardSnapshotCache()
 
-    /// 缩略图最大像素宽度（2x 屏下 280pt 逻辑宽）。
-    static let maxPixelWidth: CGFloat = 560
+    /// 缩略图最大像素宽度。
+    /// **W9-9.1**：560 → **800**（单卡约 1MB）。底卡快照要铺满整张卡且带景深压暗，
+    /// 560px 在 2x 屏上放大到 ~400pt 逻辑宽就会糊；800px 才够清晰。
+    static let maxPixelWidth: CGFloat = 800
+    /// **W9-9.1**：LRU 容量上限 —— 超限淘汰最久未用的快照，内存严格封顶 ~16MB。
+    static let maxCachedImages = 16
     /// 冷卡预读的条目条数（与总览磁贴最多行数一致）。
     static let prefetchEntryLimit = 5
 
@@ -29,6 +33,8 @@ final class FFCardSnapshotCache {
     }
 
     private var images: [UUID: NSImage] = [:]
+    /// **W9-9.1**：LRU 顺序（末尾 = 最近使用）。超 `maxCachedImages` 时从头淘汰。
+    private var lruOrder: [UUID] = []
     /// P0-7（2026-12-03）：每张快照是「哪张卡在哪个路径」截的。
     /// 卡片导航到别的目录后，tab.id 不变、旧图还在，总览就会出现
     /// 「标题 Documents、缩略图却是 Desktop」的张冠李戴。读图时比对路径即可失效，
@@ -46,12 +52,45 @@ final class FFCardSnapshotCache {
     /// 交给总览的二级回退（真实前 5 条微缩列表），绝不把旧目录的画面冒充成新目录。
     func image(for id: UUID, path: String? = nil) -> NSImage? {
         if let path, let recorded = imagePaths[id], recorded != path {
-            images.removeValue(forKey: id)
-            imagePaths.removeValue(forKey: id)
+            invalidate(id)
             return nil
         }
-        return images[id]
+        guard let image = images[id] else { return nil }
+        touchLRU(id)
+        return image
     }
+
+    /// **W9-9.1**：零拷贝喂给 `CALayer.contents` 的 `CGImage`。
+    ///
+    /// `CALayer.contents` 只认 `CGImage`；用 `NSImage` 得每次转换（主线程开销）。
+    /// 这里直接从缓存的 `NSImage` 取底层 CGImage —— 同一份位图，零拷贝。
+    func cgImage(for id: UUID, path: String? = nil) -> CGImage? {
+        guard let image = image(for: id, path: path) else { return nil }
+        var rect = NSRect(origin: .zero, size: image.size)
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
+
+    /// **W9-9.1**：深浅色切换时全量作废旧快照。
+    ///
+    /// 快照是**位图**，不会跟随外观重绘 —— 深色主题下露出浅色底卡快照就是一块刺眼白板。
+    func invalidateAllForAppearanceChange() {
+        images.removeAll()
+        imagePaths.removeAll()
+        lruOrder.removeAll()
+    }
+
+    /// LRU：把 `id` 提到末尾（最近使用）。
+    private func touchLRU(_ id: UUID) {
+        lruOrder.removeAll { $0 == id }
+        lruOrder.append(id)
+        while lruOrder.count > Self.maxCachedImages {
+            let evicted = lruOrder.removeFirst()
+            images.removeValue(forKey: evicted)
+            imagePaths.removeValue(forKey: evicted)
+        }
+    }
+
+    // 注意：`cachedImageCountForTesting` 在本类末尾已有定义（沿用原钩子），此处不重复声明。
 
     /// 截一张卡的低成本缩略图。视图不在窗口里 / 尺寸为 0 时返回 nil（不伪造）。
     @discardableResult
@@ -68,12 +107,16 @@ final class FFCardSnapshotCache {
             return source
         }
         images[id] = scaled
+        // **W9B-3.2**：写入即入 LRU（否则缓存永不淘汰，长跑后内存一路涨）。
+        touchLRU(id)
         return scaled
     }
 
     func invalidate(_ id: UUID) {
         images.removeValue(forKey: id)
         imagePaths.removeValue(forKey: id)
+        // **W9B-3.2**：LRU 顺序也要同步清掉，否则淘汰逻辑会指向已不存在的项。
+        lruOrder.removeAll { $0 == id }
     }
 
     /// P0-7：目录卡导航后主动作废旧快照（读图时的路径校验是兜底，这里是显式清理）。
@@ -87,6 +130,8 @@ final class FFCardSnapshotCache {
         imagePaths.removeAll()
         coldEntries.removeAll()
         pendingPaths.removeAll()
+        // **W9B-3.2**：LRU 顺序同步清空。
+        lruOrder.removeAll()
     }
 
     /// 按最大像素宽度等比缩放（LANCZOS 由 CoreGraphics 高质量插值承担）。
@@ -97,15 +142,28 @@ final class FFCardSnapshotCache {
         if scale >= 1 { return image }
         let target = NSSize(width: (size.width * scale).rounded(),
                             height: (size.height * scale).rounded())
-        let output = NSImage(size: target)
-        output.lockFocus()
-        NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(in: NSRect(origin: .zero, size: target),
-                   from: NSRect(origin: .zero, size: size),
-                   operation: .copy,
-                   fraction: 1)
-        output.unlockFocus()
-        return output
+        // **W9B-3.2**：旧版聚焦式离屏绘制在 macOS 14+ 已废弃，且它会切换**全局**图形上下文；
+        // 后台并发截图时会把主线程正在画的内容搅乱（实测偶发「快照半黑」）。
+        // 改用 `CGContext` 离屏高质量绘制，纯局部、可并发。
+        guard let cgSource = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        let pixelW = Int(target.width.rounded())
+        let pixelH = Int(target.height.rounded())
+        guard pixelW > 0, pixelH > 0,
+              let ctx = CGContext(data: nil,
+                                  width: pixelW,
+                                  height: pixelH,
+                                  bitsPerComponent: 8,
+                                  bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cgSource, in: CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+        guard let cgOut = ctx.makeImage() else { return nil }
+        return NSImage(cgImage: cgOut, size: target)
     }
 
     // MARK: - 冷卡真实条目预读

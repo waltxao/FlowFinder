@@ -8,21 +8,39 @@ final class FFColumnAdaptivePolicyTests: XCTestCase {
         super.tearDown()
     }
 
+    /// **W6-0A.6 规格变更**：默认列集合走三列；**用户显式勾了额外列就必须完整保留**。
+    ///
+    /// 旧断言用 `userVisible: [.name, .kind, .size, .modified]`（含自定义 `.kind`）证明
+    /// 「宽屏 = 3 列」—— 而这正是施工单要消灭的行为（勾了等于没勾）。
+    /// 现在拆成两条：默认集合仍 3 列；显式多勾则原样返回。
     func testWidePaneUsesThreeColumns() {
         for width in [CGFloat(520), 700, 1400] {
             let layout = FFColumnAdaptivePolicy.layout(
                 availableWidth: width, isLocked: false,
-                userVisible: [.name, .kind, .size, .modified])
+                userVisible: FFColumnAdaptivePolicy.defaultWideColumns)
             XCTAssertEqual(layout.columns, [.name, .size, .modified])
             XCTAssertFalse(layout.combinesSizeAndDate)
         }
     }
 
+    /// 用户勾了自定义列（`.kind`）→ 必须完整保留，绝不被静默合并掉。
+    func testExplicitUserColumnsAreNeverDropped() {
+        for width in [CGFloat(0), 320, 520, 1400] {
+            let layout = FFColumnAdaptivePolicy.layout(
+                availableWidth: width, isLocked: false,
+                userVisible: [.name, .kind, .size, .modified])
+            XCTAssertTrue(layout.columns.contains(.kind),
+                          "用户勾选的 种类 列不得被静默吞掉（width=\(width)）")
+            XCTAssertEqual(layout.columns, [.name, .kind, .size, .modified])
+        }
+    }
+
+    /// **W6-0A.6 规格变更**：窄屏默认集合合并为「名称 + 合并大小·日期」两列。
     func testNarrowPaneUsesTwoColumnsWithCombinedSizeAndDate() {
         for width in [CGFloat(0), 320, 519] {
             let layout = FFColumnAdaptivePolicy.layout(
                 availableWidth: width, isLocked: false,
-                userVisible: [.name, .kind, .size, .modified])
+                userVisible: FFColumnAdaptivePolicy.defaultWideColumns)
             XCTAssertEqual(layout.columns, [.name, .modified])
             XCTAssertTrue(layout.combinesSizeAndDate)
         }

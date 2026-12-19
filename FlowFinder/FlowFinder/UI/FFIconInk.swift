@@ -204,7 +204,7 @@ enum FFIconInk {
         guard pointSize > 0,
               let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize,
-                                                                     weight: .regular)) else {
+                                                                     weight: FFIcon.defaultSymbolWeight)) else {
             return nil
         }
         let size = symbol.size
@@ -222,7 +222,7 @@ enum FFIconInk {
                                    pointSize: CGFloat,
                                    side: CGFloat,
                                    color: NSColor) -> NSImage? {
-        var config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        var config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: FFIcon.defaultSymbolWeight)
         config = config.applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return nil }

@@ -14,6 +14,34 @@ public class SMBManagerPanel: NSView {
     private var refreshButton: NSButton!
     private var listLabel: NSTextField!
 
+    /// 是否绘制**自己的标题行与 20pt 外边距**（Plan 10C · T4）。
+    ///
+    /// 嵌进 SwiftUI 设置卡的 `settingsGroup("SMB 网络共享")` 时必须关掉：那一层
+    /// `FFCardGlassSubcard` 已经给了 10pt 内边距与统一标题，面板再画一遍就变成
+    /// 「卡里套卡 + 标题说两遍 + 左沿比相邻子卡再缩 10pt」——真机上两张子卡一眼错位。
+    /// 默认 true 保持旧 AppKit 设置页与独立窗口的行为不变。
+    var showsOwnHeader: Bool = true {
+        didSet { guard isViewLoadedForHeader else { return }; applyHeaderVisibility() }
+    }
+    /// 内部标题/外边距是否已应用（避免 `showsOwnHeader` 在 init 前被设置时崩）。
+    private var isViewLoadedForHeader = false
+    /// 面板自带标题 / 副标题（内嵌设置卡时整体隐藏）。
+    private weak var ownTitleLabel: NSTextField?
+    private weak var ownSubtitleLabel: NSTextField?
+    /// 标题态 / 内嵌态两套条款（互斥激活，`applyHeaderVisibility()` 切换）。
+    private var titleLabelTop: NSLayoutConstraint?
+    private var statusTopToTitle: NSLayoutConstraint?
+    private var statusTopToAnchor: NSLayoutConstraint?
+    private var scrollTopToList: NSLayoutConstraint?
+    private var scrollTopToStatus: NSLayoutConstraint?
+    /// D：状态文字的左侧落点（两选一，`applyStatusRowAlignment()` 切换）。
+    private var statusLabelLeadingToIndicator: NSLayoutConstraint?
+    private var statusLabelLeadingToRow: NSLayoutConstraint?
+    /// D：是否正在连接 / 断开（决定状态行首的转圈指示器要不要占位）。
+    private var isBusy = false {
+        didSet { guard oldValue != isBusy else { return }; applyStatusRowAlignment() }
+    }
+
     /// 已挂载的共享列表
     private var volumes: [SMBVolume] = []
 
@@ -60,12 +88,14 @@ public class SMBManagerPanel: NSView {
         titleLabel.font = NSFont.boldSystemFont(ofSize: 15)
         titleLabel.textColor = .labelColor
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        ownTitleLabel = titleLabel
 
         // 副标题
         let subtitleLabel = NSTextField(labelWithString: "连接到局域网或 VPN 内的 SMB/NAS 共享")
         subtitleLabel.font = .systemFont(ofSize: 11)
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        ownSubtitleLabel = subtitleLabel
 
         // 状态行（进度指示器 + 状态标签 + 刷新按钮）
         let statusRow = NSView()
@@ -95,12 +125,18 @@ public class SMBManagerPanel: NSView {
         statusRow.addSubview(statusLabel)
         statusRow.addSubview(refreshButton)
 
+        // D：状态行左沿有两条互斥走法（内嵌 / 带标题），由 `applyHeaderVisibility()` 切换。
+        // 内嵌时指示器隐藏并让出 20pt（14 + 6），「就绪」与下方列表标题严格同左沿。
+        statusLabelLeadingToIndicator = statusLabel.leadingAnchor.constraint(
+            equalTo: progressIndicator.trailingAnchor, constant: 6)
+        statusLabelLeadingToRow = statusLabel.leadingAnchor.constraint(
+            equalTo: statusRow.leadingAnchor)
         NSLayoutConstraint.activate([
             progressIndicator.leadingAnchor.constraint(equalTo: statusRow.leadingAnchor),
             progressIndicator.centerYAnchor.constraint(equalTo: statusRow.centerYAnchor),
             progressIndicator.widthAnchor.constraint(equalToConstant: 14),
             progressIndicator.heightAnchor.constraint(equalToConstant: 14),
-            statusLabel.leadingAnchor.constraint(equalTo: progressIndicator.trailingAnchor, constant: 6),
+            statusLabelLeadingToIndicator!,
             statusLabel.centerYAnchor.constraint(equalTo: statusRow.centerYAnchor),
             refreshButton.trailingAnchor.constraint(equalTo: statusRow.trailingAnchor),
             refreshButton.centerYAnchor.constraint(equalTo: statusRow.centerYAnchor),
@@ -158,29 +194,37 @@ public class SMBManagerPanel: NSView {
         addSubview(scrollView)
         addSubview(addButton)
 
+        // Plan 10C · T4：嵌进设置卡时由 `settingsGroup("SMB 网络共享")` 提供标题与内边距，
+        // 面板自己的标题行与 20pt 外边距必须让位 —— 否则两张子卡「一张贴左、一张缩进」。
+        titleLabelTop = titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 16)
+        statusTopToTitle = statusRow.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12)
+        statusTopToAnchor = statusRow.topAnchor.constraint(equalTo: topAnchor, constant: 2)
+        scrollTopToList = scrollView.topAnchor.constraint(equalTo: listLabel.bottomAnchor, constant: 6)
+        scrollTopToStatus = scrollView.topAnchor.constraint(equalTo: statusRow.bottomAnchor, constant: 12)
+
         NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            titleLabelTop!,
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 0),
 
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
-            statusRow.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12),
-            statusRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            statusRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            statusTopToTitle!,
+            statusRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
+            statusRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 0),
 
-            listLabel.topAnchor.constraint(equalTo: statusRow.bottomAnchor, constant: 12),
-            listLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            listLabel.topAnchor.constraint(equalTo: statusRow.bottomAnchor, constant: 8),
+            listLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
 
-            scrollView.topAnchor.constraint(equalTo: listLabel.bottomAnchor, constant: 6),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            scrollView.bottomAnchor.constraint(equalTo: addButton.topAnchor, constant: -12),
+            scrollTopToList!,
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 0),
+            scrollView.bottomAnchor.constraint(equalTo: addButton.topAnchor, constant: -8),
 
-            addButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            addButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            addButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
+            addButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
             addButton.heightAnchor.constraint(equalToConstant: 28),
 
             serverStack.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
@@ -190,7 +234,41 @@ public class SMBManagerPanel: NSView {
 
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: SMBManagerPanel.minListHeight),
         ])
+        isViewLoadedForHeader = true
+        applyHeaderVisibility()
     }
+
+    /// 按 `showsOwnHeader` 切换面板自带标题行与首行间距。
+    ///
+    /// 关掉标题时：「状态行」直接贴到 top 2pt（内嵌场景下它上方就是外层子卡的内边距），
+    /// 列表标题行保留——那行是**唯一**的数量播报处，不属于「重复标题」。
+    private func applyHeaderVisibility() {
+        ownTitleLabel?.isHidden = !showsOwnHeader
+        ownSubtitleLabel?.isHidden = !showsOwnHeader
+        titleLabelTop?.isActive = showsOwnHeader
+        statusTopToTitle?.isActive = showsOwnHeader
+        statusTopToAnchor?.isActive = !showsOwnHeader
+        scrollTopToList?.isActive = showsOwnHeader
+        scrollTopToStatus?.isActive = !showsOwnHeader
+        applyStatusRowAlignment()
+    }
+
+    /// D（Plan 10C-R2）：状态行左沿对齐。
+    ///
+    /// 缺陷：内嵌（`showsOwnHeader == false`）时「就绪」比下面「已连接服务器（N）」
+    /// 右移 20pt。`statusRow` 自身 leading 早就是 0，真正的偏移来自行内的
+    /// `progressIndicator`（14pt）+ 6pt 间隙 —— 静止时它不转圈、不显示，却仍占着位置。
+    ///
+    /// 修法：内嵌 + 静止 → 指示器让位，状态文字**直接贴 0 左沿**（与 `listLabel` 同沿）；
+    /// 内嵌 + 工作中（连接 / 断开）→ 指示器回到行首、文字回到它右侧，进度照常可见；
+    /// 带标题态（旧 AppKit 设置页 / 独立窗口）→ 恒保持原样。
+    private func applyStatusRowAlignment() {
+        let showsIndicator = showsOwnHeader || isBusy
+        progressIndicator.isHidden = !showsIndicator
+        statusLabelLeadingToIndicator?.isActive = showsIndicator
+        statusLabelLeadingToRow?.isActive = !showsIndicator
+    }
+
 
     // MARK: - 列表渲染
 
@@ -358,12 +436,14 @@ public class SMBManagerPanel: NSView {
 
     /// 连接到服务器（N07：四协议统一走 FFNetworkMountService）
     private func connectToServer(request: FFNetworkMountService.Request, parentWindow: NSWindow) {
+        isBusy = true
         progressIndicator.startAnimation(nil)
         statusLabel.stringValue = "正在连接…"
         addButton.isEnabled = false
 
         FFNetworkMountService.shared.mount(request) { [weak self] result in
             DispatchQueue.main.async {
+                self?.isBusy = false
                 self?.progressIndicator.stopAnimation(nil)
                 self?.addButton.isEnabled = true
 
@@ -386,12 +466,14 @@ public class SMBManagerPanel: NSView {
         let mountPoint = sender.toolTip ?? ""
         guard !mountPoint.isEmpty else { return }
 
+        isBusy = true
         progressIndicator.startAnimation(nil)
         statusLabel.stringValue = "正在断开…"
         sender.isEnabled = false
 
         SMBBridge.shared.unmount(mountPoint: mountPoint) { [weak self] result in
             DispatchQueue.main.async {
+                self?.isBusy = false
                 self?.progressIndicator.stopAnimation(nil)
                 switch result {
                 case .success:

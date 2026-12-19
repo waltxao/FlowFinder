@@ -282,6 +282,7 @@ final class FFBatch2IntegrationTests: XCTestCase {
 
     /// P2 回归：移动走选中文件后，详情栏必须回到空选态。
     /// v0.8.1 Task 2.1：空选文案由「未选择文件」改为「N 项 · 可用空间」（HTML .dock-count-badge）。
+    @MainActor
     func testDetailsBarClearsAfterMovedSelection() throws {
         let src = try makeTempDir("detail_src")
         let dst = try makeTempDir("detail_dst")
@@ -294,13 +295,17 @@ final class FFBatch2IntegrationTests: XCTestCase {
         controller.activatePane(.left)
         let alpha = try XCTUnwrap(controller.leftPaneViewModel.state.files.first)
         controller.leftPaneViewModel.selectFile(alpha)
-        XCTAssertTrue(waitUntil { controller.leftDetailsBarForTesting?.compactNameForTesting ?? "<nil>" == "alpha.txt" })
+        XCTAssertTrue(waitUntil {
+            controller.windowDockCoordinator.model.payload.selectedFiles.first?.name == "alpha.txt"
+        }, "选中后底坞载荷必须同步到唯一 model")
 
         controller.menuMoveToOther(nil)
         let target = (dst as NSString).appendingPathComponent("alpha.txt")
         XCTAssertTrue(waitUntil(20) { FileManager.default.fileExists(atPath: target) })
-        XCTAssertTrue(waitUntil(3) { (controller.leftDetailsBarForTesting?.compactNameForTesting ?? "").contains("项") },
-                      "移动后详情栏应回到空选的「N 项」文案，实际=\(controller.leftDetailsBarForTesting?.compactNameForTesting ?? "<nil>")")
+        // Wave 1：移动后底坞回到空选的「N 项」文案（读同一份 model，不再有每面板一份的 bar）。
+        XCTAssertTrue(waitUntil(3) {
+            controller.windowDockCoordinator.model.payload.selectedFiles.isEmpty
+        }, "移动后底坞载荷必须清空选中")
     }
 
     // MARK: - 3. 键盘与焦点

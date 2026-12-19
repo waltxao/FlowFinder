@@ -47,4 +47,23 @@ struct DeviceItem {
     let isNetwork: Bool
     let totalSize: UInt64
     let freeSize: UInt64
+    var isEjectable: Bool
+    var isInternal: Bool
+    var isLocal: Bool
+
+    var isRootVolume: Bool { path == "/" }
+
+    init(name: String, path: String, isRemovable: Bool, isNetwork: Bool,
+         totalSize: UInt64, freeSize: UInt64,
+         isEjectable: Bool = false, isInternal: Bool = false, isLocal: Bool = true) {
+        self.name = name
+        self.path = path
+        self.isRemovable = isRemovable
+        self.isNetwork = isNetwork
+        self.totalSize = totalSize
+        self.freeSize = freeSize
+        self.isEjectable = isEjectable
+        self.isInternal = isInternal
+        self.isLocal = isLocal
+    }
 }

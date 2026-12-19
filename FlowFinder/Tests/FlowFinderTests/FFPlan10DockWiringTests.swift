@@ -1,0 +1,186 @@
+import XCTest
+import AppKit
+@testable import FlowFinder
+
+/// Wave 2 · 窗口级底坞**真接线**回归。
+///
+/// 这一轮的核心不是「底坞长什么样」，而是「摁下去有没有真的发生事」。
+/// Wave 1 把底坞做成全窗唯一之后，六枚特殊动作全被接成了 `refreshWindowDock()`，
+/// 查重卡更是传了空数组 `trashMarkedCopies([])` —— 按钮亮着、点下去什么都不发生。
+/// 下面这些用例把它们钉成「必须调到卡片自己的实现」。
+final class FFDockActionWiringTests: XCTestCase {
+
+    // MARK: - 1. 载荷盒子：上行动作闭包与载荷通知
+
+    @MainActor
+    func testPayloadBoxExposesAllSixCardActions() {
+        let box = FFDockPayloadBox()
+        // 六个动作闭包必须都是可写的（存在即契约；赋 nil 也是合法值）。
+        box.onTrashMarked = {}
+        box.onSyncCompare = {}
+        box.onSyncExecute = {}
+        box.onTagRun = {}
+        box.onTagDelete = {}
+        box.onPreviewStep = { _ in }
+        box.onPreviewRotate = {}
+        XCTAssertNotNil(box.onTrashMarked)
+        XCTAssertNotNil(box.onSyncCompare)
+        XCTAssertNotNil(box.onSyncExecute)
+        XCTAssertNotNil(box.onTagRun)
+        XCTAssertNotNil(box.onTagDelete)
+        XCTAssertNotNil(box.onPreviewStep)
+        XCTAssertNotNil(box.onPreviewRotate)
+    }
+
+    /// 载荷变更必须广播一次（窗口级底坞靠它 1 帧内跟上）。
+    @MainActor
+    func testPayloadUpdateNotifiesOnce() {
+        let box = FFDockPayloadBox()
+        var fired = 0
+        box.onPayloadChanged = { fired += 1 }
+        var next = FFDockPayload()
+        next.markedCount = 3
+        box.update(next)
+        XCTAssertEqual(fired, 1, "载荷真的变了就必须通知")
+        // 同值重复写不得再通知（否则 body 每帧求值都会推底坞重排）。
+        box.update(next)
+        XCTAssertEqual(fired, 1, "同值写入必须早退")
+    }
+
+    // MARK: - 2. 预览双层几何（W2-A2）
+
+    /// 双层预览高度 = 58 + 10 + 44 = 112，且与契约里其他档位互不相等。
+    @MainActor
+    func testPreviewDoubleDeckHeight() {
+        XCTAssertEqual(FFUnifiedDockMetrics.filmstripHeight, 58, accuracy: 0.01)
+        XCTAssertEqual(FFUnifiedDockMetrics.previewDoubleDeckHeight, 112, accuracy: 0.01,
+                       "58 + 间距 10 + 药丸 44")
+        XCTAssertGreaterThan(FFUnifiedDockMetrics.previewDoubleDeckHeight,
+                             FFUnifiedDockMetrics.pillHeight)
+    }
+
+    /// 能力是 `.preview(.media)` 时 model 的 dockHeight 必须走双层口径。
+    @MainActor
+    func testDockHeightFollowsPreviewCapability() {
+        let model = FFBottomDockViewModel()
+        model.apply(capability: .preview(.media), payload: FFDockPayload())
+        model.setState(.focusedIdle)
+        XCTAssertEqual(model.dockHeight, FFUnifiedDockMetrics.previewDoubleDeckHeight,
+                       accuracy: 0.01, "双层态不能被算成 44")
+
+        model.apply(capability: .preview(.source), payload: FFDockPayload())
+        XCTAssertEqual(model.dockHeight, FFUnifiedDockMetrics.pillHeight, accuracy: 0.01,
+                       "源码态回落单层 44")
+    }
+
+    /// 单图预览必须自动降级为 `.preview(.source)`；多图才是 `.preview(.media)`。
+    @MainActor
+    func testFilmstripHiddenStateSurvivesRefresh() {
+        let model = FFBottomDockViewModel()
+        XCTAssertFalse(model.isFilmstripUserHidden, "默认应显示胶片轨")
+        model.isFilmstripUserHidden = true
+        XCTAssertTrue(model.isFilmstripUserHidden,
+                      "用户隐藏意图必须独立于 capability 存活（否则 refresh 会把它重置）")
+    }
+
+    // MARK: - 3. 同步卡真实动作（W2-A3）
+
+    /// 只读比对 + 真实写盘：`leftOnly` 在左→右时被复制过去，覆盖类一律跳过。
+    func testSyncExecuteReallyCopiesLeftOnlyAndSkipsOverwrite() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ff_w2_sync_\(UUID().uuidString)")
+        let left = root.appendingPathComponent("L")
+        let right = root.appendingPathComponent("R")
+        try fm.createDirectory(at: left, withIntermediateDirectories: true)
+        try fm.createDirectory(at: right, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try "only-left".write(to: left.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try "only-right".write(to: right.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+
+        let diff = try FFFolderSyncService.diff(left: left.path, right: right.path)
+        let result = FFFolderSyncService.execute(diff,
+                                                 left: left.path,
+                                                 right: right.path,
+                                                 direction: .leftToRight)
+        XCTAssertEqual(result.applied, 1, "左独有的文件必须被真的复制过去")
+        XCTAssertEqual(result.skipped, 1, "右独有在左→右下应跳过，不得反向复制")
+        XCTAssertTrue(fm.fileExists(atPath: right.appendingPathComponent("a.txt").path),
+                      "写盘必须落在磁盘上（不是只刷新界面）")
+        XCTAssertFalse(fm.fileExists(atPath: left.appendingPathComponent("b.txt").path),
+                       "左→右不得把右侧文件搬回左侧")
+    }
+
+    /// 预演（`actionableEntries`）与执行用的是同一份判定，不得各算一次。
+    func testActionableEntriesSkipsIdentical() throws {
+        let entry = FFSyncDiffEntry(relativePath: "x.txt", status: .identical,
+                                    leftSize: 1, rightSize: 1, isDirectory: false)
+        let diff = FFSyncDiff(entries: [entry],
+                              summary: FFSyncSummary(leftOnly: 0, rightOnly: 0,
+                                                     leftNewer: 0, rightNewer: 0,
+                                                     mismatch: 0, identical: 1))
+        XCTAssertTrue(FFFolderSyncService.actionableEntries(diff).isEmpty,
+                      "一致的项不该进预演计划")
+    }
+
+    // MARK: - 4. 目录区图标不被拦截（W2-B1）
+
+    /// 目录正文区**不再**把标准位置替换成侧栏那套着色线性图标。
+    /// 侧栏仍保留该能力（`FFStandardLocationIcon.spec` 依然能命中）。
+    func testFolderBodyAreaDoesNotInterceptStandardLocationIcons() throws {
+        let list = stripComments(try XCTUnwrap(snapshot("UI__FileListView.swift")))
+        XCTAssertFalse(list.contains("FFStandardLocationIcon.icon(forPath:"),
+                       "列表正文区不得再拦截标准位置图标")
+        let grid = stripComments(try XCTUnwrap(snapshot("UI__FileGridView.swift")))
+        XCTAssertFalse(grid.contains("FFStandardLocationIcon.spec(forPath: entry.path)"),
+                       "网格正文区不得再拦截标准位置图标")
+        // 侧栏那一份必须保留（SSOT：个人收藏用着色线性图标）。
+        let sidebar = stripComments(try XCTUnwrap(snapshot("UI__SwiftUI__Sidebar__FFSidebarSwiftUIView.swift")))
+        XCTAssertTrue(sidebar.contains("FFStandardLocationIcon"),
+                      "侧栏必须继续用标准位置图标")
+    }
+
+    // MARK: - 5. SwiftUI 不得同步调 NSWorkspace.shared.icon（W2-B2）
+
+    func testSwiftUINoLongerCallsWorkspaceIconSynchronously() throws {
+        let swiftUI = snapshotDirectory(prefix: "UI__SwiftUI__")
+        XCTAssertFalse(swiftUI.contains("NSWorkspace.shared.icon("),
+                       "UI/SwiftUI 下必须 0 处同步工作区图标（Gate 13）")
+    }
+
+    // MARK: - 工具
+
+    /// 源码读取走**构建期快照**（scripts/swift-test.sh 生成 /tmp/ff-src-snapshot）。
+    ///
+    /// 为什么不在测试里遍历真实源目录：那是几百次 FileManager 枚举 + 逐文件读盘，
+    /// 在外置卷上慢到能把测试跑挂（本用例第一版就卡在遍历上，整轮 test 停在 881 条）。
+    /// 快照是构建阶段一次性压平的 <目录>__<文件名>.swift，读单文件即可。
+    private static let snapshotDir = "/tmp/ff-src-snapshot"
+
+    private func snapshot(_ flatName: String) -> String? {
+        try? String(contentsOfFile: Self.snapshotDir + "/" + flatName, encoding: .utf8)
+    }
+
+    /// 剥掉行注释后的代码（注释里提到 API 名不算违规）。
+    private func stripComments(_ raw: String) -> String {
+        raw.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                let text = String(line)
+                if let r = text.range(of: "//") { return String(text[..<r.lowerBound]) }
+                return text
+            }
+            .joined(separator: "\n")
+    }
+
+    /// 把某个目录下的全部快照拼起来（供「整目录 0 容忍」类断言使用）。
+    private func snapshotDirectory(prefix: String) -> String {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: Self.snapshotDir) else {
+            return ""
+        }
+        var out = ""
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".swift") {
+            if let raw = snapshot(name) { out += stripComments(raw) }
+        }
+        return out
+    }
+}

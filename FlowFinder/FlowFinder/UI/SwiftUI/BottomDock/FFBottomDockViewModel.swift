@@ -1,19 +1,22 @@
 import SwiftUI
 import AppKit
 
-/// D07（2026-11-27）· 底坞五态状态机 —— 底坞唯一的视觉真源。
+/// Wave 1（2026-12-10）· **窗口级唯一**底坞的状态机与数据真源。
 ///
-/// 五态与设计稿一一对应：
-/// 1. `unfocused`  非焦点卡片：28pt 小药丸，只写「N 项 · X 可用」；
-/// 2. `focusedIdle` 焦点卡片无选中：44pt 胶囊，左侧目录信息 + 右侧仅（粘贴?）+ AI；
-/// 3. `focusedSelected` 焦点卡片选中态：左侧 176pt 主药丸（缩略图+两行） + 动态圆钮 + AI；
-/// 4. `expanded` 展开详情态：向上舒展成详情大卡（AppKit 仍持有几何与内联改名）；
-/// 5. `aiCommand` AI 语义搜索/整理态：整条变形为全宽输入条。
+/// 与旧实现的根本差别：这里不再是「每张卡片一个 model」。全窗只有**一个**实例，
+/// 由 `FFWindowDockOverlayHost` 持有；焦点卡换人时，控制器把能力（`FFDockCapability`）
+/// 与载荷（`FFDockPayload`）写进同一份 model，底坞弹簧滑到新卡的停靠槽。
+/// 因此「两个底坞同时亮」「28pt 失焦小药丸」这类缺陷在结构上不可能再出现。
 ///
-/// 为什么状态机放在 ViewModel 而不是 View 里：外露槽位序列必须能被单测直接读到，
-/// 而 SwiftUI 的 body 不能进 XCTest 断言。
+/// 五态（SSOT 第 2 节）：
+/// 1. `focusedIdle`     焦点卡无选中：44pt 胶囊（N 项 · X GB 可用）+ ✦；
+/// 2. `focusedSelected` 焦点卡选中态：缩略图主药丸 + 动态圆钮 + ✦；
+/// 3. `expanded`        展开详情：**纯实度语义卡面**（禁 `.glassEffect`）；
+/// 4. `aiCommand`       ⌘K AI：26pt 规则条 + 6pt + 44pt 输入条（双层间距 >= 10）；
+/// 5. `filtering`       ⌘F 原地过滤。
+///
+/// 旧 `unfocused`（28pt 失焦小药丸）已物理删除：非焦点卡不参与底坞渲染。
 public enum FFBottomDockState: String, Equatable {
-    case unfocused
     case focusedIdle
     case focusedSelected
     case expanded
@@ -23,19 +26,23 @@ public enum FFBottomDockState: String, Equatable {
     case filtering
 }
 
-/// 底坞**收起态药丸**的单一状态真源。
-///
-/// 覆盖范围说清楚，免得后人对不上代码：
-/// - **收起态药丸**（28 / 44pt）：文案 / 图标 / 动作槽位都由这里驱动，SwiftUI 负责画。
-/// - **AI 输入条**：整条是有真实 `NSTextField` 焦点与四段约束的输入区，`applyTier`
-///   还要与 collapsed / expanded 互斥，仍由 AppKit 承担（见 `setupAICommandBar()`）。
-/// - **展开卡 168pt**：含内联改名、标签编辑、权限/扩展属性热区、4 列流动布局，
-///   40 余条契约测试锁着它，同样留在 AppKit。
+/// 底坞**唯一**状态真源（全窗单实例）。
+@MainActor
 final class FFBottomDockViewModel: ObservableObject {
+    // MARK: - 能力与载荷（由控制器按焦点卡写入）
+
+    /// 当前焦点卡的底坞能力。`.none` = 底坞整体隐退（设置 / 插件 / 新建起始页）。
+    @Published private(set) var capability: FFDockCapability = .none
+    /// 当前焦点卡的载荷快照。
+    @Published private(set) var payload: FFDockPayload = .empty
+
+    /// 该能力下底坞是否应在屏（查重 0 勾选 / 同步无差异 / 标签未选 → false）。
+    var isRevealed: Bool { payload.shouldReveal(for: capability) }
+
     // MARK: - 五态
 
     /// 当前态。写入走 `setState(_:)`，保证互斥字段被一起更新。
-    @Published private(set) var state: FFBottomDockState = .unfocused
+    @Published private(set) var state: FFBottomDockState = .focusedIdle
 
     // MARK: - Q03 原地过滤条
 
@@ -52,65 +59,93 @@ final class FFBottomDockViewModel: ObservableObject {
         return name.isEmpty ? "在当前目录中筛选…" : "在「\(name)」中筛选…"
     }
 
-    // MARK: - 文案（既有字段，保持向后兼容）
+    // MARK: - 文案（派生自 payload，不另存一份）
 
     /// 主标题：文件名 / 「已选中 N 项」/「N 项 · 可用空间」。
-    @Published var nameText: String = ""
-    /// 副标题：选中时「大小 · 类型」，其余为空。
-    @Published var subText: String = ""
+    var nameText: String {
+        if payload.selectedFiles.count > 0 {
+            let n = payload.selectedFiles.count
+            return n == 1 ? (payload.selectedFiles[0].name) : "已选中 \(n) 项"
+        }
+        return countText
+    }
+
+    /// 副标题：单选「大小 · 类型」，其余为空。
+    var subText: String {
+        guard payload.selectedFiles.count == 1, let first = payload.selectedFiles.first else { return "" }
+        let sizeText = first.isDirectory ? "" : ByteCountFormatter.string(
+            fromByteCount: Int64(first.size), countStyle: .file)
+        let kindText = first.isDirectory ? "文件夹" : (first.path as NSString).pathExtension.uppercased()
+        return [sizeText, kindText].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 空选文案「N 项 · X GB 可用」。
+    ///
+    /// `diskFreeText` 已经是**完整短语**（`FFDiskSpaceProvider` 的 `availableSuffixText`
+    /// 自带「可用」后缀），这里绝不能再补一个 —— 旧实现拼成「9.0 GB 可用 可用」，
+    /// 真机截图一眼可见。判据写成「已含则不再补」，两种来源都安全。
+    var countText: String {
+        let count = max(0, payload.itemCount)
+        guard !payload.diskFreeText.isEmpty else { return "\(count) 项" }
+        let free = payload.diskFreeText
+        let suffix = free.hasSuffix("可用") ? free : free + " 可用"
+        return "\(count) 项 · \(suffix)"
+    }
+
     /// 单色占位图标（无真图标时使用）。
     @Published var iconName: FFIconName = .folder
     /// 系统工作区真图标（文件选中态）。非 nil 时优先于 `iconName`。
     @Published var iconImage: NSImage?
-    /// 药丸右侧是否保留「复制到另一栏」圆钮槽位（空选时不显示但**不解除槽位**，
-    /// 否则选中/取消时文字会左右跳动 —— 这条是既有 FTToolsBarV2Tests 的契约）。
-    @Published var reservesCopySlot: Bool = false
-    /// 主强调色（复制圆钮底色）。
+    /// 主强调色。
     @Published var accent: NSColor = FFAccent.current
 
-    // MARK: - 选中态数据（态 2 / 3）
+    // MARK: - 选中态数据
 
-    /// 选中项数量。
-    @Published var selectedCount: Int = 0
+    /// 选中项数量（派生，供视图直接读）。
+    var selectedCount: Int { payload.selectedFiles.count }
     /// 选中项真实缩略图（多选最多取前 3 张做叠图）。
-    @Published var selectedThumbnails: [NSImage] = []
-    /// T00a（Plan 07）· 缩略图对应的**文件路径签名**。
-    ///
-    /// 为什么必须有它：旧实现只比 `selectedThumbnails.count != thumbnails.count`，
-    /// 于是「单选 A.app → 单选 B.app」（1 != 1 为 false）永远不刷新缩略图，
-    /// 真机表现为选中 Typora 后底坞仍显示哔哩哔哩的粉色图标。数量相同不代表内容相同，
-    /// 这里用路径序列做主键，路径变了就必须重取图标。
-    @Published private(set) var selectedThumbnailPaths: [String] = []
+    var selectedThumbnails: [NSImage] { payload.selectedThumbnails }
     /// 剪贴板是否有文件（决定「粘贴」圆钮是否滑出）。
     @Published var hasClipboardFiles: Bool = false
     /// 卡宽（pt）：决定 K 档与主药丸可用宽度。
     @Published var cardWidth: CGFloat = 1400
-    /// 动作候选过滤结果（由调用方算好布尔后传进来，见 `updateSelection(...)`）。
+    /// 动作候选过滤结果（由调用方算好布尔后传进来）。
     @Published private(set) var candidates: [FFBottomDockAction] = [.copy, .share]
 
-    // MARK: - G02（2026-11-29）统一底坞补充状态
+    // MARK: - 外观
 
-    /// 态 1 的项数（非焦点卡片当前目录里的条目数）。
-    @Published var unfocusedCount: Int = 0
-    /// 态 1 的可用空间文案（如「4.74 GB」）。空串则只写「N 项」。
-    @Published var unusedDiskFreeText: String = ""
-    /// 态 2 副标题里的目录名（当前聚焦卡的目录）。
-    @Published var focusedDirectoryName: String = ""
-
-    /// 当前外观是否为深色（由外壳按 effectiveAppearance 写入，视图据此选 B 档底色）。
+    /// 当前外观是否为深色（由宿主按 effectiveAppearance 写入，视图据此选底色）。
     @Published var isDark: Bool = false
 
+    /// 用户点击 🎞 按钮手动折叠/展开胶片轨的状态。
+    ///
+    /// 必须独立于 `capability` 存活：`refresh()` 每次都按卡片 `kind` 重算能力，
+    /// 如果开关状态存在 `capability` 上，下一次 `refresh()` 立刻把它重置回 `.preview(.media)`，
+    /// 按钮就变成「点了没反应」—— 旧实现正是这个死循环。
+    @Published var isFilmstripUserHidden: Bool = false
     /// 本地 AI 是否开启（Kill Switch 关闭后 AI 圆钮降级为 ⌕）。
     @Published var localAIEnabled: Bool = true
     /// 态 5 输入框 placeholder（三态：无选中+AI 开 / 无选中+AI 关 / 有选中）。
-    @Published var aiPlaceholder: String = "语义找文件（发票/玻璃）或输「归档」回车…"
-    /// 态 5 上方的 5 枚快速整理规则药丸（文案与顺序与设计稿一致）。
+    var aiPlaceholder: String {
+        if payload.selectedFiles.isEmpty {
+            return localAIEnabled ? "语义找文件（发票/玻璃）或输「归档」回车…" : "文件名极速搜索…"
+        }
+        return "针对已选 \(payload.selectedFiles.count) 项输入指令或提问（如「归档」/「改名」）…"
+    }
+    /// 态 5 上方的 5 枚快速整理规则药丸。
     @Published var aiRules: [FFDockAIRule] = []
 
-    /// 态 4 展开卡的展示内容（由外壳从真实 FileEntry 算好传入）。
+    // MARK: - 态 4 展开卡
+
+    /// 态 4 展开卡的展示内容（由 coordinator 从真实 FileEntry 算好传入）。
     @Published var inspectorContent = FFBottomDockInspectorContent()
     /// 态 4 展开卡的缩略图（真实工作区图标 / QuickLook 缩略图）。
     @Published var inspectorThumbnail: NSImage?
+    /// 当前展开卡缩略图对应的**路径签名**。
+    ///
+    /// 异步回填必须校验它：慢盘上取图标可能耗时数秒，期间用户可能已换选中项，
+    /// 迟到的图若直接写回，就会在 A 的详情卡上显示 B 的缩略图。
+    @Published var inspectorThumbnailPath: String?
     /// 态 4 缩略图边长（64–156，落盘偏好）。
     @Published var inspectorThumbEdge: CGFloat = FFBottomDockInspectorMetrics.defaultThumbEdge
     /// 态 4 已命中的 7 色标签。
@@ -120,90 +155,111 @@ final class FFBottomDockViewModel: ObservableObject {
     /// 态 3/4「移动到…」popover 的目标卡列表。
     @Published var moveTargets: [FFDockMoveTarget] = []
 
+    /// 展开态内容需求高度（由 `FFUnifiedDockMetrics` 的纯函数算，视图与宿主共用一份）。
+    func expandedContentHeight(available: CGFloat) -> CGFloat {
+        guard state == .expanded else { return dockHeight }
+        return FFUnifiedDockMetrics.expandedHeight(forContent: inspectorContent,
+                                                  cardWidth: cardWidth,
+                                                  thumbEdge: inspectorThumbEdge,
+                                                  available: available)
+    }
+
     // MARK: - 派生
 
     /// 外露槽位序列（D07 纯函数的结果，View 直接 ForEach）。
     ///
-    /// G02：态 1（非焦点小药丸）**没有任何槽位** —— 计划原文「绝不显示任何 AI 圆钮」。
-    /// 旧实现把槽位算出来了却靠 `hasClipboardFiles && state != .unfocused` 只挡粘贴，
-    /// 于是 AI 圆钮照样被画到 28pt 药丸外面。现在从真源处返回空数组，视图想画也没有。
+    /// 态 1（焦点空闲）的形态是 SSOT 定稿的「44pt 药丸 + ✦」：**只有 AI 圆钮**，
+    /// 外加剪贴板有文件时的「粘贴」。拷贝/剪切/删除这些动作在没选中任何东西时没有
+    /// 作用对象，挂出来就是一枚点了没反应的死钮 —— 旧实现正是靠 `candidates` 默认值
+    /// 把 copy/share 带到了空闲态。
     var slots: [FFBottomDockSlot] {
-        guard state != .unfocused else { return [] }
-        return FFBottomDockSlotMath.slots(cardWidth: cardWidth,
-                                          candidates: candidates,
-                                          hasClipboardFiles: exposesPasteOrb)
+        switch state {
+        case .aiCommand, .filtering:
+            return []
+        case .focusedIdle:
+            var out: [FFBottomDockSlot] = []
+            if exposesPasteOrb { out.append(.action(.paste)) }
+            out.append(.ai)
+            return out
+        case .focusedSelected, .expanded:
+            return FFBottomDockSlotMath.slots(cardWidth: cardWidth,
+                                              candidates: candidates,
+                                              hasClipboardFiles: exposesPasteOrb)
+        }
     }
 
     /// G03C 第 1 项：粘贴圆钮**只在态 2（焦点空闲）**出现。
-    ///
-    /// 为什么不在视图里挡：SlotMath 是 K 档与槽位的唯一真源，若只让视图不画，
-    /// 溢出菜单与 K 档宽度仍按「多一枚」算，就会出现「药丸算窄了但按钮没画」。
-    /// 所以从真源处返回 false —— 态 3 / 态 4 想画也没有槽位，宽度也不预留。
     var exposesPasteOrb: Bool { state == .focusedIdle && hasClipboardFiles }
 
-    /// 收纳进「…」菜单的动作（态 1 没有槽位，也就没有溢出菜单）。
+    /// 收纳进「…」菜单的动作（AI 条 / 过滤条没有槽位，也就没有溢出菜单）。
     var overflowActions: [FFBottomDockAction] {
-        guard state != .unfocused else { return [] }
+        guard state != .aiCommand, state != .filtering else { return [] }
         return FFBottomDockSlotMath.overflowActions(cardWidth: cardWidth,
                                                     candidates: candidates,
                                                     hasClipboardFiles: exposesPasteOrb)
     }
 
-    /// 当前态下的宿主高度（G02 起唯一真源 = `FFUnifiedDockMetrics`）。
+    /// 当前态下的**内容**高度（不含画布）：44 / 76 / 245(自适应)。
+    /// 底坞内容高度。
     ///
-    /// 四档互不相等，且全部落在宿主 bounds 内：态 1 = 28、态 2/3 = 44、态 4 = 245、
-    /// 态 5 = 76（26 规则条 + 6 间距 + 44 输入条）。旧实现把态 5 的规则条锚在
-    /// `topAnchor - 6`（宿主之外），因此被裁切且点不到 —— 高度真源现在由这里统一定义。
-    var dockHeight: CGFloat { FFUnifiedDockMetrics.height(for: state) }
+    /// 双层预览态（胶片轨 + 媒体控制栏）是唯一不能只看 `state` 的形态：
+    /// `state` 表达的是「焦点/选中/展开」，说不出这张卡的底坞有几层。
+    /// 因此这里先按 `capability` 分叉，其余情况继续以 `FFUnifiedDockMetrics.height(for:)` 为唯一真源。
+    var dockHeight: CGFloat {
+        if case .preview(.media) = capability {
+            return FFUnifiedDockMetrics.previewDoubleDeckHeight
+        }
+        // **W4B-0.14 修复的 245pt 硬顶**：展开态旧实现恒返回 `expandedHeight`（245），
+        // 而详情面板的实际需求随缩略图画布（`inspectorThumbEdge` 可拖到 156pt）与
+        // 备注/标签行数增长 —— 拖大或内容变多时会被直接裁掉，用户看不到下半截。
+        //
+        // P2-5：去掉强制兜底下限 245 —— 宽卡两栏下按内容真实高度自适应收紧（内容少 → 更矮）；
+        // 上限 360 保留（底坞不该吃掉半张卡，超高时由面板内部滚动承接）。
+        // 唯一的几何来源仍是 `FFBottomDockInspectorMetrics.requiredHeight`，与视图/宿主上报同源。
+        if state == .expanded {
+            let required = FFBottomDockInspectorMetrics.requiredHeight(
+                forWidth: cardWidth,
+                content: inspectorContent,
+                thumbEdge: inspectorThumbEdge)
+            return min(required, FFDockLayoutContract.expandedHeightMax)
+        }
+        return FFUnifiedDockMetrics.height(for: state)
+    }
+
+    /// 宿主高度 = 内容高 + 上下透明画布内衬。
+    var hostHeight: CGFloat { dockHeight + FFUnifiedDockMetrics.canvasTopInset
+        + FFUnifiedDockMetrics.canvasBottomInset }
 
     // MARK: - 写入
 
-    /// 一次写入收起态全部字段，避免触发多次重绘。
-    func apply(name: String, sub: String, icon: FFIconName,
-               iconImage: NSImage?, reservesCopySlot: Bool) {
-        if nameText != name { nameText = name }
-        if subText != sub { subText = sub }
-        if iconName != icon { iconName = icon }
-        if self.iconImage !== iconImage { self.iconImage = iconImage }
-        if self.reservesCopySlot != reservesCopySlot { self.reservesCopySlot = reservesCopySlot }
+    /// 写入焦点卡的能力与载荷，并按能力重算五态。
+    ///
+    /// 单入口：能力与载荷必须**同时**落定，否则会出现「能力是查重卡、载荷还是目录卡」
+    /// 这种半帧撕裂（视图会按错误能力取字段，画出一排不存在的圆钮）。
+    func apply(capability next: FFDockCapability, payload nextPayload: FFDockPayload) {
+        if capability != next { capability = next }
+        if payload != nextPayload { payload = nextPayload }
+        refreshDerivedState()
+    }
+
+    /// 按当前能力与载荷重算动作候选与「该不该在屏」。
+    func refreshDerivedState() {
+        // 「移动到…」只在「窗口里有第二张可写目录卡」时才有意义 —— 载荷里如实带这两个布尔，
+        // 否则单卡窗口也会挂出一枚点了没目标的箭头（旧实现靠 isCompactDock 猜，猜错就是空动作）。
+        let ctx = FFBottomDockSelectionContext(
+            selectedCount: payload.selectedFiles.count,
+            allWritable: payload.allWritable && !payload.selectedFiles.isEmpty,
+            allDeletable: payload.allDeletable && !payload.selectedFiles.isEmpty,
+            visibleCardCount: payload.visibleCardCount,
+            hasOtherWritableTarget: payload.hasOtherWritableTarget)
+        let next = FFBottomDockSlotMath.candidates(for: ctx)
+        if candidates != next { candidates = next }
     }
 
     /// 切态：互斥字段一起改，避免「AI 条开着但态还是选中」这种撕裂。
     func setState(_ next: FFBottomDockState) {
         guard state != next else { return }
         state = next
-        // 态 5 是输入条，不显示动作圆钮；把候选清空让 slots 只剩 [.overflow] 也不会被画出来。
-        if next == .aiCommand { selectedCount = 0 }
-    }
-
-    /// 写入选中态：数量 + 缩略图 + 候选过滤上下文。
-    ///
-    /// 过滤规则本身留在 `FFBottomDockSlotMath.candidates`，这里只负责把
-    /// 调用方算好的布尔喂进去 —— 单测因此可以完全脱离文件系统。
-    func updateSelection(count: Int,
-                        thumbnails: [NSImage],
-                        allWritable: Bool,
-                        allDeletable: Bool,
-                        visibleCardCount: Int,
-                        hasOtherWritableTarget: Bool,
-                        pluginActions: [FFBottomDockAction] = [],
-                        thumbnailPaths: [String] = []) {
-        if selectedCount != count { selectedCount = count }
-        // T00a：路径签名优先。调用方给了路径时以路径为真源（数量相同但文件换了也要刷）；
-        // 老调用方（既有测试）不传路径时退回数量比较，保持 100% 向后兼容。
-        let pathsChanged = !thumbnailPaths.isEmpty && selectedThumbnailPaths != thumbnailPaths
-        if pathsChanged || selectedThumbnails.count != thumbnails.count {
-            selectedThumbnails = thumbnails
-            selectedThumbnailPaths = thumbnailPaths
-        }
-        let context = FFBottomDockSelectionContext(selectedCount: count,
-                                                   allWritable: allWritable,
-                                                   allDeletable: allDeletable,
-                                                   visibleCardCount: visibleCardCount,
-                                                   hasOtherWritableTarget: hasOtherWritableTarget,
-                                                   pluginActions: pluginActions)
-        let next = FFBottomDockSlotMath.candidates(for: context)
-        if candidates != next { candidates = next }
     }
 
     /// 卡宽变化（窗口缩放 / 单双栏切换）。
@@ -211,22 +267,11 @@ final class FFBottomDockViewModel: ObservableObject {
         let clamped = max(120, width)
         if cardWidth != clamped { cardWidth = clamped }
     }
-}
 
-// MARK: - G02（2026-11-29）统一底坞派生文案
-
-extension FFBottomDockViewModel {
-    /// 态 1 文案：「N 项 · X GB 可用」。与 `FFUnifiedDockMetrics.miniPillWidth(text:)` 共用同一出口，
-    /// 避免「宽度按 A 串算、显示 B 串」这类漂移。
-    var unfocusedText: String {
-        let count = max(0, unfocusedCount)
-        return unusedDiskFreeText.isEmpty ? "\(count) 项" : "\(count) 项 · \(unusedDiskFreeText) 可用"
-    }
-
-    /// 态 2 副标题：目录名 + 一句引导（设计稿 .dock-secondary）。
-    var idleSecondary: String {
-        focusedDirectoryName.isEmpty
-            ? "点击文件查看操作，或点右侧 AI 整理"
-            : "\(focusedDirectoryName) · 点击文件查看操作，或点右侧 AI 整理"
+    /// 缩略图写入（按路径签名去重：数量相同但文件换了也要刷）。
+    func updateThumbnails(_ images: [NSImage], paths: [String]) {
+        guard payload.selectedThumbnailPaths != paths || payload.selectedThumbnails.count != images.count else { return }
+        payload.selectedThumbnails = images
+        payload.selectedThumbnailPaths = paths
     }
 }

@@ -249,6 +249,7 @@ final class FFK03VisualEvidenceTests: XCTestCase {
 
     // MARK: - K03② 五处圆角特写（羊角螺线）
 
+    @MainActor
     func testCaptureContinuousCornerCloseUpsForAllFiveSurfaces() throws {
         try requireTrigger()
         let theme = ThemeManager.shared
@@ -305,22 +306,19 @@ final class FFK03VisualEvidenceTests: XCTestCase {
         // 底坞底色是窗口级材质（NSGlassEffectView / NSVisualEffectView），单独 cacheDisplay
         // 只会拿到透明层（实测 560×44 仅 604B）。改从整窗位图里按底坞 frame 裁切，
         // 这样材质、文字与圆角都在真实合成结果里。
-        let dock = try XCTUnwrap(controller.leftDetailsBarForTesting, "必须有左栏底坞")
-        // 底坞正文由 updateStatus 驱动；本用例是注入文件、不走真实列目录，
-        // 不手动喂一次状态的话底坞是空胶囊，截出来看不出内容。
-        dock.updateStatus(itemCount: 6, diskFree: "66.04 GB 可用")
+        // Wave 1：底坞是窗口顶层唯一宿主，截它自己的 frame 即可（不再从面板容器里找）。
+        controller.refreshWindowDock()
+        let dock = controller.windowDockCoordinator.host
         let contentView = try XCTUnwrap(window.contentView)
-        dock.layoutSubtreeIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         pump(0.2)
-        let dockRect = dock.convert(dock.bounds, to: contentView)
+        XCTAssertTrue(controller.windowDockCoordinator.isDockVisible, "统一底坞必须可见")
+        let dockRect = dock.frame
         XCTAssertGreaterThan(dockRect.width, 100, "底坞宽度异常：\(dockRect)")
-        // 底坞常驻态是「半高胶囊」：圆角 = collapsedHeight/2 = 22pt，且必须是连续曲率。
-        XCTAssertEqual(dock.cornerRadiusForTesting, FFDockLayoutContract.collapsedHeight / 2,
-                       "底坞常驻圆角必须 = 折叠高度的一半")
-        XCTAssertEqual(dock.layer?.cornerCurve, .continuous,
-                       "底坞必须使用 Apple 连续曲率（羊角螺线）")
-        XCTAssertTrue(dock.unifiedDockVisibleForTesting, "统一底坞必须可见")
+        // 玻璃画布四周 16pt 内衬，本体高度 = 44pt（态 1/2/5 同高）。
+        XCTAssertEqual(controller.windowDockCoordinator.model.dockHeight,
+                       FFUnifiedDockMetrics.pillHeight,
+                       "底坞本体高度必须 = 44pt 契约")
         // 连底坞周围的栏底色一起裁 —— 胶囊轮廓靠底色对比才看得出，
         // 只裁胶囊本体是白底白图（实测 912B，无判读价值）。
         try captureRegion(container: contentView,
@@ -374,6 +372,7 @@ final class FFK03VisualEvidenceTests: XCTestCase {
 
     // MARK: - K03③ 空格预览 + 上下键联动 + 胶片条实拍
 
+    @MainActor
     func testCaptureSpacePreviewAndArrowKeySyncedFilmstrip() throws {
         try requireTrigger()
         let theme = ThemeManager.shared

@@ -7,6 +7,9 @@ import AppKit
 /// 这里的行是「图标 + 标题 + 副标题 + 三个小按钮」的自定义布局，
 /// 用 `List` 只会被反复顶回默认样式；改用 `ScrollView + LazyVStack`。
 struct FFTaskPopoverSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     static let width: CGFloat = 344
     static let maxHeight: CGFloat = 460
 
@@ -59,7 +62,10 @@ struct FFTaskPopoverSwiftUIView: View {
             }
         }
         .frame(width: Self.width)
-        .background(.regularMaterial)
+        // W5-0.5：**删除内层材质**。
+        //
+        // 外层 `FFGlassPopover` 已是 16pt 连续圆角液态玻璃；这里再铺一层 `.regularMaterial`
+        // 会在圆角壳里长出一个**直角实心方框**（实拍图里最刺眼的一处）。
     }
 
     // MARK: - 顶栏
@@ -92,15 +98,17 @@ struct FFTaskPopoverSwiftUIView: View {
 
     private var emptyState: some View {
         VStack(spacing: 6) {
+            // **W7-3**：空态图标从 `.tertiary` 提到可读次级色 —— `.tertiary` 在浅色下
+            // 大约只有 1.6:1，实拍里是一个「几乎看不见的影子」。
             Image(systemName: "tray")
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text("暂无文件任务")
-                .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
+            Text("暂无文件任务")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
             Text("复制、移动、压缩与查重都会出现在这里")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
@@ -112,8 +120,8 @@ struct FFTaskPopoverSwiftUIView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Image(systemName: Self.icon(for: task.operationKind))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(nsColor: FFAccent.current))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: accentStore.color))
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(task.title)
@@ -139,7 +147,7 @@ struct FFTaskPopoverSwiftUIView: View {
             }
             ProgressView(value: task.progress)
                 .progressViewStyle(.linear)
-                .tint(Color(nsColor: FFAccent.current))
+                .tint(Color(nsColor: accentStore.color))
                 .frame(height: 3)
         }
         .padding(.horizontal, 14)
@@ -149,7 +157,7 @@ struct FFTaskPopoverSwiftUIView: View {
     private func systemRow(_ task: TaskInfo) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "gearshape.2")
-                .font(.system(size: 12))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
@@ -176,7 +184,7 @@ struct FFTaskPopoverSwiftUIView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: Self.stateIcon(task))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Self.stateColor(task))
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
@@ -234,8 +242,8 @@ struct FFTaskPopoverSwiftUIView: View {
                 }
                 if task.items.count > 5 {
                     Text("另有 \(task.items.count - 5) 项…")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
                 }
             }
             if let error = task.errorDetail ?? Self.failureReason(task) {
@@ -267,7 +275,7 @@ struct FFTaskPopoverSwiftUIView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 } label: {
                     Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 9))
+                        .font(.system(size: 10.5, weight: .semibold))
                 }
                 .buttonStyle(.plain)
                 .help("在访达中显示")
@@ -281,7 +289,7 @@ struct FFTaskPopoverSwiftUIView: View {
     private func rowButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .frame(width: 18, height: 18)
                 .contentShape(Rectangle())
         }

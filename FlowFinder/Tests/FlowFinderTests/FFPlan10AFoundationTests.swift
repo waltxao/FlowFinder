@@ -35,16 +35,20 @@ final class FFPlan10AFoundationTests: XCTestCase {
 
     // MARK: - T2 · 窗口与舞台磨砂
 
-    /// 色罩遮盖力：浅 0.42 / 深 0.52，降透明时回退 1.0 实底。
+    /// 色罩遮盖力：正常态 **0.0**（Plan 10B-Fix · T1 新契约），降透明时回退 1.0 实底。
+    ///
+    /// 契约变更理由（10B-Fix 实拍）：旧值 0.42 / 0.52 把 `.hudWindow` 磨砂整个闷死在
+    /// 色罩下面，窗口看不出任何 behind-window 折射 —— 与设计稿「高透磨砂」差一个量级。
+    /// 现在色罩只在「降低透明度」时作为实底回退存在。
     func testWindowCanvasAlphaMatchesPlan() {
-        XCTAssertEqual(FFWindowCanvasGradientView.lightAlpha, 0.42, accuracy: 0.001,
-                       "浅色色罩必须是 0.42（计划逐字要求）")
-        XCTAssertEqual(FFWindowCanvasGradientView.darkAlpha, 0.52, accuracy: 0.001,
-                       "深色色罩必须是 0.52（计划逐字要求）")
+        XCTAssertEqual(FFWindowCanvasGradientView.lightAlpha, 0.0, accuracy: 0.001,
+                       "浅色色罩必须为 0.0（10B-Fix：让 .hudWindow 完整透出壁纸柔光）")
+        XCTAssertEqual(FFWindowCanvasGradientView.darkAlpha, 0.0, accuracy: 0.001,
+                       "深色色罩必须为 0.0（同上）")
         XCTAssertEqual(FFWindowCanvasGradientView.resolvedAlpha(isDark: false, reduceTransparency: false),
-                       0.42, accuracy: 0.001)
+                       0.0, accuracy: 0.001)
         XCTAssertEqual(FFWindowCanvasGradientView.resolvedAlpha(isDark: true, reduceTransparency: false),
-                       0.52, accuracy: 0.001)
+                       0.0, accuracy: 0.001)
         XCTAssertEqual(FFWindowCanvasGradientView.resolvedAlpha(isDark: false, reduceTransparency: true),
                        1.0, accuracy: 0.001,
                        "系统开启「降低透明度」时必须回退 1.0 实底（否则壁纸直接透上来）")
@@ -64,7 +68,10 @@ final class FFPlan10AFoundationTests: XCTestCase {
 
         let backdrop = try XCTUnwrap(controller.windowBackdropView,
                                      "窗口必须有 .behindWindow 磨砂背板")
-        XCTAssertEqual(backdrop.material, .sidebar, "磨砂材质必须是 .sidebar（Gemini 侧栏同档）")
+        // Plan 10B-Fix · T1：材质由 `.sidebar` 升到 `.hudWindow`（高透档）。
+        // `.sidebar` 把壁纸压成一层闷灰底，实拍是一块死白/死黑；`.hudWindow` 才是
+        // Gemini 那层「能看见桌面色彩流动」的高透磨砂。
+        XCTAssertEqual(backdrop.material, .hudWindow, "磨砂材质必须是 .hudWindow（高透档）")
         XCTAssertEqual(backdrop.blendingMode, .behindWindow, "必须是 .behindWindow 才能吃到桌面壁纸")
         XCTAssertEqual(backdrop.state, .active, "必须 .active，失焦时也不能变成死灰")
 

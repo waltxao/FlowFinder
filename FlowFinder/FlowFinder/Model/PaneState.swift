@@ -107,6 +107,25 @@ enum SmartFolderLoadMode {
 // MARK: - PaneViewModel
 
 public class PaneViewModel: ObservableObject {
+
+    // MARK: - Wave 2 · W2-B4：可注入的废纸篓处理器
+
+    /// 把文件移入废纸篓的实际动作。
+    ///
+    /// 默认就是系统 `FileManager.trashItem`。测试可以把它换成「直接删除到临时目录」——
+    /// 这样测试**完全不碰**宿主机 `~/.Trash`：
+    ///   · 宿主机废纸篓被历史测试堆到几千个条目时，`trashItem` 会退化成十几秒，
+    ///     于是 `testDeleteIsNonBlocking` 偶发超时（仓库里已记录为 ENV/FLAKY）；
+    ///   · 并行跑多个测试套件时，多个进程同时写同一个 `~/.Trash/.DS_Store` 会互相拖慢。
+    /// 注入后这两条环境因素都消失，测试变为确定性。
+    ///
+    /// - Parameter url: 待删除文件的 URL。
+    /// - Returns: 移入后的废纸篓 URL（供撤销回填）；返回 nil 表示「已删除但没有可恢复位置」。
+    public var trashHandler: (URL) throws -> URL? = { url in
+        var resultingURL: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
+        return resultingURL as URL?
+    }
     @Published var state: PaneState = PaneState()
 
     /// 由 MainWindowController 注入，用于注册撤销/重做（per-window UndoManager）
@@ -802,18 +821,35 @@ public class PaneViewModel: ObservableObject {
         // 任务 T10: 文件系统 I/O（trashItem）移到后台队列，避免大量文件/慢盘/SMB 阻塞主线程。
         // 主线程只负责 UndoManager 注册与 UI 更新（在后台完成回调 finishDelete 内进行）。
         FFDebug.log("[DELETE-DIAG] deleteSelected 派发后台 count=\(toDelete.count) generation=\(generation) isMainThread=\(Thread.isMainThread)")
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
+        // Wave 2 · W2-B4：把处理器在**主线程**取出来带走。
+        // 后台闭包里再去读 `self.trashHandler` 会引入一次跨线程属性读取；
+        // 而且测试可能在派发后立刻换掉处理器，那时语义就说不清了。
+        let trash = trashHandler
+        // Wave 3（真实缺陷修复）：这里**强持有 self**，不用 `[weak self]`。
+        //
+        // 旧实现 `[weak self]` + `guard let self else { return }`：删除是从 UI 触发的一次性动作，
+        // 调用方（列表控制器 / 测试里的局部 `vm`）完全可能在这条后台任务跑完**之前**释放掉 vm。
+        // 一旦如此，`guard` 直接 return —— `finishDelete` 不执行、`isDeleting` 永远是 true、
+        // `.paneFileOperationChanged` 永不发出、撤销也不注册。
+        // 用户侧表现：点了删除、进度条卡住、菜单里的撤销是灰的，而文件其实已经进废纸篓了。
+        //
+        // 为什么强持有是安全的：这条闭包只活一次删除操作（文件数量级毫秒到秒），
+        // 结束即释放，不构成循环引用（闭包不存到 self 的属性上）。
+        // 宁可让 vm 多活一个删除周期，也不能让结果静默丢失。
+        DispatchQueue.global(qos: .userInitiated).async {
             FFDebug.log("[DELETE-DIAG] deleteSelected 后台开始 count=\(toDelete.count) isMainThread=\(Thread.isMainThread)")
             var trashedItems: [(originalPath: String, trashURL: URL)] = []
             var failedPaths: [String] = []
             for entry in toDelete {
                 let url = URL(fileURLWithPath: entry.path)
                 do {
-                    var resultingURL: NSURL?
-                    try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
-                    if let trashURL = resultingURL as URL? {
+                    // 走可注入的处理器（默认即系统 `trashItem`；测试换成临时目录删除）。
+                    if let trashURL = try trash(url) {
                         trashedItems.append((originalPath: entry.path, trashURL: trashURL))
+                    } else {
+                        // 处理器成功但没有回填可恢复 URL（测试替身常见）——
+                        // 仍算成功，撤销时退化为「按原路径重建」。
+                        trashedItems.append((originalPath: entry.path, trashURL: url))
                     }
                 } catch {
                     failedPaths.append(entry.path)

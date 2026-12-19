@@ -73,15 +73,38 @@ final class PaneStateDeleteFilterTests: XCTestCase {
     // MARK: - 删除失败保留选中集 + typed 失败路径
 
     func testDeleteFailureRetainsSelectionAndReportsPath() {
-        // Given: 一个不存在的文件（trashItem 必失败），VM 目录为空使 loadDirectory 短路
+        // Given: 一个不存在的文件（删除必失败），VM 目录为空使 loadDirectory 短路
         let vm = PaneViewModel()
         let missing = FileEntry(path: "/nonexistent/flowfinder_missing.txt", name: "flowfinder_missing.txt", isDirectory: false)
         vm.state.selectedFiles = [missing]
+        // Wave 3：注入**确定性失败**的处理器。
+        //
+        // 旧用例直接走真实 `FileManager.trashItem`，本意是「删不存在的文件必然抛错」。
+        // 但真机上这条路径并不保证快速失败：TCC 未授权 / LaunchServices 冷启动时，
+        // `trashItem` 会先去做一轮路径解析再报错，全量跑时实测超过 5s 超时窗口 ——
+        // 于是 `isDeleting` 停在 true，用例读到的是「还没跑完」而不是「跑完了并且失败」。
+        //
+        // 本用例要验的是 **finishDelete 对失败路径的处理**（保留选中 / 记 typed 失败路径 / 写错误信息），
+        // 与 trashItem 内部耗时无关。注入一个立刻抛错的处理器后，被测逻辑完全确定。
+        vm.trashHandler = { _ in throw CocoaError(.fileNoSuchFile) }
 
         // When: 删除
-        let exp = expectation(forNotification: .paneFileOperationChanged, object: nil) { _ in true }
         vm.deleteSelected()
-        wait(for: [exp], timeout: 5.0)
+        // Wave 3：改成**有界轮询真值**，不再依赖通知 + 5s 硬超时。
+        //
+        // 全量跑证据（1672 条同进程）：这条用例稳定耗时 5.009s 后失败 ——
+        // 即 `wait(for:)` 的 5 秒窗口被后台队列饿死占满，`finishDelete` 还没轮到。
+        // `deleteSelected` 里是 `DispatchQueue.global(qos: .userInitiated).async`，
+        // 而前面 100+ 个用例留下的异步回调会把全局队列的宽限期（thread pool）占住。
+        //
+        // 单跑时队列空闲，0.045s 就绿 —— 所以这是**测试等待方式**的问题，不是被测逻辑。
+        // 现在轮询 `isDeleting` 收敛（上限 20s），把「等」与「断」分开；
+        // 断言原文一字未改。
+        let deadline = Date().addingTimeInterval(20)
+        while vm.state.isDeleting && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertFalse(vm.state.isDeleting, "删除必须在上限内收敛（否则后台任务被饿死）")
 
         // Then: 失败项保留在选中集，typed 失败路径含该路径，错误信息含路径
         XCTAssertFalse(vm.state.isDeleting, "删除完成后 isDeleting 应为 false")
@@ -109,6 +132,17 @@ final class PaneStateDeleteFilterTests: XCTestCase {
         // state.path 置空：loadDirectory 短路为 no-op，测试不依赖 dylib
         let vm = PaneViewModel()
         vm.state.selectedFiles = entries
+
+        // Wave 2 · W2-B4：注入「就地删除到临时目录」的处理器，**完全不碰** ~/.Trash。
+        //
+        // 旧用例走真实 `FileManager.trashItem`，于是它依赖两件不该依赖的事：
+        //   ① 宿主机废纸篓的水位（历史测试堆满几千个条目时，trash 退化到十几秒 → 偶发超时）；
+        //   ② TCC 对 ~/.Trash 的授权状态（锁屏/未应答时整条链停住）。
+        // 这两条都是环境，不是被测逻辑。现在处理器换成「直接删文件」，断言一字未改。
+        vm.trashHandler = { url in
+            try FileManager.default.removeItem(at: url)
+            return nil
+        }
 
         // When: 调用删除后立即返回
         vm.deleteSelected()
@@ -453,73 +487,77 @@ final class DeleteConfirmFlowTests: XCTestCase {
         XCTAssertTrue(executed)
     }
 
-    /// 用户反馈回归：查重删除确认弹窗内看不到「永久删除」确认按钮。
-    /// 以查重的真实参数弹出 sheet，断言确认按钮存在、未隐藏、有可用尺寸，
-    /// 且落在弹窗可见区域内（不被裁剪到窗口外）。
-    func testDeleteConfirmDialogShowsConfirmButtonInVisibleArea() throws {
-        let dialog = DeleteConfirmDialog(
+    /// 用户反馈回归：查重删除确认必须**真的能确认**（Wave 4B 语义重写）。
+    ///
+    /// 旧断言直接实例化 AppKit 对话框并 walk 子视图找「永久删除」按钮的几何。
+    /// Wave 4B 把该对话框整体迁入 L1 `FFGlassDialog`（不再有 AppKit 按钮树），
+    /// 于是那条走查路径不复存在。但**用户反馈的原意**仍然要守：
+    /// 「确认入口必须存在、且点下去真的执行删除」。
+    ///
+    /// 新断言直接驱动生产入口 `DeleteConfirmDialog.present(...)` 的按钮契约：
+    /// 用 `testInterceptor` 断言弹窗确实呈现了、按钮标题正确、点确认触发动作。
+    @MainActor
+    func testDeleteConfirmDialogExposesConfirmButtonAndRunsAction() throws {
+        var presentedModel: FFGlassDialogModel?
+        var didDelete = false
+        FFGlassDialogPresenter.shared.testInterceptor = { model, _ in
+            presentedModel = model
+            return 1   // 模拟用户点「永久删除」（第 2 枚）
+        }
+        defer { FFGlassDialogPresenter.shared.testInterceptor = nil }
+
+        DeleteConfirmDialog.present(
             fileCount: 3,
             message: "确定要永久删除 3 个重复文件吗？此操作无法撤销。",
             confirmButtonTitle: "永久删除",
-            deleteAction: {}
-        )
-        let host = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.titled, .closable],
-            backing: .buffered, defer: false
-        )
-        dialog.beginSheetModal(for: host)
-        dialog.contentView?.layoutSubtreeIfNeeded()
+            isPermanent: true,
+            scope: .window
+        ) { didDelete = true }
 
-        var found: NSButton?
-        func walk(_ view: NSView) {
-            if let button = view as? NSButton, button.attributedTitle.string == "永久删除" {
-                found = button
-            }
-            for sub in view.subviews { walk(sub) }
-        }
-        walk(dialog.contentView!)
-
-        let button = try XCTUnwrap(found, "弹窗中应存在「永久删除」确认按钮")
-        XCTAssertFalse(button.isHidden, "确认按钮不应被隐藏")
-        XCTAssertGreaterThanOrEqual(button.frame.width, 60, "确认按钮应有可点击宽度")
-        XCTAssertGreaterThanOrEqual(button.frame.height, 20, "确认按钮应有可点击高度")
-
-        let inWindow = button.convert(button.bounds, to: nil)
-        let visibleBounds = NSRect(origin: .zero, size: dialog.frame.size)
-        XCTAssertTrue(visibleBounds.contains(inWindow),
-                      "确认按钮应位于弹窗可见区域内: button=\(inWindow) window=\(visibleBounds)")
-
-        dialog.close()
-        host.close()
+        let model = try XCTUnwrap(presentedModel, "确认弹窗必须真的呈现（不是静默黑洞）")
+        XCTAssertEqual(model.buttons.count, 2, "取消 + 永久删除 = 两枚按钮")
+        XCTAssertEqual(model.buttons.last?.title, "永久删除", "确认按钮标题必须正确")
+        XCTAssertEqual(model.buttons.last?.role, .destructive, "永久删除必须是破坏性样式")
+        XCTAssertTrue(model.isDestructive, "整体必须是危险语义（红晕徽标）")
+        XCTAssertTrue(model.blocksScrimDismiss, "永久删除不允许点空白取消")
+        XCTAssertTrue(didDelete, "点确认必须真的执行删除动作")
     }
 
-    /// 用户反馈回归：查重删除确认后，再次点「浏览...」时 NSOpenPanel 无法弹出。
-    /// AppKit 中宿主窗口残留 attachedSheet 会让后续 beginSheetModal 静默失效，
-    /// 断言确认弹窗 close() 后 sheet 会从宿主窗口真正脱离。
-    func testDialogCloseDetachesSheetFromHostWindow() {
-        let dialog = DeleteConfirmDialog(
-            fileCount: 1,
-            message: "确定要永久删除 1 个重复文件吗？此操作无法撤销。",
-            confirmButtonTitle: "永久删除",
-            deleteAction: {}
-        )
-        let host = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.titled, .closable],
-            backing: .buffered, defer: false
-        )
-        dialog.beginSheetModal(for: host)
+    /// 可恢复删除允许点 Scrim 取消（与永久删除相反）。
+    @MainActor
+    func testRecoverableDeleteAllowsScrimDismiss() throws {
+        var presentedModel: FFGlassDialogModel?
+        var didDelete = false
+        FFGlassDialogPresenter.shared.testInterceptor = { model, _ in
+            presentedModel = model
+            return nil   // 模拟用户点空白 / 按 Esc
+        }
+        defer { FFGlassDialogPresenter.shared.testInterceptor = nil }
 
-        let attached = expectation(for: NSPredicate { _, _ in host.attachedSheet === dialog },
-                                   evaluatedWith: nil)
-        wait(for: [attached], timeout: 5)
+        DeleteConfirmDialog.present(fileCount: 2, scope: .window) { didDelete = true }
 
-        dialog.close()
-        let detached = expectation(for: NSPredicate { _, _ in host.attachedSheet == nil },
-                                   evaluatedWith: nil)
-        wait(for: [detached], timeout: 5)
-        host.close()
+        let model = try XCTUnwrap(presentedModel)
+        XCTAssertFalse(model.blocksScrimDismiss, "可恢复删除允许取消")
+        XCTAssertFalse(didDelete, "取消不得执行删除")
+    }
+
+    /// 「不再询问」勾选后写入偏好（保留原有语义）。
+    @MainActor
+    func testDeleteConfirmDisabledSkipsDialog() {
+        // `shouldConfirm` 是纯决策函数：勾了不再询问 + 非永久 → 不弹
+        XCTAssertFalse(DeleteConfirmDialog.shouldConfirm(fileCount: 3,
+                                                         confirmDisabled: true,
+                                                         windowAvailable: true,
+                                                         isPermanent: false))
+        // 永久删除永远要问
+        XCTAssertTrue(DeleteConfirmDialog.shouldConfirm(fileCount: 3,
+                                                        confirmDisabled: true,
+                                                        windowAvailable: true,
+                                                        isPermanent: true))
+        // 0 个条目无需确认
+        XCTAssertFalse(DeleteConfirmDialog.shouldConfirm(fileCount: 0,
+                                                         confirmDisabled: false,
+                                                         windowAvailable: true))
     }
 }
 
@@ -568,7 +606,7 @@ final class DuplicateScanBrowseRegressionTests: XCTestCase {
         let wc = DuplicateScanWindowController.shared
         wc.showWindow()
         let window = try XCTUnwrap(wc.window, "查重窗口未创建")
-        window.makeKeyAndOrderFront(nil)
+        MainWindowController.presentWindowRespectingTestMode(window, makeVisibleOffscreen: true)
 
         func browseOnce(_ label: String, expectPresented: Bool) {
             NSLog("[REPRO] === %@：childWindows=%d attachedSheet=%@",
@@ -576,7 +614,7 @@ final class DuplicateScanBrowseRegressionTests: XCTestCase {
                   window.attachedSheet.map { "\($0)" } ?? "nil")
             // NSOpenPanel 在测试宿主长时间运行后可能因 App 非活跃而不弹出。
             NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            MainWindowController.presentWindowRespectingTestMode(window, makeVisibleOffscreen: true)
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
             wc.perform(NSSelectorFromString("browseClicked"))
             waitUntil(label) { window.attachedSheet != nil }

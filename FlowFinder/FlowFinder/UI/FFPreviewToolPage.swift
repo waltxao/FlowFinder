@@ -10,6 +10,12 @@ import Quartz
 /// J03（1201-FF执行计划-02）：① 空格 / Esc 由 MainWindowController 的按键监视器
 /// 转成 closeAndDetach()；② 源列表选中变化走 display(path:files:) 就地换文件，
 /// 不重开标签、不闪白；③ 图片走底部胶片条（FFPreviewFilmstripView）。
+/// 预览 / 编辑卡片的 AppKit 页面。
+///
+/// Wave 2：整类标 `@MainActor` —— 它是 NSView 的持有者（`container` / `QLPreviewView` /
+/// 胶片条 / 编辑器卡），所有方法本来就只在主线程调用；依赖它去逐个方法标隔离
+/// 会让调用链上一层层加注解，反而更容易出现「某个中间方法漏标」的隔离缺口。
+@MainActor
 final class FFPreviewToolPage {
     /// P0-3（Plan 09 · M1）· **不再是渲染单例**。
     ///
@@ -37,6 +43,63 @@ final class FFPreviewToolPage {
 
     /// J03：胶片条 / ←→ 切换图片后，反向同步源列表选中行。
     var onRequestSelectPath: ((String) -> Void)?
+
+    // MARK: - Wave 2 · W2-A3：窗口级底坞接线
+
+    /// 这张预览卡的载荷盒子（由创建处注入 `windowDockBox(for:)`）。
+    ///
+    /// 一旦有值，卡片内**不再**自己画胶片条 —— 胶片轨搬到窗口级底坞的上层，
+    /// 卡片回归 100% 全出血；同时把帧队列、当前帧、可旋转性上报给底坞。
+    weak var dockBox: FFDockPayloadBox?
+
+    /// 底坞「顺时针旋转」的当前累积角度（仅作用于展示，不改原文件）。
+    ///
+    /// 只转「怎么看」，绝不写盘 —— 在预览页里旋转一张 JPEG 却悄悄改掉用户原文件
+    /// 是不可接受的副作用。要落盘得走编辑器卡另存。
+    private var previewRotationDegrees: Int = 0
+
+    /// Wave 2：把底坞的切帧 / 旋转接到本页的真实动作上。
+    ///
+    /// 由注入 `dockBox` 的创建处调用一次（幂等，重复调用只是重写同一批闭包）。
+    func installDockActions() {
+        guard let dockBox else { return }
+        dockBox.onPreviewStep = { [weak self] delta in self?.stepFromDock(delta) }
+        dockBox.onPreviewRotate = { [weak self] in self?.rotateFromDock() }
+    }
+
+    /// 底坞 ‹ › 切帧：在**预览队列**里前后移动，并反向同步源列表选中行。
+    ///
+    /// 与 `stepImage` 的区别：`stepImage` 只在图片之间跳（这是卡内胶片条的语义），
+    /// 底坞的 ‹ › 要能跨越队列里所有可预览项（含 PDF / 视频）。因此这里按
+    /// `currentFiles` 的完整顺序走一格。
+    private func stepFromDock(_ delta: Int) {
+        guard currentFiles.count >= 2, let currentPath,
+              let index = currentFiles.firstIndex(of: currentPath) else { return }
+        let next = (index + delta + currentFiles.count) % currentFiles.count
+        let path = currentFiles[next]
+        display(path: path, files: currentFiles)
+        onRequestSelectPath?(path)
+    }
+
+    /// 底坞「顺时针旋转」：把展示层整体转 90°，并立刻重画。
+    private func rotateFromDock() {
+        guard let currentPath, Self.isFilmstripImage(currentPath) else { return }
+        previewRotationDegrees = (previewRotationDegrees + 90) % 360
+        applyPreviewRotation()
+    }
+
+    /// 把累积角度压到 QLPreviewView 的展示层上。
+    private func applyPreviewRotation() {
+        guard let previewView else { return }
+        previewView.wantsLayer = true
+        guard let layer = previewView.layer else { return }
+        // AppKit 非翻转坐标系：顺时针 = 负角度（否则会读成逆时针）。
+        let radians = CGFloat(-previewRotationDegrees) * .pi / 180
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.setAffineTransform(CGAffineTransform(rotationAngle: radians))
+        CATransaction.commit()
+    }
 
     /// J03：胶片条认的图片扩展名（计划点名的八类 + heif / tif）。
     static let filmstripImageExtensions: Set<String> = [
@@ -227,6 +290,8 @@ final class FFPreviewToolPage {
         editorCard?.removeFromSuperview()
         editorCard = nil
         emptyLabel.isHidden = true
+        // 换文件即重置旋转角（旋转是「这张图怎么看」的状态，不该带给下一张）。
+        previewRotationDegrees = 0
 
         // 文本类文件走可编辑卡片：预览页本身只读，编辑能力由卡片提供。
         let target = URL(fileURLWithPath: path)
@@ -288,8 +353,42 @@ final class FFPreviewToolPage {
 
     // MARK: - 胶片条
 
+    /// 把当前帧队列 / 帧号 / 可旋转性推给窗口级底坞。
+    ///
+    /// 这条是预览卡与底坞之间**唯一**的上行通道：底坞靠它画胶片轨与 ‹ 3 / 7 ›，
+    /// 控制器靠它决定「用默认应用打开哪一个文件」。没有它，底坞只能显示空壳。
+    private func publishToDock(images: [String], current: String?) {
+        guard let dockBox else { return }
+        var out = dockBox.payload
+        out.directoryPath = (current as NSString?)?.deletingLastPathComponent ?? ""
+        out.directoryName = (out.directoryPath as NSString).lastPathComponent
+        out.itemCount = currentFiles.count
+        out.previewPlaylist = currentFiles.map {
+            FileEntry(path: $0, name: ($0 as NSString).lastPathComponent, isDirectory: false)
+        }
+        out.previewIndex = current.flatMap { currentFiles.firstIndex(of: $0) } ?? 0
+        out.previewCanRotate = current.map { Self.isFilmstripImage($0) } ?? false
+        // `FFDockPayloadBox` 是 `@MainActor` 隔离的，而本页方法本身不保证在主线程被调；
+        // 显式跳到主线程写载荷，既满足隔离要求，也保证底坞与预览帧同帧更新。
+        DispatchQueue.main.async {
+            dockBox.update(out)
+        }
+        _ = images
+    }
+
     private func updateFilmstrip() {
         let images = currentFiles.filter { Self.isFilmstripImage($0) }
+
+        // Wave 2：一旦接了窗口级底坞，卡内胶片条就整组退场（SSOT 第 2 节·第 5 卡）。
+        // 双层底坞已经承担「上层胶片轨」，再叠一条卡内片条就是双轨分裂。
+        publishToDock(images: images, current: currentPath)
+        if dockBox != nil {
+            filmstrip?.cancelAllPendingThumbnails()
+            filmstrip?.removeFromSuperview()
+            filmstrip = nil
+            return
+        }
+
         guard let currentPath,
               images.count >= 2,
               images.contains(currentPath) else {

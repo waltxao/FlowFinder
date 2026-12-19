@@ -24,7 +24,9 @@ public final class SpotlightBridge {
         self.resultHandler = resultHandler
         let metadataQuery = NSMetadataQuery()
         metadataQuery.searchScopes = scopes
-        metadataQuery.predicate = NSPredicate(format: "kMDItemDisplayName LIKE[cd] %@", query)
+        // P2-6：LIKE[cd] 的 %@ 需要自己带通配符 —— 旧实现传裸 query，Spotlight 只匹配
+        // 显示名与关键词「完全相等」的文件，关键词搜索几乎永远无结果。补成 *query* 子串匹配。
+        metadataQuery.predicate = NSPredicate(format: "kMDItemDisplayName LIKE[cd] %@", "*\(query)*")
         metadataQuery.notificationBatchingInterval = 0.5
 
         NotificationCenter.default.addObserver(
@@ -47,7 +49,9 @@ public final class SpotlightBridge {
     }
 
     @objc private func queryDidUpdate(_ notification: Notification) {
-        guard let query = notification.object as? NSMetadataQuery else { return }
+        // P2-6：只处理「当前这次」查询的完成通知。旧查询在 cancel()/新 search() 之后
+        // 仍可能投递迟到的完成通知，若继续处理会把旧结果写进新搜索的状态。
+        guard let query = notification.object as? NSMetadataQuery, query === self.query else { return }
 
         var results: [FFSearchResult] = []
         query.disableUpdates()

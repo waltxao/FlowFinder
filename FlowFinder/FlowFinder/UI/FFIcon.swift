@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 // L3 A（CURRENT.md:534，2026-11-09 冻结）：全部图标一律单色 SF Symbol，
 // 颜色跟随文字色；0 自绘 / 0 混排（不再 SF / Lucide / Phosphor 并用）。
@@ -249,7 +250,13 @@ enum FFIconResolver {
         .plus: "plus",
         .plusRectangleOnRectangle: "plus.rectangle.on.rectangle",
         .presentation: "rectangle.on.rectangle",
-        .puzzlepieceExtension: "puzzlepiece.extension",
+        // Plan 10C-R3 · A4（2026-12-09 用户裁定）：插件图标统一为叠层 `square.3.layers.3d`。
+        //
+        // 为什么换：`puzzlepiece.extension` 在 11–13pt 下三个凸起只剩一团糊点，
+        // 读不出「扩展」语义；叠层图标（3D 方片摞叠）在同样字号下轮廓清楚，
+        // 且与「插件中心」这种「多个扩展叠在一起」的语义更贴。
+        // 语义名 `puzzlepieceExtension` **不改**（全仓 8 处引用靠它寻址），只换底层 SF 名。
+        .puzzlepieceExtension: "square.3.layers.3d",
         .redo2: "arrow.uturn.forward",
         .refreshCw: "arrow.clockwise",
         .replace: "arrow.left.arrow.right",
@@ -280,6 +287,13 @@ enum FFIconResolver {
         .wrench: "wrench.and.screwdriver",
         .x: "xmark",
         FFIconName("externaldrive"): "externaldrive",
+        // P1-6：内置插件 definition.iconSymbol 是原始 SF Symbol 名（如 "arrow.left.arrow.right"），
+        // 卡头固定插件药丸直接以 FFIconName(definition.iconSymbol) 查这张语义表。
+        // 旧表缺这 3 项 → 查表失败回落 questionmark.square.dashed，目录同步等图标显示成 [?]。
+        // 这里把插件用到的原始 SF 名登记为同名语义键；FFIconFoundation 单测逐一守护全部 definitions。
+        FFIconName("tray.and.arrow.down"): "tray.and.arrow.down",
+        FFIconName("square.on.square"): "square.on.square",
+        FFIconName("arrow.left.arrow.right"): "arrow.left.arrow.right",
     ]
 
     static func symbol(for name: FFIconName) -> String {
@@ -303,6 +317,22 @@ enum FFIcon {
         static let menu: CGFloat = 16
         static let list: CGFloat = 18
     }
+
+    // MARK: - Plan 10B · T7 图标字重单一真源
+
+    /// AppKit 侧 SF Symbol 的默认字重。
+    ///
+    /// 为什么从 `.regular` 抬到 `.medium`：本仓图标绝大多数落在 12–15pt 的小尺寸上，
+    /// 叠在深/浅玻璃材质上时 `.regular` 的笔画只有约 1px，视觉上「偏细偏虚」，
+    /// 齿轮、放大镜这类细节多的符号尤其糊团。`.medium` 在 12–14pt 下仍不糊，
+    /// 同时把小图标的可读性拉齐到正文水平。
+    ///
+    /// 这里是**唯一真源**：`FFIcon` 与 `FFIconInk` 都读它，SwiftUI 侧读 `defaultSwiftUIWeight`。
+    static let defaultSymbolWeight: NSFont.Weight = .medium
+
+    /// SwiftUI 侧对应字重（`Image(systemName:).fontWeight(...)`）。
+    /// 与 `defaultSymbolWeight` 必须同档 —— 两侧不一致会出现「同一排图标一半粗一半细」。
+    static let defaultSwiftUIWeight: Font.Weight = .medium
 
     private static let lock = NSLock()
     private static var imageCache: [String: NSImage] = [:]
@@ -412,7 +442,7 @@ enum FFIcon {
         if let hit = imageCache[key] { lock.unlock(); return hit }
         lock.unlock()
 
-        var config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
+        var config = NSImage.SymbolConfiguration(pointSize: size, weight: defaultSymbolWeight)
         if !isTemplate, let color {
             config = config.applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         }

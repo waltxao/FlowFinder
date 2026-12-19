@@ -60,8 +60,16 @@ extension MainWindowController: NSMenuItemValidation {
         let selectedFiles = activePaneViewModel.selectedFiles
         // 任务 T12: 删除进行中禁用重复触发（后台 I/O 期间拒绝再次删除）
         guard !activePaneViewModel.state.isDeleting else { return }
+        // P1-2：删除确认遮罩只作用于当前焦点卡（不再默认整窗 .window，避免删单文件时
+        // 侧栏与对侧卡一起变暗）；拿不到焦点卡时才回退窗口级。
+        let scope: FFGlassDialogScope = cardDeck.focusedCardIDForQA.map { .card($0) } ?? .window
+        // P1-2：单文件删除时直接把该文件名交给确认弹窗（标题 / 正文 / 列表井均可见）。
+        let sampleNames = selectedFiles.count == 1 ? selectedFiles.map(\.name) : []
         // 任务 T12: 统一走 DeleteConfirmDialog.confirmDelete（全应用唯一确认入口）
-        DeleteConfirmDialog.confirmDelete(fileCount: selectedFiles.count, window: window) { [weak self] in
+        DeleteConfirmDialog.confirmDelete(fileCount: selectedFiles.count,
+                                          window: window,
+                                          sampleNames: sampleNames,
+                                          scope: scope) { [weak self] in
             self?.activePaneViewModel.deleteSelected()
         }
     }
@@ -77,10 +85,13 @@ extension MainWindowController: NSMenuItemValidation {
         let selectedFiles = activePaneViewModel.selectedFiles
         guard !selectedFiles.isEmpty else { NSSound.beep(); return }
         guard !activePaneViewModel.state.isDeleting else { return }
+        // P1-2：永久删除确认同样只遮罩当前焦点卡（不默认整窗 .window）。
+        let deleteScope: FFGlassDialogScope = cardDeck.focusedCardIDForQA.map { .card($0) } ?? .window
         DeleteConfirmDialog.confirmImmediateDelete(
             fileCount: selectedFiles.count,
             sampleName: selectedFiles.count == 1 ? selectedFiles[0].name : nil,
-            window: window) { [weak self] in
+            window: window,
+            scope: deleteScope) { [weak self] in
             self?.performImmediateDelete(paths: selectedFiles.map { $0.path })
         }
     }
@@ -103,13 +114,25 @@ extension MainWindowController: NSMenuItemValidation {
                 guard let self else { return }
                 self.activePaneViewModel.refresh()
                 guard !failures.isEmpty else { return }
-                let alert = NSAlert()
-                alert.messageText = "部分项目未能删除"
-                alert.informativeText = "以下项目因权限不足或正在使用而未被删除：\n"
-                    + failures.prefix(10).joined(separator: "\n")
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: "好")
-                if let window = self.window { alert.beginSheetModal(for: window) { _ in } }
+                // Wave 4A · W4A-2.2：部分失败是**后台结果回执**，不该弹模态。
+                // 保留「查看详情」入口：用户想知道「到底哪几个没删掉」时才展开，
+                // 而不是被一屏清单堵住必须点「好」。
+                let detail = failures.prefix(10).joined(separator: "\n")
+                FFGlassToast.show(
+                    kind: .warning,
+                    title: "部分项目未能删除（\(failures.count) 项）",
+                    message: "因权限不足或正在使用",
+                    // W4B-0.5：无焦点卡时必须降级为窗口级，不能生成随机 UUID ——
+                    // 随机 UUID 永远匹配不到任何卡片宿主，那条 Toast 会彻底丢失。
+                    scope: self.cardDeck.focusedCardIDForQA.map { .card($0) } ?? .window,
+                    actionTitle: "查看详情"
+                ) {
+                    FFGlassDialogPresenter.shared.presentAlert(
+                        title: "未能删除的项目",
+                        message: detail,
+                        iconSymbol: "exclamationmark.triangle.fill",
+                        scope: .window)
+                }
             }
         }
     }
@@ -142,10 +165,8 @@ extension MainWindowController: NSMenuItemValidation {
     /// 收起态→展开并填充当前选中；展开态→收起。取代原先挂在文件菜单、
     /// 标签写「显示简介」但实际只展开详情栏的入口（标签与行为不一致）。
     @objc func menuToggleDetailsBar(_ sender: Any?) {
-        let side = activePane
-        guard let bar = detailsBar(for: side) else { return }
-        if bar.isExpanded {
-            bar.collapse()
+        if windowDockCoordinator.model.state == .expanded {
+            dockCollapseInspector()
         } else {
             showDetailsForActiveSelection()
         }
@@ -701,12 +722,10 @@ extension MainWindowController: NSMenuItemValidation {
 
         // 问题12修复：同目录保护——源与目标为同一目录，操作无意义
         if sourceVM.currentPath == destPath {
-            let alert = NSAlert()
-            alert.messageText = "无法操作"
-            alert.informativeText = "目标目录与源目录相同，请先切换对侧面板到其他目录。"
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "好")
-            if let window = window { alert.beginSheetModal(for: window) { _ in } }
+            FFGlassToast.show(kind: .info,
+                              title: "无法操作",
+                              message: "目标目录与源目录相同，请先切换对侧面板到其他目录。",
+                              scope: .window)
             return
         }
 
@@ -718,12 +737,11 @@ extension MainWindowController: NSMenuItemValidation {
             selectedFiles = [FileEntry(path: path, name: name, isDirectory: isDir, isFile: !isDir)]
         }
         guard !selectedFiles.isEmpty else {
-            let alert = NSAlert()
-            alert.messageText = "无选中文件"
-            alert.informativeText = "请先选择要\(isMove ? "移动" : "复制")的文件，或在文件上右键选择操作。"
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "好")
-            if let window = window { alert.beginSheetModal(for: window) { _ in } }
+            FFGlassToast.show(
+                kind: .info,
+                title: "无选中文件",
+                message: "请先选择要\(isMove ? "移动" : "复制")的文件，或在文件上右键选择操作。",
+                scope: .window)
             return
         }
 
@@ -1279,10 +1297,14 @@ extension MainWindowController: NSMenuItemValidation {
         activePaneViewModel.navigate(to: FileManager.default.homeDirectoryForCurrentUser.path)
     }
 
-    /// v0.8.1 Task 2.3：⌘K / 工具菜单 / 底坞 ✦ 圆钮的统一入口。
+    /// v0.8.1 Task 2.3 / Wave 1：⌘K / 工具菜单 / 底坞 ✦ 圆钮的统一入口。
     @objc func menuAICommand(_ sender: Any?) {
-        guard let bar = detailsBar(for: activePane) else { return }
-        bar.toggleAICommandBar()
+        let model = windowDockCoordinator.model
+        if model.state == .aiCommand {
+            dockCloseAI()
+        } else {
+            dockOpenAI()
+        }
         syncAIModeAcrossPanes()
     }
 
@@ -1292,27 +1314,19 @@ extension MainWindowController: NSMenuItemValidation {
         setLocalAIEnabled(next)
     }
 
-    /// 全栏统一 AI 开关状态（左右栏圆钮 + AI 条图标 + placeholder）。
+    /// 全窗统一 AI 开关状态（唯一底坞的 ✦ 圆钮 / AI 条图标 / placeholder）。
     func syncAIModeAcrossPanes() {
-        let enabled = Defaults[.localAIEnabled]
-        for side in PaneSide.allCases {
-            guard let bar = detailsBar(for: side) else { continue }
-            bar.setLocalAIEnabled(enabled)
-        }
-        leftToolsModule?.setLocalAIEnabled(enabled)
-        rightToolsModule?.setLocalAIEnabled(enabled)
+        windowDockCoordinator.model.localAIEnabled = Defaults[.localAIEnabled]
+        refreshWindowDock()
     }
 
     /// Kill Switch 落地：先关 AI 条，再切状态，最后把焦点还给文件列表。
     func setLocalAIEnabled(_ enabled: Bool) {
         Defaults[.localAIEnabled] = enabled
-        for side in PaneSide.allCases {
-            guard let bar = detailsBar(for: side) else { continue }
-            if !enabled, bar.isAICommandOpen { bar.closeAICommandBar() }
-            bar.setLocalAIEnabled(enabled)
-        }
-        leftToolsModule?.setLocalAIEnabled(enabled)
-        rightToolsModule?.setLocalAIEnabled(enabled)
+        let model = windowDockCoordinator.model
+        if !enabled, model.state == .aiCommand { dockCloseAI() }
+        model.localAIEnabled = enabled
+        refreshWindowDock()
         // 架构文档 :167：Kill Switch 熄灭 AI 光效 —— 索引与模型句柄由 Phase 5 接管，
         // 本 Task 只负责状态位与 UI 光效，占位出口在 FFLocalAIKillSwitch。
         FFLocalAIKillSwitch.shared.apply(enabled: enabled)
@@ -1337,12 +1351,10 @@ extension MainWindowController: NSMenuItemValidation {
                                 volumeName: (mountedPath as NSString).lastPathComponent))
                         }
                     case .failure(let error):
-                        let alert = NSAlert()
-                        alert.messageText = "连接失败"
-                        alert.informativeText = error.localizedDescription
-                        alert.alertStyle = .warning
-                        alert.addButton(withTitle: "好")
-                        alert.runModal()
+                        FFGlassToast.show(kind: .error,
+                                          title: "连接失败",
+                                          message: error.localizedDescription,
+                                          scope: .window)
                     }
                 }
             }
@@ -1355,19 +1367,22 @@ extension MainWindowController: NSMenuItemValidation {
     @objc func menuGoToFolder(_ sender: Any?) {
         // 智能文件夹的 currentPath 是 `.savedSearch` 文件，预填它没有意义。
         guard !activePaneViewModel.isSmartFolder, let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "前往文件夹"
-        alert.informativeText = "输入文件夹路径（支持 ~ 和绝对路径）。"
-        alert.addButton(withTitle: "前往")
-        alert.addButton(withTitle: "取消")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.placeholderString = "/Users/…"
-        field.stringValue = activePaneViewModel.currentPath
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
-            self.navigateToFolderInput(field.stringValue)
+        // Wave 4A · W4A-3.1：卡片级 L1（路径输入 + 内凹井 + 自动补全走 normalize）。
+        _ = window
+        let draft = FFGlassDialogDraft(activePaneViewModel.currentPath)
+        var model = FFGlassDialogModel(
+            title: "前往文件夹",
+            message: "输入文件夹路径（支持 ~ 和绝对路径）。",
+            iconSymbol: "arrow.right.to.line")
+        model.well = .text(draft.textBinding, placeholder: "/Users/…")
+        model.buttons = [
+            .cancel { },
+            .primary("前往") { },
+        ]
+        let scope: FFGlassDialogScope = cardDeck.focusedCardIDForQA.map { .card($0) } ?? .window
+        FFGlassDialogHost.present(model, scope: scope) { [weak self] index in
+            guard index == 1, let self else { return }
+            self.navigateToFolderInput(draft.text)
         }
     }
 
@@ -1386,12 +1401,11 @@ extension MainWindowController: NSMenuItemValidation {
     }
 
     private func presentGoToFolderError(_ message: String) {
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "无法前往"
-        alert.informativeText = message
-        alert.addButton(withTitle: "好")
-        alert.beginSheetModal(for: window) { _ in }
+        // 「路径不存在」是用户敲错路径的即时反馈，弹模态会打断他的下一次输入。
+        FFGlassToast.show(kind: .warning,
+                                        title: "无法前往",
+                                        message: message,
+                                        scope: .window)
     }
 
     @objc func menuShowWelcome(_ sender: Any?) {
@@ -1563,7 +1577,7 @@ extension MainWindowController: NSMenuItemValidation {
                     self.presentOrganizeInfo("没有需要整理的文件。")
                     return
                 }
-                // E05：整理预览换成 SwiftUI 玻璃 Sheet（FFQuickOrganizeSheet 继承 FFModalSheet，
+                // E05：整理预览换成 SwiftUI 玻璃 Sheet（FFQuickOrganizeSheet 曾继承旧模态窗，
                 // 保持既有的 sheet 圆角 / 遮罩 / Esc 取消语义）。
                 let preview = FFQuickOrganizePreview.make(action: action, diff: diff)
                 let sheet = FFQuickOrganizeSheet(directory: directory,
@@ -1598,12 +1612,11 @@ extension MainWindowController: NSMenuItemValidation {
 
     /// 统一的 sheet alert（整理相关的提示都走这里，避免每处各写一份 NSAlert）。
     private func presentOrganizeInfo(_ text: String, critical: Bool = false) {
-        let alert = NSAlert()
-        alert.messageText = "快捷整理"
-        alert.informativeText = text
-        alert.alertStyle = critical ? .critical : .informational
-        alert.addButton(withTitle: "好")
-        if let window { alert.beginSheetModal(for: window) { _ in } }
+        // 快捷整理的结果是后台回执：成功不必说，失败要能读到具体哪一步。
+        FFGlassToast.show(kind: critical ? .error : .info,
+                                        title: "快捷整理",
+                                        message: text,
+                                        scope: .window)
     }
 
     @objc func menuTaskPanel(_ sender: Any?) {
@@ -1633,15 +1646,11 @@ extension MainWindowController: NSMenuItemValidation {
                 // 授权到位：把两侧面板按当前路径重新列一遍
                 self.leftPaneViewModel.refresh()
                 self.rightPaneViewModel.refresh()
-                let alert = NSAlert()
-                alert.messageText = "文件访问权限已就绪"
-                alert.informativeText = "桌面、文稿、下载与外置磁盘均可访问。"
-                alert.addButton(withTitle: "好")
-                if let window = self.window {
-                    alert.beginSheetModal(for: window, completionHandler: nil)
-                } else {
-                    alert.runModal()
-                }
+                // 授权成功是「好消息」，弹模态会让用户以为自己还要做什么。
+                FFGlassToast.show(kind: .success,
+                                                title: "文件访问权限已就绪",
+                                                message: "桌面、文稿、下载与外置磁盘均可访问。",
+                                                scope: .window)
             }
         }
     }
@@ -1805,14 +1814,10 @@ extension MainWindowController: NSMenuItemValidation {
                 try? FileManager.default.removeItem(atPath: target)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    let alert = NSAlert()
-                    alert.messageText = "打包失败"
-                    alert.informativeText = error.localizedDescription
-                    alert.alertStyle = .warning
-                    alert.addButton(withTitle: "好")
-                    if let window = self.window {
-                        alert.beginSheetModal(for: window) { _ in }
-                    }
+                    FFGlassToast.show(kind: .error,
+                                                    title: "打包失败",
+                                                    message: error.localizedDescription,
+                                                    scope: .window)
                 }
             }
         }
@@ -1831,11 +1836,10 @@ extension MainWindowController: NSMenuItemValidation {
         flushDropStack(stackView)
     }
     func showError(error: Error) {
-        let alert = NSAlert()
-        alert.messageText = "错误"
-        alert.informativeText = error.localizedDescription
-        alert.alertStyle = .critical
-        alert.addButton(withTitle: "好")
-        if let window = window { alert.beginSheetModal(for: window) { _ in } }
+        // 通用错误出口：调用方已经在别的层做过判断，这里只需让用户看见原因。
+        FFGlassToast.show(kind: .error,
+                                        title: "操作失败",
+                                        message: error.localizedDescription,
+                                        scope: .window)
     }
 }

@@ -77,7 +77,13 @@ APP_DEBUG := $(DERIVED)/Products/Debug/FlowFinder.app
 APP_RELEASE := $(DERIVED)/Products/Release/FlowFinder.app
 DESKTOP_APP := $(HOME)/Desktop/FlowFinder.app
 
-# 构建公共参数：本机 ad-hoc 签名，arm64
+# 构建公共参数：稳定本地代码签名证书，arm64
+#
+# 批次 1（P0-1）：ad-hoc（`-`）签名每次重编都会改 CDHash，导致 macOS 的 TCC
+# 授权（下载/桌面/外置卷）在每次构建后全部失效，用户被反复弹权限窗。
+# 现在统一使用本机钥匙串里的稳定证书 `FlowFinder Local Dev`：证书不变 →
+# 主体不变 → TCC 授权在重编后继续有效。可用 FF_SIGN_IDENTITY 覆盖。
+FF_SIGN_IDENTITY ?= FlowFinder Local Dev
 # 注意 4（2026-11-30 实测）：接入 SwiftPM 包后，clang 会同时收到 `-index-store-path`
 #         与 SPM 的 `-I<Products>/Debug/include`；前者取到空值时会把后一个参数吞成自己的
 #         值，于是报 `failed creating index directory failed to create directory
@@ -87,7 +93,8 @@ XCB := xcodebuild -project $(XCODEPROJ) -target FlowFinder \
 	SYMROOT=$(DERIVED)/Products OBJROOT=$(DERIVED)/Intermediates \
 	ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
 	COMPILER_INDEX_STORE_ENABLE=NO \
-	CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
+	CODE_SIGN_IDENTITY="$(FF_SIGN_IDENTITY)" CODE_SIGNING_REQUIRED=NO \
+	CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
 	$(SPM_ARGS)
 
 .DEFAULT_GOAL := build
@@ -152,7 +159,7 @@ rust: cache-dirs
 ##      表现为「Dock 图标一片空白」。这一步只影响本机图标缓存，不改构建产物。
 demo: build
 	@echo "$(GREEN)✓ 桌面副本已就绪：$(DESKTOP_APP)$(NC)"
-	@echo "$(YELLOW)  首次打开需右键 → 打开（ad-hoc 签名）$(NC)"
+	@echo "$(YELLOW)  本机签名身份：FlowFinder Local Dev（部署脚本严格校验；不再回退 ad-hoc）$(NC)"
 
 ## beta: 打测试版 DMG/ZIP 到 build-beta/，构建号自动递增
 beta:

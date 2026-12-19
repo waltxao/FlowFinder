@@ -585,8 +585,8 @@ public class DuplicateScanWindowController: NSWindowController {
     public func showWindow() {
         // L1 第三轴批 1：内容视图可能已被工具标签借走，先归还再弹独立窗。
         FFDuplicateScanToolPage.shared.detach()
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
+        // **W9-0.3**：统一离屏收口。
+        if let win = window { MainWindowController.presentWindowRespectingTestMode(win) }
     }
 
     /// L1 第三轴批 1：工具标签页复用内容视图时预填扫描路径（不弹独立窗）。
@@ -599,14 +599,14 @@ public class DuplicateScanWindowController: NSWindowController {
     public func showWindow(scanPath: String) {
         FFDuplicateScanToolPage.shared.detach()
         // 先加载窗口，pathField 在 windowDidLoad 后才存在。
-        showWindow(nil)
+        _ = self.window   // **W9-0.3**：仅触发加载，不弹窗
         if !isScanning {
             resetResultsForNewSession()
         }
         if !scanPath.isEmpty, pathField != nil {
             setScanPath(URL(fileURLWithPath: scanPath))
         }
-        window?.makeKeyAndOrderFront(nil)
+        if let win = window { MainWindowController.presentWindowRespectingTestMode(win) }
     }
 
     /// 同步扫描路径选中值与只读展示：字段被截断时靠 tooltip 看全路径（R4-30）
@@ -833,18 +833,26 @@ public class DuplicateScanWindowController: NSWindowController {
     }
 
     private func presentDeleteErrors(_ errors: [String], deletedCount: Int) {
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "部分文件未能删除"
+        // Wave 4A · W4A-2.2：跨窗删除的失败回执 → 窗口级 Toast +「查看详情」。
         var detail = "已删除 \(deletedCount) 个，失败 \(errors.count) 个。\n"
         detail += errors.prefix(8).joined(separator: "\n")
         if errors.count > 8 {
             detail += "\n…另有 \(errors.count - 8) 个失败项"
         }
-        alert.informativeText = detail
-        alert.addButton(withTitle: "好")
-        alert.beginSheetModal(for: window)
+        let summary = detail
+        FFGlassToast.show(
+            kind: .warning,
+            title: "部分文件未能删除（\(errors.count) 项）",
+            message: "已删除 \(deletedCount) 个",
+            scope: .window,
+            actionTitle: "查看详情"
+        ) {
+            FFGlassDialogPresenter.shared.presentAlert(
+                title: "未能删除的文件",
+                message: summary,
+                iconSymbol: "exclamationmark.triangle.fill",
+                scope: .window)
+        }
     }
 
     // MARK: - 组视图管理

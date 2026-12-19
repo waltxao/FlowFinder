@@ -21,7 +21,14 @@ final class FFCardTrailingControlsView: NSView {
         static let orbSpacing: CGFloat = 6
         static let pillToOrbsGap: CGFloat = 8
         /// 窄卡阈值：小于它折叠插件图标（只留拼图钮）。
-        static let narrowWidth: CGFloat = 420
+        ///
+        /// Wave 3 · W3-2.2：420 → **取 `FFCardHeaderTier.midThreshold`（450）**。
+        /// 旧值 420 是这批阈值里唯一的孤立常量 —— 卡头三档的窄卡边界在
+        /// `FFCardHeaderTier` 里是 450，两处不等会在 420–449 这段宽度上打架：
+        /// 卡头按「窄卡」把操作全折进 `⋯`，插件槽却仍按「非窄」展开药丸，
+        /// 真机上就是「只剩一个按钮，旁边却挂着一整条插件药丸」。
+        /// 现在直接引用真源，不再自己写一份。
+        static var narrowWidth: CGFloat { FFCardHeaderTier.midThreshold }
         static let orbSide: CGFloat = 28
     }
 
@@ -164,7 +171,11 @@ final class FFCardTrailingControlsView: NSView {
 
     override func layout() {
         super.layout()
-        // 窄卡折叠：宽度由 Auto Layout 决定，只能在布局后判定。
+        // **P14-B1（P0）**：仅 `.standard` 模式本视图才包含整排右侧控件宽度；
+        // `.hosted` 模式下本视图仅包住 `pluginSlot` 自身（宽约 70–110pt，恒 < 450pt），
+        // 绝不能拿自身 `bounds.width` 覆盖宿主 `FFWorkspaceCardView` 注入的 `hostCardWidth` ——
+        // 否则每次 layout 都会把宽卡（≥680pt）的常驻插件图标重新折没。
+        guard case .standard = assembly else { return }
         pluginSlot.setCollapsedToPuzzleOnly(bounds.width > 0 && bounds.width < Metrics.narrowWidth)
     }
 

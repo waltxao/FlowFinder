@@ -116,8 +116,27 @@ public enum FFBottomDockSlotMath {
     /// 中间那个 max(40, …) 是防呆：卡宽被压到极限时仍保留 1 枚的位置，
     /// 不要出现负宽度再被 floor 成 0 导致右侧整块消失。
     public static func capacity(cardWidth: CGFloat) -> Int {
-        let available = cardWidth - FFBottomDockSlotMetrics.sideInset - FFBottomDockSlotMetrics.minPillWidth - FFBottomDockSlotMetrics.buttonGap
-        let raw = (max(40, available) + FFBottomDockSlotMetrics.buttonGap) / FFBottomDockSlotMetrics.step
+        // **W6-0A.5**：计入真正的 orb 直径与外边距。
+        //
+        // 旧公式用硬编码 `minPillWidth(176)` + 24 内衬，但 `aiOrb` 实测 40–42pt（比
+        // `buttonSize(38)` 大一圈），且 `FFDockLayoutContract.outerInset * 2` 是真实外边距。
+        // 窄卡（380–430pt）下这两处累加误差正好把主药丸 + 动作钮群 + aiOrb 顶出 slotWidth，
+        // 表现为紫球穿出卡片边框压到右卡上。
+        // 关键：**不能重复扣圆钮宽度** —— 下面的除法已经按 `step`（直径 + 间距）算过了，
+        // 再单独减一次 `orbDiameter` 会把 K 系统性低估一档（300pt 原本 2 档被算成 1 档）。
+        //
+        // 真正需要额外扣的只有两部分：
+        //   ① `outerInset * 2` 大于 `sideInset` 的那一段（当前 8*2=16 < 24，为 0）；
+        //   ② `aiOrb` 比 `buttonSize` **多出来的**宽度（40 - 38 = 2pt）。
+        let orbExcess = max(0, max(FFUnifiedDockMetrics.orbSize, FFUnifiedDockMetrics.aiOrbSize)
+                            - FFBottomDockSlotMetrics.buttonSize)
+        let outerExcess = max(0, FFDockLayoutContract.outerInset * 2
+                              - FFBottomDockSlotMetrics.sideInset)
+        let available = cardWidth - FFBottomDockSlotMetrics.sideInset
+            - FFBottomDockSlotMetrics.minPillWidth - FFBottomDockSlotMetrics.buttonGap
+            - orbExcess - outerExcess
+        let raw = (max(40, available) + FFBottomDockSlotMetrics.buttonGap)
+            / FFBottomDockSlotMetrics.step
         return max(1, Int(floor(raw)))
     }
 

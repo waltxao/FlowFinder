@@ -25,8 +25,52 @@ enum FFBottomDockInspectorMetrics {
     static let topInset: CGFloat = 12
     /// H03 第 4 项：底部内距 14 → 24，给卡底圆角留出呼吸。
     static let bottomInset: CGFloat = 24
-    /// 主体区高度 = 总高 − 上下内距 36 − 顶部工具行 32 − 间隙 11。
-    static var bodyHeight: CGFloat { totalHeight - (topInset + bottomInset) - topRowHeight - 11 }
+    /// 顶部工具行与主体之间的间隙。
+    static let topRowGap: CGFloat = 11
+    /// 主体区高度 = 总高 − 上下内距 36 − 顶部工具行 32 − 间隙 11（245 卡 = 166）。
+    static var bodyHeight: CGFloat { totalHeight - (topInset + bottomInset) - topRowHeight - topRowGap }
+
+    // MARK: - A4 · 内容自适应高度（纯函数，可单测）
+
+    /// 两列元数据网格单行高度：键 10pt（行高 ≈ 13）+ 1pt 间距 + 值 11.5pt（≈ 14）= 28。
+    static let metaRowHeight: CGFloat = 27
+    /// 元数据行间距（`LazyVGrid` 的 spacing）。
+    static let metaRowGap: CGFloat = 5
+    /// 文件名行（14pt semibold + 4pt 下边距）。
+    static let nameRowHeight: CGFloat = 26
+    /// 右列内部纵向间距（`fieldsColumn` 的 VStack spacing）。
+    static let fieldsSpacing: CGFloat = 6
+    /// 右列各块之间的间距（元数据 → 标签行 → 显示更多）。
+    static let fieldsBlockGap: CGFloat = 9
+    /// 「显示更多…」胶囊高度。
+    static let showMoreHeight: CGFloat = 22
+    /// 7 色标签圆点 + 注释输入框那一行的高度。
+    static let tagRowHeight: CGFloat = 24
+    /// 主体区可压缩下限：文件名行 + 间距 + 标签行（再矮就没有可读内容）。
+    static var minBodyHeight: CGFloat { nameRowHeight + fieldsSpacing + tagRowHeight }
+
+    /// 两列网格在 `fieldCount` 个字段下占的高度（行数 = ceil(n / 2)）。
+    static func metaGridHeight(fieldCount: Int) -> CGFloat {
+        let rows = max(1, Int((Double(max(fieldCount, 1)) / 2.0).rounded(.up)))
+        return CGFloat(rows) * metaRowHeight + CGFloat(rows - 1) * metaRowGap
+    }
+
+    /// 展开卡**内容真正需要**的总高度（A4）。
+    ///
+    /// 为什么必须有一个纯函数：`FFUnifiedDockMetrics.expandedHeight(forContent:…)` 与
+    /// 宿主上报的 `contentHeight` 都读它，两处各写一遍必然漂移（本仓已多次踩过）。
+    /// 卡高 = 上下内距 + 顶部行 + 间隙 + max(缩略图, 右列需求) 。
+    static func requiredHeight(forWidth cardWidth: CGFloat,
+                               content: FFBottomDockInspectorContent,
+                               thumbEdge: CGFloat) -> CGFloat {
+        let grid = metaGridHeight(fieldCount: content.fields.count)
+        let fields = nameRowHeight + fieldsSpacing + grid
+            + fieldsBlockGap + tagRowHeight + fieldsBlockGap + showMoreHeight
+            + expandedBottomBreath
+        let thumb = clampThumb(thumbEdge, cardWidth: cardWidth)
+        let body = max(thumb, fields)
+        return topInset + topRowHeight + topRowGap + body + bottomInset
+    }
 
     /// G03C 第 4 项：卡体底部渐隐遮罩高度。14pt 刚好盖住一整行小字的一半，
     /// 让内容「淡出」而不是被圆角硬切。
@@ -107,6 +151,49 @@ struct FFBottomDockInspectorContent: Equatable {
     ///   - imageInfoResolver: 图片的「分辨率 + 色彩空间」（CGImageSource 只读头部，不解码像素）。
     ///   - mediaDurationResolver: 音视频时长（AVURLAsset 异步取，取不到写「—」）。
     ///   - archiveEntryCountResolver: ZIP 中央目录条目数（失败或非 ZIP 写「—」，绝不解压）。
+    /// Plan 10B-Fix · T3：**空闲态展开卡的内容**（当前文件夹的真实元数据）。
+    ///
+    /// 为什么必须有这条路径：底坞展开在没有选中任何文件时必须显示「我正在看的这个文件夹」
+    /// 自己的信息（Finder 的「显示简介 / 文件夹」同构），而不是一张空白卡。
+    /// 所有值都从 `FileManager` / `URLResourceValues` / `FFDiskSpaceProvider` 真实读取，
+    /// 取不到就写「—」，绝不编造；文件夹缩略图由调用方传入真实 `NSWorkspace` 图标。
+    static func makeForDirectory(path: String,
+                                 itemCount: Int?,
+                                 diskFreeText: String?) -> FFBottomDockInspectorContent {
+        var out = FFBottomDockInspectorContent()
+        guard !path.isEmpty else { return out }
+        let url = URL(fileURLWithPath: path)
+        let name = url.lastPathComponent.isEmpty ? path : url.lastPathComponent
+        out.fileName = name
+        out.kindText = "文件夹"
+        out.selectionCount = 1
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .creationDateKey,
+                                         .isWritableKey, .fileSizeKey]
+        let values = try? url.resourceValues(forKeys: keys)
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        let modified = values?.contentModificationDate.map { df.string(from: $0) } ?? "—"
+        let parent = (path as NSString).deletingLastPathComponent
+        // Plan 10B-Fix · T3 三次修复：**只留 5 项**（奇数 → 2 列 3 行）。
+        //
+        // 旧版给 7 项（含「创建时间」「读写权限」），在 245pt 卡 + 166pt 主体区里正好
+        // 把右列 ScrollView 撑满：真机 3× 放大可见 7 色标签行与「添加文件注释…」被
+        // 整体挤出可滚区，展开卡下半截读作一块空白（_t3_zoom3x.png）。
+        // 空闲态要回答的是「这是哪个文件夹、多少项、还剩多少空间、什么时候动过、在哪」，
+        // 五项已经答完；创建时间/权限属于「显示更多…」完整简介窗的职责。
+        out.fields = [
+            FFInspectorField(id: "kind", key: "类型", value: "文件夹"),
+            FFInspectorField(id: "count", key: "包含项目", value: itemCount.map { "\($0) 项" } ?? "—"),
+            // 值里已经带「可用」后缀（"56.3 GB 可用"），键名再写「可用」会读成
+            // 「所在卷可用 / 56.3 GB 可用」。键改「所在卷」，值原样保留。
+            FFInspectorField(id: "disk", key: "所在卷",
+                             value: (diskFreeText?.isEmpty ?? true) ? "—" : (diskFreeText ?? "—")),
+            FFInspectorField(id: "modified", key: "修改时间", value: modified),
+            FFInspectorField(id: "where", key: "文件夹位置", value: parent.isEmpty ? path : parent),
+        ]
+        return out
+    }
+
     static func make(entries: [FileEntry],
                      permissions: String? = nil,
                      extraSizeResolver: ((FileEntry) -> String?)? = nil,
@@ -209,13 +296,21 @@ struct FFBottomDockInspectorContent: Equatable {
 ///
 /// 结构（自上而下）：
 /// 1. 顶部行 32pt：左「⌄ 收起详情」胶囊 + 右停靠的紧凑玻璃圆钮群（含 ✦ AI）；
-/// 2. 主体 176pt：左侧缩略图（单击 QuickLook、右下斜纹手柄 64–156pt 拖拽缩放）
+/// 2. 主体：左侧缩略图（单击 QuickLook、右下斜纹手柄 64–156pt 拖拽缩放）
 ///    + 右侧「文件名吸顶 + 下方独立滚动的元数据 / 7 色标签 / 注释框」。
 ///
 /// 为什么缩略图不跟着右侧滚：设计稿把左侧定位成「看一眼这是啥」，
 /// 滚动元数据时缩略图必须原地不动，否则用户滚到第 12 行就忘了在看哪个文件。
+///
+/// A4（Plan 10C-R2）：主体高度不再用「245 − 上下内距 − 顶部行」这条**写死**的算式，
+/// 而是取宿主真实给出的 `availableHeight`。写死时若宿主比 245 矮（面板过高/终端抽屉），
+/// 主体仍按 166 排版 → 多出来的部分被卡底直接裁掉，且右侧 ScrollView 也一起被裁，
+/// 滚都没法滚（真机「底部内容被切一半」）。
 struct FFBottomDockInspectorView: View {
     @ObservedObject var model: FFBottomDockViewModel
+    /// W5-0.2：外观真源改读环境值（旧实现读 `model.isDark`，失同步时深色会回退白卡）。
+    @Environment(\.colorScheme) private var colorScheme
+    private var isDark: Bool { colorScheme == .dark }
     /// 展示内容（由外壳从真实 FileEntry 算好传进来）。
     var content: FFBottomDockInspectorContent
     /// 缩略图（真实工作区图标 / QuickLook 缩略图）。
@@ -227,6 +322,9 @@ struct FFBottomDockInspectorView: View {
     /// 7 色标签当前命中态（多选可为混合）。
     var activeTagColors: Set<String> = []
     var comment: String = ""
+    /// 宿主真实给出的卡高（A4）。由 `FFBottomDockV2View` 用内容自适应结果驱动，
+    /// 缺省值取契约高度，保证既有预览 / 截图路径不受影响。
+    var availableHeight: CGFloat = FFDockLayoutContract.expandedHeight
 
     var onCollapse: () -> Void = {}
     var onToggleTag: (String) -> Void = { _ in }
@@ -289,14 +387,29 @@ struct FFBottomDockInspectorView: View {
     /// 写成字面量会让「改一处忘另一处」变成静默失效（按钮还在，但测试/脚本找不到）。
     static let showMoreAccessibilityIdentifier = "unifiedDock.inspector.showMore"
 
+    /// 本卡主体的真实可用高度（A4）：卡高扣掉上下内距、顶部工具行与间隙。
+    ///
+    /// 下限 56pt = 文件名行（26）+ 间距（6）+ 标签/注释行（24）：再矮就没有可读内容了。
+    /// 关键不变量：`resolvedBodyHeight + 79 == availableHeight`（79 = 12 + 32 + 11 + 24），
+    /// 因此**卡内容永远不会超出宿主给的高度** —— 面板矮的时候由字段区自己滚，
+    /// 绝不把「收起详情」那一行顶出卡外（旧实现钉死 166 就是这样被裁的）。
+    private var resolvedBodyHeight: CGFloat {
+        let budget = availableHeight
+            - FFBottomDockInspectorMetrics.topInset
+            - FFBottomDockInspectorMetrics.topRowHeight
+            - FFBottomDockInspectorMetrics.topRowGap
+            - FFBottomDockInspectorMetrics.bottomInset
+        return max(FFBottomDockInspectorMetrics.minBodyHeight, budget)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: FFBottomDockInspectorMetrics.topRowGap) {
             topRow
             HStack(alignment: .top, spacing: 14) {
                 thumbColumn
                 fieldsColumn
             }
-            .frame(height: FFBottomDockInspectorMetrics.bodyHeight, alignment: .top)
+            .frame(height: resolvedBodyHeight, alignment: .top)
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
@@ -317,10 +430,10 @@ struct FFBottomDockInspectorView: View {
                     Text("收起详情")
                         .font(.system(size: 11, weight: .semibold))
                 }
-                .foregroundStyle(FFBottomDockInspectorMetrics.collapseLabel(isDark: model.isDark))
+                .foregroundStyle(FFBottomDockInspectorMetrics.collapseLabel(isDark: isDark))
                 .padding(.horizontal, 10)
                 .frame(height: 26)
-                .background(Capsule().fill(FFBottomDockInspectorMetrics.collapseFill(isDark: model.isDark)))
+                .background(Capsule().fill(FFBottomDockInspectorMetrics.collapseFill(isDark: isDark)))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("unifiedDock.inspector.collapse")
@@ -341,16 +454,16 @@ struct FFBottomDockInspectorView: View {
                 ForEach(Array(visibleActionSlots.enumerated()), id: \.offset) { _, action in
                     if action == .moveTo {
                         // N06：不再有「唯一目标静默直移」，一律先弹气泡确认。
-                        orb(symbol: FFBottomDockSwiftUIView.symbol(for: action),
+                        orb(symbol: FFDockActionCatalog.symbol(for: action),
                             help: "移动到另一张卡片或文件夹…",
                             tint: Color.primary,
                             identifier: "unifiedDock.inspector.orb.moveTo") {
                             openMoveTo.toggle()
                         }
-                        .popover(isPresented: $openMoveTo, arrowEdge: .bottom) { moveToMenu }
+                        .ffGlassPopover(isPresented: $openMoveTo, anchorSide: .above, overDock: true) { moveToMenu }
                     } else {
-                        orb(symbol: FFBottomDockSwiftUIView.symbol(for: action),
-                            help: FFBottomDockSwiftUIView.title(for: action),
+                        orb(symbol: FFDockActionCatalog.symbol(for: action),
+                            help: FFDockActionCatalog.title(for: action),
                             tint: action == .trash ? FFBottomDockInspectorMetrics.dangerColor : Color.primary,
                             identifier: "unifiedDock.inspector.orb.\(action.rawValue)") {
                             onAction(action)
@@ -369,7 +482,7 @@ struct FFBottomDockInspectorView: View {
                         identifier: "unifiedDock.inspector.orb.overflow") {
                         openOverflow.toggle()
                     }
-                    .popover(isPresented: $openOverflow, arrowEdge: .bottom) { overflowMenu }
+                    .ffGlassPopover(isPresented: $openOverflow, anchorSide: .above, overDock: true) { overflowMenu }
                 }
                 aiOrb
                 }
@@ -391,10 +504,10 @@ struct FFBottomDockInspectorView: View {
                     onAction(action)
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: FFBottomDockSwiftUIView.symbol(for: action))
-                            .font(.system(size: 11))
+                        Image(systemName: FFDockActionCatalog.symbol(for: action))
+                            .font(.system(size: 11, weight: .semibold))
                             .frame(width: 14)
-                        Text(FFBottomDockSwiftUIView.title(for: action))
+                        Text(FFDockActionCatalog.title(for: action))
                             .font(.system(size: 12))
                         Spacer(minLength: 12)
                     }
@@ -430,8 +543,8 @@ struct FFBottomDockInspectorView: View {
                     if !items.isEmpty {
                         if group == .stacked || model.moveTargets.contains(where: { $0.group == .visible }) {
                             Text(group.title)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 9)
                                 .padding(.top, 4)
                         }
@@ -442,7 +555,7 @@ struct FFBottomDockInspectorView: View {
                             } label: {
                                 HStack(spacing: 7) {
                                     Image(systemName: "folder")
-                                        .font(.system(size: 11))
+                                        .font(.system(size: 11, weight: .semibold))
                                     Text(target.name)
                                         .font(.system(size: 12))
                                         .lineLimit(1)
@@ -470,7 +583,7 @@ struct FFBottomDockInspectorView: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "folder")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11, weight: .semibold))
                     Text("选择其他文件夹…")
                         .font(.system(size: 12))
                     Spacer(minLength: 12)
@@ -504,7 +617,7 @@ struct FFBottomDockInspectorView: View {
         // M01B：正常态**只挂原生玻璃** —— 实底/描边/落影都在玻璃之下或之上手绘，
         // 会把玻璃的折射与边缘高光盖死（真机读作一块磨砂白片）。只有「降低透明度」
         // 打开时玻璃按系统语义是空的，才回退实底，否则圆钮会整个消失。
-        .modifier(FFInspectorOrbSurface(isDark: model.isDark, reduceTransparency: reduceTransparency))
+        .modifier(FFInspectorOrbSurface(isDark: isDark, reduceTransparency: reduceTransparency))
         .help(help)
         .accessibilityIdentifier(identifier)
     }
@@ -520,7 +633,7 @@ struct FFBottomDockInspectorView: View {
                 // M01B：渐变实底只在「降低透明度」时铺（玻璃空掉的兜底）；正常态由
                 // .glassEffect(.regular.tint(...)) 自己合成紫调，手绘层一律不进正常态。
                 .modifier(FFInspectorAIOrbFallback(enabled: model.localAIEnabled,
-                                                   isDark: model.isDark,
+                                                   isDark: isDark,
                                                    reduceTransparency: reduceTransparency))
                 .contentShape(Circle())
         }
@@ -554,18 +667,19 @@ struct FFBottomDockInspectorView: View {
                             .frame(width: clampedEdge, height: clampedEdge)
                             // Plan 09.4 · P1-2：浅色下给真实缩略图一层极细纸张边界，
                             // 否则 .txt / .md 的白色文档预览在图里是一块空白方块。
-                            // 0.5pt rgba(15,23,42,0.10) 描边 + 极轻投影，与网格视图同源参数。
+                            //
+                            // A2③（Plan 10C-R2）：**不再**给缩略图挂 `.shadow()`。
+                            // 展开大卡现在本身就是 `GlassEffectContainer` 里的玻璃单元，
+                            // 容器会按玻璃形状并集下 mask 并裁切内部一切阴影 —— 这层 2pt 的
+                            // 纸边投影要么被裁平、要么在卡内读成一圈灰边（真机 4× 放大可见）。
+                            // 边界职责只留 0.5pt 的冷蓝灰描边，与网格视图同一支墨色。
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .strokeBorder(
                                         Color(nsColor: FFGridThumbnailPaperEdge.strokeColor),
                                         lineWidth: FFGridThumbnailPaperEdge.lineWidth)
-                                    .opacity(model.isDark ? 0 : 1)
+                                    .opacity(isDark ? 0 : 1)
                             )
-                            .shadow(color: Color(nsColor: FFGridThumbnailPaperEdge.strokeColor)
-                                        .opacity(model.isDark ? 0 : FFGridThumbnailPaperEdge.shadowAlpha),
-                                    radius: FFGridThumbnailPaperEdge.shadowRadius,
-                                    y: FFGridThumbnailPaperEdge.shadowY)
                     } else {
                         Image(systemName: "doc")
                             .font(.system(size: 28, weight: .light))
@@ -599,9 +713,9 @@ struct FFBottomDockInspectorView: View {
                 ArcResizeHandleShape()
                     .strokeBorder(Color.white.opacity(0.55), lineWidth: 0.75)
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 7.5, weight: .bold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.92))
-                    .offset(x: -3.5, y: -3.5)
+                    .offset(x: -2.5, y: -2.5)
             }
             .frame(width: 22, height: 22)
             .contentShape(Rectangle())
@@ -628,7 +742,7 @@ struct FFBottomDockInspectorView: View {
             .overlay(alignment: .topLeading) {
                 if isDraggingThumb {
                     Text("\(Int(clampedEdge))pt")
-                        .font(.system(size: 9, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -673,7 +787,7 @@ struct FFBottomDockInspectorView: View {
         Button(action: { onAction(.showInfo) }) {
             HStack(spacing: 4) {
                 Image(systemName: FFIconResolver.symbol(for: .info))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 10.5, weight: .semibold))
                 Text("显示更多…")
                     .font(.system(size: 11, weight: .medium))
             }
@@ -839,7 +953,6 @@ struct FFInspectorOrbSurface: ViewModifier {
                 .background(Circle().fill(FFBottomDockInspectorView.orbFill(isDark: isDark)))
                 .overlay(Circle().strokeBorder(FFBottomDockInspectorView.orbHairline(isDark: isDark),
                                                lineWidth: 0.5))
-                .modifier(FFOrbShadowModifier(isDark: isDark))
         } else {
             // R00c 第 4 项（2026-12-03，Plan 05）：展开卡**内部**的圆钮绝不能再挂
             // `.glassEffect` —— 245pt 大卡本身就是一块原生玻璃，玻璃里再嵌玻璃
@@ -874,7 +987,6 @@ struct FFInspectorAIOrbFallback: ViewModifier {
                         endRadius: 24))
                 )
                 .overlay(Circle().strokeBorder(FFBottomDockInspectorView.aiOrbBorder, lineWidth: 0.5))
-                .modifier(FFAIOrbShadowModifier(isDark: isDark))
         } else {
             content
         }

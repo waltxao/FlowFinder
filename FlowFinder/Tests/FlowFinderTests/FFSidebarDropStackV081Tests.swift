@@ -8,6 +8,47 @@ import XCTest
 /// 跨目录迁入 + 撤销配对、失败项保留，以及窄窗自动折叠的阈值判定。
 final class FFSidebarDropStackV081Tests: XCTestCase {
 
+    // MARK: - Plan 10B · T8 源码判据辅助
+
+    /// 源码快照读取：测试宿主读**外置卷**上的 .swift 会卡在 `open()`（R09 实测 1535s 停在
+    /// `libsystem_kernel.__open`）。`scripts/swift-test.sh` 起跑前把断言需要的源文件按
+    /// `路径 / → __` 压平预拷贝到内置 /tmp，这里优先读内置副本，回退到仓库原位。
+    private func sourceText(_ relative: String) -> String {
+        let flat = relative.replacingOccurrences(of: "/", with: "__")
+        if let snapshot = try? String(contentsOfFile: "/tmp/ff-src-snapshot/" + flat,
+                                      encoding: .utf8), !snapshot.isEmpty {
+            return snapshot
+        }
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { url.deleteLastPathComponent() }
+        url.appendPathComponent("FlowFinder/FlowFinder/\(relative)")
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }
+
+    /// 去掉注释后的源码（判定「某种写法是否还在」时不能把注释里的旧写法算进去）。
+    private func codeText(_ relative: String) -> String {
+        var result: [String] = []
+        var inBlock = false
+        for raw in sourceText(relative).split(separator: "\n", omittingEmptySubsequences: false) {
+            var line = String(raw)
+            if inBlock {
+                if let end = line.range(of: "*/") {
+                    line = String(line[end.upperBound...])
+                    inBlock = false
+                } else {
+                    continue
+                }
+            }
+            if let start = line.range(of: "/*") {
+                let before = String(line[..<start.lowerBound])
+                if line.range(of: "*/", range: start.upperBound..<line.endIndex) == nil { inBlock = true }
+                line = before
+            }
+            if let slashes = line.range(of: "//") { line = String(line[..<slashes.lowerBound]) }
+            result.append(line)
+        }
+        return result.joined(separator: "\n")
+    }
     // MARK: - 1. 几何常量
 
     func testSidebarGeometryMigrated() {
@@ -111,34 +152,47 @@ final class FFSidebarDropStackV081Tests: XCTestCase {
         }
     }
 
-    /// 真缺陷（2026-11-26）：.txt/.md/.json 先设好 SF Symbol 图标，又被 QuickLook 缩略图
-    /// 覆盖成「几乎空白的浅灰方块」——正是 P5 当初要消灭的观感。
-    /// 这条不是像素测试，而是把「哪些文件用 DocSymbol 图标」这一判据锁住：
-    /// 只要 DocSymbol 命中，列表就必须跳过缩略图，否则图标会被覆盖。
-    func testDocSymbolFilesSkipThumbnailOverride() {
-        // 命中 DocSymbol 的扩展名（会被跳过缩略图）
-        let docExtensions = ["swift", "rs", "py", "js", "json", "yaml", "yml", "toml",
-                             "xml", "plist", "html", "css", "txt", "md", "markdown",
-                             "rtf", "log", "csv"]
-        for ext in docExtensions {
+    /// Plan 10B · T8：文本/代码文件不再被 `DocSymbol` 拦成线性图标，一律走真实缩略图。
+    ///
+    /// 旧断言（`testDocSymbolFilesSkipThumbnailOverride`）锁的是「命中 DocSymbol 就跳过缩略图」，
+    /// 那正是本批要推翻的口径：真机对照 Finder 后确认，文本文件的版式轮廓（页面留白、
+    /// 代码缩进、Markdown 标题块）比统一灰线框更有信息量。所以这里改为反向锁定 ——
+    /// **列表视图源码里不得再出现任何 `DocSymbol` 分支或缩略图跳过条件**。
+    /// `FFIcon.DocSymbol` 本身保留（侧栏拖拽栈等处仍用它表达「这是文档」的语义），
+    /// 只是不再参与文件操作区的图标决策。
+    func testDocSymbolFilesNoLongerSkipThumbnail() throws {
+        let source = codeText("UI/FileListView.swift")
+        XCTAssertFalse(source.contains("FFIcon.DocSymbol.symbol(forPath:"),
+                       "FileListView 不得再用 DocSymbol 拦截文件图标（T8 已解除）")
+        XCTAssertFalse(source.contains("hasDocSymbolIcon"),
+                       "FileListView 不得再有『命中 DocSymbol 就跳过缩略图』的条件")
+
+        // 语义侧仍然成立：这些扩展名确实被 DocSymbol 认得（它没被删掉，只是不再拦截列表图标）。
+        for ext in ["swift", "txt", "md", "json"] {
             XCTAssertNotNil(FFIcon.DocSymbol.symbol(forPath: "/tmp/sample.\(ext)"),
-                            "\(ext) 应由 DocSymbol 表达文件类型（从而跳过缩略图）")
+                            "\(ext) 仍应被 DocSymbol 认得（语义保留）")
         }
-        // 未命中的扩展名仍走真实图标 + 缩略图（图片/PDF/音视频需要缩略图）
-        for ext in ["png", "jpg", "pdf", "mp4", "mp3", "zip", "app"] {
+        for ext in ["png", "pdf", "mp4", "zip"] {
             XCTAssertNil(FFIcon.DocSymbol.symbol(forPath: "/tmp/sample.\(ext)"),
-                         "\(ext) 不应被 DocSymbol 接管，仍需缩略图/真实图标")
+                         "\(ext) 本来就不该被 DocSymbol 接管")
         }
     }
 
-    /// 192pt 侧栏下的栏数/卡宽仍满足下限（宽度变小不该把卡压到 300 以下）。
+    /// 192pt 侧栏下的栏数/卡宽仍满足下限（宽度变小不该把卡压到下限以下）。
+    ///
+    /// Plan 10C-R2 · T2：下限 300 → 380。但**可用宽度本身**可能就小于 380
+    ///（540pt 窗 − 192pt 侧栏 = 348pt），此时物理上只能给出「卡宽 = 可用宽」，
+    /// 不是缺陷。断言按 `min(380, available)` 卡。
     func testDeckMathSurvivesNarrowerSidebar() {
         for width in stride(from: CGFloat(540), through: 1600, by: 20) {
             let m = FFDeckLayoutMath.compute(windowWidth: width, sidebarVisible: true,
                                              preferredCardW: 0, totalCards: 8)
             if m.visibleCount > 0 {
-                XCTAssertGreaterThanOrEqual(m.cardWidth, FFDeckLayoutMath.minCardWidth,
-                                            "\(Int(width))pt 下卡宽 \(m.cardWidth) 不得小于 300")
+                let available = FFDeckLayoutMath.availableWidth(windowWidth: width,
+                                                                sidebarVisible: true)
+                let floor = min(FFDeckLayoutMath.minCardWidth, available)
+                XCTAssertGreaterThanOrEqual(m.cardWidth, floor - 0.5,
+                                            "\(Int(width))pt 下卡宽 \(m.cardWidth) 低于 min(380, 可用 \(Int(available)))")
             }
         }
     }

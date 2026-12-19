@@ -871,16 +871,16 @@ final class FFTagRuleEditorSheetController: NSViewController, NSTableViewDataSou
 /// 不覆盖用户的新选择，冲突原因必须逐条可见。
 enum FFTagUndoConflictSheet {
     static func present(skips: [TagUndoSkip], from window: NSWindow?) {
-        let sheet = FFModalSheet(title: "撤销完成，部分条目已跳过",
-                                 bodyView: bodyView(for: skips),
-                                 primaryButton: ("知道了", .default),
-                                 secondaryButton: nil,
-                                 primaryAction: {})
-        if let window {
-            sheet.beginSheetModal(for: window)
-        } else {
-            _ = sheet.runModal()
-        }
+        _ = window
+        // **W4C-3**：迁入窗口级 L1 `FFGlassDialog`（内凹列表井 + 30pt 胶囊「知道了」）。
+        let lines = TagRuleUndoPresentation.conflictLines(skips)
+        var model = FFGlassDialogModel(
+            title: "撤销完成，部分条目已跳过",
+            message: "以下条目因已被后续修改或写入失败而跳过：",
+            iconSymbol: "exclamationmark.triangle.fill")
+        model.well = .list(Array(lines.prefix(20)))
+        model.buttons = [.primary("知道了") { }]
+        FFGlassDialogHost.present(model, scope: .window)
     }
 
     static func bodyView(for skips: [TagUndoSkip]) -> NSView {
@@ -1014,15 +1014,15 @@ final class FFTagEditorSheetController: NSViewController {
 
     @objc private func saveTapped() {
         if case .rejected(let reason)? = onSave(nameField.stringValue, selectedColor) {
-            // N07（2026-12-02）：NSAlert → FFChoiceSheet，与全应用其余弹窗同源外观。
-            FFChoiceSheet(title: "无法保存",
-                          message: reason,
-                          actions: [FFChoiceSheetAction(title: "好",
-                                                        style: .default,
-                                                        response: .alertFirstButtonReturn,
-                                                        isDefault: true,
-                                                        isCancel: true)])
-                .runModal()
+            // **W4C-3**：「无法保存」是纯提示（只有一个「好」），**严禁弹模态**。
+            //
+            // 旧实现走 `runModal()` —— 那会在主线程开独立 run loop，
+            // 用户必须点一下才能继续，而这条消息只是「你填的名字被拒了」。
+            // 走 L4 Toast：非阻塞、自动消散，用户可以直接改完再存。
+            FFGlassToast.show(kind: .error,
+                              title: "无法保存",
+                              message: reason,
+                              scope: .window)
             return
         }
         dismiss(self)
@@ -1179,25 +1179,19 @@ enum FFTagDeleteConfirmation {
 
     static func present(from window: NSWindow, tag: Tag, files: Int, rules: Int,
                         onConfirm: @escaping () -> Void) {
-        // N07（2026-12-02）：NSAlert → FFChoiceSheet。
-        // 按钮顺序与语义保持原样：首个按钮「删除」仍是默认回车项，第二个「取消」接 Esc。
-        let sheet = FFChoiceSheet(
+        // **W4C-3**：迁入窗口级 L1（红晕危险徽标 + 30pt 胶囊按钮）。
+        _ = window
+        var model = FFGlassDialogModel(
             title: "删除标签「\(tag.name)」？",
             message: informativeText(files: files, rules: rules),
-            actions: [
-                FFChoiceSheetAction(title: "删除",
-                                    style: .destructive,
-                                    response: .alertFirstButtonReturn,
-                                    isDefault: true),
-                FFChoiceSheetAction(title: "取消",
-                                    style: .plain,
-                                    response: .alertSecondButtonReturn,
-                                    isCancel: true),
-            ]
-        )
-        sheet.onResponse = { response in
-            if response == .alertFirstButtonReturn { onConfirm() }
+            iconSymbol: "trash.fill",
+            isDestructive: true)
+        model.buttons = [
+            .cancel { },
+            .destructive("删除") { },
+        ]
+        FFGlassDialogHost.present(model, scope: .window) { index in
+            if index == 1 { onConfirm() }
         }
-        sheet.beginSheetModal(for: window)
     }
 }

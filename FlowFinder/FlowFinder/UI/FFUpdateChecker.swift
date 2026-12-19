@@ -74,39 +74,34 @@ final class FFUpdateChecker {
     }
 
     private func presentUpdate(remote: String, url: URL) {
-        let alert = NSAlert()
-        alert.messageText = "发现新版本 \(remote)"
-        alert.informativeText = "当前版本 \(FFBuildInfo.displayVersion)。前往 GitHub Releases 下载。"
-        alert.addButton(withTitle: "前往下载")
-        alert.addButton(withTitle: "稍后")
-        present(alert) { response in
-            if response == .alertFirstButtonReturn {
-                NSWorkspace.shared.open(url)
-            }
+        // Wave 4A · W4A-3.2：窗口级 L1（这是一次**需要决策**的提示：现在下载还是稍后）。
+        var model = FFGlassDialogModel(
+            title: "发现新版本 \(remote)",
+            message: "当前版本 \(FFBuildInfo.displayVersion)。前往 GitHub Releases 下载。",
+            iconSymbol: "arrow.down.circle.fill")
+        model.buttons = [
+            .primary("前往下载") { },
+            .cancel("稍后") { },
+        ]
+        FFGlassDialogHost.present(model, scope: .window) { index in
+            if index == 0 { NSWorkspace.shared.open(url) }
         }
     }
 
     private func presentUpToDate() {
-        let alert = NSAlert()
-        alert.messageText = "已是最新版本"
-        alert.informativeText = "当前版本 \(FFBuildInfo.displayVersion)。"
-        alert.addButton(withTitle: "好")
-        present(alert) { _ in }
+        // Wave 4A · W4A-2.2：纯提示（只有「好」一个按钮）不该打断用户 ——
+        // 「检查更新 → 已经是最新」是后台动作的完成回执，弹模态等于强迫用户点一下。
+        FFGlassToast.show(kind: .success,
+                                        title: "已是最新版本",
+                                        message: "当前版本 \(FFBuildInfo.displayVersion)。",
+                                        scope: .window)
     }
 
     private func presentFailure() {
-        let alert = NSAlert()
-        alert.messageText = "检查更新失败"
-        alert.informativeText = "无法连接 GitHub，请稍后重试。"
-        alert.addButton(withTitle: "好")
-        present(alert) { _ in }
+        FFGlassToast.show(kind: .error,
+                                        title: "检查更新失败",
+                                        message: "无法连接 GitHub，请稍后重试。",
+                                        scope: .window)
     }
 
-    private func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
-        if let window = NSApp.mainWindow ?? NSApp.keyWindow {
-            alert.beginSheetModal(for: window, completionHandler: completion)
-        } else {
-            completion(alert.runModal())
-        }
-    }
 }

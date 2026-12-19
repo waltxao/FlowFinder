@@ -1,4 +1,5 @@
 import Cocoa
+import Defaults
 
 // MARK: - 标签会话
 
@@ -62,7 +63,12 @@ final class PaneTabsStore {
     }
 
     var count: Int { tabs.count }
-    var canClose: Bool { tabs.count > 1 }
+    /// Wave 3 · W3-3.1（SSOT 顶栏终稿）：**取消「至少保留 1 张卡」的硬拦截**。
+    ///
+    /// 旧实现恒 `tabs.count > 1`，于是最后一张卡的关闭钮永远是灰的 ——
+    /// 用户想让窗口空下来就必须另开一张再关一张，是很别扭的绕路。
+    /// 现在恒真：关倒数第 2 张进单栏铺满、关最后 1 张弹退出确认（见 `closePill`）。
+    var canClose: Bool { true }
     var active: PaneTabSession { tabs[activeIndex] }
 
     /// B3 SF-4：按索引替换某个标签的浏览状态（复用智能文件夹标签时同步最新条件）。
@@ -110,7 +116,9 @@ final class PaneTabsStore {
 
     @discardableResult
     func close(at index: Int) -> Bool {
-        guard tabs.count > 1, tabs.indices.contains(index) else { return false }
+        // Wave 3 · W3-3.1：允许关到只剩 0 张 —— 调用方（`closeTab`）负责
+        // 「关倒数第 2 张进单栏」「关最后 1 张弹退出确认」，这一层不再代它拦。
+        guard tabs.indices.contains(index) else { return false }
         tabs.remove(at: index)
         if index < activeIndex {
             activeIndex -= 1
@@ -232,6 +240,18 @@ final class PaneTabsStore {
     }
 
     /// 整组替换（拆分时对侧组直接换成被拖标签）
+    /// **W6-0A.1**：按下标关闭（不触发「退出确认」语义的纯数据层接口）。
+    ///
+    /// 与 `removeSelected` 的差别：这里**允许关掉最后一个**（由调用方负责补一个文件标签），
+    /// 供预览卡还原流程在中间态使用。
+    @discardableResult
+    func removeTab(at index: Int) -> PaneTabSession? {
+        guard tabs.indices.contains(index) else { return nil }
+        let removed = tabs.remove(at: index)
+        if tabs.isEmpty { activeIndex = 0 } else { activeIndex = min(activeIndex, tabs.count - 1) }
+        return removed
+    }
+
     func replaceAll(_ newTabs: [PaneTabSession], activeAt index: Int = 0) {
         tabs = newTabs
         activeIndex = min(max(index, 0), max(tabs.count - 1, 0))
@@ -421,7 +441,8 @@ final class PaneTabItemView: NSView, FFRegionAware {
             titleLabel.textColor = NSColor.labelColor
             titleLabel.font = FFDesign.Font.system( FFSizePreference.current.bodyFontSize,
                                                 weight: .medium)
-            folderIcon.contentTintColor = FFAccent.current
+            // Plan 10B · T4：顶栏激活标签的图标同样走可读前景版本。
+            folderIcon.contentTintColor = FFAccent.readableForeground()
         } else {
             titleLabel.textColor = NSColor.secondaryLabelColor
             titleLabel.font = FFDesign.Font.system( FFSizePreference.current.bodyFontSize)
@@ -695,7 +716,7 @@ final class PaneTabStripView: NSView, FFRegionAware {
             item.update(session: sessions[i], index: i, active: i == activeIndex)
         }
         needsLayout = true
-        layoutSubtreeIfNeeded()
+        self.needsLayout = true
         updateBackdrop()
     }
 
@@ -720,7 +741,7 @@ final class PaneTabStripView: NSView, FFRegionAware {
             items.append(item)
         }
         needsLayout = true
-        layoutSubtreeIfNeeded()
+        self.needsLayout = true
         updateBackdrop()
     }
 
@@ -811,6 +832,38 @@ final class PaneTabStripView: NSView, FFRegionAware {
 final class FFGlobalTopBar: NSView, FFRegionAware {
     var ffRegion: FFRegion { .title }
 
+    // MARK: 02 终局 · 左右簇渲染签名（仅在视觉输入真正变化时更新宿主）
+
+    struct LeftClusterActionSignature: Equatable {
+        let id: String
+        let systemName: String
+        let tooltip: String
+        let isEnabled: Bool
+    }
+
+    struct LeftClusterRenderSignature: Equatable {
+        let sidebarActive: Bool
+        let backOnlyCompact: Bool
+        let showsNavigation: Bool
+        let canGoBack: Bool
+        let canGoForward: Bool
+        let showsGoUp: Bool
+        let canGoUp: Bool
+        let extraActions: [LeftClusterActionSignature]
+    }
+
+    struct RightClusterRenderSignature: Equatable {
+        let isOverviewActive: Bool
+        let autoFoldedRightIDs: [String]
+        let maxAllowedColumns: Int
+        let isSearchExpanded: Bool
+        let searchFieldWidth: CGFloat
+        let topBarCustomOrder: [String]
+        let topBarMoreOrder: [String]
+        let uiSizeLevel: String
+        let deleteConfirmDisabled: Bool
+    }
+
     // MARK: 左导航簇
 
     let sidebarButton = FFCircleIconButton()
@@ -850,6 +903,12 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     /// Finder 顶栏那种连体胶囊 + 独立圆钮的玻璃质感（手搓 NSBezierPath 追不上）。
     private(set) var leftClusterHost: FFTopBarClustersHostingView<FFTopBarLeftClusterView>?
     private(set) var rightClusterHost: FFTopBarClustersHostingView<FFTopBarRightClusterView>?
+    /// 02-A：单调五阶自适应结果（先纳入 `•••` 的右侧入口、左簇回退态与最小窗宽）。
+    private(set) var autoFoldedRightIDs: [String] = []
+    private(set) var backOnlyCompact: Bool = false
+    private(set) var minimumTopBarWindowWidth: CGFloat = 440
+    /// 主窗在顶栏变化时同步车锁最小窗宽的唯一出口。
+    var onMinimumWindowWidthChanged: ((CGFloat) -> Void)?
 
     /// 中部药丸轨道
     let pillRail = FFPillRailView(frame: .zero)
@@ -879,6 +938,15 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     var onSettings: (() -> Void)?
     /// P3：轨道末尾 ⊕（新建目录卡片）。
     var onAddCard: (() -> Void)?
+    /// 02-A：药丸右键菜单的 ⌘⇧T 恢复最近关闭卡片；由主窗接入真实关闭栈。
+    var onReopenClosedCard: (() -> Void)?
+    var canReopenClosedCard: (() -> Bool)?
+    var onHoverPillChanged: ((String?) -> Void)?
+
+    /// 主窗收到的来自卡片一侧的悬停 id，转发给药丸轨形成双向柔光呼应。
+    func setExternalHoveredPill(_ id: String?) {
+        pillRail.setExternalHoveredPill(id)
+    }
 
     /// 单测用：不改变窗口状态，只驱动全屏边距几何。
     var fullScreenOverride: Bool? {
@@ -890,6 +958,11 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     private var isSinglePane = false
     private var activePane: PaneSide = .left
     private var pills: [FFPillSpec] = []
+    private var lastLeftClusterSignature: LeftClusterRenderSignature?
+    private var lastRightClusterSignature: RightClusterRenderSignature?
+    /// 测试钩子：左右簇宿主内容真正更新的次数。
+    private(set) var leftClusterRefreshCountForTesting = 0
+    private(set) var rightClusterRefreshCountForTesting = 0
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -961,11 +1034,9 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         configure(searchButton, icon: .search,
                   tooltip: "全局搜索 (⌘⇧F)",
                   action: #selector(searchTapped))
-        // R1/T6：paneModeButton 仍不上屏（回调保留给菜单与快捷键）。
+        // 图 A（2026-12-18）：单双栏选择器已下线，paneModeButton 不再上屏也不再挂回调。
         paneModeButton.setIcon(.columns2)
         paneModeButton.tooltipText = "切换到单窗口"
-        paneModeButton.target = self
-        paneModeButton.action = #selector(paneModeTapped)
 
         configure(toolsMenuButton, icon: .wrench,
                   tooltip: "工作区工具（目录同步 / 查重 / 插件中心）",
@@ -1004,9 +1075,12 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         pillRail.autoresizingMask = []
         pillRail.onSelectPill = { [weak self] id in self?.onSelectPill?(id) }
         pillRail.onClosePill = { [weak self] id in self?.onClosePill?(id) }
+        pillRail.onToggleLockPill = { [weak self] id in self?.onToggleLockPill?(id) }
         pillRail.onDetachPill = { [weak self] id in self?.onDetachPill?(id) }
         pillRail.onSlideToPill = { [weak self] id in self?.onSlideToPill?(id) }
-        pillRail.onToggleLockPill = { [weak self] id in self?.onToggleLockPill?(id) }
+        pillRail.onReopenClosedCard = { [weak self] in self?.onReopenClosedCard?() }
+        pillRail.canReopenClosedCard = { [weak self] in self?.canReopenClosedCard?() ?? false }
+        pillRail.onHoverPillChanged = { [weak self] id in self?.onHoverPillChanged?(id) }
         pillRail.onReplaceLockPill = { [weak self] id, slot in self?.onReplaceLockPill?(id, slot) }
         pillRail.onCopyPathPill = { [weak self] id in self?.onCopyPathPill?(id) }
         pillRail.onAddCard = { [weak self] in self?.onAddCard?() }
@@ -1032,11 +1106,44 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         addSubview(right)
         leftClusterHost = left
         rightClusterHost = right
+        lastLeftClusterSignature = makeLeftClusterSignature()
+        lastRightClusterSignature = makeRightClusterSignature()
+    }
+
+    private func makeLeftClusterSignature() -> LeftClusterRenderSignature {
+        LeftClusterRenderSignature(
+            sidebarActive: sidebarButton.isActive,
+            backOnlyCompact: backOnlyCompact,
+            showsNavigation: contextDescriptor.showsNavigation,
+            canGoBack: contextDescriptor.canGoBack,
+            canGoForward: contextDescriptor.canGoForward,
+            showsGoUp: contextDescriptor.showsGoUp,
+            canGoUp: contextDescriptor.canGoUp,
+            extraActions: contextDescriptor.extraActions.map {
+                LeftClusterActionSignature(id: $0.id,
+                                           systemName: $0.systemName,
+                                           tooltip: $0.tooltip,
+                                           isEnabled: $0.isEnabled)
+            })
+    }
+
+    private func makeRightClusterSignature() -> RightClusterRenderSignature {
+        RightClusterRenderSignature(
+            isOverviewActive: overviewButton.isActive,
+            autoFoldedRightIDs: autoFoldedRightIDs,
+            maxAllowedColumns: onMaxAllowedColumns?() ?? 4,
+            isSearchExpanded: isSearchExpanded,
+            searchFieldWidth: searchFieldWidthForCurrentWidth(),
+            topBarCustomOrder: Defaults[.topBarCustomOrder],
+            topBarMoreOrder: Defaults[.topBarMoreOrder],
+            uiSizeLevel: Defaults[.uiSizeLevel],
+            deleteConfirmDisabled: Defaults[.deleteConfirmDisabled])
     }
 
     private func makeLeftClusterView() -> FFTopBarLeftClusterView {
         FFTopBarLeftClusterView(
             sidebarActive: sidebarButton.isActive,
+            backOnlyCompact: backOnlyCompact,
             descriptor: contextDescriptor,
             onSidebar: { [weak self] in self?.onSidebarToggle?() },
             onBack: { [weak self] in self?.onBack?() },
@@ -1139,7 +1246,15 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             // N06：齿轮左键在 SwiftUI 内部弹快捷面板，这里只保留「打开完整设置…」的出口。
             onOpenFullSettings: { [weak self] in self?.onSettings?() },
             // P02-4（2026-12-03）：快捷面板里的单栏开关回到真实 `togglePaneMode()`。
-            onTogglePaneMode: { [weak self] in self?.onPaneModeToggle?() },
+            autoFoldedRightIDs: autoFoldedRightIDs,
+            onIntrinsicWidthChanged: { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.rightClusterHost?.resetMeasuredWidth()
+                    self.refreshClusterContent()
+                    self.needsLayout = true
+                }
+            },
             // Q03：圆钮 → 输入胶囊的原地展开（264pt / 窄窗 196pt）。
             isSearchExpanded: isSearchExpanded,
             searchFieldWidth: searchFieldWidthForCurrentWidth(),
@@ -1151,12 +1266,18 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
 
     /// 右簇玻璃宿主的屏幕锚点（工具菜单从这里弹出）。
     var rightClusterAnchorRect: NSRect? { rightClusterHost?.menuAnchorRect() }
+    var railCapsuleStyleForTesting: FFPillCapsuleStyle { currentRailPlan.capsuleStyle }
 
     /// T06 测试钩子：左右玻璃宿主（AppKit 圆钮已退居度量，几何要断言宿主）。
     var leftClusterHostForTesting: FFTopBarClustersHostingView<FFTopBarLeftClusterView>? { leftClusterHost }
     var rightClusterHostForTesting: FFTopBarClustersHostingView<FFTopBarRightClusterView>? { rightClusterHost }
 
     // MARK: Q03 顶栏原地搜索出口
+
+    /// **W9-2.2**：当前窗宽允许的最大栏数（供顶栏分段胶囊禁用超限档位）。
+    var onMaxAllowedColumns: (() -> Int)?
+    /// **W9-2.2**：用户点 `N 栏` 的出口。
+    var onSelectColumnCount: ((Int) -> Void)?
 
     /// 输入词变化（每次键入）。控制器据此刷新下拉的两组结果。
     var onTopBarSearchQueryChange: ((String) -> Void)?
@@ -1172,6 +1293,23 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
 
     /// 上次灌进右簇的「窄窗」档位：跨过 980pt 阈值时重灌一次，否则胶囊宽度停在旧档。
     private var lastSearchNarrowBucket: Bool?
+    /// 上次灌进右簇的最大允许栏数：窗口缩放跨过栏数阈值时重灌右簇，刷新 1/2/3/4 栏按钮可用态。
+    private var lastMaxAllowedColumns: Int?
+    /// 上次已提交给 `pillRail` 的自适应计划：只在结果真的变化时同步，避免每帧重灌。
+    private var lastResponsivePlan: FFPillRailResponsivePlan?
+    /// 02-A-R2 P3：最小窗宽去重与异步出栈，绝不在 layout 同步栈改 NSWindow。
+    private var lastReportedMinWindowWidth: CGFloat = -1
+    /// 本次窗口尺寸下需要保留的概览/插件/栏数/搜索入口宽度（来自顶栏自定义真源）。
+    private var rightFoldableItems: [(id: String, width: CGFloat)] {
+        let pair = FFTopBarCustomItem.normalized(topBar: Defaults[.topBarCustomOrder],
+                                                  more: Defaults[.topBarMoreOrder])
+        var items: [(id: String, width: CGFloat)] = []
+        for raw in pair.topBar where FFTopBarCustomItem(rawValue: raw) != nil {
+            items.append((id: raw, width: 30))
+        }
+        items.append((id: "search", width: 30))
+        return items
+    }
 
     /// 药丸选中 / 关闭回调（由控制器接到 PaneTabsStore）
     var onSelectPill: ((String) -> Void)?
@@ -1212,9 +1350,21 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                 sidebarVisible: Bool) {
         leftPaneFrame = paneFrames.left
         rightPaneFrame = paneFrames.right
+        let paneModeChanged = self.isSinglePane != isSinglePane
         self.isSinglePane = isSinglePane
         self.activePane = activePane
         setSidebarVisible(sidebarVisible)
+        // 栏位模式一变，可见段必须按新规则重算（否则单栏仍按双栏框两段）。
+        if paneModeChanged, !sourcePills.isEmpty {
+            pills = FFPillRailVisibility.normalize(sourcePills, singlePane: isSinglePane)
+            applyResponsivePlanForCurrentWidth()
+            pillRail.update(pills: pills,
+                            compact: currentRailPlan.isCompact,
+                            dotDiameter: currentRailPlan.dotDiameter,
+                            dotGap: currentRailPlan.dotGap,
+                            showsAddButton: currentRailPlan.showsAddButton,
+                            tightCapsule: currentRailPlan.capsuleStyle == .tightCapsule)
+        }
         needsLayout = true
     }
 
@@ -1222,30 +1372,39 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     private var exposeHoverWork: DispatchWorkItem?
 
     /// 灌入药丸数据（来自当前标签/卡片集合）。
+    ///
+    /// 10C-R2 · 1.4/1.6：归一化在**灌入这一层**做，不在几何层做。
+    ///
+    /// 理由：命中层（`FFPillRailView.layout`）按 `pills` 的**下标**给每个
+    /// `FFPillHitView` 摆框，几何层若重排顺序，第 i 个命中视图就会拿到另一枚药丸的
+    /// 矩形（点 A 关掉 B）。所以在数据进轨道之前就把顺序与可见性定好：
+    /// ① 锁卡连续左置（`FFPillRailVisibility.lockedFirst`）；
+    /// ② 单栏时可见段只留焦点那一张（`FFPillRailVisibility.singlePane`）。
     func updatePills(_ newPills: [FFPillSpec]) {
-        pills = newPills
-        pillRail.update(pills: newPills, compact: shouldCompact)
+        // 必须记住**归一化之前**的数据源：`singlePane` 会把非焦点卡的 `isVisibleCard`
+        // 清掉，如果拿归一化后的结果当输入，切回双栏时那些标记永远回不来
+        // （单栏 → 双栏后外框只剩一段，用户看到「另一张卡的框没了」）。
+        sourcePills = newPills
+        pills = FFPillRailVisibility.normalize(newPills, singlePane: isSinglePane)
+        // A4：先按最新药丸列表求解同一份计划，再一次性灌轨道；旧 shouldCompact 不再参与。
+        applyResponsivePlanForCurrentWidth()
+        pillRail.update(pills: pills,
+                        compact: currentRailPlan.isCompact,
+                        dotDiameter: currentRailPlan.dotDiameter,
+                        dotGap: currentRailPlan.dotGap,
+                        showsAddButton: currentRailPlan.showsAddButton,
+                        tightCapsule: currentRailPlan.capsuleStyle == .tightCapsule)
         needsLayout = true
     }
+
+    /// 归一化之前的原始药丸数据（`updatePills` 的唯一输入副本）。
+    private var sourcePills: [FFPillSpec] = []
 
     /// 当前药丸（诊断 / 单测）
     var currentPills: [FFPillSpec] { pills }
 
-    /// T10：轨道可用宽度（由 layout() 写入，供紧凑判定使用）。
-    private var railAvailableWidth: CGFloat = 0
-
-    /// 紧凑判定：窗宽 + **轨道真实可用宽度**双口径。
-    ///
-    /// 旧实现只看窗宽（<=860pt），卡片一多药丸总宽必然超出轨道，
-    /// 直接越过右沿压到工具钮与设置钮下面（用户实测「药丸冲到设置钮上」）。
-    private var shouldCompact: Bool {
-        let width = window?.frame.width ?? bounds.width
-        return FFPillRailMath.shouldCompact(windowWidth: width,
-                                            railAvailableWidth: railAvailableWidth,
-                                            pills: pills)
-    }
-
     func setSidebarVisible(_ visible: Bool) {
+        guard sidebarButton.isActive != !visible else { return }
         sidebarButton.setIcon(visible ? .panelLeftClose : .panelLeftOpen)
         sidebarButton.tooltipText = visible
             ? "折叠 / 展开空间侧边栏 (⌘⌥S)"
@@ -1262,9 +1421,22 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     /// 触发点：侧栏展开态、总览浮层开合、左右簇可用性（后退/前进/撤销）变化。
     /// 宿主内容一换就要按新的真实固有宽度重新排版，所以末尾一并 needsLayout。
     private func refreshClusterContent() {
-        leftClusterHost?.update(rootView: makeLeftClusterView())
-        rightClusterHost?.update(rootView: makeRightClusterView())
-        needsLayout = true
+        var changed = false
+        let leftSignature = makeLeftClusterSignature()
+        if lastLeftClusterSignature != leftSignature, let host = leftClusterHost {
+            lastLeftClusterSignature = leftSignature
+            host.update(rootView: makeLeftClusterView())
+            leftClusterRefreshCountForTesting += 1
+            changed = true
+        }
+        let rightSignature = makeRightClusterSignature()
+        if lastRightClusterSignature != rightSignature, let host = rightClusterHost {
+            lastRightClusterSignature = rightSignature
+            host.update(rootView: makeRightClusterView())
+            rightClusterRefreshCountForTesting += 1
+            changed = true
+        }
+        if changed { needsLayout = true }
     }
 
     /// N06：玻璃档位变更后重建两个簇的 rootView。
@@ -1296,10 +1468,22 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         undoButton.isEnabled = canUndo
     }
 
+    /// 单 / 双栏切换：既同步切换钮，也**传导到药丸轨道**。
+    ///
+    /// 10C-R2 · 1.6 真缺陷：此前这里只改那枚（不上屏的）切换钮，药丸轨道完全不知道
+    /// 栏位模式变了，于是单栏时外框仍按双栏的两段可见卡去框 —— 用户看到
+    /// 「我只剩一张卡，外框却框着两块」。
+    /// 现在可见段的唯一判定收口在 `FFPillRailVisibility`，这里只负责把新状态
+    /// 写进 `isSinglePane` 并按同一份归一化规则重灌一次药丸。
     func setSinglePaneMode(_ single: Bool) {
         paneModeButton.setIcon(single ? .square : .columns2)
         paneModeButton.tooltipText = single ? "切换到双窗口" : "切换到单窗口"
         paneModeButton.isActive = single
+        guard isSinglePane != single else { return }
+        isSinglePane = single
+        if !sourcePills.isEmpty {
+            updatePills(sourcePills)
+        }
     }
 
     func setThemeIcon(for mode: AppearanceMode) {
@@ -1327,7 +1511,13 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                 refreshClusterContent()
             }
         }
-
+        // 先以最新内容量宽求解五阶退化，再仅按输入变化刷新左右簇。
+        applyResponsivePlanForCurrentWidth()
+        let maxCols = onMaxAllowedColumns?() ?? 4
+        if lastMaxAllowedColumns != maxCols {
+            lastMaxAllowedColumns = maxCols
+            refreshClusterContent()
+        }
         let diameter = FFCircleIconButton.regularDiameter
         let gap: CGFloat = 4
         // 全顶栏唯一垂直基准：红绿灯 / 左宿主 / 药丸轨 / 右宿主 四者同心。
@@ -1393,14 +1583,19 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         // 命中窗口拖动的最小视觉间隙，同时不挤压药丸轨的本职空间。
         let railMinX = leftHostMaxX + 12
         let railMaxX = rightHostMinX - FFTopBarMetrics.minDragGap
-        railAvailableWidth = max(0, railMaxX - railMinX)
+        // 实际可用宽直接落在 pillRail.frame（A4 唯一形态真源为 currentRailPlan）。
         if railMaxX > railMinX {
             pillRail.isHidden = false
             pillRail.frame = NSRect(x: railMinX,
                                     y: controlY,
                                     width: railMaxX - railMinX,
                                     height: controlHeight)
-            pillRail.update(pills: pills, compact: shouldCompact)
+            pillRail.update(pills: pills,
+                            compact: currentRailPlan.isCompact,
+                            dotDiameter: currentRailPlan.dotDiameter,
+                            dotGap: currentRailPlan.dotGap,
+                            showsAddButton: currentRailPlan.showsAddButton,
+                            tightCapsule: currentRailPlan.capsuleStyle == .tightCapsule)
         } else {
             pillRail.isHidden = true
             pillRail.frame = NSRect(x: max(railMinX, 0), y: controlY, width: 0, height: controlHeight)
@@ -1411,6 +1606,71 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             strip.frame = NSRect(x: railMinX, y: controlY,
                                  width: max(0, railMaxX - railMinX),
                                  height: controlHeight)
+        }
+    }
+
+    /// 最近一次求解结果（同一轮 `layout()` 的取帧与量宽都只读这里）。
+    private var currentRailPlan: FFPillRailResponsivePlan {
+        lastResponsivePlan ?? FFPillRailResponsivePlan(foldedRightIDs: [],
+                                                        leftBackOnlyCompact: false,
+                                                        isCompact: false,
+                                                        dotDiameter: FFPillRailResponsivePlan.standardDotDiameter,
+                                                        dotGap: FFPillRailMath.pillGap,
+                                                        showsAddButton: true,
+                                                        capsuleStyle: .standard,
+                                                        capsuleWidth: FFPillRailAdaptiveWidth.maxPillWidth,
+                                                        minWindowWidthFloor: minimumTopBarWindowWidth)
+    }
+
+    /// 用真实 chromeBase 与左右簇实测宽求解五阶计划；仅在结果跳阶时清量宽重灌。
+    private func applyResponsivePlanForCurrentWidth() {
+        let rightItems = rightFoldableItems
+        let sidebarWidth: CGFloat = 30
+        let navigationWidth: CGFloat = contextDescriptor.showsNavigation ? 32 * 2 + 8 + 8 : 0
+        let goUpWidth: CGFloat = contextDescriptor.showsGoUp ? 8 + 30 : 0
+        let leftFullWidth: CGFloat = sidebarWidth + navigationWidth + goUpWidth
+        let backOnlyWidth: CGFloat = sidebarWidth + (contextDescriptor.showsNavigation ? 8 + 30 : 0)
+        let chromeBaseWidth = contentStartX() + FFTopBarMetrics.horizontalMargin
+            + 12 + FFTopBarMetrics.minDragGap
+        let plan = FFPillRailResponsivePlan.solve(
+            windowWidth: bounds.width,
+            pillCount: pills.count,
+            chromeBaseWidth: chromeBaseWidth,
+            leftFullWidth: leftFullWidth,
+            leftBackOnlyWidth: backOnlyWidth,
+            rightItems: rightItems,
+            moreWidth: 30,
+            hasLockedGroup: pills.contains(where: { $0.isLocked })
+        )
+        let foldedChanged = autoFoldedRightIDs != plan.foldedRightIDs
+        let leftChanged = backOnlyCompact != plan.leftBackOnlyCompact
+        let compactChanged = lastResponsivePlan?.isCompact != plan.isCompact
+            || lastResponsivePlan?.dotDiameter != plan.dotDiameter
+            || lastResponsivePlan?.dotGap != plan.dotGap
+            || lastResponsivePlan?.showsAddButton != plan.showsAddButton
+            || lastResponsivePlan?.capsuleStyle != plan.capsuleStyle
+        lastResponsivePlan = plan
+        minimumTopBarWindowWidth = plan.minWindowWidthFloor
+        // P3：同步 layout 只记值；只有真实变化才下一拍通知窗口，绝不同步写 minSize。
+        if abs(plan.minWindowWidthFloor - lastReportedMinWindowWidth) > 0.5 {
+            lastReportedMinWindowWidth = plan.minWindowWidthFloor
+            let floorWidth = plan.minWindowWidthFloor
+            DispatchQueue.main.async { [weak self] in
+                self?.onMinimumWindowWidthChanged?(floorWidth)
+            }
+        }
+        if foldedChanged {
+            autoFoldedRightIDs = plan.foldedRightIDs
+            rightClusterHost?.resetMeasuredWidth()
+        }
+        if leftChanged {
+            backOnlyCompact = plan.leftBackOnlyCompact
+            leftClusterHost?.resetMeasuredWidth()
+        }
+        if foldedChanged || leftChanged {
+            refreshClusterContent()
+        } else if compactChanged {
+            needsLayout = true
         }
     }
 
@@ -1437,7 +1697,6 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
 
     @objc private func sidebarTapped() { onSidebarToggle?() }
     @objc private func themeTapped() { onThemeToggle?() }
-    @objc private func paneModeTapped() { onPaneModeToggle?() }
     @objc private func backTapped() { onBack?() }
     @objc private func forwardTapped() { onForward?() }
     /// P5 测试钩子：模拟鼠标划过总览钮（必须只出 Tooltip，不得自动弹浮层）。
@@ -1495,12 +1754,6 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             add(entry.title, entry.icon, entry.action)
         }
         add("插件中心", .puzzlepieceExtension, #selector(pluginsTapped))
-        menu.addItem(.separator())
-        let paneItem = NSMenuItem(title: "切换单 / 双栏布局",
-                                  action: #selector(paneModeTapped), keyEquivalent: "")
-        paneItem.target = self
-        paneItem.image = FFIcon.template(.columns2, size: FFIcon.Metrics.menu)
-        menu.addItem(paneItem)
         return menu
     }
 

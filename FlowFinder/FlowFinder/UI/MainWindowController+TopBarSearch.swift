@@ -89,6 +89,7 @@ extension MainWindowController {
     /// 用户边打字边看结果，键盘始终留在胶囊里。
     private func installTopBarSearchDropdown() {
         if let panel = topBarSearchPanel {
+            attachTopBarSearchPanelIfNeeded(panel)
             panel.orderFrontRegardless()
             return
         }
@@ -105,12 +106,13 @@ extension MainWindowController {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.isOpaque = false
-        panel.backgroundColor = .clear
+        panel.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.001)
         // 阴影由 SwiftUI 自己画在透明画布上；窗口再叠一层系统阴影就会在画布外
         // 多出一圈方形投影，反而把「圆角卡」读成「方窗里贴了一张圆卡」。
         panel.hasShadow = false
         panel.isMovable = false
         panel.hidesOnDeactivate = true
+        panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         let root = FFTopBarSearchDropdownSwiftUIView(
             model: topBarSearchModel,
             onPick: { [weak self] hit in self?.handleTopBarSearchPick(hit) },
@@ -136,11 +138,24 @@ extension MainWindowController {
         topBarSearchPanel = panel
         topBarSearchHosting = hosting
         layoutTopBarSearchDropdown()
+        attachTopBarSearchPanelIfNeeded(panel)
         panel.orderFrontRegardless()
     }
 
+    private func attachTopBarSearchPanelIfNeeded(_ panel: NSPanel) {
+        guard let window, window.isVisible, window.isOnActiveSpace else { return }
+        if window.childWindows?.contains(where: { $0 === panel }) != true {
+            window.addChildWindow(panel, ordered: .above)
+        }
+    }
+
     private func teardownTopBarSearchDropdown() {
-        topBarSearchPanel?.orderOut(nil)
+        if let panel = topBarSearchPanel {
+            if let window, window.childWindows?.contains(where: { $0 === panel }) == true {
+                window.removeChildWindow(panel)
+            }
+            panel.orderOut(nil)
+        }
         topBarSearchPanel = nil
         topBarSearchHosting = nil
         topBarSearchDebounce?.cancel()
@@ -305,13 +320,15 @@ extension MainWindowController {
         }
         guard let located = locateCardSlot(card.id),
               let store = tabsStore(slot: located.slot),
-              store.tabs.indices.contains(located.index),
-              let bar = detailsBar(slot: located.slot) else { return false }
+              store.tabs.indices.contains(located.index) else { return false }
         let tab = store.tabs[located.index]
         guard tab.isFileTab, !tab.state.isSmartFolder else { return false }
         activatePane(slot: located.slot)
-        bar.filterDirectoryName = (tab.state.path as NSString).lastPathComponent
-        bar.openFilterBar()
+        // Wave 1：⌘F 直接切窗口级底坞到过滤态（唯一 model，不再逐侧下发）。
+        let model = windowDockCoordinator.model
+        model.filterDirectoryName = (tab.state.path as NSString).lastPathComponent
+        model.setState(.filtering)
+        refreshWindowDock()
         return true
     }
 }

@@ -12,12 +12,20 @@ import AppKit
 /// 两组文件到底是不是同一张图。现在左列是带缩略图的重复组，右侧是常驻大预览舞台。
 struct FFDedupCardSwiftUIView: View {
 
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+
     /// 宿主注入：扫一次并回调分组（真机走 BLAKE3 后端，测试可注入假数据）。
     var onScan: ((@escaping ([FFDedupGroupModel]) -> Void) -> Void)?
+    /// P1-15：空态主按钮「选择文件夹并开始扫描」的扫描出口 —— 传入用户刚选的目录路径。
+    /// 宿主未注入时按钮回退到当前 scope 的 `onScan`。
+    var onScanPath: ((String, @escaping ([FFDedupGroupModel]) -> Void) -> Void)?
     /// 宿主注入：把待清理路径真移入废纸篓（必须走 FileManager.trashItem + 撤销栈）。
     var onTrash: (([String]) -> Void)?
     /// R08a：空格大预览出口（宿主转发到 QuickLook 预览卡；nil 时按钮仍可点但无副作用）。
     var onQuickLook: ((String) -> Void)?
+    /// Wave 1：窗口级底坞的单向载荷通道（由卡片宿主注入，卡片只写不读）。
+    var dockBox: FFDockPayloadBox?
 
     @State private var groups: [FFDedupGroupModel] = []
     @State private var strategy: FFDedupStrategy = .keepNewest
@@ -41,6 +49,17 @@ struct FFDedupCardSwiftUIView: View {
     /// 方案 7D / 7C 的切换阈值：520pt 以下单列。
     static let twoColumnMinWidth: CGFloat = 520
 
+    /// Wave 1：把「勾选了多少副本 / 能释放多少 / 能不能执行」上报给窗口级底坞。
+    ///
+    /// 卡内不再有任何私有底栏 —— 这条载荷是卡片与底坞之间**唯一**的连接方式。
+    private var dedupPayload: FFDockPayload {
+        var out = FFDockPayload()
+        out.markedCount = model.markedForTrashPaths.count
+        out.reclaimableText = FFDedupCardModel.byteText(model.reclaimBytes)
+        out.canTrashMarked = model.canTrashMarked
+        return out
+    }
+
     /// B17（Plan 08 · M4 · P0 事故）：**只读**地包一层，绝不再 apply(strategy:)。
     ///
     /// 旧实现每次 SwiftUI `body` 求值都新建一个 `FFDedupCardModel` 并立刻 `apply(strategy:)`，
@@ -48,6 +67,20 @@ struct FFDedupCardSwiftUIView: View {
     /// 「点了没反应」（其实点了、立刻又被抹掉）。
     /// 现在策略只在**扫描完成**与**用户主动切换策略胶囊**两处应用（见 rescan / reapply）。
     private var model: FFDedupCardModel { FFDedupCardModel(groups: groups) }
+
+    /// Wave 2 · W2-A3：把底坞「移入废纸篓」接到**卡片自己**的清理逻辑上。
+    ///
+    /// 为什么必须由卡注册闭包：勾选集合住在 SwiftUI 的 `@State groups` 里，
+    /// 控制器拿不到它。让控制器自己拼路径数组（Wave 1 的 `trashMarkedCopies([])`）
+    /// 等于永远删 0 个文件，而按钮看起来是亮的 —— 最坏的一种假动作。
+    private func installDockActions() {
+        guard let dockBox else { return }
+        dockBox.onTrashMarked = { [self] in
+            let paths = model.markedForTrashPaths
+            guard !paths.isEmpty else { return }
+            onTrash?(paths)
+        }
+    }
 
     private var selectedGroup: FFDedupGroupModel? {
         if let id = selectedGroupID, let hit = model.groups.first(where: { $0.id == id }) {
@@ -77,63 +110,19 @@ struct FFDedupCardSwiftUIView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .bottom) {
-                // R08a：底部悬浮清理底坞（左侧待清理 N 项 · 可释放 X，右侧红色主胶囊）。
-                FFCardGlassBottomDock {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.summaryText)
-                            .font(.system(size: 11, weight: .medium))
-                            .lineLimit(1)
-                        if let rejection {
-                            Text(rejection)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.orange)
-                                .lineLimit(1)
-                        } else {
-                            Text(model.markedSummaryText)
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                } trailing: {
-                    Button {
-                        onTrash?(model.markedForTrashPaths)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("移入废纸篓")
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        // L02（Plan 09 · M2）· 禁用态对比度根治。
-                        //
-                        // 旧实现是「白字 + 淡粉底 + 整体 0.45 透明度」：白字被 opacity 一起
-                        // 压到 45%，压在淡粉底上实测对比度约 1.2:1，等于读不出来。
-                        // 正确做法是**两套配色**而不是给整体降透明度：
-                        // 可用态 = 实心红 + 纯白字；禁用态 = 浅灰底 + 次级文字（≥ 4.5:1）。
-                        .foregroundStyle(model.canTrashMarked ? Color.white : Color.secondary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 26)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(model.canTrashMarked
-                                      ? Color(nsColor: FFDesign.Color.srgb(0.78, 0.18, 0.16))
-                                      : Color.primary.opacity(0.08))
-                        )
-                        .contentShape(Capsule(style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!model.canTrashMarked)
-                    .help(model.canTrashMarked
-                          ? "把标记项移入废纸篓（⌘Z 可撤销）"
-                          : "先在列表里标记要清理的副本")
-                }
-            }
+            // Wave 1（SSOT 第 2 节·第 3 卡）：**卡内私有底坞已物理删除**。
+            //
+            // 旧实现这里是一条常驻 `FFCardGlassBottomDock`：0 勾选时它灰着占住整条卡底，
+            // 且因为整块活在卡片圆角裁切层内，投影与折射被切平成硬直线。
+            // 现在勾选状态实时上报给窗口级底坞（`FFDockPayload.markedCount`），
+            // 0 勾选时底坞整体隐退、把空间还给重复组列表与预览舞台；
+            // 勾选 >= 1 时窗口级底坞平滑浮现「待清理 N 项 · 可释放 X + 红色主胶囊」。
+            .modifier(FFDockPayloadReporter(box: dockBox, payload: dedupPayload))
             // R09 收口轮：首帧自动扫一次（只一次），让 7D 的预览舞台立刻有真实分组。
-            .onAppear { autoScanIfNeeded() }
+            .onAppear {
+                autoScanIfNeeded()
+                installDockActions()
+            }
         }
     }
 
@@ -208,7 +197,7 @@ struct FFDedupCardSwiftUIView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text("×\(group.copies.count) 份 · \(FFDedupCardModel.byteText(group.sizeBytes))")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -218,7 +207,7 @@ struct FFDedupCardSwiftUIView: View {
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selected ? Color(nsColor: FFAccent.current).opacity(0.13) : Color.clear)
+                    .fill(selected ? Color(nsColor: accentStore.color).opacity(0.13) : Color.clear)
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
@@ -240,10 +229,8 @@ struct FFDedupCardSwiftUIView: View {
                        FFDedupThumbnailLoader.isTextLike(cover) {
                         let lines = FFDedupThumbnailLoader.textPreview(for: cover)
                         if lines.isEmpty {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: cover))
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
+                            // Wave 2 · W2-B2：图标走异步视图，主线程不再做同步 LaunchServices 查询。
+                            FFAsyncIconView(path: cover, size: 96)
                                 .padding(24)
                         } else {
                             ScrollView {
@@ -273,7 +260,12 @@ struct FFDedupCardSwiftUIView: View {
                             .aspectRatio(contentMode: .fit)
                             .padding(10)
                     } else {
-                        ProgressView().controlSize(.small)
+                        // P1-15：缩略图未就绪时的静态占位 —— 空闲态绝不显示旋转菊花。
+                        // 旧实现在这里挂 ProgressView，扫描早已结束但缩略图未命中/不支持预览时
+                        // 会永远转圈，看起来像「一直在忙」。
+                        Image(systemName: "doc")
+                            .font(.system(size: 40, weight: .light))
+                            .foregroundStyle(.tertiary)
                     }
                     // 悬浮操作（不叠第二层玻璃：此处仅图标 + 半透圆形底）。
                     VStack {
@@ -400,8 +392,8 @@ struct FFDedupCardSwiftUIView: View {
                 toggle(groupID: copyGroupID(of: copy), copyID: copy.id)
             } label: {
                 Image(systemName: copy.isKept ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(copy.isKept ? Color(nsColor: FFAccent.current) : .secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(copy.isKept ? Color(nsColor: accentStore.color) : .secondary)
             }
             .buttonStyle(.plain)
             .help(copy.isKept ? "取消保留，清理时移入废纸篓" : "标记为保留，清理时跳过")
@@ -414,8 +406,8 @@ struct FFDedupCardSwiftUIView: View {
                         .truncationMode(.middle)
                     HStack(spacing: 8) {
                         Text(copy.modifiedText)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                         stateChip(copy)
                     }
@@ -428,8 +420,8 @@ struct FFDedupCardSwiftUIView: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text(copy.modifiedText)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 stateChip(copy)
             }
@@ -439,7 +431,7 @@ struct FFDedupCardSwiftUIView: View {
     /// 保留 / 移入废纸篓 状态胶囊（两档共用同一外观，避免两处漂移）。
     private func stateChip(_ copy: FFDedupCopyModel) -> some View {
         Text(copy.isKept ? "保留" : "移入废纸篓")
-            .font(.system(size: 9.5, weight: .medium))
+            .font(.system(size: 10.5, weight: .medium))
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
             .background(Capsule().fill((copy.isKept ? Color.secondary : Color.red).opacity(0.16)))
@@ -486,13 +478,34 @@ struct FFDedupCardSwiftUIView: View {
         VStack(spacing: 10) {
             Image(systemName: "doc.on.doc")
                 .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             Text("还没有扫描结果")
-                .font(.system(size: 12))
+                .font(.system(size: 13, weight: .semibold))
             // H06：去掉「BLAKE3 内容哈希分组」这类实现黑话，改成用户能读懂的一句话。
-            Text("点「重扫」自动找出内容相同的文件；每组都会至少保留一份，不会一次删光。")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+            Text("点下方按钮选择文件夹开始查重；每组都会至少保留一份，不会一次删光。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            // P1-15：清晰的空态主操作 —— 不再只靠右上角小「重扫」钮。
+            Button(action: chooseFolderAndScan) {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("选择文件夹并开始扫描")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 32)
+                .contentShape(Capsule(style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
+            .foregroundStyle(Color.primary)
+            .disabled(isScanning)
+            .help("选择要查重的文件夹并立即开始扫描")
+            .accessibilityIdentifier("dedup.chooseFolderAndScan")
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
@@ -524,16 +537,49 @@ struct FFDedupCardSwiftUIView: View {
         rescan()
     }
 
-    private func rescan() {
-        FFDebug.log("[DEDUP] rescan tapped onScan=\(onScan != nil)")
-        guard let onScan else { return }
-        isScanning = true
-        onScan { scanned in
-            let m = FFDedupCardModel(groups: scanned)
-            m.apply(strategy: strategy)
-            groups = m.groups
-            isScanning = false
+    /// P1-15：空态主按钮 —— 弹目录选择器，选定后按该目录扫描（取消则什么都不做）。
+    private func chooseFolderAndScan() {
+        guard onScanPath != nil || onScan != nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "开始扫描"
+        panel.message = "选择要查重的文件夹"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        startScan(path: url.path)
+    }
+
+    /// 统一扫描入口：path == nil 用宿主绑定的当前 scope（重扫 / 首次自动扫描）；
+    /// path != nil 用空态主按钮选择的新目录。
+    private func startScan(path: String? = nil) {
+        FFDebug.log("[DEDUP] startScan path=\(path ?? "current") onScan=\(onScan != nil) onScanPath=\(onScanPath != nil)")
+        let runner: ((@escaping ([FFDedupGroupModel]) -> Void) -> Void)?
+        if let path, let onScanPath {
+            runner = { completion in onScanPath(path, completion) }
+        } else {
+            runner = onScan
         }
+        guard let runner else {
+            // 无扫描出口（裸视图/预览）时绝不残留「正在扫描」态。
+            isScanning = false
+            return
+        }
+        isScanning = true
+        runner { scanned in
+            // 扫描完成必须可靠收尾：统一回主线程更新分组并熄灭加载态。
+            let applyResult = { [self] in
+                let m = FFDedupCardModel(groups: scanned)
+                m.apply(strategy: self.strategy)
+                self.groups = m.groups
+                self.isScanning = false
+            }
+            if Thread.isMainThread { applyResult() } else { DispatchQueue.main.async(execute: applyResult) }
+        }
+    }
+
+    private func rescan() {
+        startScan()
     }
 }
 
@@ -544,19 +590,26 @@ struct FFDedupCardSwiftUIView: View {
 /// 与旧 `FFMetricBadge` 的差别只有两处：① 材质由外层子卡统一（不再自铺 `.regularMaterial`，
 /// 避免在卡面磨砂上叠出第二层灰板）；② 数值统一走强调色 + 等宽数字，三块并排读数一致。
 struct FFMetricContent: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     let value: String
     let label: String
-    var tint: Color = Color(nsColor: FFAccent.current)
+    /// 可选显式色（保留给需要固定语义色的调用点）。nil = 跟随响应式强调色。
+    var explicitTint: Color? = nil
+
+    /// 属性初始化器里读不到实例属性，因此在 `body` 侧解析。
+    private var resolvedTint: Color { explicitTint ?? Color(nsColor: accentStore.color) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
                 .font(.system(size: 16, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(tint)
+                .foregroundStyle(resolvedTint)
                 .lineLimit(1)
             Text(label)
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }

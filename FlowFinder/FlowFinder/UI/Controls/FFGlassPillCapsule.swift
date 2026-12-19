@@ -120,7 +120,7 @@ final class FFGlassPillCapsule: NSView {
     }
 
     private func applyAppearance() {
-        backdrop.layer?.ff_applyContinuousCorner(Metrics.radius)
+        backdrop.layer?.ff_applyContinuousCorner(glassCornerRadius)
         let surface = Self.surfaceColor(for: effectiveAppearance)
         backdrop.layer?.backgroundColor = ffLayerColor(surface, in: effectiveAppearance)
         backdrop.layer?.borderWidth = 0.5
@@ -154,26 +154,21 @@ final class FFGlassPillCapsule: NSView {
 
     // MARK: - 内容
 
-    /// 追加一枚无底图标按钮（材质由本药丸统一提供）。
+    /// 追加一枚无底粗线性图标按钮（自带悬停圆底与按压缩放微交互）。
     @discardableResult
     func addIconButton(icon: FFIconName,
                        toolTip: String,
                        target: AnyObject?,
                        action: Selector) -> NSButton {
-        let button = NSButton()
-        button.isBordered = false
-        button.bezelStyle = .inline
-        button.setButtonType(.momentaryChange)
-        button.imagePosition = .imageOnly
-        button.image = FFIcon.template(icon, size: FFIcon.Metrics.toolbar)
+        let button = FFCapsuleIconButton(frame: .zero)
+        button.image = FFCardHeaderMetrics.Cluster.clusterIcon(icon)
         button.contentTintColor = .secondaryLabelColor
         button.toolTip = toolTip
         button.target = target
         button.action = action
-        button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 22),
-            button.heightAnchor.constraint(equalToConstant: 22),
+            button.widthAnchor.constraint(equalToConstant: 24),
+            button.heightAnchor.constraint(equalToConstant: 24),
         ])
         content.addArrangedSubview(button)
         return button
@@ -189,21 +184,115 @@ final class FFGlassPillCapsule: NSView {
         }
     }
 
-    /// 供测试：是否已挂原生玻璃。
-    var usesNativeGlassForTesting: Bool { glassView != nil }
+    /// 供测试：是否已挂原生玻璃（仅当启用玻璃壳时为 true）。
+    var usesNativeGlassForTesting: Bool { showsGlass && glassView != nil }
 
     /// 内层原生玻璃视图（`NSGlassEffectView`）。
-    ///
-    /// 卡头胶囊要交给既有断言「必须是原生 NSGlassEffectView」检查，而本类是为了
-    /// 统一降透明回退与投影才包一层；这里把真身透出去，测试口径与旧实现完全一致。
-    var nativeGlassForTesting: NSView? { glassView }
+    var nativeGlassForTesting: NSView? { showsGlass ? glassView : nil }
+
+    /// 是否显示液态玻璃壳与底座。
+    /// 卡片右上角按钮已按新需求移除液态玻璃壳、改为纯粗线性图标，置 `false` 可保留水平布局同时完全撤除玻璃。
+    var showsGlass: Bool = true {
+        didSet {
+            glassView?.isHidden = !showsGlass
+            backdrop.isHidden = !showsGlass || !showsBackdrop
+        }
+    }
 
     /// 是否绘制自己的承载面（不透明底座 + 描边）。
-    ///
-    /// 卡头胶囊坐落在**不透明卡头面**上，再垫一层半透白底会把卡头提亮一档；
-    /// 那里只需要原生玻璃 + 投影，因此置 false（与 Plan 07 的观感逐像素一致）。
     var showsBackdrop: Bool = true {
-        didSet { backdrop.isHidden = !showsBackdrop }
+        didSet { backdrop.isHidden = !showsGlass || !showsBackdrop }
     }
     var itemCountForTesting: Int { content.arrangedSubviews.count }
+}
+
+// MARK: - 卡头胶囊图标钮（统一悬停反馈）
+
+/// 卡在液态玻璃胶囊上的**无底**图标按钮。
+///
+/// 与 AppKit 默认 `NSButton` 的差异：
+/// 1. **接受首击**（`acceptsFirstMouse → true`）—— 悬停在胶囊上直接点下去就是按钮命中，
+///    不会因为窗口激活而丢失第一次点击。
+/// 2. **统一悬停/按压反馈** —— 悬停时背景显 9% labelColor alpha 圆底、
+///    按压时 15%，常态透明；与卡头操作簇、顶栏药丸的悬停语言一致。
+final class FFCapsuleIconButton: NSButton {
+
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isHovering = false { didSet { needsDisplay = true } }
+    private var isPressedNow = false { didSet { needsDisplay = true } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        isBordered = false
+        bezelStyle = .inline
+        setButtonType(.momentaryPushIn)
+        imagePosition = .imageOnly
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("FFCapsuleIconButton 不支持 IB 初始化") }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+        isPressedNow = false
+        applyPressTransform(pressed: false)
+    }
+    override func mouseDown(with event: NSEvent) {
+        isPressedNow = true
+        applyPressTransform(pressed: true)
+        super.mouseDown(with: event)
+        // AppKit 按钮在 super.mouseDown 内跑完内嵌 tracking loop 后即松手，此处确保弹回 1.0。
+        isPressedNow = false
+        applyPressTransform(pressed: false)
+    }
+    override func mouseUp(with event: NSEvent) {
+        isPressedNow = false
+        applyPressTransform(pressed: false)
+        super.mouseUp(with: event)
+    }
+
+    /// 微交互（Lucian UX/UI Prompt 触感按压）：以按钮中心为轴 0.90 轻压 → 1.0 顺滑回弹。
+    private func applyPressTransform(pressed: Bool) {
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(pressed ? 0.08 : 0.16)
+        CATransaction.setAnimationTimingFunction(
+            CAMediaTimingFunction(name: pressed ? .easeOut : .easeInEaseOut))
+        if pressed, bounds.width > 0, bounds.height > 0 {
+            let scale: CGFloat = 0.90
+            var t = CATransform3DMakeTranslation(bounds.midX * (1 - scale),
+                                                 bounds.midY * (1 - scale), 0)
+            t = CATransform3DScale(t, scale, scale, 1)
+            layer.transform = t
+        } else {
+            layer.transform = CATransform3DIdentity
+        }
+        CATransaction.commit()
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let inner = bounds.insetBy(dx: 2, dy: 2)
+        let radius = min(inner.width, inner.height) / 2
+        layer?.ff_applyContinuousCorner(radius)
+        layer?.backgroundColor = ffLayerColor(
+            NSColor.labelColor.withAlphaComponent(isPressedNow ? 0.15 : (isHovering ? 0.09 : 0.0)),
+            in: effectiveAppearance)
+    }
 }

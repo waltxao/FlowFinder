@@ -1872,6 +1872,7 @@ final class SmartFolderTests: XCTestCase {
     /// 控制级回归（I5）：设置智能文件夹状态后，大标题必须显示「名称 · 智能」；
     /// 旧实现按 `state.path.lastPathComponent` 会显示「报表.savedSearch」。
     /// 详情栏的当前目录必须是 `.savedSearch` 所在目录，而不是文件本身。
+    @MainActor
     func testControllerTitleHeaderUsesSmartFolderNameNotSavedSearch() throws {
         let controller = MainWindowController(startsWithSinglePane: true,
                                               showImmediately: false,
@@ -1899,8 +1900,11 @@ final class SmartFolderTests: XCTestCase {
             controller.titleHeader(for: .left)?.titleForTesting == "报表 · 智能"
         }, "大标题仍是路径式标题：\(controller.titleHeader(for: .left)?.titleForTesting ?? "nil")")
         XCTAssertFalse(controller.titleHeader(for: .left)?.titleForTesting.contains("savedSearch") ?? true)
-        XCTAssertEqual(controller.leftDetailsBarForTesting?.currentDirectoryPathForTesting,
-                       dir.standardizedFileURL.path)
+        // Wave 1：底坞读取的目录由窗口级 model 的载荷给出（不再有每面板一份的 bar）。
+        // 载荷里的目录必须是智能文件夹**所在目录**，而不是那个 `.savedSearch` 文件。
+        controller.refreshWindowDock()
+        let dockDirectory = controller.windowDockCoordinator.model.payload.directoryPath
+        XCTAssertEqual(dockDirectory, dir.standardizedFileURL.path)
     }
 
     private func writeExternalSavedSearch(rawQuery: String, to url: URL) throws {

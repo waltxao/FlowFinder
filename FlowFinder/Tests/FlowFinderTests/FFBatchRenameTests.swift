@@ -200,8 +200,11 @@ final class FFBatchRenameTests: XCTestCase {
         let controller = try present([try makeFile("a", "one.txt"),
                                       try makeFile("a", "two.txt")], pattern: "same")
         let window = try XCTUnwrap(controller.window)
-        XCTAssertTrue(window.contentView is NSHostingView<FFBatchRenameSwiftUIView>,
-                      "内容层必须是 SwiftUI 玻璃 Sheet，实测 \(String(describing: type(of: window.contentView)))")
+        // Plan 10C-R3 · D1：宿主类型收窄为「读持久盒子的视图」——
+        // 根视图仍是 `FFBatchRenameSwiftUIView`，只是外面多了一层 `FFHostingBoxView`，
+        // 于是刷新走 `@Published` 而不是重灌 `rootView`。断言口径随之对齐。
+        XCTAssertTrue(window.contentView is NSHostingView<FFHostingBoxView<FFBatchRenameSwiftUIView>>,
+                      "内容层必须是 SwiftUI 玻璃 Sheet（持久盒子宿主），实测 \(String(describing: type(of: window.contentView)))")
         XCTAssertTrue(controller.swiftUIStateForTesting.draft.pattern == "same",
                       "草稿必须与真实输入同步，实测 \(controller.swiftUIStateForTesting.draft.pattern)")
         XCTAssertEqual(controller.swiftUIStateForTesting.rows.count, 2,

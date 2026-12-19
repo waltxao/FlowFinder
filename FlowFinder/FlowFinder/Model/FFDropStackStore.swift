@@ -10,17 +10,63 @@ import Foundation
 
 /// 暂存篮里的一项（只记路径与显示名，不持有文件句柄）。
 public struct FFDropStackItem: Equatable, Hashable {
-    /// 绝对路径。
+    /// 稳定身份（撤销 / 列表 diff 用；路径会变，id 不变）。
+    public let id: UUID
+    /// 入栈时的绝对路径。
     public let path: String
     /// 显示名（取自路径末段，保留原名便于回滚后对账）。
     public let name: String
     /// 是否为目录；仅用于图标与「打包 ZIP」的可用性判定。
     public let isDirectory: Bool
+    /// **W5-3**：`fileReferenceURL`（追踪 inode）。
+    ///
+    /// 只存路径的旧做法在「文件被改名 / 同卷移动」后立刻失联：篮里那条记录指向一个
+    /// 不存在的路径，用户看到的是一个点了没反应的空壳。
+    ///
+    /// **实测限制**：`fileReferenceURL()` 在部分卷（如 `/tmp` 所在的 tmpfs 与某些网络卷）
+    /// 会**退化成纯路径**（返回 `file:///private/tmp/x` 而非 `file:///.file/id=...`）。
+    /// 因此本项另外保存 `inode`（`fileResourceIdentifier`），两条路一起走：
+    ///   · 引用 URL 有效 → 直接读它；
+    ///   · 引用退化 → 用 `inode` 在父目录里重新定位（覆盖改名）。
+    public let referenceURL: URL?
+    /// 文件系统 inode（`fileResourceIdentifier`）；用于引用退化时的兜底追踪。
+    public let inode: UInt64?
+    /// **W5-3**：原文件是否已不可达（被移动 / 删除 / 所在卷卸载）。
+    /// 保留条目灰显而非静默消失 —— 用户需要知道「我暂存过这个东西，现在没了」。
+    public let isMissing: Bool
 
-    public init(path: String, name: String? = nil, isDirectory: Bool = false) {
+    public init(path: String, name: String? = nil, isDirectory: Bool = false,
+                referenceURL: URL? = nil, inode: UInt64? = nil, isMissing: Bool = false) {
+        self.id = UUID()
         self.path = path
         self.name = name ?? (path as NSString).lastPathComponent
         self.isDirectory = isDirectory
+        // 默认就地生成 `fileReferenceURL`：APFS 上它是 inode 引用，改名可追踪。
+        // 非 APFS 卷（FAT / 部分网络卷）返回 nil，此时退化为纯路径追踪。
+        // `fileReferenceURL()` 是 NSURL 的 API（`URL` 结构体没有），因此走桥接。
+        // 它是**尽力而为**：tmpfs / 部分网络卷上会退化成纯路径，此时靠 `inode` 兜底。
+        self.referenceURL = referenceURL
+            ?? (URL(fileURLWithPath: path) as NSURL).fileReferenceURL()
+        // inode 用 `fileResourceIdentifier`（同卷 rename 后不变）。
+        self.inode = inode ?? FFDropStackItem.inodeOf(path: path)
+        self.isMissing = isMissing
+    }
+
+    /// 读 inode（同卷 rename 后不变；跨卷 / 删除后失效）。
+    static func inodeOf(path: String) -> UInt64? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return UInt64(st.st_ino)
+    }
+
+    /// 带新解析结果的副本（`resolveItems()` 用）。
+    func resolved(path newPath: String, isMissing missing: Bool) -> FFDropStackItem {
+        FFDropStackItem(path: newPath,
+                        name: name,
+                        isDirectory: isDirectory,
+                        referenceURL: referenceURL,
+                        inode: inode,
+                        isMissing: missing)
     }
 
     /// 与 `URL` 互转，便于拖拽来源直接入栈。
@@ -116,17 +162,92 @@ public final class FFDropStackStore {
         return add(contentsOf: mapped)
     }
 
+    /// **W5-3**：撤销注册（`⌘Z` 恢复暂存条目）。由宿主注入（每窗口一份 UndoManager）。
+    public var undoManager: UndoManager?
+
+    /// **W5-3**：按 `referenceURL` 解析出各项的当前真实路径，并标记失效项。
+    ///
+    /// 追踪语义：
+    ///   · `referenceURL` 能解析到现存文件 → 用新路径（覆盖改名 / 同卷移动）；
+    ///   · 解析失败或文件不存在 → 保留原路径并置 `isMissing = true`（灰显，不静默消失）。
+    ///
+    /// - Returns: 本次是否真的改动了 items（调用方据此决定要不要刷新 UI）。
+    @discardableResult
+    public func resolveItems() -> Bool {
+        var changed = false
+        var resolved: [FFDropStackItem] = []
+        resolved.reserveCapacity(items.count)
+        for item in items {
+            var newPath = item.path
+            var missing = true
+            if let reference = item.referenceURL {
+                // `fileReferenceURL` 解析：改名 / 同卷移动后仍能拿到**最新路径**。
+                // 判定标准就是「这个引用现在指向的文件还在不在」。
+                if FileManager.default.fileExists(atPath: reference.path) {
+                    newPath = reference.path
+                    missing = false
+                }
+            }
+            if missing, FileManager.default.fileExists(atPath: item.path) {
+                // 引用失效但原路径还在（跨卷移动后 inode 变了但路径碰巧没变）。
+                newPath = item.path
+                missing = false
+            }
+            // **inode 兜底**：`fileReferenceURL()` 在 tmpfs / 部分网络卷上会退化成纯路径，
+            // 此时改名后引用仍指向旧名。这里扫一遍父目录，找 inode 相同的那一项。
+            if missing, let inode = item.inode {
+                let parent = (item.path as NSString).deletingLastPathComponent
+                if let names = try? FileManager.default.contentsOfDirectory(atPath: parent) {
+                    for name in names {
+                        let candidate = (parent as NSString).appendingPathComponent(name)
+                        if FFDropStackItem.inodeOf(path: candidate) == inode {
+                            newPath = candidate
+                            missing = false
+                            break
+                        }
+                    }
+                }
+            }
+            if newPath != item.path || missing != item.isMissing { changed = true }
+            resolved.append(item.resolved(path: newPath, isMissing: missing))
+        }
+        if changed { items = resolved }
+        return changed
+    }
+
     /// 移除单项（右键「从暂存篮移除」）。
     @discardableResult
     public func remove(path: String) -> Bool {
-        let before = items.count
-        items.removeAll { $0.path == path }
-        return items.count != before
+        guard let index = items.firstIndex(where: { $0.path == path }) else { return false }
+        let removed = items[index]
+        items.remove(at: index)
+        // **W5-3**：注册撤销 —— `⌘Z` 把这一条放回原位置（而不是末尾）。
+        undoManager?.registerUndo(withTarget: self) { store in
+            store.insert(removed, at: index)
+        }
+        return true
+    }
+
+    /// 在指定下标插回（撤销用）。
+    func insert(_ item: FFDropStackItem, at index: Int) {
+        let clamped = max(0, min(items.count, index))
+        items.insert(item, at: clamped)
     }
 
     /// 清空（C-07 菜单「清空」；不碰磁盘文件）。
     public func clear() {
+        guard !items.isEmpty else { return }
+        let snapshot = items
         items.removeAll()
+        // **W5-3**：整批撤销。
+        undoManager?.registerUndo(withTarget: self) { store in
+            store.restore(snapshot)
+        }
+    }
+
+    /// 恢复整批（撤销用）。
+    func restore(_ snapshot: [FFDropStackItem]) {
+        items = snapshot
     }
 
     /// 全部迁入目标目录。

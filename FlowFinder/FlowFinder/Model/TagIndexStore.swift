@@ -54,7 +54,18 @@ final class TagIndexStore {
     /// `TagBridge.setTags` 成功后调用；空标签数组等于清空该路径的关系。
     func record(tags: [Tag], path: String) {
         let names = Set(tags.map { Self.normalize($0.name) }.filter { !$0.isEmpty })
-        queue.async { [weak self] in
+        // Wave 3（真实缺陷修复）：内存索引改为**同步可见**，只有落盘保持异步。
+        //
+        // 旧实现整段 `queue.async(qos: .utility)`。后果是可稳定复现的数据分裂：
+        // `TagService.setTags` 已返回 true（xattr 真的写进去了），但索引还没记住这条关系。
+        // 紧接着的 rename / delete 走 `collectPaths(forTagNamed:)` **读**索引，拿到空集，
+        // 于是 `mutateTag` 遍历 0 个文件 —— 文件上的标签名一个都没改，而标签库已经改了。
+        // 用户看到的是「库里叫 B、文件上还叫 A」，全程没有任何报错。
+        //
+        // 为什么这次不会再自锁：`record` 的调用方（`TagService.setTags` / `TagCountService`）
+        // 都不在本类的 `queue` 上；`replaceRelations` 只做字典增删（微秒级、无 I/O），
+        // 真正贵的 `writeToDisk()` 仍由 `scheduleFlush()` 防抖异步完成。
+        queue.sync { [weak self] in
             guard let self else { return }
             self.replaceRelations(path: path, with: names)
             self.scheduleFlush()
@@ -65,7 +76,10 @@ final class TagIndexStore {
     func add(tagName: String, path: String) {
         let name = Self.normalize(tagName)
         guard !name.isEmpty else { return }
-        queue.async { [weak self] in
+        // 与 `record` 同一口径：内存索引同步可见，只有落盘异步。
+        // 理由同 `record`：紧随其后的 `collectPaths` 若读不到刚写的关系，
+        // 就会静默遍历 0 个文件（改名 / 删除全部落空）。
+        queue.sync { [weak self] in
             guard let self else { return }
             self.tagsToPaths[name, default: []].insert(path)
             self.pathsToTags[path, default: []].insert(name)
@@ -116,6 +130,24 @@ final class TagIndexStore {
     /// 索引条目总数（诊断用）
     func entryCount() -> Int {
         queue.sync { pathsToTags.count }
+    }
+
+    /// 清空**内存索引**（测试隔离用）。
+    ///
+    /// 为什么必须提供：索引是进程内单例，跨用例累积。`FFTagPhase5Tests` 这类用例
+    /// 会在 `tearDown` 里删掉自己的临时目录与标签库，但索引里仍留着
+    /// 「/tmp/ff-tags-<uuid>/xxx.txt ↔ Alpha」这类**已不存在的路径**。
+    /// 后续用例用同名标签（`Alpha` / `Alpha` 这类固定名）时，
+    /// `collectPaths(forTagNamed:)` 会把那些死路径一并返回，
+    /// `mutateTag` 于是花时间在 `fileExists` 上逐个跳过 —— 表现就是
+    /// 「单跑 8/8 全绿、全量超时」。
+    ///
+    /// 只清内存，不碰磁盘上的 JSON（那由 `defaultURL` 独立管理）。
+    func clearInMemoryIndexForTesting() {
+        queue.sync {
+            tagsToPaths.removeAll()
+            pathsToTags.removeAll()
+        }
     }
 
     /// 立即落盘（退出前调用；平时靠防抖）
@@ -268,10 +300,21 @@ extension TagIndexStore {
         }
     }
 
+    /// P2-7：构造 mdfind 的 Spotlight 查询字符串。
+    ///
+    /// `mdfind` 是直接以 argv 接收查询（不经 shell），所以旧实现按 shell 习惯把单引号
+    /// 拼成 `'\''` 是错误转义 —— 它会把标签名拆成多段并制造非法查询，含单引号的标签
+    /// 永远查不到。Spotlight 查询语法自身支持双引号字符串：用双引号包裹标签名，并转义
+    /// 反斜杠与双引号即可安全承载单引号 / 双引号 / 反斜杠等任意字符。
+    static func mdfindTagQuery(forTagNamed name: String) -> String {
+        var escaped = name.replacingOccurrences(of: "\\", with: "\\\\")
+        escaped = escaped.replacingOccurrences(of: "\"", with: "\\\"")
+        return "kMDItemUserTags == \"\(escaped)\""
+    }
+
     /// 调用 `mdfind` 查询 Spotlight 标签索引。
-    /// 标签名里的单引号会破坏查询语法，按 shell 习惯转义为 `'\''`。
-    static func spotlightPaths(forTagNamed name: String) -> Set<String> {        let escaped = name.replacingOccurrences(of: "'", with: "'\\''")
-        let query = "kMDItemUserTags == '\(escaped)'"
+    static func spotlightPaths(forTagNamed name: String) -> Set<String> {
+        let query = Self.mdfindTagQuery(forTagNamed: name)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
         process.arguments = [query]
@@ -485,30 +528,61 @@ extension TagIndexStore {
     ///
     /// 匹配一律走 `TagIndexStore.normalize`：文件上可能有 `" Work "`、`"Work"`
     /// 这类同义变体，精确字符串比较会让它们残留在文件上。
+    /// 批量把某标签改名 / 换色 / 删除，作用到所有带该标签的文件。
+    ///
+    /// - Parameters:
+    ///   - oldName: 原标签名（规范化后匹配）。
+    ///   - newName: 新名；`nil` 表示删除该标签。
+    ///   - newColor: 新颜色 hex；`nil` 表示保持来源色，空串表示无色（Finder 索引 0）。
+    ///   - includeSpotlight: 是否并查 Spotlight 索引。
+    ///   - explicitPaths: **已知受影响路径**。传了就只用它，跳过索引查询。
+    ///     索引是「浏览过的目录」的缓存，天然可能还没覆盖用户刚操作的那个目录；
+    ///     调用方若已握有确切路径（批量重命名、测试夹具），直接给出比反查索引更准。
+    ///   - completion: 完成后回调（主线程）。
     static func mutateTag(oldName: String,
                           newName: String?,
                           newColor: String?,
                           includeSpotlight: Bool = true,
+                          explicitPaths: Set<String>? = nil,
                           completion: ((TagMutationSummary) -> Void)? = nil) {
+        // 已知路径直接走，不进索引查询 —— 避免「索引还没收录刚写的文件」这类竞态。
+        if let explicitPaths {
+            applyMutationToPaths(explicitPaths, oldName: oldName, newName: newName,
+                                 newColor: newColor, completion: completion)
+            return
+        }
         shared.collectPaths(forTagNamed: oldName, includeSpotlight: includeSpotlight) { paths in
-            DispatchQueue.global(qos: .userInitiated).async {
-                var changed = 0
-                var skipped: [String] = []
-                for path in paths.sorted() {
-                    guard FileManager.default.fileExists(atPath: path) else {
-                        skipped.append(path)
-                        continue
-                    }
-                    let existing = TagBridge.shared.getTags(path: path)
-                    guard let mutated = applyMutation(to: existing, oldName: oldName,
-                                                      newName: newName, newColor: newColor)
-                    else { continue }
-                    if TagBridge.shared.setTags(mutated, path: path) { changed += 1 }
+            applyMutationToPaths(paths, oldName: oldName, newName: newName,
+                                 newColor: newColor, completion: completion)
+        }
+    }
+
+    /// 实际执行：对给定路径集合逐条应用标签变换。
+    ///
+    /// 抽出来是为了让「索引反查」与「调用方直接给路径」两条入口共用**同一份**
+    /// 写盘逻辑 —— 否则两处各写一遍，改动时必然会漂移。
+    private static func applyMutationToPaths(_ paths: Set<String>,
+                                             oldName: String,
+                                             newName: String?,
+                                             newColor: String?,
+                                             completion: ((TagMutationSummary) -> Void)?) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var changed = 0
+            var skipped: [String] = []
+            for path in paths.sorted() {
+                guard FileManager.default.fileExists(atPath: path) else {
+                    skipped.append(path)
+                    continue
                 }
-                DispatchQueue.main.async {
-                    ffNotify(name: .fileTagsDidChange, object: nil)
-                    completion?(TagMutationSummary(changed: changed, skippedPaths: skipped.sorted()))
-                }
+                let existing = TagBridge.shared.getTags(path: path)
+                guard let mutated = applyMutation(to: existing, oldName: oldName,
+                                                  newName: newName, newColor: newColor)
+                else { continue }
+                if TagBridge.shared.setTags(mutated, path: path) { changed += 1 }
+            }
+            DispatchQueue.main.async {
+                ffNotify(name: .fileTagsDidChange, object: nil)
+                completion?(TagMutationSummary(changed: changed, skippedPaths: skipped.sorted()))
             }
         }
     }

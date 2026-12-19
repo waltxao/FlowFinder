@@ -70,7 +70,8 @@ final class FFReleaseGateV081Tests: XCTestCase {
         XCTAssertEqual(FFDeckLayoutMath.sidebarAutoCollapseWidth, 680, "侧栏自动折叠阈值")
         XCTAssertEqual(FFDeckLayoutMath.pillCompactWindowWidth, 860, "药丸缩回阈值")
         XCTAssertEqual(FFDeckLayoutMath.narrowListCardWidth, 520, "单卡紧凑列表阈值")
-        XCTAssertEqual(FFDeckLayoutMath.minCardWidth, 300, "单卡最小宽")
+        // Plan 10C-R2 · T2：300 → 380（三列元信息与卡头按钮不再互相挤爆）。
+        XCTAssertEqual(FFDeckLayoutMath.minCardWidth, 380, "单卡最小宽")
     }
 
     // MARK: - 3. Info.plist 用途声明

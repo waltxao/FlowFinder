@@ -14,6 +14,9 @@ import UniformTypeIdentifiers
 /// （支持拖入）、差异靠胶囊筛选，宽卡三栏镜像对照，底部一枚玻璃底坞收口动作。
 struct FFFolderSyncSwiftUIView: View {
 
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
+
     /// R08b：同步方向（只影响预演文案与后续执行计划，比对本身是双向的）。
     enum SyncDirection: String, CaseIterable, Identifiable {
         case leftToRight, bidirectional, rightToLeft
@@ -47,6 +50,26 @@ struct FFFolderSyncSwiftUIView: View {
         }
     }
 
+    /// Wave 1：窗口级底坞的单向载荷通道（由卡片宿主注入，卡片只写不读）。
+    var dockBox: FFDockPayloadBox?
+
+    /// Wave 1：差异统计上报（无差异时 `shouldReveal` 返回 false，底坞自动隐退）。
+    private var syncPayload: FFDockPayload {
+        var out = FFDockPayload()
+        guard let diff else { return out }
+        let visible = filtered(diff)
+        out.diffTotal = visible.count
+        for entry in visible {
+            switch entry.status {
+            case .leftOnly, .rightOnly: out.addedCount += 1
+            case .leftNewer, .rightNewer: out.overwrittenCount += 1
+            case .sizeOrTypeMismatch: out.conflictCount += 1
+            case .identical: break
+            }
+        }
+        return out
+    }
+
     /// R09（2026-12-07，Plan 05 收口轮）：卡片初值 —— 由宿主按「两侧面板当前目录」传入。
     ///
     /// 缺陷现场：`.folderSync` 卡挂上时左右槽恒为空串，正文停在「选两个文件夹后点『比对』」，
@@ -74,9 +97,12 @@ struct FFFolderSyncSwiftUIView: View {
 
     /// 显式 init：`@State` 是私有存储属性，memberwise 初始化器因此是私有的，
     /// 宿主与单测都拿不到带参版本 —— 必须自己给一个 internal 的。
-    init(initialLeftPath: String = "", initialRightPath: String = "") {
+    init(initialLeftPath: String = "",
+         initialRightPath: String = "",
+         dockBox: FFDockPayloadBox? = nil) {
         self.initialLeftPath = initialLeftPath
         self.initialRightPath = initialRightPath
+        self.dockBox = dockBox
     }
 
     var body: some View {
@@ -91,57 +117,17 @@ struct FFFolderSyncSwiftUIView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .bottom) {
-                FFCardGlassBottomDock {
-                    VStack(alignment: .leading, spacing: 1) {
-                        if let diff {
-                            Text("\(direction.title) · \(filtered(diff).count) / \(diff.entries.count) 项")
-                                .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-                        } else {
-                            Text("选两个文件夹后点「比对」")
-                                .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        Text(diff?.summary.summaryText ?? "比对只读：不修改、不移动任何文件")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                } trailing: {
-                    HStack(spacing: 6) {
-                        FFCardGlassCircleButton(systemName: direction.arrowSymbol,
-                                                tooltip: "当前方向：\(direction.title)",
-                                                isActive: true) {
-                            cycleDirection()
-                        }
-                        Button {
-                            compare()
-                        } label: {
-                            Text(isComparing ? "比对中…" : "开始比对")
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize()
-                                .padding(.horizontal, 13)
-                                .frame(height: 26)
-                                // B19（Plan 08 · M4）：禁用态不再「纯白字叠 45% 强调色」。
-                                // 旧组合在浅色下实测对比度约 1.2:1，主按钮文字几乎看不见。
-                                // 现在禁用态换浅灰底 + 次要文字（> 4.5:1），启用态才是强调色 + 纯白字。
-                                .foregroundStyle(buttonDisabled ? Color.secondary : Color.white)
-                                .background(Capsule(style: .continuous)
-                                                .fill(buttonDisabled
-                                                      ? Color.primary.opacity(0.08)
-                                                      : Color(nsColor: FFAccent.current)))
-                                .contentShape(Capsule(style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(buttonDisabled)
-                        .help("按当前方向与筛选做一次只读比对")
-                    }
-                }
+            // Wave 1（SSOT 第 2 节·第 4 卡）：**卡内常驻 `FFCardGlassBottomDock` 已删除**。
+            //
+            // 旧实现把方向切换 + 比对按钮永久钉在卡底一条玻璃底坞里，与全局底坞双轨分裂；
+            // 而且它活在卡片圆角裁切层内，玻璃折射与投影被切平成硬直线（0 差异时还灰着占底）。
+            // 现在卡片专注双目录槽 / 方向分段 / 三栏镜像表，能力与差异统计上报给窗口级底坞：
+            // 无差异时底坞整体隐退，检出差异才浮现「+N 新增 / ~M 覆盖 / !K 冲突 + 执行同步」。
+            .modifier(FFDockPayloadReporter(box: dockBox, payload: syncPayload))
+            .onAppear {
+                seedPathsIfNeeded()
+                installDockActions()
             }
-            // R09 收口轮：初值取自两侧面板的当前目录，首帧自动比对一次（只一次）。
-            .onAppear { seedPathsIfNeeded() }
         }
     }
 
@@ -151,7 +137,11 @@ struct FFFolderSyncSwiftUIView: View {
     private func seedPathsIfNeeded() {
         guard !didAutoCompare else { return }
         if leftPath.isEmpty, !initialLeftPath.isEmpty { leftPath = initialLeftPath }
-        if rightPath.isEmpty, !initialRightPath.isEmpty { rightPath = initialRightPath }
+        // P0-5：左右两槽绝不默认填成同一个目录（那会让自动比对被守卫拦下、空态卡死）；
+        // 右侧初值与左侧相同时留空，让用户明确选择另一个目录。
+        if rightPath.isEmpty, !initialRightPath.isEmpty, initialRightPath != leftPath {
+            rightPath = initialRightPath
+        }
         guard Self.autoCompareOnAppear,
               !leftPath.isEmpty, !rightPath.isEmpty,
               leftPath != rightPath else { return }
@@ -167,6 +157,7 @@ struct FFFolderSyncSwiftUIView: View {
                 FFCardGlassSegmentedControl(items: SyncDirection.allCases,
                                             title: { $0.title },
                                             selection: $direction)
+                // 仅在真正执行比对时显示转圈；空闲态（含 diff == nil 空态）绝不显示 ProgressView。
                 if isComparing { ProgressView().controlSize(.small) }
                 Spacer(minLength: 8)
                 if let errorText {
@@ -175,6 +166,16 @@ struct FFFolderSyncSwiftUIView: View {
                         .foregroundStyle(.red)
                         .lineLimit(2)
                 }
+                startCompareButton
+            }
+            // P0-5：底坞在 diff == nil 时隐退，卡内必须有常驻、清晰可见的主操作按钮。
+            // 缺目录 / 两槽相同 / 比对中：按钮置灰，并用一行短提示说明原因。
+            if let hint = compareDisabledHint {
+                Text(hint)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("folderSync.compareHint")
             }
             // Plan 09.4 · P1-4：窄卡（< 440pt）左右目录选择器改**上下双行**。
             //
@@ -187,7 +188,7 @@ struct FFFolderSyncSwiftUIView: View {
                     pathSlot(title: "左侧目录", path: $leftPath) { pick(isLeft: true) }
                     Image(systemName: direction.arrowSymbol)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(nsColor: FFAccent.current))
+                        .foregroundStyle(Color(nsColor: accentStore.color))
                     pathSlot(title: "右侧目录", path: $rightPath) { pick(isLeft: false) }
                 }
                 VStack(spacing: 8) {
@@ -195,7 +196,7 @@ struct FFFolderSyncSwiftUIView: View {
                     HStack(spacing: 6) {
                         Image(systemName: direction.arrowSymbol)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(nsColor: FFAccent.current))
+                            .foregroundStyle(Color(nsColor: accentStore.color))
                             .rotationEffect(.degrees(90))
                         pathSlot(title: "右侧目录", path: $rightPath) { pick(isLeft: false) }
                     }
@@ -224,13 +225,13 @@ struct FFFolderSyncSwiftUIView: View {
         FFCardGlassSubcard {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 // Plan 09.4 · P1-4：路径文本与「选择」钮之间补足 8pt 净间距
                 // （旧 6pt 在等宽 10.5 字体下读作「粘在一起」）。
                 HStack(spacing: 8) {
                     Image(systemName: "folder")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                     TextField("选择或拖入文件夹", text: path)
                         .textFieldStyle(.plain)
@@ -254,6 +255,36 @@ struct FFFolderSyncSwiftUIView: View {
         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
             acceptFolderDrop(providers, into: path)
         }
+    }
+
+    /// P0-5：常驻主操作按钮「开始比对」。点击直接走现有 compare()（后台比对 + 代次防重入）。
+    private var startCompareButton: some View {
+        Button(action: { compare() }) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("开始比对")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
+        .foregroundStyle(buttonDisabled ? Color.secondary : Color.primary)
+        .disabled(buttonDisabled)
+        .help(compareDisabledHint ?? "比较左右两个文件夹的差异（只读，不修改任何文件）")
+        .accessibilityIdentifier("folderSync.startCompare")
+    }
+
+    /// 按钮置灰时的简短原因；可用时不显示提示。
+    private var compareDisabledHint: String? {
+        if leftPath.isEmpty || rightPath.isEmpty { return "请选择两个不同的文件夹后再开始比对" }
+        if leftPath == rightPath { return "左右目录相同，请选择两个不同的文件夹" }
+        return nil
     }
 
     private func cycleDirection() {
@@ -290,13 +321,13 @@ struct FFFolderSyncSwiftUIView: View {
         VStack(spacing: 10) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             Text("选左右两个文件夹后点「开始比对」，也可以把文件夹直接拖到上面的区域。")
-                .font(.system(size: 12))
+                .font(.system(size: 12.5, weight: .medium))
                 .multilineTextAlignment(.center)
             Text("比对只读：不修改、不移动任何文件。")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
@@ -309,16 +340,16 @@ struct FFFolderSyncSwiftUIView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(shortName(leftPath))
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("同步")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 64)
                 Text(shortName(rightPath))
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -335,7 +366,7 @@ struct FFFolderSyncSwiftUIView: View {
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(statusColor(entry.status))
                                 Text(statusText(entry.status))
-                                    .font(.system(size: 8.5))
+                                    .font(.system(size: 10))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .fixedSize()
@@ -359,7 +390,7 @@ struct FFFolderSyncSwiftUIView: View {
         let size = isLeft ? entry.leftSize : entry.rightSize
         HStack(spacing: 5) {
             Image(systemName: exists ? "doc" : "minus")
-                .font(.system(size: 9.5))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(exists ? Color.secondary : Color.secondary.opacity(0.4))
             Text(exists ? entry.relativePath : "—")
                 .font(.system(size: 10.5, design: .monospaced))
@@ -369,8 +400,8 @@ struct FFFolderSyncSwiftUIView: View {
             Spacer(minLength: 4)
             if let size {
                 Text(FFDedupCardModel.byteText(size))
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
                     .fixedSize()
             }
         }
@@ -385,7 +416,7 @@ struct FFFolderSyncSwiftUIView: View {
                 ForEach(filtered(diff), id: \.relativePath) { entry in
                     HStack(spacing: 8) {
                         Text(statusText(entry.status))
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(.system(size: 10.5, weight: .medium))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
                             .background(Capsule().fill(statusColor(entry.status).opacity(0.18)))
@@ -398,8 +429,8 @@ struct FFFolderSyncSwiftUIView: View {
                         Spacer(minLength: 8)
                         if let size = entry.leftSize ?? entry.rightSize {
                             Text(FFDedupCardModel.byteText(size))
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(.tertiary)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -468,7 +499,60 @@ struct FFFolderSyncSwiftUIView: View {
     /// generation 做代次防重入（连点两次只认最后一次）。
     /// B19：主按钮是否处于「不可用」外观（缺目录或正在比对）。
     private var buttonDisabled: Bool {
-        leftPath.isEmpty || rightPath.isEmpty || isComparing
+        leftPath.isEmpty || rightPath.isEmpty || leftPath == rightPath || isComparing
+    }
+
+    /// Wave 2 · W2-A3：把底坞的「预演 / 执行同步」接到卡片自己的真实动作上。
+    ///
+    /// 「预演」= 重新跑一次只读比对（拿最新目录状态刷新 +N/~M/!K 三个数）。
+    /// 「执行同步」= 真的按当前方向写盘 —— Wave 1 这里是 `refreshWindowDock()`，
+    /// 按下去界面刷一下、文件一个没动，属于最坏的假动作。
+    private func installDockActions() {
+        guard let dockBox else { return }
+        dockBox.onSyncCompare = { compare() }
+        dockBox.onSyncExecute = { executeSync() }
+    }
+
+    /// 按当前方向真正执行同步（后台线程写盘，主线程收尾）。
+    private func executeSync() {
+        guard let diff, !leftPath.isEmpty, !rightPath.isEmpty, !isComparing else { return }
+        isComparing = true
+        errorText = nil
+        let left = leftPath
+        let right = rightPath
+        let dir: FFFolderSyncService.SyncDirection = {
+            switch direction {
+            case .leftToRight: return .leftToRight
+            case .rightToLeft: return .rightToLeft
+            case .bidirectional: return .bidirectional
+            }
+        }()
+        compareGeneration &+= 1
+        let generation = compareGeneration
+        Task.detached(priority: .userInitiated) {
+            let result = FFFolderSyncService.execute(diff, left: left, right: right, direction: dir)
+            // 写完之后必须重比对一次，否则底坞上的 +N/~M/!K 还是写盘前的旧数字。
+            let refreshed = try? FFFolderSyncService.diff(left: left, right: right)
+            await MainActor.run {
+                guard generation == compareGeneration else { return }
+                isComparing = false
+                // 注意 `if let refreshed` 会遮蔽外层的 `diff` 状态 ——
+                // 赋值必须写 `self.diff`，否则编译器读成「给 let 常量赋值」。
+                if let refreshed {
+                    self.diff = refreshed
+                }
+                if result.failures.isEmpty {
+                    errorText = result.applied > 0
+                        ? nil
+                        : "没有可执行的条目（跳过 \(result.skipped) 项）"
+                } else {
+                    let head = result.failures.prefix(3)
+                        .map { "\($0.path)：\($0.message)" }
+                        .joined(separator: "；")
+                    errorText = "同步完成 \(result.applied) 项，失败 \(result.failures.count) 项 — \(head)"
+                }
+            }
+        }
     }
 
     private func compare() {

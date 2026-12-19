@@ -156,27 +156,37 @@ final class FFSettingsPolishTests: XCTestCase {
     /// 弹窗实体背景取的是 `windowBackgroundColor.cgColor` 一次性快照——
     /// 深色模式下按 Aqua 解析成白色（实测：连接服务器弹窗白底，
     /// 而字段与浅灰标签按深色解析，标签在白底上直接隐形）。
+    /// 弹窗底壳必须跟随外观（**Wave 4B 语义重写**）。
+    ///
+    /// 旧断言测的是「实体背景的 `windowBackgroundColor` 快照在浅/深色下亮度不同」。
+    /// Wave 4B 把弹窗底壳整体换成原生液态玻璃（`NSVisualEffectView(.hudWindow)`），
+    /// 窗口本身是透明的、不再有 `windowBackgroundColor` 那个 layer 背景 ——
+    /// 于是「取 `container.layer.backgroundColor` 算亮度」这条路径在新架构下恒为 nil。
+    ///
+    /// 它的**原意**（避免 F11-2 那类「按 Aqua 解析成白色、深色字段隐形」的事故）仍然重要，
+    /// 所以按新架构重写成等价断言：底壳必须是**跟随外观的材质视图**，而不是实心色快照。
     func testModalSheetBackgroundFollowsAppearance() throws {
-        func brightness(_ name: NSAppearance.Name) -> CGFloat {
-            let sheet = FFModalSheet(title: "测试",
+        // **Wave 4C 重写**：换皮旧壳（`FFGlassSheetPanel`）已物理删除，
+        // 现在 L2 工作表的唯一 AppKit 宿主是 `FFGlassSheetHost`。
+        let sheet = FFGlassSheetHost(title: "测试",
                                      bodyView: NSView(),
-                                     primaryButton: ("确定", .default),
+                                     primaryButton: (title: "确定", isDestructive: false),
                                      secondaryButton: "取消",
                                      primaryAction: {})
-            defer { sheet.close() }
-            guard let container = sheet.contentView, container.wantsLayer else { return -1 }
-            container.appearance = NSAppearance(named: name)
-            container.updateLayer()
-            let color = NSColor(cgColor: container.layer?.backgroundColor ?? NSColor.clear.cgColor)
-                .flatMap { $0.usingColorSpace(.deviceRGB) }
-            guard let rgb = color else { return -1 }
-            return rgb.redComponent * 0.299 + rgb.greenComponent * 0.587 + rgb.blueComponent * 0.114
-        }
+        defer { sheet.close() }
 
-        let light = brightness(.aqua)
-        let dark = brightness(.darkAqua)
-        XCTAssertGreaterThan(light, 0.7, "浅色下弹窗应是浅灰底，实测 \(light)")
-        XCTAssertLessThan(dark, 0.4, "深色下弹窗必须跟着变深，实测 \(dark)")
+        // ① 窗口必须透明 —— 玻璃材质的前提。
+        XCTAssertFalse(sheet.isOpaque, "玻璃底壳窗口必须透明，否则材质被实心色盖掉")
+
+        // ② 内容容器必须是材质视图，而不是一次性色快照。
+        let container = try XCTUnwrap(sheet.contentView as? NSVisualEffectView,
+                                      "底壳必须是 NSVisualEffectView（跟随外观），不能退回实心色视图")
+        XCTAssertEqual(container.material, NSVisualEffectView.Material.hudWindow,
+                       "统一 .hudWindow 材质族")
+        XCTAssertEqual(container.blendingMode, NSVisualEffectView.BlendingMode.behindWindow,
+                       "必须透到窗口后方，才会随桌面与外观变化")
+        XCTAssertEqual(container.layer?.cornerCurve, .continuous,
+                       "20pt 连续曲率圆角（与 FFGlassSheet 同规格）")
     }
 
     /// 空态图标语义：Wi-Fi 斜杠表示「无网络」，这里要说的是「没有已连接的服务器」。

@@ -97,6 +97,12 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
     private var tagPillContainer: NSStackView!
     /// Wave3 Task 1: Drop 目标高亮描边层（拖拽悬停文件夹 item 时显示，命中穿透）
     private let dropBorderView = FFDropHighlightBorderView()
+    /// 02 终局：原生格悬停高亮（单层 CALayer + 单一 tracking area）。
+    private let hoverHighlightLayer = CALayer()
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isPointerHovered = false {
+        didSet { updateHoverHighlight() }
+    }
 
     /// 标签移除回调（tagName, path），由 FileGridView 设置
     var onRemoveTag: ((String, String) -> Void)?
@@ -134,11 +140,9 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
                 currentPath = nil
                 // 修复 Bug 2：图标生成尺寸使用 thumbnailMaxEdge（显示约束），避免 48pt 源图被拉伸到 88pt 导致模糊
                 let iconSize = max(thumbnailMaxEdge, 16)
-                // 2026-10-19 #11b：标准位置目录优先用语义色合成图标，
-                // 未命中走 NSWorkspace 图标缓存
-                if let spec = FFStandardLocationIcon.spec(forPath: entry.path) {
-                    setThumbnail(FFStandardLocationIcon.makeIcon(spec: spec, side: iconSize))
-                } else if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: entry.path, pointSize: iconSize) {
+                // Wave 2 · W2-B1（遵守图标 SSOT）：目录正文区一律用 Finder 真实文件夹图标。
+                // 着色线性图标只属于侧栏个人收藏，混进正文区会让「桌面」读起来像侧栏条目。
+                if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: entry.path, pointSize: iconSize) {
                     setThumbnail(cached)
                 } else {
                     setThumbnail(FFIcon.image(.folder, size: iconSize, color: .secondaryLabelColor))
@@ -408,6 +412,37 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         thumbHeightConstraint.isActive = true
 
         self.view = view
+        wantsLayerHoverSetup(on: view)
+    }
+
+    private func wantsLayerHoverSetup(on view: NSView) {
+        view.wantsLayer = true
+        view.layer?.insertSublayer(hoverHighlightLayer, at: 0)
+        hoverHighlightLayer.isHidden = true
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.inVisibleRect, .activeInActiveApp,
+                                            .mouseEnteredAndExited, .mouseMoved],
+                                  owner: self, userInfo: nil)
+        view.addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isPointerHovered = true }
+    override func mouseMoved(with event: NSEvent) { isPointerHovered = true }
+    override func mouseExited(with event: NSEvent) { isPointerHovered = false }
+
+    private func updateHoverHighlight() {
+        guard isViewLoaded else { return }
+        let actions = ScopedCAActionDisabler()
+        defer { actions.commit() }
+        let bounds = view.bounds
+        hoverHighlightLayer.frame = NSRect(x: 4, y: 2,
+                                           width: max(0, bounds.width - 8),
+                                           height: max(0, bounds.height - 4))
+        hoverHighlightLayer.ff_applyContinuousCorner(10)
+        hoverHighlightLayer.backgroundColor = ffLayerColor(NSColor.labelColor.withAlphaComponent(0.05),
+                                                          in: view.effectiveAppearance)
+        hoverHighlightLayer.isHidden = !isPointerHovered || isSelected
     }
 
     // MARK: - 文件名胶囊宽度（2026-10-19 #11）
@@ -415,6 +450,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
     override func viewDidLayout() {
         super.viewDidLayout()
         updateNameCapsuleWidth()
+        updateHoverHighlight()
     }
 
     /// 按文件名实测宽度更新胶囊宽度。
@@ -448,6 +484,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
             // 任务 F10-9: 访达风格实心蓝半透明选中（v0.6.6）
             // alpha 0.15->0.25 增强可见性（问题10），圆角 6->8 与访达网格一致
             applyVisualState()
+            updateHoverHighlight()
         }
     }
 
@@ -469,6 +506,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         nameCapsuleView.layer?.backgroundColor = selectionFill
 
         dropBorderView.isHighlighted = isDropTarget
+        hoverHighlightLayer.isHidden = !isPointerHovered || isSelected
         applyLabelColor()
     }
 
@@ -641,6 +679,54 @@ private final class FFGridSectionHeaderView: NSView {
     }
 }
 
+// MARK: - DraggingGridFlowLayout（B4-3）
+
+/// 防止 AppKit 在过渡/隐藏帧的无效宽度上求解 item 尺寸并刷屏
+/// "The behavior of the UICollectionViewFlowLayout is not defined"。
+///
+/// 可用宽度 = collectionView.bounds.width − sectionInset 左右 − 滚动宿主 contentInsets 左右；
+/// 容不下一个 item（+0.5pt 余量）时不调用 `super.prepare()`、不产出 item 属性。
+/// 宽度恢复后 NSCollectionView 会再次触发 prepare，正常网格布局与拖拽全不受影响。
+final class DraggingGridFlowLayout: NSCollectionViewFlowLayout {
+    /// 当前是否具备可安全求解 item 宽度的几何（过渡/隐藏帧可能 bounds、visibleRect、clip 之一为 0）。
+    var hasValidItemWidth: Bool {
+        guard let cv = collectionView else { return false }
+        let insets = cv.enclosingScrollView?.contentInsets ?? NSEdgeInsets()
+        // 实测：卡片压缩动画中 cv.bounds.width=165 时，
+        // 滚动裁剪区 / visibleRect 可能只有 34pt。AppKit 按实际可见宽度判定，
+        // 只看 bounds 仍会刷警告 —— 三者取最小才是有效宽度。
+        let clipWidth = cv.enclosingScrollView?.contentView.bounds.width ?? cv.bounds.width
+        let effectiveWidth = min(cv.bounds.width, cv.visibleRect.width, clipWidth)
+        let available = effectiveWidth - sectionInset.left - sectionInset.right
+            - insets.left - insets.right
+        return effectiveWidth > 1 && available >= itemSize.width + 0.5
+    }
+
+    override func prepare() {
+        guard hasValidItemWidth else { return }
+        super.prepare()
+    }
+
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
+        guard hasValidItemWidth else { return [] }
+        return super.layoutAttributesForElements(in: rect)
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        guard hasValidItemWidth else { return nil }
+        return super.layoutAttributesForItem(at: indexPath)
+    }
+}
+
+/// 过渡帧（宽度不足/ visibleRect=0）期间顶替 FlowLayout 的空布局：
+/// 不参与 NSCollectionViewFlowLayout 的 item 宽度求解，因而 AppKit 不会进入未定义行为并刷警告。
+private final class DraggingPlaceholderLayout: NSCollectionViewLayout {
+    override var collectionViewContentSize: NSSize { .zero }
+    override func prepare() {}
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] { [] }
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? { nil }
+}
+
 // MARK: - DraggingCollectionView
 
 /// 自定义 NSCollectionView 子类：覆盖拖拽源操作掩码，支持同卷移动/跨卷复制
@@ -655,6 +741,10 @@ class DraggingCollectionView: NSCollectionView {
     var onEnterKey: (() -> Void)?
     /// Del 键触发删除（移到废纸篓，访达语义）
     var onDeleteKey: (() -> Void)?
+    /// 左键按下时激活所在面板（覆盖空白处与已选中项的单击）。
+    var onMouseDown: (() -> Void)?
+    /// 双击网格项时回传命中的 IndexPath（NSCollectionViewDelegate 无 doubleClickItemAt 协议方法）。
+    var onDoubleClickItemAt: ((IndexPath) -> Void)?
 
     /// 修复网格视图空格预览不可用：NSCollectionView 默认 acceptsFirstResponder=false，
     /// 点击网格项不成为 firstResponder——performKeyEquivalent 只沿 responder chain 分发，
@@ -662,16 +752,65 @@ class DraggingCollectionView: NSCollectionView {
     /// 设为 true 后点击网格项即成为 firstResponder，空格事件沿链到达本视图被拦截。
     override var acceptsFirstResponder: Bool { true }
 
+    /// B4-3：正常网格用的 FlowLayout 强引用；几何无效时临时换成占位布局，恢复后切回。
+    var preferredGridLayout: NSCollectionViewLayout?
+    private var isPlaceholderGridLayoutActive = false
+
+    private func synchronizeGridLayoutForCurrentGeometry() {
+        guard let preferred = preferredGridLayout as? DraggingGridFlowLayout else { return }
+        let valid = preferred.hasValidItemWidth
+        if valid {
+            if isPlaceholderGridLayoutActive {
+                isPlaceholderGridLayoutActive = false
+                collectionViewLayout = preferred
+            }
+        } else if !isPlaceholderGridLayoutActive {
+            isPlaceholderGridLayoutActive = true
+            collectionViewLayout = DraggingPlaceholderLayout()
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        synchronizeGridLayoutForCurrentGeometry()
+    }
+
+    override func setBoundsSize(_ newSize: NSSize) {
+        super.setBoundsSize(newSize)
+        synchronizeGridLayoutForCurrentGeometry()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        synchronizeGridLayoutForCurrentGeometry()
+    }
+
+    /// B4-3：过渡帧（可见宽为 0 / 小于一个 item+inset）绝不进入 NSCollectionViewFlowLayout
+    /// 的布局求解；宽度恢复后再由原 FlowLayout 正常排布。
+    override func layout() {
+        synchronizeGridLayoutForCurrentGeometry()
+        guard collectionViewLayout is DraggingGridFlowLayout else { return }
+        if bounds.width <= 1 || bounds.height <= 1 || visibleRect.width <= 1 { return }
+        super.layout()
+    }
+
     /// 点击网格项时显式转移 firstResponder 到本视图（acceptsFirstResponder 只允许，
     /// NSCollectionView 点击默认不自动抢焦点——不转移则空格/Enter 事件沿旧链分发无效）
     /// F06 真缺陷修复：旧实现在 `super.mouseDown` **之后**才抢 firstResponder，
     /// 首次点击的选中/拖拽会话已按旧焦点处理。改为先抢焦点（编辑中的 NSTextView 例外），
     /// 再交给 super —— 单次点击即完成焦点转移与选中，且不打断拖拽会话。
     override func mouseDown(with event: NSEvent) {
+        onMouseDown?()
         if !(window?.firstResponder is NSTextView) {
             window?.makeFirstResponder(self)
         }
         super.mouseDown(with: event)
+        if event.clickCount == 2 {
+            let point = convert(event.locationInWindow, from: nil)
+            if let indexPath = indexPathForItem(at: point) {
+                onDoubleClickItemAt?(indexPath)
+            }
+        }
     }
 
     override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -758,6 +897,8 @@ public class FileGridView: NSView, FFRegionAware {
     public override var mouseDownCanMoveWindow: Bool { false }
     private var collectionView: NSCollectionView!
     private var scrollView: NSScrollView!
+    /// Wave 2 · W2-A6：底部 Scroll Edge 柔和过渡（完全穿透的纯视觉遮罩）。
+    private let scrollEdgeFade = FFScrollEdgeFadeView(frame: .zero)
     /// B2：滚动偏移回调（驱动单栏大标题收起/恢复）。
     var onVerticalScrollOffset: ((CGFloat) -> Void)?
     /// E00：见 FileListView 同名属性的说明（最大偏移用于区分橡皮筋）。
@@ -817,14 +958,30 @@ public class FileGridView: NSView, FFRegionAware {
     /// 网格滚到底时最后一行图标不应被详情栏盖住，故在滚动内容底部预留浮层等高空白。
     /// v0.8.1 Task 2.2：终端抽屉开合状态（与 FileListView 同一维度）。
     private(set) var dockTerminalOpen = false
+    /// P2-9：终端抽屉当前高度（拖拽调高后变化；默认契约 136pt）。
+    private(set) var dockTerminalHeight: CGFloat = FFDockLayoutContract.terminalDrawerHeight
     private(set) var dockBarHeight: CGFloat = 0
 
     /// v0.8.1 Task 2.2：唯一避让入口——高度走 FFDockLayoutContract 契约真源。
-    func applyDockBottomAvoidance(barHeight: CGFloat, terminalOpen: Bool) {
+
+    /// Wave 2 · W2-A6：内容是否真的超出可视区（决定底部渐隐该不该出现）。
+    ///
+    /// 判据取「文档高度 > 可视高度」。不能只看 `dockBarHeight > 0`：
+    /// 空目录或只有两三行时列表根本没得滚，这时在底部压一条渐隐，
+    /// 读起来像「下面还有内容被挡住了」。
+    var hasScrollableOverflow: Bool {
+        guard let sv = scrollView, let doc = sv.documentView else { return false }
+        return doc.frame.height > sv.contentView.bounds.height + 1
+    }
+    func applyDockBottomAvoidance(barHeight: CGFloat,
+                                  terminalOpen: Bool,
+                                  terminalHeight: CGFloat = FFDockLayoutContract.terminalDrawerHeight) {
         dockBarHeight = barHeight
         dockTerminalOpen = terminalOpen
+        dockTerminalHeight = terminalHeight
         let inset = FFDockLayoutContract.bottomOverlayInset(barHeight: barHeight,
-                                                            terminalOpen: terminalOpen)
+                                                            terminalOpen: terminalOpen,
+                                                            terminalHeight: terminalHeight)
         guard let sv = scrollView else { return }
         // 修复 D-01 C：滚动条轨道也在详情栏上缘结束
         sv.scrollerInsets = NSEdgeInsets(top: sv.scrollerInsets.top,
@@ -839,15 +996,19 @@ public class FileGridView: NSView, FFRegionAware {
             bottom: inset,
             right: sv.contentInsets.right
         )
+        // Wave 2 · W2-A6：把「底坞避让高度 + 内容是否溢出」交给底部渐隐层。
+        scrollEdgeFade.update(dockBarHeight: dockBarHeight, hasOverflow: hasScrollableOverflow)
     }
     /// 终端抽屉开合：沿用当前栏高重算避让（184 / 312 两档由此进入）。
     func setDockTerminalOpen(_ open: Bool) {
-        applyDockBottomAvoidance(barHeight: dockBarHeight, terminalOpen: open)
+        applyDockBottomAvoidance(barHeight: dockBarHeight, terminalOpen: open,
+                                 terminalHeight: dockTerminalHeight)
     }
 
     /// 兼容入口：只给栏高，终端状态沿用当前值。
     func setBottomOverlayInset(_ height: CGFloat) {
-        applyDockBottomAvoidance(barHeight: height, terminalOpen: dockTerminalOpen)
+        applyDockBottomAvoidance(barHeight: height, terminalOpen: dockTerminalOpen,
+                                 terminalHeight: dockTerminalHeight)
     }
     var scrollerBottomInsetForTesting: CGFloat { scrollView?.scrollerInsets.bottom ?? 0 }
     /// v0.8.1 Task 2.2：内容避让测试钩子（与 FileListView 同名同语义）。
@@ -1103,10 +1264,14 @@ public class FileGridView: NSView, FFRegionAware {
         // 任务 F10-8: 改用 NSCollectionViewFlowLayout 以支持分组 section header（补充视图）。
         // NSCollectionViewGridLayout 不支持补充视图，无法渲染分组标题。
         // FlowLayout 横向排列填满一行后换行，与网格视觉效果一致，且支持 headerReferenceSize。
-        let layout = NSCollectionViewFlowLayout()
+        let layout = DraggingGridFlowLayout()
         // Wave4 Task 4: itemSize 由图标大小状态驱动（2026-10-19 #8：默认 112×124，范围 80–200）
-        // 修复 Bug 2：高度统一为 gridIconSize + 12（与 applyGridIconSize 一致）
-        layout.itemSize = NSSize(width: gridIconSize, height: gridIconSize + 12)
+        // Wave 4C · W4C-9 #8：行高 **+12 → +30**。
+        //
+        // +12 只够画一格图标，文件名行里 `p` / `_` / `g` 的下伸部分（descender）
+        // 会被格子底边直接切平 —— 真机上「jpg」「png」的下半截永远少一块。
+        // +30 给出「图标 + 两行标题（含下伸）」的完整呼吸空间。
+        layout.itemSize = NSSize(width: gridIconSize, height: gridIconSize + 30)
         layout.minimumInteritemSpacing = FFMainWindowMetrics.Grid.spacing
         layout.minimumLineSpacing = FFMainWindowMetrics.Grid.spacing
         layout.sectionInset = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
@@ -1114,6 +1279,7 @@ public class FileGridView: NSView, FFRegionAware {
         layout.headerReferenceSize = NSSize(width: 0, height: 24)
 
         collectionView = DraggingCollectionView()
+        (collectionView as? DraggingCollectionView)?.preferredGridLayout = layout
         // 任务 T5: QuickLook 空格键修复（网格视图）。collectionView 是 first responder 时空格被
         // NSCollectionView 消耗，不会冒泡到 FileGridView.keyDown → 在 DraggingCollectionView 拦截转发。
         // side 动态取 self.getSide()（identifier 由 MainWindowController 在 init 之后设置）。
@@ -1131,6 +1297,15 @@ public class FileGridView: NSView, FFRegionAware {
         (collectionView as? DraggingCollectionView)?.onDeleteKey = { [weak self] in
             FFDebug.log("DraggingCollectionView.onDeleteKey 触发")
             self?.actionsController.deleteSelected(nil)
+        }
+        (collectionView as? DraggingCollectionView)?.onMouseDown = { [weak self] in
+            self?.onActivatePane?()
+        }
+        (collectionView as? DraggingCollectionView)?.onDoubleClickItemAt = { [weak self] indexPath in
+            guard let self else { return }
+            let flatIdx = self.flatIndex(for: indexPath)
+            guard flatIdx >= 0, flatIdx < self.displayEntries.count else { return }
+            self.onDoubleClick?(self.displayEntries[flatIdx])
         }
         // Wave4 Task 4: ⌘+滚轮 / 捏合缩放网格图标（回调由 DraggingCollectionView 在事件
         // responder 链第一环拦截后转发，见该类注释）
@@ -1169,7 +1344,28 @@ public class FileGridView: NSView, FFRegionAware {
                                 withIdentifier: NSUserInterfaceItemIdentifier("GridSectionHeader"))
 
         scrollView.documentView = collectionView
+
+        // Wave 2 · W2-A6：底部 Scroll Edge 渐隐。
+        //
+        // 挂在 scrollView 之上、底坞之下，`hitTest` 恒 nil 完全穿透，
+        // 只在「有底坞避让 + 内容真的溢出」时显形（见 update(dockBarHeight:hasOverflow:)）。
+        // **W8-6（P0）**：渐隐层必须挂在 `scrollView` **之上**（z 序）。
+        //
+        // 旧实现先 `addSubview(scrollEdgeFade)`（第 1194 行）再 `addSubview(scrollView)`
+        // （第 1201 行）—— 后加的在更上层，于是渐隐层被滚动视图整个盖住，
+        // 用户永远看不到那条柔和过渡带（真机上表现为「底部内容硬切在卡片边沿」）。
+        // 现在先加 scrollView、后加 fade，并用 `positioned` 重排一次确保顺序稳定。
+        scrollEdgeFade.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scrollEdgeFade)
+        NSLayoutConstraint.activate([
+            scrollEdgeFade.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollEdgeFade.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollEdgeFade.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scrollEdgeFade.heightAnchor.constraint(equalToConstant: FFScrollEdgeFadeView.fadeHeight),
+        ])
         addSubview(scrollView)
+        // **W8-6**：把渐隐层提到 scrollView 之上（先加 scrollView、再定位 fade）。
+        addSubview(scrollEdgeFade, positioned: .above, relativeTo: scrollView)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: topAnchor),
@@ -1180,6 +1376,9 @@ public class FileGridView: NSView, FFRegionAware {
 
         // 任务 T12: 状态浮层叠加在 scrollView 之上（独立叠加层，不参与网格布局）
         stateOverlayView.translatesAutoresizingMaskIntoConstraints = false
+        stateOverlayView.onCreateFolder = { [weak self] in
+            self?.actionsController.createDirectory(nil)
+        }
         addSubview(stateOverlayView)
         NSLayoutConstraint.activate([
             stateOverlayView.topAnchor.constraint(equalTo: topAnchor),
@@ -1346,12 +1545,12 @@ public class FileGridView: NSView, FFRegionAware {
     }
 
     private func showError(error: Error) {
-        let alert = NSAlert()
-        alert.messageText = "错误"
-        alert.informativeText = error.localizedDescription
-        alert.alertStyle = .critical
-        alert.addButton(withTitle: "好")
-        if let window = window { alert.beginSheetModal(for: window) { _ in } }
+        // Wave 4A · W4A-2.2：列表/网格的错误都是**单次操作失败**，
+        // 用户要的是「知道失败了、原因是什么」，而不是被一个模态挡住不能继续选文件。
+        FFGlassToast.show(kind: .error,
+                                        title: "操作失败",
+                                        message: error.localizedDescription,
+                                        scope: .window)
     }
 
     // MARK: - Keyboard（委托给 actionsController）
@@ -1521,7 +1720,9 @@ public class FileGridView: NSView, FFRegionAware {
             Defaults[.gridIconSize] = Double(clamped)
         }
         if let layout = collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout {
-            layout.itemSize = NSSize(width: clamped, height: clamped + 12)
+            // W4C-9 #8：与上面 `layout.itemSize` 同一口径（+30），否则调完图标大小后
+            // 行高又回到「切掉 p/g 下伸」的旧值 —— 两处必须同源。
+            layout.itemSize = NSSize(width: clamped, height: clamped + 30)
             layout.invalidateLayout()
         }
         // 可见 item 按新最长边重建缩略图约束（prepareForReuse 取消逻辑不受影响）

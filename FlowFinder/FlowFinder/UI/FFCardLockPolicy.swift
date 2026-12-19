@@ -30,10 +30,11 @@ enum FFCardLockAction: Equatable {
 }
 
 enum FFCardLockPolicy {
-    /// 锁位上限：可见栏数 - 1（单栏恒为 0）。
-    static func maxLocks(visibleCount: Int) -> Int {
-        max(0, visibleCount - 1)
-    }
+    /// 单图钉语义：无论窗口/长廊有多少张卡，最多只有 1 个固定钉位。
+    static let maxPinnedCount: Int = 1
+
+    /// 兼容旧调用：固定返回单钉上限。
+    static func maxLocks(visibleCount: Int) -> Int { maxPinnedCount }
 
     /// 判定某张卡此刻该给出哪个锁定动作。
     ///
@@ -42,12 +43,11 @@ enum FFCardLockPolicy {
     ///   - lockedCount: 当前锁卡数。
     ///   - visibleCount: 当前可见栏数。
     static func action(index: Int, lockedCount: Int, visibleCount: Int) -> FFCardLockAction {
-        guard visibleCount > 1, index >= 0 else { return .none }
+        _ = visibleCount
+        guard index >= 0 else { return .none }
         if index < lockedCount { return .unlock }
-        if lockedCount < maxLocks(visibleCount: visibleCount) { return .lockToLeft }
-        if visibleCount == 2, lockedCount == 1 { return .toggleReplace }
-        if visibleCount >= 3, lockedCount >= 2 { return .replaceLockedSlot }
-        return .none
+        if lockedCount < maxPinnedCount { return .lockToLeft }
+        return .toggleReplace
     }
 
     /// 视口外未锁卡的循环左旋（计划 §N03 第 3 条）。
@@ -68,8 +68,8 @@ enum FFCardLockPolicy {
 
     /// 锁定：把目标卡移到锁区末尾并让锁卡数 +1。返回新的锁卡数。
     static func applyLock<T>(_ cards: inout [T], index: Int, lockedCount: Int, visibleCount: Int) -> Int {
-        let cap = maxLocks(visibleCount: visibleCount)
-        guard lockedCount < cap, cards.indices.contains(index), index >= lockedCount else {
+        _ = visibleCount
+        guard lockedCount < maxPinnedCount, cards.indices.contains(index), index >= lockedCount else {
             return lockedCount
         }
         let card = cards.remove(at: index)
@@ -91,8 +91,9 @@ enum FFCardLockPolicy {
     /// 用「与目标锁位交换」实现：被换下来的锁卡落到原来那张未锁卡的位置，
     /// 卡片总数与锁卡数都不变，也不会把别的锁卡挤走。
     static func applyReplace<T>(_ cards: inout [T], slot: Int, index: Int, lockedCount: Int) {
-        guard slot >= 0, slot < lockedCount, cards.indices.contains(index), index != slot else { return }
-        cards.swapAt(slot, index)
+        _ = slot
+        guard lockedCount >= 1, cards.indices.contains(index), index != 0 else { return }
+        cards.swapAt(0, index)
     }
 
     /// N04 Stage 5：⌥⇧←/→ 键盘重排的落点判定。
@@ -113,6 +114,7 @@ enum FFCardLockPolicy {
     /// 数组不需要动：锁区长度缩短后，原本第 2 号锁位的卡自然落在「未锁区首部」，
     /// 正是计划要求的语义（三栏双锁降双栏 → 保留 1 号锁，2 号回未锁区首部）。
     static func clampLockedCount(_ lockedCount: Int, visibleCount: Int) -> Int {
-        max(0, min(lockedCount, maxLocks(visibleCount: visibleCount)))
+        _ = visibleCount
+        return max(0, min(lockedCount, maxPinnedCount))
     }
 }

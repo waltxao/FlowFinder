@@ -9,6 +9,10 @@ public final class DuplicateScanBridge {
 
     private let ffiQueue = DispatchQueue(label: "com.flowfinder.dedup", qos: .userInitiated)
 
+    /// 保护 currentScanHandlePtr 的发布、取消时解引用与摘除，避免 cancelScan() 与
+    /// 后台任务结束时的 deallocate() 竞态导致 Use-After-Free（P0-1）。
+    private let handleLock = NSLock()
+
     private init() {}
 
     /// Scan for duplicate files under a path
@@ -44,12 +48,18 @@ public final class DuplicateScanBridge {
 
             // Rust 在扫描开始前把本次扫描的句柄写入 outHandle，主线程的
             // cancelScan() 借它调用 ff_cancel_scan_by_id 只取消这一次扫描。
-            // 写入是单字对齐写，跨线程读在 macOS 上是良性竞态，不会撕裂。
+            // 句柄箱的发布 / 取消解引用 / 摘除全部在 handleLock 下进行；
+            // 内存只在本任务持锁摘除（槽位置 nil）并解锁后才 deallocate，
+            // 因此 cancelScan() 不可能再解引用已释放的指针（P0-1）。
             let handlePtr = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
             handlePtr.initialize(to: 0)
+            self.handleLock.lock()
             self.currentScanHandlePtr = handlePtr
+            self.handleLock.unlock()
             defer {
+                self.handleLock.lock()
                 self.currentScanHandlePtr = nil
+                self.handleLock.unlock()
                 handlePtr.deallocate()
             }
 
@@ -75,6 +85,9 @@ public final class DuplicateScanBridge {
     /// Cancel the ongoing scan by its per-scan handle (falls back to the
     /// legacy whole-API cancel when the handle is not yet registered).
     public func cancelScan() {
+        // 必须持锁读取并解引用：后台任务摘除槽位并释放内存也要先拿这把锁。
+        handleLock.lock()
+        defer { handleLock.unlock() }
         if let handlePtr = currentScanHandlePtr, handlePtr.pointee != 0 {
             ff_cancel_scan_by_id(handlePtr.pointee)
         } else {
@@ -82,6 +95,7 @@ public final class DuplicateScanBridge {
         }
     }
 
+    /// 仅在持有 handleLock 时访问（读、写、解引用、置 nil）。
     private var currentScanHandlePtr: UnsafeMutablePointer<UInt64>?
 
     private func getLastError() -> String {
@@ -102,6 +116,10 @@ public final class SearchBridge {
     public static let shared = SearchBridge()
 
     private let ffiQueue = DispatchQueue(label: "com.flowfinder.search", qos: .userInitiated)
+
+    /// 保护 currentSearchHandlePtr 的发布、取消时解引用与摘除，避免 cancelSearch() 与
+    /// 后台任务结束时的 deallocate() 竞态导致 Use-After-Free（P0-1）。
+    private let handleLock = NSLock()
 
     private init() {}
 
@@ -130,11 +148,17 @@ public final class SearchBridge {
             // Same per-search handle box as the scan bridge: Rust writes the
             // handle before the walk starts so cancelSearch() can cancel only
             // this search via ff_cancel_search_by_id.
+            // 发布 / 取消解引用 / 摘除全部在 handleLock 下进行；摘除并解锁后才
+            // deallocate，保证 cancelSearch() 不会解引用已释放的指针（P0-1）。
             let handlePtr = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
             handlePtr.initialize(to: 0)
+            self.handleLock.lock()
             self.currentSearchHandlePtr = handlePtr
+            self.handleLock.unlock()
             defer {
+                self.handleLock.lock()
                 self.currentSearchHandlePtr = nil
+                self.handleLock.unlock()
                 handlePtr.deallocate()
             }
 
@@ -161,11 +185,15 @@ public final class SearchBridge {
 
     /// Cancel the ongoing search by its per-search handle.
     public func cancelSearch() {
+        // 必须持锁读取并解引用：后台任务摘除槽位并释放内存也要先拿这把锁。
+        handleLock.lock()
+        defer { handleLock.unlock() }
         if let handlePtr = currentSearchHandlePtr, handlePtr.pointee != 0 {
             ff_cancel_search_by_id(handlePtr.pointee)
         }
     }
 
+    /// 仅在持有 handleLock 时访问（读、写、解引用、置 nil）。
     private var currentSearchHandlePtr: UnsafeMutablePointer<UInt64>?
 
     private func getLastError() -> String {

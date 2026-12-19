@@ -314,9 +314,14 @@ final class FFSidebarRevealHost: NSView {
 /// 并监听 `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` 即时重绘。
 final class FFWindowCanvasGradientView: NSView {
     /// 浅色遮盖力。
-    static let lightAlpha: CGFloat = 0.42
+    ///
+    /// Plan 10B-Fix · T1：正常态**彻底撤掉**这层闷灰遮罩（0.0）。
+    /// 旧值 0.42 / 0.52 把 `.hudWindow` 磨砂整个闷死在色罩下面，实测窗口看不出任何
+    /// behind-window 折射，与设计稿「高透磨砂」相差一个量级。现在色罩只作为
+    /// 「降低透明度」时的实底回退存在（`resolvedAlpha` 在 reduceTransparency 时返回 1.0）。
+    static let lightAlpha: CGFloat = 0.0
     /// 深色遮盖力。
-    static let darkAlpha: CGFloat = 0.52
+    static let darkAlpha: CGFloat = 0.0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -438,9 +443,11 @@ public class MainWindowController: NSWindowController {
         guard !isAdjustingPaneMode, !isAnimatingPaneMode,
               let window, let main = mainSplitView else { return }
         if isSidebarVisible, let preferred = sidebarWidthPreference, !main.isDragging {
-            window.contentView?.layoutSubtreeIfNeeded()
-            main.setPosition(preferred, ofDividerAt: 0)
-            window.contentView?.layoutSubtreeIfNeeded()
+            // R2：移除每像素两次整窗同步 layout；仅在侧栏实际宽度偏离偏好时更新分隔条一次。
+            let currentSidebarWidth = main.arrangedSubviews.first?.frame.width ?? 0
+            if abs(currentSidebarWidth - preferred) > 0.5 {
+                main.setPosition(preferred, ofDividerAt: 0)
+            }
         }
         applyProportionalPaneWidths()
     }
@@ -512,7 +519,37 @@ public class MainWindowController: NSWindowController {
     static var isRunningTests: Bool {
         ProcessInfo.processInfo.environment["FF_TESTING"] == "1"
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
             || NSClassFromString("XCTestCase") != nil
+    }
+
+    /// **W9-0.2**：离屏测试固定坐标 —— 远超所有多显示器虚拟桌面范围，杜绝任何像素闪入屏幕。
+    static let offscreenTestOrigin = NSPoint(x: -16000, y: -16000)
+
+    /// **W9-0.2**：全仓**唯一**的窗口展示入口。
+    ///
+    /// 严禁再裸调 `showWindow(nil)` / `makeKeyAndOrderFront(nil)` / `orderFront(nil)`：
+    /// `NSWindowController.showWindow(nil)` 内部会自动 `orderFront`，只替换 `makeKeyAndOrderFront`
+    /// 仍会弹窗（AppKit 陷阱，W9-0 的核心教训）。
+    ///
+    /// - Parameters:
+    ///   - window: 目标窗口。
+    ///   - makeVisibleOffscreen: 默认 `false`（测试期保持 ordered-out、`isVisible == false`，仅离屏布局）；
+    ///     仅当调用方语义强依赖 `isVisible == true`（`applicationShouldHandleReopen`、`sendEvent` 探针、
+    ///     `miniaturize` 前置）时传 `true`，此时在 `(-16000, -16000)` 以 `alphaValue = 0` + `orderBack(nil)` 静默建窗。
+    static func presentWindowRespectingTestMode(_ window: NSWindow,
+                                                makeVisibleOffscreen: Bool = false) {
+        if isRunningTests {
+            window.setFrameOrigin(offscreenTestOrigin)
+            window.contentView?.layoutSubtreeIfNeeded()
+            if makeVisibleOffscreen {
+                window.alphaValue = 0
+                window.ignoresMouseEvents = true
+                window.orderBack(nil)
+            }
+            return
+        }
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// 2026-10-21：窗口内唯一活动面板真值（点击/Tab/⌘1/⌘2/侧栏/菜单都写它）。
@@ -551,7 +588,7 @@ public class MainWindowController: NSWindowController {
     ///
     /// 为什么要缓存：`updatePaneUI(slot:)` 被每一次 `$state` 发射调用（选中 / 排序 /
     /// 加载中都会发），而 `FFGlobalTopBar.setContextDescriptor` 每次都要重建两棵
-    /// SwiftUI 玻璃簇（`hosting.rootView = …` + `needsLayout`）。签名没变还重建，
+    /// SwiftUI 玻璃簇（hosting.rootView 赋值 + `needsLayout`）。签名没变还重建，
     /// 等于每敲一次方向键就抖一帧。这里只在真的变化（或显式 force）时才下发。
     var lastTopBarContextSignature: String?
 
@@ -569,13 +606,13 @@ public class MainWindowController: NSWindowController {
     /// B1：每侧的内容宿主（文件 UI ↔ 工具标签页）。
     var leftContentHost: FFPaneContentHostView!
     var rightContentHost: FFPaneContentHostView!
-    var leftGlassShell: FFGlassShell?
-    var rightGlassShell: FFGlassShell?
-    var leftToolsHost: NSView!
+
+
+
     /// v0.8.1 Task 4.3：内嵌终端抽屉（左右各一只，共享同一份开合状态）。
     var leftTerminalDrawer: FFTerminalDrawerView!
     var rightTerminalDrawer: FFTerminalDrawerView!
-    var rightToolsHost: NSView!
+
     var leftTitleHeader: FFPaneTitleHeaderView!
     var rightTitleHeader: FFPaneTitleHeaderView!
     var leftTitleHeaderHeight: NSLayoutConstraint!
@@ -605,15 +642,54 @@ public class MainWindowController: NSWindowController {
         set { for (side, value) in newValue { cardHeaderStatePathsBySlot[side == .left ? 0 : 1] = value } }
     }
     /// #3：当前是否单窗口模式（持久化到 single_pane_mode）
+    /// Wave 3 · W3-1.1：窗口级唯一状态真源。
+    ///
+    /// 只在这里持有；写入点全部收在 `MainWindowController+WindowState.swift`，
+    /// 视图与协调器一律只读。
+    let windowState = FFWindowState()
+
+    /// Wave 4A · W4A-1.2：把本窗口的状态登记为「当前可写入 activeDialog 的那一个」。
+    ///
+    /// 由 `FFGlassDialogPresenter` 在弹窗开合时写入 `activeDialog`（模态态的唯一真源）。
+    /// 多窗口时后登记者生效 —— 与「同一时刻只有前台窗口能弹模态」的语义一致。
+    private func registerWindowStateForDialogs() {
+        FFWindowStateRegistry.shared.register(windowState, for: window)
+    }
+
+    /// W4B-0.1：全窗唯一的窗口级弹窗 / Toast 叠加宿主。
+    ///
+    /// 用 `FFPassThroughHostingView` 而不是裸 `NSHostingView`：
+    /// 后者会吃掉整块区域的鼠标事件，没有弹窗时整个窗口都点不动。
+    lazy var windowDialogOverlay: FFPassThroughHostingView<FFWindowDialogOverlayView> = {
+        let view = FFWindowDialogOverlayView(presenter: .shared, toastManager: .shared)
+        let hosting = FFPassThroughHostingView(rootView: view)
+        // W4C-2：按真实状态判定是否吞掉点击（空闲时 100% 穿透）。
+        let topBarHeight = FFTopBarMetrics.height
+        hosting.shouldInterceptHitTest = { [weak hosting] point in
+            guard let hosting else { return false }
+            return FFWindowDialogOverlayView.shouldIntercept(
+                point: point,
+                hostBounds: hosting.bounds,
+                topBarHeight: topBarHeight,
+                presenter: .shared,
+                toastManager: .shared)
+        }
+        return hosting
+    }()
+
     var isSinglePaneMode = false
     /// 批次 1 B1-07：SMB 断线/重连的底部提示
     var smbStatusToast: NSView?
     var smbStatusLabel: NSTextField?
     var smbStatusHideWork: DispatchWorkItem?
-    /// B3 Task 8：规则运行提示（已按规则更新 N 项 · 撤销），6 秒自动消失。
-    var tagRuleToast: FFTagRuleToast?
+    /// B3 Task 8（Wave 4A · W4A-2.1 改造）：规则运行提示的**状态位**。
+    ///
+    /// 视图本体已整体退役 —— 旧的 `FFTagRuleToast` 是一条 34pt 实心块，
+    /// 钉在卡片**顶部** 12pt 处，正好压在标题与面包屑上。
+    /// 现在提示由 `FFGlassToastManager` 以液态玻璃胶囊呈现（卡片级、锚在底坞上方 12pt）。
+    /// 这里只留「这次运行是哪一次」这一个 id，供撤销回调对上号；
+    /// 倒计时与隐藏全部交给 manager 的队列，本类不再自己管 `DispatchWorkItem`。
     var tagRuleToastRunID: UUID?
-    var tagRuleToastHideWork: DispatchWorkItem?
     /// B3 Task 9：超限提示在可撤销 toast 显示期间排队，避免顶掉撤销入口。
     var skipNoticeGate = TagRuleSkipNoticeGate()
     var pendingSkipToastSide: PaneSide?
@@ -637,6 +713,36 @@ public class MainWindowController: NSWindowController {
     /// v0.8.1 Task 1.2：无限卡片流舞台（平面阴影分层堆叠）。
     /// 默认隐藏：卡片内容接管在 Task 1.3 / Phase 2 逐步完成，先保证既有面板零回归。
     let cardDeck = FFCardDeckStageController()
+    /// 02 终局：单帧脏标记合批器（Chromium BeginMainFrame 式统一提交出口）。
+    var _stageCommitCoalescer: FFStageCommitCoalescer?
+    var stageCommitCoalescer: FFStageCommitCoalescer {
+        if let existing = _stageCommitCoalescer { return existing }
+        let created = FFStageCommitCoalescer { [weak self] flag in
+            self?.performStageCommit(flag)
+        }
+        _stageCommitCoalescer = created
+        return created
+    }
+    /// 新建/替换卡的同步入口内部用它把重复级联重定向为一次合批提交。
+    var stageCommitBatchingDepth: Int = 0
+    var isStageCommitBatching: Bool { stageCommitBatchingDepth > 0 }
+    /// 正在执行一次合批提交（`.deckTakeover` / `.pillRail` 等阶段）。
+    /// 这段时间内的轨道回调必须闭嘴 —— 换绑由 `.deckTakeover` 统一做一次，
+    /// 回调再换一次就变成「单次 + 两轮换绑」级联。
+    var isPerformingStageCommit = false
+    /// 测试专用：强制走生产异步合批观察者，绕过测试宿主的同步 flush 捷径。
+    var forcesAsyncStageCommitForTesting = false
+    /// 新建卡在合批提交末尾显式聚焦（生产/测试同一条异步提交链）。
+    var pendingNewCardFocusIDs: [UUID] = []
+    /// 02 终局：容器换绑快照节流（同一 cardID ≥1.0s 或内容标脏才抓图）。
+    var snapshotCaptureGate = FFSnapshotCaptureGate()
+    var snapshotCaptureHandlerForTesting: ((NSView, UUID, String?) -> Void)?
+    var snapshotCaptureCountForTesting: Int = 0
+    var snapshotThrottleSkipsForTesting: Int = 0
+    var handOffPaneContainersCountForTesting: Int = 0
+    /// P1-11：因槽位 PaneViewModel 仍在异步加载而**推迟换绑**的容器槽位。
+    /// 加载完成后 `updatePaneUI(slot:)` 会重试 `handOffPaneContainers()`，成功换绑即移除。
+    var deferredHandoffSlots: Set<Int> = []
     /// B03（Plan 08 · M4）：侧栏右沿的独立调宽把手（见安装处注释）。
     private(set) var sidebarResizeHandle: FFSidebarResizeHandle?
     /// 总览浮层（右上角 ⊞ / ⌘⇧E）。
@@ -680,6 +786,32 @@ public class MainWindowController: NSWindowController {
     var overviewEntriesProviderForTesting: ((PaneSide) -> [FileEntry])?
 
     var deckOrderOverride: [UUID] = []
+    /// **W8-1**：统一线性卡片轨道（唯一真源）。
+    ///
+    /// 与 `deckOrderOverride` 并存是过渡措施：后者是旧的「顺序覆写表」，
+    /// 新代码一律读 `trackStore.cards`；两者在 `syncDeckCards()` 里对齐，
+    /// 逐步把消费方迁到 `trackStore` 后即可删除 `deckOrderOverride`。
+    lazy var trackStore = FFDeckTrackStore()
+    /// **W8-3.2**：60 秒降栏恢复记忆（注入时钟，单测可瞬时验证）。
+    var demotionMemory = FFColumnDemotionMemory()
+    /// **W9-3.3**：9 秒到期结算的延迟任务（可取消）。
+    var demotionFinalizeWork: DispatchWorkItem?
+    /// **W9-4.2**：`applyCardFocus` 重入守卫（防止中途多次布局掐死滑窗动画）。
+    var isApplyingCardFocus = false
+    /// 02 专项：离轨预览期间被临时隐藏/摘出舞台的原始卡（由窗口统一调度三方同步）。
+    var linkedDetachPreviewCardID: UUID?
+    /// 离轨预览期间接替显示的相邻真卡。
+    var linkedDetachPreviewFallbackID: UUID?
+    /// **W9-3.3**：降到 1 栏时被挂起的锁卡（恢复栏数时归还）。
+    var suspendedPinnedCardIDs: [UUID] = []
+    /// 用户意图栏数（读写 `Defaults[.deckTargetColumns]`）。
+    var targetColumns: Int {
+        get { max(1, min(4, Defaults[.deckTargetColumns])) }
+        set { Defaults[.deckTargetColumns] = max(1, min(4, newValue)) }
+    }
+    /// **W6-0A.1**：预览卡打开前的状态快照（按 previewCardID 索引，支持多预览卡）。
+    var previewOriginSnapshots: [UUID: FFPreviewOriginSnapshot] = [:]
+    // 图 A（2026-12-18）：常驻右侧预览栏已下线，只保留空格浮窗与双击预览卡两条路径。
     /// D04：本窗口是否由「卡片拖出 / 拆窗入口」派生出来的单栏窗。
     /// 只有它会主动探测「是否被拖进别的窗口的吸附命中区」并请求并入。
     var isDetachedWindow = false
@@ -690,6 +822,15 @@ public class MainWindowController: NSWindowController {
     /// v0.8.1 卡片流接管：左右操作区容器在「舞台卡片内容区 / 原包裹视图」之间搬移的记账。
     var leftDeckHandoff = FFDeckContentHandoff()
     var rightDeckHandoff = FFDeckContentHandoff()
+    /// Wave 1：底坞已上提到窗口顶层唯一宿主（`FFWindowDockOverlayHost`）。
+    /// 旧 `FFDockOverlayRelocation`（跨层搬家黑客）与 `-16/+16` 负边距外扩**已删除**。
+    lazy var windowDockCoordinator = FFWindowDockCoordinator(controller: self)
+    /// Plan 10C · T2：`activatePane(slot:)` 的防重入闸。
+    ///
+    /// `applyCardFocus` 会经 `selectTab` → 列表重载 → 再次 `onActivatePane`；没有这道闸时
+    /// 第二次进入会与第一次的视口重排互相踩（真机表现为点击列表后视口抖动、滚动位置跳回顶部）。
+    var isApplyingPaneFocus = false
+
     /// M01A（2026-12-02 轨道逻辑治本第三步）：每个物理容器当前绑定的**标签 ID**。
     /// 旧实现把容器死绑到「该侧活动标签」，同侧两张文件卡同时进视口时第二张永远空壳。
     /// 现在容器按「可见槽位里的第 1 / 第 2 张文件卡」动态复用，这里记录当前绑的是谁，
@@ -709,10 +850,15 @@ public class MainWindowController: NSWindowController {
     // 委托靠 slotIndex(for:) 按实例反查，见 MainWindowController+PaneSlots.swift。
     let thirdPaneViewModel = PaneViewModel()
     var thirdPaneContainer: NSView!
+    /// **W8-1.2**：第 4 槽容器（**按需懒创建** —— 只有 `targetColumns == 4` 时才建）。
+    ///
+    /// 旧架构只有 3 个物理容器，第 4 栏时 `paneContainer(slot: 3)` 会 `default:` 落回
+    /// 第三槽 —— 两张卡共用同一个容器，正文当场串台。这里给它一个独立容器。
+    var fourthPaneContainer: NSView?
     var thirdPaneWrapper: NSView!
     var thirdContentHost: FFPaneContentHostView!
-    var thirdGlassShell: FFGlassShell?
-    var thirdToolsHost: NSView!
+
+
     var thirdTerminalDrawer: FFTerminalDrawerView!
     var thirdTitleHeader: FFPaneTitleHeaderView!
     var thirdTitleHeaderHeight: NSLayoutConstraint!
@@ -720,11 +866,28 @@ public class MainWindowController: NSWindowController {
     var thirdBreadcrumbBar: BreadcrumbBar!
     var thirdFileListView: FileListView!
     var thirdFileGridView: FileGridView!
-    var thirdDetailsBar: ExpandableDetailsBar!
-    var thirdDetailsBarBottomConstraint: NSLayoutConstraint!
-    var thirdToolsModule: FFToolsModuleCoordinator?
+
+
     var thirdTabsStore: PaneTabsStore?
     var thirdDeckHandoff = FFDeckContentHandoff()
+
+    // MARK: - **W9-1.3** 第 4 槽（4 栏）独立容器属性
+    //
+    // 与 `third*` 组**完全独立**：旧实现让第 4 槽复用第三槽的同名属性，
+    // 建第 4 槽时会覆盖第三槽引用 → 4 栏下第三/第四张卡正文串台。
+    lazy var fourthPaneViewModel = PaneViewModel()
+    var fourthContentHost: FFPaneContentHostView!
+    var fourthTerminalDrawer: FFTerminalDrawerView!
+    var fourthTitleHeader: FFPaneTitleHeaderView!
+    var fourthTitleHeaderHeight: NSLayoutConstraint!
+    var fourthPaneToolbar: PaneToolbar!
+    var fourthBreadcrumbBar: BreadcrumbBar!
+    var fourthFileListView: FileListView!
+    var fourthFileGridView: FileGridView!
+    var fourthDeckHandoff = FFDeckContentHandoff()
+    var fourthTabsStore: PaneTabsStore?
+    var fourthPaneWrapper: NSView?
+
     /// 活动面板是否落在第三槽。与 `activePane` 互斥，读写统一走 `activePaneSlot`。
     var thirdPaneActive = false
 
@@ -744,6 +907,8 @@ public class MainWindowController: NSWindowController {
     var titleScrollOffsetsBySlot: [Int: CGFloat] = [:]
     var boundTabIDsBySlot: [Int: UUID] = [:]
     var terminalOpenBySlot: [Int: Bool] = [:]
+    /// P2-9：各槽位终端抽屉的高度约束（拖拽把手回调时更新 constant 并联动避让/底坞偏移）。
+    var terminalDrawerHeightConstraints: [Int: NSLayoutConstraint] = [:]
     /// 卡头双态状态机与它的认领卡 / 认领目录（三槽同构，不再有 side 版）。
     var cardHeaderScrollStatesBySlot: [Int: FFCardHeaderScrollState] = [:]
     var cardHeaderStateOwnersBySlot: [Int: UUID] = [:]
@@ -756,12 +921,14 @@ public class MainWindowController: NSWindowController {
     /// P0：舞台左沿的两条互斥约束（侧栏可见 → 跟侧栏右沿 +10；侧栏折叠 → 距容器 +12）。
     var deckLeadingToSidebar: NSLayoutConstraint?
     var deckLeadingToContainer: NSLayoutConstraint?
+    /// 02 终局：侧栏宽度显式约束（由 FFWindowLayoutEngine 统一驱动）。
+    var sidebarWidthConstraint: NSLayoutConstraint?
     /// 顶栏高度两个真源：FFInteractionPolicy.titleBandHeight（标签布局）/ FFTopBarMetrics.height（顶栏约束）。
-    /// #5：进入单窗口模式前的窗口宽度，切回双窗口时还原
-     var widthBeforeSinglePane: CGFloat?
-    /// #5：上次真正应用的模式（nil = 还没完成过一次「带缩放」的切换）。
-    /// 用它区分「双→单」的首次切换与「单窗内切活动面板」，避免反复缩放窗口。
-     var appliedSinglePaneMode: Bool?
+    ///
+    /// Plan 10C-R2 · T3.2（2026-12-09 用户裁定）：旧状态 `widthBeforeSinglePane` /
+    /// `appliedSinglePaneMode` 已随「单栏 = 收窄窗口」一并删除 —— 单双栏切换不再动
+    /// 窗口宽度（单卡宽度由舞台自己按 `isSinglePaneMode` 解），这两个值没有任何读取方。
+    /// 启动期那次「补一次收窄」的 async 也一并去掉（原因同上）。
     /// 切模式导致的程序化窗口/分隔线变更期间为 true：此时不写 `sidebar_width`
      var isAdjustingPaneMode = false
     /// 双面板左栏占比（窗口缩放时按此比例伸缩）
@@ -801,13 +968,9 @@ public class MainWindowController: NSWindowController {
     /// 源列表选中纹丝不动」。这份快照在发起预览那一刻固定，不受后续换绑影响，
     /// 是反向同步唯一稳定的定位依据。
     var previewPlaylist: [FileEntry] = []
-    var leftDetailsBar: ExpandableDetailsBar!
-    var leftDetailsBarForTesting: ExpandableDetailsBar? { leftDetailsBar }
-    var rightDetailsBarForTesting: ExpandableDetailsBar? { rightDetailsBar }
-    var rightDetailsBar: ExpandableDetailsBar!
-    /// v0.8.1 Task 2.2：底坞距底约束（终端抽屉关闭 −8 / 打开 −144）。
-    var leftDetailsBarBottomConstraint: NSLayoutConstraint!
-    var rightDetailsBarBottomConstraint: NSLayoutConstraint!
+    // Wave 1：`leftDetailsBar` / `rightDetailsBar` / `thirdDetailsBar` 及它们的
+    // leading / bottom 约束**已全部物理删除**。底坞不再属于任何面板 ——
+    // 全窗只有 `windowDockCoordinator.host` 这一层（挂在窗口内容视图顶层）。
     /// v0.8.1 Task 2.2：终端抽屉开合状态。真实抽屉是 Phase 4 Task 4.3，
     /// 本轮先把这条维度接到避让公式与底坞位移上（184 / 312 两档由此可达）。
     /// H04：终端开合是面板级状态 —— 左右各一份，只抬所属侧底坞。
@@ -827,10 +990,7 @@ public class MainWindowController: NSWindowController {
     /// 任一侧开着即为真（菜单打勾 / 兼容旧断言的窗口级提问）。
     var isDockTerminalOpen: Bool { leftTerminalOpen || rightTerminalOpen }
     /// 2026-10-24 工具模块：详情栏右侧圆钮 + 工具栏 + 详情圆
-    var leftToolsModule: FFToolsModuleCoordinator?
-    var rightToolsModule: FFToolsModuleCoordinator?
-    var leftToolsModuleForTesting: FFToolsModuleCoordinator? { leftToolsModule }
-    var rightToolsModuleForTesting: FFToolsModuleCoordinator? { rightToolsModule }
+
     var taskProgressBar: TaskProgressBar!
     /// 任务 F11-9：底部进度栏高度约束（0=收起 / 28=展开，复制/移动/粘贴时动态切换）
     var taskProgressBarHeightConstraint: NSLayoutConstraint!
@@ -868,9 +1028,7 @@ public class MainWindowController: NSWindowController {
     /// ⌘I 已改走按需详情浮层；此窗口仍供侧栏收藏等入口使用。
     var fileInfoWindowController: FileInfoWindowController?
 
-    func detailsBar(for side: PaneSide) -> ExpandableDetailsBar? {
-        side == .left ? leftDetailsBar : rightDetailsBar
-    }
+
 
     // MARK: - v0.8.1 Task 4.3 · 内置终端抽屉
 
@@ -943,22 +1101,22 @@ public class MainWindowController: NSWindowController {
 
     /// 按两侧各自的状态重算底坞位移与列表避让（唯一落位出口）。
     private func applyDockTerminalLayout(animated: Bool) {
-        var offsets: [PaneSide: CGFloat] = [:]
         for side in PaneSide.allCases {
             let open = isTerminalOpen(side)
-            let offset = FFDockLayoutContract.dockBottomOffset(terminalOpen: open)
-            offsets[side] = offset
-            let barHeight = detailsBar(for: side)?.currentHeight ?? FFDockLayoutContract.collapsedHeight
+            // Wave 1：底坞高度由窗口级 model 给出；位置由协调器按 offset 直接算。
+            let barHeight = FFUnifiedDockMetrics.height(for: windowDockCoordinator.model.state)
             let list = side == .left ? leftFileListView : rightFileListView
             let grid = side == .left ? leftFileGridView : rightFileGridView
-            list?.applyDockBottomAvoidance(barHeight: barHeight, terminalOpen: open)
-            grid?.applyDockBottomAvoidance(barHeight: barHeight, terminalOpen: open)
-            let module = side == .left ? leftToolsModule : rightToolsModule
-            module?.setDockBottomOffset(offset)
+            let terminalHeight = (side == .left ? leftTerminalDrawer : rightTerminalDrawer)?.preferredHeight
+                ?? FFDockLayoutContract.terminalDrawerHeight
+            list?.applyDockBottomAvoidance(barHeight: barHeight, terminalOpen: open,
+                                           terminalHeight: terminalHeight)
+            grid?.applyDockBottomAvoidance(barHeight: barHeight, terminalOpen: open,
+                                           terminalHeight: terminalHeight)
         }
         let apply = {
-            self.leftDetailsBarBottomConstraint?.constant = -(offsets[.left] ?? 0)
-            self.rightDetailsBarBottomConstraint?.constant = -(offsets[.right] ?? 0)
+            // 底坞位置由协调器统一按 `dockBottomOffset(terminalOpen:)` 重算（含 +136pt）。
+            self.refreshWindowDock()
             self.window?.contentView?.layoutSubtreeIfNeeded()
         }
         if animated {
@@ -972,6 +1130,50 @@ public class MainWindowController: NSWindowController {
         }
         // 卡头 `>_` 钮的激活态跟着走（只刷指示，不重排舞台）。
         cardDeck.refreshTerminalIndicators()
+    }
+
+    // MARK: - 02 终局 · 单帧提交合批
+
+    /// 把舞台/顶栏/底坞的脏标记并入同一拍，由 beforeWaiting 或显式 flush 提交。
+    func scheduleStageCommit(_ flags: FFStageCommitFlags) {
+        stageCommitCoalescer.schedule(flags)
+        // 既有离屏单测同步读取卡片壳（无 runloop 下一拍）；生产路径严格等 beforeWaiting。
+        if MainWindowController.isRunningTests, !isStageCommitBatching,
+           !forcesAsyncStageCommitForTesting {
+            stageCommitCoalescer.flushNow()
+        }
+    }
+
+    func flushStageCommitsIfNeeded() {
+        stageCommitCoalescer.flushNow()
+    }
+
+    /// 固定拓扑序回调：一次提交里每个脏标记只执行一次。
+    private func performStageCommit(_ flag: FFStageCommitFlags) {
+        isPerformingStageCommit = true
+        defer { isPerformingStageCommit = false }
+        if flag.contains(.deckCards) { syncDeckCards() }
+        if flag.contains(.deckTakeover) { applyDeckTakeover() }
+        if flag.contains(.newCardFocus), let id = pendingNewCardFocusIDs.last {
+            pendingNewCardFocusIDs.removeAll()
+            focusNewCardAfterBatch(id)
+        }
+        if flag.contains(.pillRail) { refreshPillRail() }
+        if flag.contains(.topBar) { updateGlobalTopBarLayout() }
+        if flag.contains(.dock) { refreshWindowDock() }
+    }
+
+    private func focusNewCardAfterBatch(_ id: UUID) {
+        guard isCardDeckTakeoverOn else { refreshPillRail(); return }
+        let slotOffset = cardDeck.currentFocusSlotOffset
+        syncDeckCards()
+        if let track = cardTrackIndex(id) {
+            cardDeck.focusTrackIndex(track, slotOffset: slotOffset, notify: false)
+        }
+        // 新卡聚焦阶段不再单独刷新药丸：同一合批里的 deckTakeover 会做唯一一次
+        // handOffPaneContainers，pillRail 紧随其后刷新药丸。这里再刷一次会让
+        // 「单次 +」出现两轮药丸/容器级联（handOff 计数变成 2）。
+        refreshTopBarNavigationAvailability(force: true)
     }
 
     enum ClipboardOperation {
@@ -989,7 +1191,8 @@ public class MainWindowController: NSWindowController {
     ///   - runsSelfTests: 拖拽自检会再创建窗口；派生窗口必须关掉，避免递归。
     public init(startsWithSinglePane: Bool? = nil,
                 showImmediately: Bool = true,
-                runsSelfTests: Bool = true) {
+                runsSelfTests: Bool = true,
+                skipInitialDirectories: Bool = false) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -1028,16 +1231,21 @@ public class MainWindowController: NSWindowController {
         // 显示前完成侧栏/分栏初始定位，避免首帧 50/50 闪一下。
         applyInitialSplitPositions()
 
-        // 窗口距顶部保留 8pt 间距
+        // **W9-0.2**：测试宿主直接摆到离屏固定坐标，生产才走「距顶 8pt」。
         var frame = window.frame
-        let screenHeight = NSScreen.main?.frame.height ?? 900
-        let topGap: CGFloat = 8
-        frame.origin.y = screenHeight - frame.size.height - topGap
-        window.setFrame(frame, display: true)
+        if MainWindowController.isRunningTests {
+            frame.origin = MainWindowController.offscreenTestOrigin
+            window.setFrame(frame, display: false)
+        } else {
+            let screenHeight = NSScreen.main?.frame.height ?? 900
+            let topGap: CGFloat = 8
+            frame.origin.y = screenHeight - frame.size.height - topGap
+            window.setFrame(frame, display: true)
+        }
 
         setupBindings()
         setupNotifications()
-        loadInitialDirectories()
+        if !skipInitialDirectories { loadInitialDirectories() }
         // 布局稳定后对齐标签条、吐一次面板几何（自动化拖拽测试用）
         DispatchQueue.main.async { [weak self] in
             self?.window?.contentView?.layoutSubtreeIfNeeded()
@@ -1069,7 +1277,9 @@ public class MainWindowController: NSWindowController {
 
         // setupUI 完成后再显示窗口（此时透明设置已就绪）
         if showImmediately {
-            window.makeKeyAndOrderFront(nil)
+            // **W9-0.2**：统一出口。测试宿主下 `showImmediately: true` 同样 `isVisible == false`，
+            // 因此 `FFShellLayoutTests:527` 的「`showImmediately: false` → 不可见」断言零冲突。
+            Self.presentWindowRespectingTestMode(window)
         }
 
         #if DEBUG
@@ -1097,14 +1307,10 @@ public class MainWindowController: NSWindowController {
             }
         }
         #endif
-        // #5：启动即单窗模式时，上面那次 applyPaneMode 还没有真实布局宽度可用，
-        // 等首个布局周期结束后再补一次「收窄窗口」
-        if isSinglePaneMode {
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.isSinglePaneMode, self.appliedSinglePaneMode != true else { return }
-                self.applyPaneMode()
-            }
-        }
+        // Plan 10C-R2 · T3.2：单栏不再收窄窗口，因此也不再需要「首个布局周期后再补一次
+        // 收窄」的那次 async 重入。舞台宽度由 `relayoutCardDeck()` 在尺寸真变化时驱动
+        // （`FFCardDeckStageView.layout()` → `onBoundsSizeChanged`），冷启动那一拍
+        // 已经由上面的 `DispatchQueue.main.async { relayoutCardDeck() }` 覆盖。
         FFDebug.log("Window state: isKey=\(window.isKeyWindow) isMain=\(window.isMainWindow) isVisible=\(window.isVisible) frame=\(window.frame) ignoresMouseEvents=\(window.ignoresMouseEvents)")
         if let cv = window.contentView {
             FFDebug.log("contentView: type=\(type(of: cv)) frame=\(cv.frame) subviews=\(cv.subviews.map { "\(type(of: $0))" })")
@@ -1261,9 +1467,6 @@ public class MainWindowController: NSWindowController {
         topBar.onThemeToggle = { [weak self] in
             self?.toggleThemeFromTopBar()
         }
-        topBar.onPaneModeToggle = { [weak self] in
-            self?.togglePaneMode()
-        }
         // v0.8.1 Task 4.4：右侧工具簇接线收口到这份**活的** setupUI。
         // 此前 onUndo / onSearchToggle / onOverview / onSync / onDedup / onPlugins / onSettings
         // 只在 +WindowChrome.swift 的死 setupUI 里赋值，真机上点这些圆钮没有任何反应。
@@ -1354,6 +1557,10 @@ public class MainWindowController: NSWindowController {
             guard let self else { return }
             self.openOrFocusNewCard()
         }
+        // R4：顶栏要高于卡片舞台与侧栏，轨道下方悬停标题卡才能完整浮在卡顶之上。
+        topBar.wantsLayer = true
+        topBar.layer?.zPosition = 30
+        topBar.layer?.masksToBounds = false
         mainContainer.addSubview(topBar)
         // Plan 09.3：首帧就按当前焦点卡算一次描述符。
         // 不刷的话窗口开出来左簇停在 `.sidebarOnly`（只有 ◧），
@@ -1373,10 +1580,20 @@ public class MainWindowController: NSWindowController {
         mainContainer.addSubview(deck)
         // P0：舞台四周同样留白（上 8 / 右 12 / 下 12）。左沿分两档：
         // 侧栏可见时距侧栏右沿 +10（卡片不许压在侧栏上），折叠时距容器 +12。
-        deckLeadingToSidebar = deck.leadingAnchor.constraint(equalTo: sidebarView.trailingAnchor, constant: 10)
-        deckLeadingToContainer = deck.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor, constant: 12)
+        //
+        // Plan 10C-R2 · T1.2（2026-12-09 用户裁定）：四个数字必须解成
+        //   窗口左沿 ↔ 侧栏玻璃 12（= FFSidebarMetrics.windowEdgeInset，由 mainSplitView 左约束提供）
+        //   侧栏玻璃 ↔ 首卡     10（= FFSidebarMetrics.cardGap）
+        //   卡 ↔ 卡             10（= FFDeckLayoutMath.handleWidth）
+        //   末卡 ↔ 窗口右沿     12（= FFSidebarMetrics.windowEdgeInset）
+        // 全部从常量取，不再写字面量 —— 否则「改侧栏归零」这类改动会在别处悄悄漂 4pt。
+        deckLeadingToSidebar = deck.leadingAnchor.constraint(equalTo: sidebarView.trailingAnchor,
+                                                             constant: FFSidebarMetrics.cardGap)
+        deckLeadingToContainer = deck.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor,
+                                                               constant: FFSidebarMetrics.windowEdgeInset)
         NSLayoutConstraint.activate([
-            deck.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor, constant: -12),
+            deck.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor,
+                                           constant: -FFSidebarMetrics.windowEdgeInset),
             deck.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
             deck.bottomAnchor.constraint(equalTo: mainContainer.bottomAnchor, constant: -12)
         ])
@@ -1406,14 +1623,20 @@ public class MainWindowController: NSWindowController {
         handle.layer?.zPosition = 20
         mainContainer.addSubview(handle)
         NSLayoutConstraint.activate([
-            handle.centerXAnchor.constraint(equalTo: sidebarView.trailingAnchor, constant: 5),
+            // Plan 10C-R2 · T1.2：热区中心必须落在「侧栏玻璃 ↔ 首卡」那条缝的**正中**。
+            // 缝宽 = FFSidebarMetrics.cardGap（10pt），所以中心偏移就是 gap/2（5pt）。
+            // 侧栏 outerInset 归零后玻璃右沿正好等于 sidebarView.trailingAnchor，
+            // 这条约束因此不需要任何额外补偿 —— 旧值 5 是巧合对齐，现在写成推导式。
+            handle.centerXAnchor.constraint(equalTo: sidebarView.trailingAnchor,
+                                            constant: FFSidebarResizeHandle.Metrics.seamCenterOffset),
             handle.topAnchor.constraint(equalTo: deck.topAnchor),
             handle.bottomAnchor.constraint(equalTo: deck.bottomAnchor),
-            handle.widthAnchor.constraint(equalToConstant: FFSidebarResizeHandle.Metrics.hitWidth),
+            handle.widthAnchor.constraint(equalToConstant: FFSidebarResizeHandle.Metrics.effectiveHitWidth),
         ])
         sidebarResizeHandle = handle
+        handle.isHidden = !isSidebarVisible
         handle.onDrag = { [weak self] delta in self?.applySidebarWidthDelta(delta) }
-        handle.onDragEnded = { [weak self] in self?.saveSidebarWidthOnly() }
+        handle.onDragEnded = { [weak self] in self?.finalizeSidebarWidthDrag() }
         // 2026-10-20 #3：标签条已提升到全局顶栏。
         // taskProgressBar 的 addSubview 已上移到舞台之前（见 P0 顺序说明）。
 
@@ -1437,8 +1660,12 @@ public class MainWindowController: NSWindowController {
             // P0：整个工作区画布增加四周呼吸留白——卡片边缘绝不能是窗口边缘。
             // 顶 8 / 左右 12 / 底 12：侧栏与操作区都落在这一层留白之内，视觉上托在画布上。
             mainSplitView.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
-            mainSplitView.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor, constant: 12),
-            mainSplitView.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor, constant: -12),
+            // Plan 10C-R2 · T1.2：窗口左/右沿 ↔ 内容外沿的 12pt 呼吸带是**唯一真源**，
+            // 侧栏玻璃（outerInset 已归零）与舞台右沿都从它推导，不再各处写字面量。
+            mainSplitView.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor,
+                                                   constant: FFSidebarMetrics.windowEdgeInset),
+            mainSplitView.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor,
+                                                    constant: -FFSidebarMetrics.windowEdgeInset),
             // N06：双操作区直接贴到画布底边（原「贴进度栏上沿」随进度栏一起退役）。
             mainSplitView.bottomAnchor.constraint(equalTo: mainContainer.bottomAnchor, constant: -12),
 
@@ -1462,7 +1689,9 @@ public class MainWindowController: NSWindowController {
         containerView.translatesAutoresizingMaskIntoConstraints = false
 
         let windowBackdrop = NSVisualEffectView()
-        windowBackdrop.material = .sidebar
+        // Plan 10B-Fix · T1：`.sidebar` 的闷灰底把壁纸柔光全压死了（实拍是一块死白/死黑）。
+        // `.hudWindow` 是高透档，behind-window 折射更强、底色更薄，桌面色彩能真正透上来。
+        windowBackdrop.material = .hudWindow
         windowBackdrop.blendingMode = .behindWindow
         windowBackdrop.state = .active
         windowBackdrop.appearance = NSApp.appearance
@@ -1540,13 +1769,45 @@ public class MainWindowController: NSWindowController {
         // 2026-10-20 #3：标签条是浮层，需要跟着分栏逐帧对齐
         noteTokens.append(ffObserveSelector(NSWindow.didResizeNotification, selector: #selector(handleWindowLayout), object: window))
         noteTokens.append(ffObserveSelector(NSWindow.didEndLiveResizeNotification, selector: #selector(handleWindowLayout), object: window))
+        // **W9-3.3**：松手后起算 9 秒降栏恢复窗口（独立 selector —— 与 layout 分开，
+        // 因为「拖拽中」不该反复重置计时，只有**松手那一刻**才开始计时）。
+        noteTokens.append(ffObserveSelector(NSWindow.didEndLiveResizeNotification,
+                                            selector: #selector(handleWindowDidEndLiveResize),
+                                            object: window))
+        // Plan 10B-Fix · T4：磁盘快照更新 → 所有底坞状态行即时重刷。
+        //
+        // 真机缺陷：侧栏写 64.0 GB、底坞写 65.6 GB —— 算法同源，但底坞只在
+        // `updateStatus` 被调用时读缓存。现在只要 FFDiskSpaceProvider 落库新快照就广播，
+        // 这里把三个槽位的状态行一起推一遍，两处数字在同一帧内对齐。
+        noteTokens.append(ffObserveSelector(FFDiskSpaceProvider.didUpdateNotification,
+                                            selector: #selector(handleDiskSpaceSnapshotUpdated(_:))))
 
         window.contentView = containerView
+        // W2-1：窗口内容视图就位后把合批器挂到舞台宿主；测试宿主/未入窗自动回退 RunLoop。
+        stageCommitCoalescer.attach(to: cardDeck.stageView)
         // 2026-10-20 #5：窗口圆角改超椭圆 12（与面板同一套曲线；系统圆角是圆形弧，无 API 可改）
         // FF_SKIP_WINDOW_SHAPE=1 可关掉遮罩做对照排查
         if ProcessInfo.processInfo.environment["FF_SKIP_WINDOW_SHAPE"] != "1" {
             FFWindowShape.install(on: window)
         }
+
+        // Wave 1 · 第二阶段：全窗唯一的底坞宿主挂到窗口内容视图**最顶层**。
+        //
+        // 这是整个 Wave 1 的结构性支点：底坞从此不属于任何卡片，
+        // 因此永远不可能被卡片圆角裁切切成硬直线，也不再需要跨层搬迁/负边距这类补丁。
+        //
+        // **顺序不可颠倒**：`FFWindowShape.install` 会把 `containerView` 包进一个新的
+        // `FFWindowRootView` 并换成 `window.contentView`。若先装底坞，宿主就会留在被包住
+        // 的那一层里（既不是顶层，也会被窗口圆角的 `masksToBounds` 一起裁）。
+        // 必须在形状装好之后、按当时的真实 contentView 落子。
+        installWindowDockOverlay()
+
+        // Wave 4B · W4B-0.1：弹窗 / Toast 的真实宿主必须在底坞之后安装，
+        // 这样它压在底坞之上（弹窗打开时底坞不该还能点）。
+        installWindowDialogOverlay()
+
+        // Wave 4A · W4A-1.2 / Wave 4B 多窗口：登记窗口状态，让弹窗能写 `activeDialog`。
+        registerWindowStateForDialogs()
         for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             noteTokens.append(ffObserveSelector(name, selector: #selector(handleWindowShapeChange), object: window))
         }
@@ -1604,17 +1865,23 @@ public class MainWindowController: NSWindowController {
                 self?.cardDeck.refreshAppearance(in: targetAppearance)
                 // 总览浮层已换 SwiftUI（M8）：材质与文字色由系统按外观自动解析，
                 // 不再需要手动重刷死值；宿主本身透明，无需点名刷新。
+                // P0-8：四个物理槽位的列表/网格全部刷新，不能只刷 left / right ——
+                // 第三、四槽在深色模式下停在浅色快照，宽屏会出现惨白卡片。
                 self?.leftFileListView?.refreshAppearance()
                 self?.rightFileListView?.refreshAppearance()
+                self?.thirdFileListView?.refreshAppearance()
+                self?.fourthFileListView?.refreshAppearance()
                 self?.leftFileGridView?.refreshAppearance()
                 self?.rightFileGridView?.refreshAppearance()
+                self?.thirdFileGridView?.refreshAppearance()
+                self?.fourthFileGridView?.refreshAppearance()
                 self?.globalTopBar?.setThemeIcon(for: mode)
                 self?.globalTopBar?.refreshAppearance()
                 // 侧栏同理：needsDisplay 只标记侧栏容器自身，行内标签/图标是子视图，
                 // 不整树标脏就停在旧外观画出的像素上（真机 2026-11-25 深色侧栏文字消失）。
                 self?.sidebarView.ffRefreshAppearanceRecursively()
-                self?.leftDetailsBar?.refreshThemeColors()
-                self?.rightDetailsBar?.refreshThemeColors()
+                // Wave 1：底坞只有一份 model，切色后一次刷新即可。
+                self?.refreshWindowDock()
                 // 任务 F11-1: 刷新操作区容器与设备栏浮层的实体背景色（日间/夜间切换）
                 self?.refreshOperationAreaBackgrounds()
             }
@@ -1626,12 +1893,45 @@ public class MainWindowController: NSWindowController {
         // 描边就停在旧面板上。改为在事件分发前按命中视图的归属判定面板。
         // activatePane 内的焦点同步对文本编辑有保护（field editor 不抢焦点），
         // 点搜索框/重命名框不会被夺走焦点。
-        mouseEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+        // **W5-0B.1**：监听集合必须覆盖左键 / 右键 / 中键。
+        //
+        // 旧实现只监听 `.leftMouseDown` —— 右键（上下文菜单）与中键（开新卡）点击
+        // 非焦点卡时，焦点纹丝不动，用户在 B 卡上右键却在 A 卡上生效。
+        // **W8-5（P0 · FB-013）**：掩码补齐 `.scrollWheel`。
+        //
+        // 在非焦点卡上滚滚轮 → 焦点必须立刻跟过去。旧掩码没有 `.scrollWheel`，
+        // 于是「我在 B 卡里滚了半天，快捷键却作用在 A 卡上」——用户完全无法理解。
+        // 注意：**不吞事件、不动视口**，滚动照常生效，只是先把焦点切过来。
+        mouseEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
             guard let self = self,
                   let win = event.window, win === self.window,
                   let content = win.contentView,
                   let hit = content.hitTest(event.locationInWindow) else { return event }
-            // N03：按槽位激活，第三栏的点击才能正确抢焦点（paneSideForHitView 会把 2 压成 .right）。
+
+            // **W5-0B.1**：优先沿命中树上溯 `FFWorkspaceCardView`，按 `card.model.id` 切焦点。
+            //
+            // 旧实现走 `paneSlotForHitView`，而它只认 `[paneToolbar, fileListView, fileGridView]`
+            // 三类视图 —— 于是工具卡（预览/设置/查重/同步/搜索/起始页/插件中心/标签管理）、
+            // 内置终端抽屉、卡头按钮与面包屑、空状态页、卡片内边距**全部返回 nil**，
+            // 点击永远不切焦点。那是「在非焦点卡上操作却不切焦点」的真正根因。
+            if let cardID = self.workspaceCardIDForHitView(hit) {
+                if cardID != self.cardDeck.focusedCardIDForQA {
+                    // 不吞事件：焦点先切，事件继续正常分发给按钮 / 列表 / 右键菜单。
+                    self.applyCardFocus(cardID: cardID)
+                    // **W8-5**：键盘焦点必须**直落目标卡的真实容器**。
+                    //
+                    // 旧实现切完焦点后仍走「按 activePane 找左右列表」这条旧路径，
+                    // 多槽容器下会把 firstResponder 塞回**上一张卡**的列表，
+                    // 于是用户在两栏里点右边那栏，敲空格删的却是左边那栏的文件。
+                    self.focusTargetCardResponder(cardID: cardID)
+                    // 底坞的焦点态也要立刻跟上。
+                    self.windowDockCoordinator.refresh()
+                }
+                return event
+            }
+
+            // 回退：未落在任何卡片内时，仍按槽位激活（兼容经典分栏模式）。
             if let slot = self.paneSlotForHitView(hit), slot != self.activePaneSlot {
                 self.activatePane(slot: slot)
             }
@@ -1672,6 +1972,18 @@ public class MainWindowController: NSWindowController {
             // N04 Stage 5：拖拽进行中按 Esc → 强制安全回滚（卡片弹回原槽、Ghost 收起、
             // 拆窗徽标隐藏、光栅化关闭）。拖拽期间没有任何视图持有 firstResponder 焦点，
             // 只能在这个窗口级监视器里接。
+            // W4C-2：**L1/L2 弹窗的 Esc 关闭**，必须排在最前面。
+            //
+            // 弹窗是全窗模态，此时下面所有「空格关预览 / Esc 取消拖拽 / 列表 Esc 清选」
+            // 都不该响应 —— 否则用户按 Esc 想关弹窗，却把底下正在拖的东西取消了。
+            // `blocksScrimDismiss`（破坏性确认）也要吞掉 Esc：它必须显式选一个按钮。
+            if event.keyCode == 53, FFGlassDialogPresenter.shared.activeDialog != nil {
+                let model = FFGlassDialogPresenter.shared.activeDialog
+                if model?.blocksScrimDismiss != true {
+                    FFGlassDialogPresenter.shared.dismiss()
+                }
+                return nil
+            }
             if event.keyCode == 53, self.cardDeck.draggingCardID != nil {
                 self.cardDeck.cancelDrag()
                 return nil
@@ -1679,6 +1991,7 @@ public class MainWindowController: NSWindowController {
             // J03：预览卡片已打开时，空格 / Esc 就地关闭并把焦点还给源文件夹列表。
             // 必须放在 isPaneKey 判断之前 —— 焦点落在预览卡片（非文件面板）时，
             // 下面的 filePaneView(for:) 会返回 nil 而整条放行，空格就永远关不掉预览。
+            if self.handleQuickLookOverlayKey(event) { return nil }
             if self.handlePreviewDismissKey(event) { return nil }
             // M02：预览卡片打开时接管方向键（←→ 换图、↑↓ 换源列表选中）。
             // 同样必须在 isPaneKey 判断之前 —— 焦点落在预览卡片上时
@@ -1709,10 +2022,7 @@ public class MainWindowController: NSWindowController {
         // 先把侧栏压到最小 160 再动操作区，而 splitViewDidResizeSubviews 又会把 160
         // 写进 sidebar_width —— 单窗切一次，侧栏宽度就被永久压窄。
 
-        mainSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
-        mainSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
-        paneSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
-        paneSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
+        // R2：删除完全重复的四行 holding priority 配置。
         mainSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
         mainSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
         paneSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
@@ -1744,8 +2054,7 @@ public class MainWindowController: NSWindowController {
 
         // #7：两侧面板就绪后建立初始标签
         installTabStrips()
-        updateDockVisibility()
-        applyDockCompactMode()
+        refreshWindowDock()
 
         taskCoordinator.start()
     }
@@ -1808,9 +2117,18 @@ public class MainWindowController: NSWindowController {
     /// N03：`slotIndex` 是槽位真源（0 左 / 1 右 / 2 第三栏）。
     /// 第三栏沿用 `.right` 的行为分支（工具栏 / 面包屑 / 拖放语义一致），
     /// 只在视图标识符与「保存引用」落点上区分，避免把 PaneSide 改成三值。
-    private func createPaneContainer(side: PaneSide, slotIndex: Int = 0) -> NSView {
+    func createPaneContainer(side: PaneSide, slotIndex: Int = 0) -> NSView {
         FFDebug.log("createPaneContainer: side=\(side) slot=\(slotIndex)")
-        let paneIdentifier = slotIndex == 2 ? "third" : (side == .left ? "left" : "right")
+        // **W9-1.3**：四档标识符，第 4 槽不再与第三槽共用标识。
+        let paneIdentifier: String = {
+            switch slotIndex {
+            case 0: return side == .left ? "left" : "right"
+            case 1: return side == .left ? "left" : "right"
+            case 2: return "third"
+            case 3: return "fourth"
+            default: return side == .left ? "left" : "right"
+            }
+        }()
         let container = FFContinuousCornerView()
         container.continuousCornerRadius = FFVisualTokens.Radius.panel
         // 2026-10-20 #1：面板卡片不再拖动窗口——窗口拖动只保留侧栏与卡片外留白。
@@ -1822,6 +2140,13 @@ public class MainWindowController: NSWindowController {
         // 写 layer 必须按当前外观解析成 CGColor——直接 .cgColor 拿到的是赋值当刻的死值。
         container.layer?.backgroundColor = ffLayerColor(operationAreaBackgroundColor(),
                                                           in: container.effectiveAppearance)
+        // P0-8：容器上屏/切深浅色时由自身 viewDidChangeEffectiveAppearance 触发按当前外观重解析背景色，
+        // 不再让 layer 停在创建当刻的 #F5F5F5 快照（深色下第三～五张卡整块惨白的根因）。
+        // weak 捕获：容器 → 闭包 → 控制器/容器 不得形成强引用环。
+        container.onEffectiveAppearanceChange = { [weak self, weak container] in
+            guard let self, let container else { return }
+            self.applyOperationAreaBackground(to: container)
+        }
         // Wave4 Task 6（审计 §3 装饰降噪）：删除 v0.6.9 的 1px 边框——卡片已有
         // 8pt 边距 + 阴影 + 圆角分层，边框叠用显多余
 
@@ -1882,111 +2207,14 @@ public class MainWindowController: NSWindowController {
             self?.activatePane(slot: slot)
         }
 
-        // DetailsBar（每面板一个，可展开/收起）
-        // v0.6.9: 详情栏改为液态玻璃浮层，覆盖在文件列表上方（不再占据容器底部空间）
-        let detailsBar = ExpandableDetailsBar()
-        detailsBar.translatesAutoresizingMaskIntoConstraints = false
-        detailsBar.metadataProvider = FFMetadataService()
-        // B2 底坞选中动作
-        detailsBar.onDockOpen = { [weak self] in self?.dockOpen(slot: slot) }
-        detailsBar.onDockCopy = { [weak self] in self?.dockCopy(slot: slot) }
-        detailsBar.onDockMove = { [weak self] in self?.dockMove(slot: slot) }
-        detailsBar.onDockMore = { [weak self, weak detailsBar] in
-            guard let self, let detailsBar else { return }
-            self.dockMore(slot: slot, anchor: detailsBar)
-        }
-        // v0.8.1 Task 2.1：40pt 药丸右侧主操作圆钮 = 复制到另一栏（HTML .circle-btn.sm.primary）。
-        detailsBar.onDockCopyToOther = { [weak self] in
-            guard let self else { return }
-            self.activatePane(slot: slot)
-            self.menuCopyToOther(nil)
-        }
-
-        // F05 真缺陷修复：245pt 展开大卡顶部的剪切 / 粘贴 / 移动到三枚圆钮
-        // 此前在 performInspectorAction 里是空 break（点了毫无反应）。
-        // 这里接到既有菜单动作（同一条文件操作 + 撤销路径），不新造 IO。
-        detailsBar.onInspectorCut = { [weak self] in
-            guard let self else { return }
-            self.activatePane(slot: slot)
-            self.menuCut(nil)
-        }
-        detailsBar.onInspectorPaste = { [weak self] in
-            guard let self else { return }
-            self.activatePane(slot: slot)
-            self.menuPaste(nil)
-        }
-        // L04（Plan 09 · M2）：展开卡缩略图单击 → 在当前焦点卡**正后方**插一张预览卡并聚焦。
-        // 走与空格预览完全相同的链路（FFPreviewToolPage 独立实例 + pendingFiles），
-        // 区别只是「插在焦点卡后面」而不是工具卡默认落点，用户点完立刻在右边看到结果。
-        detailsBar.onOpenPreviewCard = { [weak self] paths, index in
-            guard let self, !paths.isEmpty else { return }
-            self.openPreviewCard(for: paths, startingAt: index)
-        }
-        detailsBar.onInspectorMoveTo = { [weak self] in
-            guard let self else { return }
-            self.activatePane(slot: slot)
-            self.menuMoveToOther(nil)
-        }
-        // N06（2026-12-02）：带上目标路径的移动出口。
-        // 旧实现把 targetPath 整个丢掉、退化成「移动到对侧面板」，于是底坞气泡里
-        // 选第三张卡也只会挪到右栏。现在直接把目标路径交给同一条
-        // performCrossPaneOperation 链（冲突预检 / 进度 / 撤销一行未动），
-        // 源槽位用 slot 而不是 side，第三栏才不会自己挪给自己。
-        detailsBar.onInspectorMoveToTarget = { [weak self] targetPath in
-            guard let self else { return }
-            self.performCrossPaneOperation(side: slot == 0 ? "left" : "right",
-                                           isMove: true,
-                                           destPath: targetPath,
-                                           sourceSlot: slot)
-        }
-        detailsBar.onInspectorChooseFolder = { [weak self] in
-            guard let self else { return }
-            self.chooseDestinationFolderAndMove(sourceSlot: slot)
-        }
-        // N01：态 3「显示简介」→ 独立 FileInfoWindow（与菜单「显示简介」同一出口）。
-        // 取当前选中项的第一条；空选直接忽略，不弹空窗。
-        detailsBar.onInspectorShowInfo = { [weak self] in
-            guard let self else { return }
-            self.activatePane(slot: slot)
-            guard let path = self.viewModel(slot: slot).state.selectedFiles.first?.path else { return }
-            self.showFileInfo(forPath: path)
-        }
-
-        // G02（2026-11-29）：统一底坞的两条新出口。
-        // ① 态 1 小药丸点击 → 这一侧成为焦点卡（与点击卡片空白同一出口）。
-        detailsBar.onRequestFocus = { [weak self] in
-            self?.activatePane(slot: slot)
-        }
-        // ② ✦ 圆钮右键 → Kill Switch（与菜单「AI ▸ 本地 AI 开关」同一出口）。
-        detailsBar.onKillSwitchRequested = { [weak self] in
-            self?.menuToggleLocalAIKillSwitch(nil)
-        }
-
-        // v0.8.1 Task 2.2：底坞距底约束（终端抽屉开关时 −8 ↔ −144）。
-        let detailsBarBottomConstraint = detailsBar.bottomAnchor.constraint(
-            equalTo: container.bottomAnchor,
-            constant: -FFDockLayoutContract.dockBottomOffset(terminalOpen: isTerminalOpen(slot: slotIndex)))
-
-        // 2026-10-21 C2：标签条提升到窗口级全局顶栏，由 setupUI 统一创建。
-
-        // B1：底坞/详情栏的玻璃容器（相邻玻璃合并；侧栏/顶栏随 B2 主窗口收口）。
-        let glassShell = FFGlassShell()
-        container.addSubview(glassShell.view)
-        // 详情栏不能放进 GlassEffectContainer：容器会把自身玻璃面合成到内容之上，
-        // 展开卡片只显示空白底。详情栏放到容器之上的穿透宿主；工具圆钮仍在容器内合并。
-        let dockDetailsHost = FFDockDetailsHostView()
-        dockDetailsHost.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(dockDetailsHost)
-        NSLayoutConstraint.activate([
-            glassShell.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            glassShell.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            glassShell.view.topAnchor.constraint(equalTo: container.topAnchor),
-            glassShell.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            dockDetailsHost.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            dockDetailsHost.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            dockDetailsHost.topAnchor.constraint(equalTo: container.topAnchor),
-            dockDetailsHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
+        // Wave 1：**这里不再建任何底坞**。
+        //
+        // 旧实现在每个面板里各建一条 `ExpandableDetailsBar`（3 份实例）、一层
+        // `FFGlassShell` 玻璃合并容器、一层 `FFDockDetailsHostView` 穿透宿主，
+        // 再用 `FFDockOverlayRelocation` 把底坞从容器里搬进卡片无裁切浮层。
+        // 四层结构全部为同一件事服务，且每一层都要为上一层的裁切打补丁。
+        // 现在底坞只有一层：`windowDockCoordinator.host`（窗口内容视图顶层，无裁切）。
+        // 面板容器只剩「工具栏 + 列表 + 裁切层 + 内容宿主」。
 
         // B2：滚动驱动标题区收起/恢复。
         listView.onVerticalScrollOffset = { [weak self] offset in
@@ -2008,10 +2236,6 @@ public class MainWindowController: NSWindowController {
         let contentClip = FFPaneContentClipView(cornerRadius: FFVisualTokens.Radius.panel)
         contentClip.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(contentClip)
-        // B2 fix: 玻璃壳（详情栏/工具簇）必须在内容裁切层之上，否则展开卡片会被文件列表盖住。
-        container.addSubview(glassShell.view, positioned: .above, relativeTo: contentClip)
-        // 详情栏宿主同样要在内容裁切层之上，否则整张卡片被列表盖住（不是空白，是不可见）。
-        container.addSubview(dockDetailsHost, positioned: .above, relativeTo: glassShell.view)
 
         // B2 标题区（每栏独立）：单栏大标题 + 计数；搜索在 26pt 工具栏中提供。
         let titleHeader = FFPaneTitleHeaderView()
@@ -2028,25 +2252,21 @@ public class MainWindowController: NSWindowController {
         contentClip.addSubview(toolbar)
         contentClip.addSubview(listView)
         contentClip.addSubview(gridView)
-        // v0.6.9: detailsBar 最后添加到容器（视觉最上层），作为浮层覆盖；不参与卡片裁切
-        dockDetailsHost.addSubview(detailsBar)
-        // 2026-10-21：统一状态栏上线；常驻详情浮层退役（Task 5 改 ⌘I 按需浮层）。
-        detailsBar.isHidden = false
 
+        // 布局：裁切层填满卡片；工具栏顶到标题区下沿；列表/网格吃满余下全高。
+        //
+        // Wave 1 只删掉了「底坞在容器里的 leading / bottom 约束」那两条，
+        // 其余四边约束必须原样保留 —— 少了它们内容区会直接塌成 0 高度。
         NSLayoutConstraint.activate([
-            // 裁切层填满卡片；圆角由 FFPaneContentClipView 负责
             contentClip.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             contentClip.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             contentClip.topAnchor.constraint(equalTo: container.topAnchor),
             contentClip.bottomAnchor.constraint(equalTo: container.bottomAnchor),
 
-            // 2026-10-20 #3：标签条已浮到窗口顶，工具栏直接顶到裁切层顶部
             toolbar.topAnchor.constraint(equalTo: titleHeader.bottomAnchor),
             toolbar.leadingAnchor.constraint(equalTo: contentClip.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: contentClip.trailingAnchor),
 
-            // v0.6.9: 文件列表底部锚定裁切层底部（不再锚定 detailsBar.topAnchor）
-            // 文件列表始终占满操作区全高，详情栏以浮层形式覆盖在上方
             listView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             listView.leadingAnchor.constraint(equalTo: contentClip.leadingAnchor),
             listView.trailingAnchor.constraint(equalTo: contentClip.trailingAnchor),
@@ -2056,166 +2276,25 @@ public class MainWindowController: NSWindowController {
             gridView.leadingAnchor.constraint(equalTo: contentClip.leadingAnchor),
             gridView.trailingAnchor.constraint(equalTo: contentClip.trailingAnchor),
             gridView.bottomAnchor.constraint(equalTo: contentClip.bottomAnchor),
-
-            // v0.6.9: 详情栏浮层定位——底部留 8pt。
-            // 2026-10-24：右侧让位（8 + 54 工具圆钮 + 8）与展开时铺满由工具协调器统一管理。
-            detailsBar.leadingAnchor.constraint(equalTo: dockDetailsHost.leadingAnchor, constant: 8),
-            // 底坞距底：v0.8.1 Task 2.2 起由 FFDockLayoutContract.dockBottomOffset 决定
-            // （终端关闭 8pt / 抽屉打开 144pt），约束存起来供 setDockTerminalOpen 切换。
-            detailsBarBottomConstraint,
-            // 高度由 ExpandableDetailsBar 内部 heightConstraint 控制
         ])
 
-        // V0.8.0：详情栏浮层高度 → 列表/网格底部留白同步。
-        // 详情栏是浮层（v0.6.9 决策），会盖住列表最后一行；列表按浮层高度在滚动内容
-        // 底部预留空白，滚到底时最后一行完整露出。收起/展开/拖拽调高都会触发。
-        // v0.8.1 Task 2.2：避让高度与终端抽屉维度都由 `FFDockLayoutContract` 唯一出口给出，
-        // 列表/网格不再各自补 +8；终端状态存在控制器上，两侧面板共用一份。
-        detailsBar.onHeightChanged = { [weak self, weak listView, weak gridView] height in
-            let terminalOpen = self?.isTerminalOpen(slot: slot) ?? false
-            listView?.applyDockBottomAvoidance(barHeight: height, terminalOpen: terminalOpen)
-            gridView?.applyDockBottomAvoidance(barHeight: height, terminalOpen: terminalOpen)
-        }
-        // 初始同步：收起态 40pt → 48pt 避让。
+        // 列表避让所需的底坞高度改为读窗口级底坞的当前态（`windowDockCoordinator.model.dockHeight`）。
         let initialTerminalOpen = isTerminalOpen(slot: slot)
-        listView.applyDockBottomAvoidance(barHeight: detailsBar.currentHeight, terminalOpen: initialTerminalOpen)
-        gridView.applyDockBottomAvoidance(barHeight: detailsBar.currentHeight, terminalOpen: initialTerminalOpen)
+        let initialDockHeight = FFUnifiedDockMetrics.height(for: .focusedIdle)
+        // P2-9：新建抽屉初始偏好高度即契约 136pt（拖拽调高后再由 applyTerminalDrawerHeight 更新）。
+        let initialTerminalHeight = FFDockLayoutContract.terminalDrawerHeight
+        listView.applyDockBottomAvoidance(barHeight: initialDockHeight, terminalOpen: initialTerminalOpen,
+                                          terminalHeight: initialTerminalHeight)
+        gridView.applyDockBottomAvoidance(barHeight: initialDockHeight, terminalOpen: initialTerminalOpen,
+                                          terminalHeight: initialTerminalHeight)
 
-        // v0.7.4 项 3：详情栏名称行单击改名 → 调用对应侧 viewModel.renameFile
-        let paneVM = viewModel(slot: slotIndex)
-        detailsBar.onRename = { [weak paneVM] oldPath, newName in
-            paneVM?.renameFile(oldPath, to: newName)
-        }
-        // v0.7.4 修订 2：详情栏标签变更 → 注册撤销
-        detailsBar.onUndoableTagChange = { [weak paneVM] kind, tag, path in
-            switch kind {
-            case .add:
-                paneVM?.registerUndoAddTag(tag: tag, path: path)
-            case .remove:
-                paneVM?.registerUndoRemoveTag(tag: tag, path: path)
-            }
-        }
-        // E02（2026-11-27）：245pt 展开详情大卡的 7 色标签 / 删除 / 快速整理三条出口。
-        // 全部复用既有写操作入口（与右键菜单同源），不新开路径。
-        detailsBar.onAddTagRequest = { [weak paneVM] path, name in
-            guard let paneVM, let tag = TagCatalog.shared.tags.first(where: { $0.name == name }) else { return }
-            _ = TagBridge.shared.addTag(tag, path: path)
-            paneVM.registerUndoAddTag(tag: tag, path: path)
-        }
-        detailsBar.onRemoveTagRequest = { [weak paneVM] path, name in
-            guard let paneVM, let tag = TagCatalog.shared.tags.first(where: { $0.name == name }) else { return }
-            _ = TagBridge.shared.removeTagByName(name, path: path)
-            paneVM.registerUndoRemoveTag(tag: tag, path: path)
-        }
-        detailsBar.onDeleteRequest = { [weak self] in
-            guard let self else { return }
-            self.fileListView(slot: slot)?.actionsController.deleteSelected(nil)
-        }
-        detailsBar.onQuickOrganizeRule = { [weak self] action in
-            guard let self else { return }
-            let vm = self.viewModel(slot: slot)
-            // 点药丸即退出 AI 条（与「命令词回车」同一收口），避免输入框还挂着焦点。
-            detailsBar.closeAICommandBar()
-            self.presentQuickOrganize(action: action, for: vm)
-        }
+        // Wave 1：工具簇（外挂 40pt 圆钮 / 工具胶囊 / 关闭钮）与它的 `FFToolsModuleCoordinator`
+        // 已整体删除。三件事的下场：
+        //   · ✦ AI 圆钮 → 窗口级底坞自带（`FFWindowDockView.aiOrb`）；
+        //   · 工具簇 → 原本只由「工具 ▸ 底栏工具…」菜单驱动，该菜单入口一并退场
+        //     （工具能力已由卡片流里的工具卡承担，不再需要一条藏在底坞里的二级入口）；
+        //   · 详情圆 / 关闭钮 → 随工具态一起消失。
 
-        // B2：工具簇独立宿主，便于按焦点栏整体显隐。
-        let toolsHost = NSView()
-        toolsHost.translatesAutoresizingMaskIntoConstraints = false
-        glassShell.content.addSubview(toolsHost)
-        NSLayoutConstraint.activate([
-            toolsHost.leadingAnchor.constraint(equalTo: glassShell.content.leadingAnchor),
-            toolsHost.trailingAnchor.constraint(equalTo: glassShell.content.trailingAnchor),
-            toolsHost.topAnchor.constraint(equalTo: glassShell.content.topAnchor),
-            toolsHost.bottomAnchor.constraint(equalTo: glassShell.content.bottomAnchor),
-        ])
-
-        // 2026-10-24 工具模块：详情栏右侧圆钮 → 工具栏；执行/选中变化/活动面板变化自动回详情。
-        let toolsModule = FFToolsModuleCoordinator(
-            container: toolsHost,
-            detailsBar: detailsBar,
-            side: side,
-            contextProvider: { [weak self] in self?.toolContext(slot: slot) }
-        )
-        // 2026-11-07 口径漂移清理：这个闭包只是「启用 R3 三态宽度」的存在性开关，
-        // 返回值被 FFToolsBar.updateDockBarWidth() 有意忽略（真源已上提到
-        // FFDockLayoutPolicy.preferredWidthR3(containerWidth:isExpanded:)）。
-        // 这里不再计算 B2 固定几何 340/568/552，避免代码里并存两套宽度口径。
-        toolsModule.dockBarWidthProvider = { _ in 0 }
-        // G02（2026-11-29）：底坞自己持有 ✦ 圆钮，外挂 40pt 圆钮从一开始就不上屏。
-        // 同时在 detailsBar 切态时重复收敛（尺寸变化 / 终端抽屉开合都会重排）。
-        toolsModule.setLegacyOrbHidden(true)
-        detailsBar.onLegacyToolOrbShouldHide = { [weak toolsModule] in
-            toolsModule?.setLegacyOrbHidden(true)
-        }
-        // v0.8.1 Task 2.3：底坞 ✦ 圆钮 → AI 输入条；右键 → Kill Switch。
-        toolsModule.onAICommandRequested = { [weak self] in
-            guard let self else { return }
-            self.menuAICommand(nil)
-        }
-        toolsModule.onKillSwitchRequested = { [weak self] in
-            guard let self else { return }
-            self.menuToggleLocalAIKillSwitch(nil)
-        }
-        toolsModule.install()
-        toolsModule.updateDockBarWidth()
-        toolsModule.setLocalAIEnabled(FFLocalAIKillSwitch.currentEnabled)
-
-        // v0.8.1 Task 2.3：AI 条实时过滤出口 + 关条后焦点还给文件列表。
-        detailsBar.paneSide = side
-        detailsBar.onAIQueryChange = { [weak self] query in
-            guard let self else { return }
-            self.applySearchQuery(slot: slot, query: query)
-        }
-        detailsBar.onAIQuickOrganize = { [weak self] in
-            guard let self else { return }
-            self.menuBatchOrganize(nil)
-        }
-        // v0.8.1 Task 5.2：回车提交——先按「快捷整理」命令词解析（0 AI 调用），
-        // 解析不出动作才当作搜索词实时过滤，绝不再拿自然语言去问大模型。
-        detailsBar.onAISubmit = { [weak self, weak detailsBar] query in
-            guard let self else { return }
-            let vm = self.viewModel(slot: slot)
-            if let action = FFQuickOrganizeRouter.action(forCommand: query) {
-                // 命令词要按「整理指令」处理：先撤掉它引起的实时过滤，再关条弹出预览。
-                self.applySearchQuery(slot: slot, query: "")
-                detailsBar?.closeAICommandBar()
-                self.presentQuickOrganize(action: action, for: vm)
-            } else {
-                self.applySearchQuery(slot: slot, query: query)
-            }
-        }
-        detailsBar.onAICommandClosed = { [weak self] in
-            guard let self else { return }
-            if let target = self.fileListView(slot: slot)?.keyFocusTarget {
-                self.window?.makeFirstResponder(target)
-            }
-        }
-        // Q03：卡内 ⌘F 原地过滤 —— 三个出口都收在底坞原位，不弹居中浮层。
-        // 过滤复用既有 applySearchQuery(slot:query:)：纯内存筛当前目录，零延迟。
-        detailsBar.filterDirectoryName = (viewModel(slot: slot).currentPath as NSString?)?.lastPathComponent ?? ""
-        detailsBar.onFilterQueryChange = { [weak self] query in
-            guard let self else { return }
-            self.applySearchQuery(slot: slot, query: query)
-            // 命中数回灌给过滤条（「N 项」），让用户在原地就知道筛掉了多少。
-            let count = self.viewModel(slot: slot).files.count
-            detailsBar.dockModel.filterMatchCount = count
-        }
-        detailsBar.onFilterPromote = { [weak self] in
-            guard let self else { return }
-            let query = detailsBar.dockModel.filterText
-            let path = self.viewModel(slot: slot).currentPath
-            // 升格前先退出过滤态，否则新搜索卡挂上来时底坞还压在旧词上。
-            detailsBar.closeFilterBar()
-            _ = self.openSearchCard(query: query, scopePath: path)
-        }
-        detailsBar.onFilterDismissed = { [weak self] in
-            guard let self else { return }
-            self.applySearchQuery(slot: slot, query: "")
-            if let target = self.fileListView(slot: slot)?.keyFocusTarget {
-                self.window?.makeFirstResponder(target)
-            }
-        }
 
         // B1：内容宿主覆盖在文件 UI 之上，只在工具标签激活时显示并让文件 UI 让位。
         let contentHost = FFPaneContentHostView()
@@ -2226,25 +2305,30 @@ public class MainWindowController: NSWindowController {
             contentHost.topAnchor.constraint(equalTo: container.topAnchor),
             contentHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
-        contentHost.adoptFileViews([contentClip, detailsBar,
-                                    toolsModule.button, toolsModule.closeButton,
-                                    toolsModule.cluster, toolsModule.detailsCircle])
+        // 工具模式只需让位「文件 UI 本体」：裁切层。底坞已上提到窗口顶层，不参与让位。
+        contentHost.adoptFileViews([contentClip])
 
         // v0.8.1 Task 4.3：内置终端抽屉贴在卡片底部，默认收起。
-        // 高度固定 136pt，底坞开合时由 setDockTerminalOpen 统一抬到 144pt。
+        // P2-9：高度默认 136pt，可经顶栏拖拽把手在 136–320pt 间调高；约束由控制器持有，
+        // 拖拽时同步更新列表/网格避让与底坞上移偏移。
         let terminalDrawer = FFTerminalDrawerView()
         terminalDrawer.translatesAutoresizingMaskIntoConstraints = false
         terminalDrawer.isHidden = true
         terminalDrawer.onRequestClose = { [weak self] in
             self?.setTerminalDrawerOpen(false, animated: true)
         }
+        let terminalHeightConstraint = terminalDrawer.heightAnchor.constraint(
+            equalToConstant: terminalDrawer.preferredHeight)
+        terminalDrawerHeightConstraints[slotIndex] = terminalHeightConstraint
+        terminalDrawer.onRequestHeightChange = { [weak self] height in
+            self?.applyTerminalDrawerHeight(height, slot: slotIndex)
+        }
         container.addSubview(terminalDrawer)
         NSLayoutConstraint.activate([
             terminalDrawer.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             terminalDrawer.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             terminalDrawer.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            terminalDrawer.heightAnchor.constraint(
-                equalToConstant: FFDockLayoutContract.terminalDrawerHeight),
+            terminalHeightConstraint,
         ])
 
         // 保存引用（N03：按槽位落点，槽位 2 写 thirdXxx 组）
@@ -2254,46 +2338,47 @@ public class MainWindowController: NSWindowController {
             leftBreadcrumbBar = breadcrumbBar
             leftFileListView = listView
             leftFileGridView = gridView
-            leftDetailsBar = detailsBar
-            leftToolsModule = toolsModule
             leftContentHost = contentHost
-            leftGlassShell = glassShell
-            leftToolsHost = toolsHost
             leftTerminalDrawer = terminalDrawer
             leftTitleHeader = titleHeader
             leftTitleHeaderHeight = headerHeight
-            leftDetailsBarBottomConstraint = detailsBarBottomConstraint
             wireHeroActions(titleHeader: titleHeader, toolbar: toolbar, side: .left, slot: 0)
         case 1:
             rightPaneToolbar = toolbar
             rightBreadcrumbBar = breadcrumbBar
             rightFileListView = listView
             rightFileGridView = gridView
-            rightDetailsBar = detailsBar
-            rightToolsModule = toolsModule
             rightContentHost = contentHost
-            rightGlassShell = glassShell
-            rightToolsHost = toolsHost
             rightTerminalDrawer = terminalDrawer
             rightTitleHeader = titleHeader
             rightTitleHeaderHeight = headerHeight
-            rightDetailsBarBottomConstraint = detailsBarBottomConstraint
             wireHeroActions(titleHeader: titleHeader, toolbar: toolbar, side: .right, slot: 1)
-        default:
+        case 2:
             thirdPaneToolbar = toolbar
             thirdBreadcrumbBar = breadcrumbBar
             thirdFileListView = listView
             thirdFileGridView = gridView
-            thirdDetailsBar = detailsBar
-            thirdToolsModule = toolsModule
             thirdContentHost = contentHost
-            thirdGlassShell = glassShell
-            thirdToolsHost = toolsHost
             thirdTerminalDrawer = terminalDrawer
             thirdTitleHeader = titleHeader
             thirdTitleHeaderHeight = headerHeight
-            thirdDetailsBarBottomConstraint = detailsBarBottomConstraint
             wireHeroActions(titleHeader: titleHeader, toolbar: toolbar, side: .right, slot: 2)
+        case 3:
+            // **W9-1.3（P0）**：第 4 槽必须有**独立**落点。
+            //
+            // 旧实现的 `default:` 把第 4 槽的引用全写进 `third*` —— 建第 4 槽时**覆盖**了第三槽，
+            // 于是 4 栏下第三、第四张卡共用同一个列表/工具栏（正文当场串台，且第三槽视图凭空消失）。
+            fourthPaneToolbar = toolbar
+            fourthBreadcrumbBar = breadcrumbBar
+            fourthFileListView = listView
+            fourthFileGridView = gridView
+            fourthContentHost = contentHost
+            fourthTerminalDrawer = terminalDrawer
+            fourthTitleHeader = titleHeader
+            fourthTitleHeaderHeight = headerHeight
+            wireHeroActions(titleHeader: titleHeader, toolbar: toolbar, side: .right, slot: 3)
+        default:
+            break
         }
 
         return container

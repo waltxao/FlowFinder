@@ -204,15 +204,31 @@ final class FFDeckTakeoverTests: XCTestCase {
         XCTAssertTrue(host.isCardDeckTakeoverOn)
     }
 
+    /// 窄窗拒绝接管。
+    ///
+    /// 判据拆成两条，因为窗口本身有 540pt 的 `minSize` 硬下限 ——
+    /// 程序化 `setFrame` 会被钳到 540，**永远造不出 500pt 的真窗口**。
+    /// 与其伪造一个不存在的状态，不如分别把「策略层怎么判」与「窗口真的钳住了」都钉死。
     func testNarrowWindowRefusesTakeover() {
         FFDeckPresentationPolicy.setEnabled(true)
+        // ① 策略层：低于 540 一律不接管。
+        let narrow = FFDeckPresentationPolicy.resolve(userEnabled: true,
+                                                     cardCount: 3,
+                                                     windowWidth: 500)
+        XCTAssertFalse(narrow.showsDeck, "窗口窄于 540pt 时不应接管")
+        XCTAssertTrue(narrow.reason.contains("540"), "拒绝原因必须写明下限：\(narrow.reason)")
+
+        // ② 窗口层：minSize 把 500 钳回 540，因此实际永远是「刚好够接管」。
         let host = makeController(width: 500)
         defer {
             host.endDeckTakeover()
             host.close()
         }
-        XCTAssertFalse(host.isCardDeckTakeoverOn, "窗口窄于 540pt 时不应接管")
-        XCTAssertTrue(host.cardDeck.stageView.isHidden)
+        let width = host.window?.frame.width ?? 0
+        XCTAssertGreaterThanOrEqual(width, FFDeckLayoutMath.minWindowWidth - 0.5,
+                                    "窗口宽度必须被 minSize 钳在 540 以上，实测 \(width)")
+        XCTAssertTrue(host.isCardDeckTakeoverOn, "钳回 540 后即满足接管下限")
+        XCTAssertFalse(host.cardDeck.stageView.isHidden)
     }
 
 
@@ -220,6 +236,7 @@ final class FFDeckTakeoverTests: XCTestCase {
 
     /// 焦点切到右侧工具卡时，左侧文件卡的 40pt 底坞必须仍在（此前按「是否焦点」判，
     /// 结果两侧底坞同时消失，整窗口底部空白）。
+    @MainActor
     func testFileCardDockStaysVisibleWhenOtherPaneFocused() {
         FFDeckPresentationPolicy.setEnabled(true)
         let host = makeController()
@@ -230,16 +247,16 @@ final class FFDeckTakeoverTests: XCTestCase {
         // 右栏换成设置工具卡，焦点也给右栏。
         XCTAssertTrue(host.openToolTab(.settings), "应能在右栏打开设置工具卡")
         host.activatePane(.right)
-        host.updateDockVisibility()
+        host.refreshWindowDock()
 
         XCTAssertEqual(host.tabsStore(for: .left)?.active.content, .files)
         XCTAssertNotEqual(host.tabsStore(for: .right)?.active.content, .files)
-        XCTAssertFalse(host.leftDetailsBarForTesting?.isHidden ?? true,
-                       "左卡是文件卡：即使焦点在右卡，40pt 底坞也必须可见")
-        XCTAssertTrue(host.rightDetailsBarForTesting?.isHidden ?? false,
-                      "右卡是设置卡：它自己不该显示文件底坞")
-        XCTAssertEqual(host.leftDetailsBarForTesting?.alphaValue ?? 0, 0.88, accuracy: 0.001,
-                       "非焦点文件卡的底坞只做轻度降权，不能整块消失")
+        // Wave 1：底坞全窗唯一，只停在焦点卡上。焦点是设置卡（capability = .none）时，
+        // 底坞整体隐退；左卡即便还是文件卡也不再各自画一条（28pt 小药丸已物理删除）。
+        XCTAssertFalse(host.windowDockCoordinator.isDockVisible,
+                       "焦点是设置卡：唯一底坞必须整体隐退")
+        XCTAssertTrue(host.windowDockCoordinator.host.isHidden,
+                      "隐退 = 宿主隐藏，而不是缩成失焦小药丸")
     }
 
     func testHandoffIsIdempotentAndReversible() {

@@ -68,7 +68,12 @@ final class FFTopBarSearchDropdownModel: ObservableObject {
 
 /// 顶栏搜索下拉的视觉层。
 struct FFTopBarSearchDropdownSwiftUIView: View {
+
+    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
+    @ObservedObject private var accentStore = FFAccentStore.shared
     @ObservedObject var model: FFTopBarSearchDropdownModel
+    /// Plan 10B-Fix · T2：海拔投影要按外观选色温（浅色冷蓝灰 / 深色纯黑）。
+    @Environment(\.colorScheme) private var colorScheme
     var onPick: (FFTopBarSearchHit) -> Void = { _ in }
     var onPromote: () -> Void = {}
     /// P0-4（Plan 09 · M1）：把**卡片的真实内容高度**回传给控制器。
@@ -126,12 +131,14 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
         }
         .padding(.vertical, 8)
         .frame(width: Self.cardWidth)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassEffect(FFGlassTone.regular(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
         )
-        .shadow(color: Color.black.opacity(0.18), radius: 18, y: 8)
+        // Plan 10B-Fix · T2：L3 悬浮浮层（与底坞、气泡菜单同一档海拔）。
+        // 旧值 radius 18 / y 8 是全仓最大的一层手写影，浅色下读作「一圈灰雾压在白卡上」。
+        .ffElevationShadow(.floating, isDark: colorScheme == .dark)
         // P0-4：把卡片内容高度回传给控制器（异步，只报不含画布的内容高度）。
         // 用 GeometryReader 的后置 overlay 形式而不是改布局：卡片量出来多高就报多高，
         // 不参与尺寸求解，避免「报告高度 → 改窗口高度 → 再布局」的自激循环。
@@ -163,7 +170,9 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
                 ProgressView().controlSize(.small)
                 Text("正在搜索…")
             } else {
+                // Plan 10B-Fix · T4：11.5pt 属 ≤13pt 小图标档 → .semibold。
                 Image(systemName: "magnifyingglass")
+                    .fontWeight(.semibold)
                 Text("没有匹配项，按回车在独立搜索卡片里看全部")
             }
         }
@@ -184,12 +193,33 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
     }
 
     private func row(_ hit: FFTopBarSearchHit) -> some View {
+        SearchHitRow(hit: hit, onPick: onPick)
+    }
+
+    private var promoteRow: some View {
+        PromoteRow(onPromote: onPromote)
+    }
+}
+
+// MARK: - 悬停小视图（行悬停反馈）
+
+/// W9B2-3.5：搜索下拉单条结果（带悬停浅灰高亮）。
+private struct SearchHitRow: View {
+    let hit: FFTopBarSearchHit
+    let onPick: (FFTopBarSearchHit) -> Void
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    @State private var isHovered = false
+
+    private var labelColor: Color { Color(nsColor: .labelColor) }
+    private var secondaryColor: Color { Color(nsColor: .secondaryLabelColor) }
+
+    var body: some View {
         Button {
             onPick(hit)
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: hit.symbolName)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(secondaryColor)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
@@ -209,15 +239,30 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.07) : Color.clear))
+            .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
+}
 
-    private var promoteRow: some View {
-        Button(action: onPromote) {
+/// W9B2-3.5：底部升格行（悬停时同色系高亮）。
+private struct PromoteRow: View {
+    let onPromote: () -> Void
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    @State private var isHovered = false
+
+    private var secondaryColor: Color { Color(nsColor: .secondaryLabelColor) }
+
+    var body: some View {
+        Button {
+            onPromote()
+        } label: {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.up.right.square")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.5, weight: .semibold))
                 Text("在搜索卡片中打开（查看全部与筛选）")
                     .font(.system(size: 11.5, weight: .medium))
                 Spacer(minLength: 0)
@@ -225,15 +270,16 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(secondaryColor)
             }
-            // Plan 09.4 · P2-1：底部链接改用**应用强调色**（FFAccent.current），
-            // 不再走系统 Color.accentColor —— 用户把强调色改成红/绿后，
-            // 这里是全仓唯一还留着一处系统蓝的地方，与其它高亮色打架。
-            .foregroundStyle(Color(nsColor: FFAccent.current))
+            .foregroundStyle(Color(nsColor: FFAccent.readableForeground(from: accentStore.color, minContrast: 4.5)))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.07) : Color.clear))
+            .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .accessibilityIdentifier("topBar.searchPromote")
     }
 }
