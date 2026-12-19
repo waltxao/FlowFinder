@@ -2,6 +2,31 @@ import XCTest
 import AppKit
 @testable import FlowFinder
 
+@MainActor
+final class FFP0CardSafetyTests: XCTestCase {
+    func testRepeatedManualKeepsPreserveOtherRowsAndGroups() {
+        func group(_ id: String) -> FFDedupGroupModel {
+            let copies = ["A", "B", "C"].map { name in
+                FFDedupCopyModel(id: name, path: "/\(id)/\(name)", modifiedText: name,
+                                 isKept: name == "A")
+            }
+            return FFDedupGroupModel(id: id, title: id, hashText: id, sizeBytes: 8, copies: copies)
+        }
+        var groups = [group("one"), group("two")]
+        func toggle(_ group: String, _ copy: String) -> String? {
+            FFDedupCardSwiftUIView.toggleCopy(in: &groups, groupID: group, copyID: copy)
+        }
+        XCTAssertNil(toggle("one", "B"))
+        XCTAssertNil(toggle("one", "C"))
+        XCTAssertNil(toggle("two", "B"))
+        XCTAssertEqual(FFDedupCardModel(groups: groups).markedForTrashPaths, ["/two/C"])
+        XCTAssertNil(toggle("one", "B"))
+        XCTAssertNil(toggle("one", "A"))
+        XCTAssertNotNil(toggle("one", "C"))
+        XCTAssertEqual(FFDedupCardModel(groups: groups).markedForTrashPaths, ["/one/A", "/one/B", "/two/C"])
+    }
+}
+
 /// Wave 2 · 窗口级底坞**真接线**回归。
 ///
 /// 这一轮的核心不是「底坞长什么样」，而是「摁下去有没有真的发生事」。

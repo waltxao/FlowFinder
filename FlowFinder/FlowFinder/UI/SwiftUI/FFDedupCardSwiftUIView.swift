@@ -512,14 +512,15 @@ struct FFDedupCardSwiftUIView: View {
     }
 
     private func toggle(groupID: String, copyID: String) {
+        rejection = Self.toggleCopy(in: &groups, groupID: groupID, copyID: copyID)
+    }
+
+    /// 单次点击只编辑当前选择。重新应用策略会把其他组手工保留的副本重新标为待删除。
+    static func toggleCopy(in groups: inout [FFDedupGroupModel], groupID: String, copyID: String) -> String? {
         let m = FFDedupCardModel(groups: groups)
-        m.apply(strategy: strategy)
-        if m.toggleCopy(groupID: groupID, copyID: copyID) {
-            groups = m.groups
-            rejection = nil
-        } else {
-            rejection = m.lastRejection
-        }
+        guard m.toggleCopy(groupID: groupID, copyID: copyID) else { return m.lastRejection }
+        groups = m.groups
+        return nil
     }
 
     private func reapply() {
