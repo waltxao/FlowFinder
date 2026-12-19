@@ -9,23 +9,45 @@ struct FFSyncComparisonState {
         let right: String
         let generation: Int
 
-        /// 目录可能已卸载，或两个别名实际指向同一处。只在后台任务中查询文件系统。
-        var hasDistinctDirectories: Bool {
-            let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileResourceIdentifierKey]
-            func directoryID(_ path: String) -> NSObjectProtocol? {
-                let url = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
-                guard let values = try? url.resourceValues(forKeys: keys),
-                      values.isDirectory == true else { return nil }
-                return values.fileResourceIdentifier
-            }
-            guard let lhs = directoryID(left), let rhs = directoryID(right) else { return false }
-            return !lhs.isEqual(rhs)
+        /// 路径不变时也可能换了挂载点或符号链接。只在后台查询目录身份。
+        var directories: [DirectoryID]? {
+            guard let lhs = DirectoryID(left), let rhs = DirectoryID(right), lhs != rhs else { return nil }
+            return [lhs, rhs]
         }
+
+        func compare() throws -> Plan {
+            guard let ids = directories else { throw FFSyncError.ffiFailed("目录不可用或指向同一位置") }
+            let diff = try FFFolderSyncService.diff(left: left, right: right)
+            guard directories == ids else { throw FFSyncError.ffiFailed("目录已变化，请重新比对") }
+            return Plan(request: self, directories: ids, diff: diff)
+        }
+    }
+
+    struct DirectoryID: Equatable {
+        let volume: UInt64
+        let file: UInt64
+
+        init?(_ path: String) {
+            let resolved = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+            guard let info = try? FileManager.default.attributesOfItem(atPath: resolved.path),
+                  info[.type] as? FileAttributeType == .typeDirectory,
+                  let device = info[.systemNumber] as? NSNumber,
+                  let inode = info[.systemFileNumber] as? NSNumber else { return nil }
+            volume = device.uint64Value
+            file = inode.uint64Value
+        }
+    }
+
+    struct Plan {
+        let request: Request
+        let directories: [DirectoryID]
+        let diff: FFSyncDiff
+        var rootsStillMatch: Bool { request.directories == directories }
     }
 
     private(set) var compareGeneration = 0
     private(set) var pending: Request?
-    private(set) var plan: (request: Request, diff: FFSyncDiff)?
+    private(set) var plan: Plan?
     private(set) var isExecuting = false
     private(set) var needsComparison = false
 
@@ -54,14 +76,14 @@ struct FFSyncComparisonState {
         return Request(left: lhs, right: rhs, generation: compareGeneration)
     }
 
-    mutating func finish(_ request: Request, diff: FFSyncDiff?) {
+    mutating func finish(_ request: Request, result: Plan?) {
         guard pending == request else { return }
         pending = nil
         isExecuting = false
-        plan = diff.map { (request, $0) }
+        plan = result?.request == request ? result : nil
     }
 
-    mutating func beginExecution(left: String, right: String) -> (request: Request, diff: FFSyncDiff)? {
+    mutating func beginExecution(left: String, right: String) -> Plan? {
         guard let plan, plan.request == roots(left, right), pending == nil else { return nil }
         pending = plan.request
         isExecuting = true
@@ -606,19 +628,19 @@ struct FFFolderSyncSwiftUIView: View {
             }
         }()
         Task.detached(priority: .userInitiated) {
-            guard plan.request.hasDistinctDirectories else {
+            guard plan.rootsStillMatch else {
                 await MainActor.run {
-                    comparison.finish(plan.request, diff: nil)
-                    errorText = "目录不可用或指向同一位置，请重新选择并比对"
+                    comparison.finish(plan.request, result: nil)
+                    errorText = "目录已变化或不可用，请重新比对"
                 }
                 return
             }
             let result = FFFolderSyncService.execute(plan.diff, left: left, right: right, direction: dir)
             // 写完之后必须重比对一次，否则底坞上的 +N/~M/!K 还是写盘前的旧数字。
-            let refreshed = try? FFFolderSyncService.diff(left: left, right: right)
+            let refreshed = try? plan.request.compare()
             await MainActor.run {
                 guard comparison.pending == plan.request else { return }
-                comparison.finish(plan.request, diff: refreshed)
+                comparison.finish(plan.request, result: refreshed)
                 if result.failures.isEmpty {
                     errorText = result.applied > 0
                         ? nil
@@ -644,15 +666,10 @@ struct FFFolderSyncSwiftUIView: View {
         }
         errorText = nil
         Task.detached(priority: .userInitiated) {
-            let result = Result {
-                guard request.hasDistinctDirectories else {
-                    throw FFSyncError.ffiFailed("目录不可用或指向同一位置")
-                }
-                return try FFFolderSyncService.diff(left: request.left, right: request.right)
-            }
+            let result = Result { try request.compare() }
             await MainActor.run {
                 guard comparison.pending == request else { return }
-                comparison.finish(request, diff: try? result.get())
+                comparison.finish(request, result: try? result.get())
                 switch result {
                 case .success:
                     errorText = nil
