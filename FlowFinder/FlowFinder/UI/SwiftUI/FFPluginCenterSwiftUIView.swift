@@ -249,7 +249,9 @@ struct FFPluginCenterSwiftUIView: View {
                                     )
                             }
                         }
-                        Text(item.summary)
+                        Text(item.id == FFBuiltinPlugins.tagRulesID && !item.isEnabled
+                             ? "已停止自动打标。正在写入的单个文件会处理完，已写入的标签可从运行记录撤销。手动打标仍可用。"
+                             : item.summary)
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

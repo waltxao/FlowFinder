@@ -717,6 +717,7 @@ final class TagRuleService {
     }
 
     private var activeAutomationID: UUID? { autoRunLock.withLock { automationID } }
+    var isAutomationEnabled: Bool { activeAutomationID != nil }
 
     /// 订阅「目录加载完成」并自动运行规则。幂等：重复调用只保留一个观察者。
     ///

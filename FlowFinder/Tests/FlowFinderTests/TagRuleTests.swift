@@ -675,6 +675,24 @@ final class TagRuleTests: XCTestCase {
 
 
 
+    @MainActor
+    func testPluginSwitchAndStartupInstallationRespectDisabledTagRules() {
+        let registry = FFPluginRegistry.shared
+        let id = FFBuiltinPlugins.tagRulesID
+        let previous = registry.isEnabled(id)
+        defer { registry.setEnabled(previous, for: id) }
+        registry.setEnabled(true, for: id)
+        registry.setEnabled(false, for: id)
+        XCTAssertFalse(TagRuleService.shared.isAutomationEnabled)
+        XCTAssertTrue(FFPluginRegistry.disabledIDs.contains(id))
+        // 模拟下次启动时尚未安装插件的服务初态。
+        TagRuleService.shared.setAutomationEnabled(true)
+        registry.installEnabledBuiltins()
+        XCTAssertFalse(TagRuleService.shared.isAutomationEnabled)
+        registry.setEnabled(true, for: id)
+        XCTAssertTrue(TagRuleService.shared.isAutomationEnabled)
+    }
+
     func testDisableCancelsQueueAndBlocksOnlyAutomaticTagging() throws {
         let store = TagRuleStore(fileURL: Self.tempURL("rules"))
         store.add(rule())
