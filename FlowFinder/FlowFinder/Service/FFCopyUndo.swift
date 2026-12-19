@@ -1,4 +1,56 @@
 import Foundation
+import Darwin
+
+/// A path alone is not proof that the directory belongs to this undo action.
+final class FFCreatedFolder {
+    let path: String
+    private var identity: Identity?
+    private struct Identity: Equatable {
+        let device: UInt64
+        let inode: UInt64
+        let created: Date?
+
+        init?(_ path: String) {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                  attributes[.type] as? FileAttributeType == .typeDirectory,
+                  let device = attributes[.systemNumber] as? NSNumber,
+                  let inode = attributes[.systemFileNumber] as? NSNumber else { return nil }
+            self.device = device.uint64Value
+            self.inode = inode.uint64Value
+            created = attributes[.creationDate] as? Date
+        }
+    }
+
+    init(path: String) throws {
+        self.path = path
+        try create()
+    }
+
+    private func create() throws {
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        identity = Identity(path)
+    }
+
+    func replay(_ moves: FFMoveReplay, undo: Bool) -> [String] {
+        if !undo && identity == nil {
+            do { try create() }
+            catch { return ["无法重建 \(path)：\(error.localizedDescription)"] }
+        }
+        guard let original = identity, original == Identity(path) else {
+            return ["文件夹已变更，未操作：\(path)"]
+        }
+        var errors = moves.perform(undo: undo)
+        if undo && errors.isEmpty {
+            // Atomic empty-only removal. Never enumerate-then-recursively-delete.
+            if original == Identity(path), path.withCString({ Darwin.rmdir($0) }) == 0 {
+                identity = nil
+            } else {
+                errors.append("文件夹非空或已变更，已保留：\(path)")
+            }
+        }
+        return errors
+    }
+}
 
 /// Accessed serially by the window undo/redo queue. Never replace a file created
 /// after the original move. An unsuccessful undo must not become a redo.

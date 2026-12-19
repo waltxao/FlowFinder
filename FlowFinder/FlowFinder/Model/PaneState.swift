@@ -1314,12 +1314,12 @@ public class PaneViewModel: ObservableObject {
         let newPath = (state.path as NSString)
             .appendingPathComponent(Self.untitledFolderName(in: state.path))
         do {
-            try CoreBridge.shared.createDirectory(path: newPath)
+            let folder = try FFCreatedFolder(path: newPath)
+            registerFolderReplay(folder, moves: FFMoveReplay([]), undo: true)
         } catch {
             state.error = error.localizedDescription
             return
         }
-        registerUndoCreateFolder(folderPath: newPath)
         // 与 deleteSelected/refresh 一致：先失效目录缓存再加载，否则 L2 缓存回吐旧列表，
         // 新建的文件夹根本不在 state.files 里，选中与重命名都无从谈起。
         try? CoreBridge.shared.invalidateCache(path: state.path)
@@ -1329,35 +1329,19 @@ public class PaneViewModel: ObservableObject {
     }
 
     /// v0.7.4 修订 2：注册"新建文件夹"的撤销（删除该文件夹）与重做（重新创建）
-    private func registerUndoCreateFolder(folderPath: String) {
+    private func registerFolderReplay(_ folder: FFCreatedFolder, moves: FFMoveReplay, undo: Bool) {
         undoManager?.registerUndo(withTarget: self) { vm in
-            // 撤销：删除该文件夹（先删除其中的内容，再删文件夹本身）
-            try? FileManager.default.removeItem(atPath: folderPath)
-            try? CoreBridge.shared.invalidateCache(path: vm.state.path)
-            vm.loadDirectory()
-            // 注册重做：重新创建
-            vm.undoManager?.registerUndo(withTarget: vm) { vm2 in
-                vm2.redoCreateFolder(folderPath: folderPath)
+            vm.registerFolderReplay(folder, moves: moves, undo: !undo)
+            MainWindowController.undoRedoQueue.async { [weak vm] in
+                let errors = folder.replay(moves, undo: undo)
+                DispatchQueue.main.async {
+                    vm?.refresh()
+                    if !errors.isEmpty {
+                        FFGlassDialogHost.presentAlert(title: "部分操作未完成",
+                                                       message: errors.prefix(4).joined(separator: "\n"))
+                    }
+                }
             }
-            vm.undoManager?.setActionName("新建文件夹")
-        }
-        undoManager?.setActionName("新建文件夹")
-    }
-
-    /// 重做"新建文件夹"：重新创建该文件夹
-    private func redoCreateFolder(folderPath: String) {
-        try? CoreBridge.shared.createDirectory(path: folderPath)
-        try? CoreBridge.shared.invalidateCache(path: state.path)
-        loadDirectory()
-        // 注册反向撤销
-        undoManager?.registerUndo(withTarget: self) { vm in
-            try? FileManager.default.removeItem(atPath: folderPath)
-            try? CoreBridge.shared.invalidateCache(path: vm.state.path)
-            vm.loadDirectory()
-            vm.undoManager?.registerUndo(withTarget: vm) { vm2 in
-                vm2.redoCreateFolder(folderPath: folderPath)
-            }
-            vm.undoManager?.setActionName("新建文件夹")
         }
         undoManager?.setActionName("新建文件夹")
     }
@@ -1415,8 +1399,9 @@ public class PaneViewModel: ObservableObject {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // 1. 创建目标文件夹
+            let folder: FFCreatedFolder
             do {
-                try CoreBridge.shared.createDirectory(path: folderPath)
+                folder = try FFCreatedFolder(path: folderPath)
             } catch {
                 // 失败回主线程呈现（复用 state.error 既有链路）并收起进度栏
                 DispatchQueue.main.async { [weak self] in
@@ -1478,9 +1463,7 @@ public class PaneViewModel: ObservableObject {
                 self.loadDirectory()
                 // v0.7.4 修订 2：注册撤销（把项目移回原位 + 删除文件夹），
                 // 仍在主线程 UI 层注册，I/O 后台化不改变 undoManager 时序语义
-                if !movedPairs.isEmpty {
-                    self.registerUndoCreateFolderFromSelection(folderPath: folderPath, movedPairs: movedPairs)
-                }
+                self.registerFolderReplay(folder, moves: FFMoveReplay(movedPairs), undo: true)
                 // 进度收尾：标记完成 + 2.2 秒后收起容器（与粘贴路径一致）
                 if !conflictPlan.isEmpty {
                     progressBar?.completeDirectProgress(operation: "移动", count: movedPairs.count)
@@ -1493,49 +1476,6 @@ public class PaneViewModel: ObservableObject {
         return true
     }
 
-    /// v0.7.4 修订 2：注册"用所选新建文件夹"的撤销（移回项目 + 删除文件夹）与重做
-    private func registerUndoCreateFolderFromSelection(folderPath: String, movedPairs: [(src: String, dst: String)]) {
-        let dir = state.path
-        undoManager?.registerUndo(withTarget: self) { vm in
-            // 撤销：把项目移回原处，再删除文件夹
-            for pair in movedPairs {
-                try? CoreBridge.shared.moveFile(src: pair.dst, dst: pair.src)
-            }
-            try? FileManager.default.removeItem(atPath: folderPath)
-            try? CoreBridge.shared.invalidateCache(path: dir)
-            vm.loadDirectory()
-            // 注册重做
-            vm.undoManager?.registerUndo(withTarget: vm) { vm2 in
-                vm2.redoCreateFolderFromSelection(folderPath: folderPath, movedPairs: movedPairs)
-            }
-            vm.undoManager?.setActionName("新建文件夹")
-        }
-        undoManager?.setActionName("新建文件夹")
-    }
-
-    /// 重做"用所选新建文件夹"：重建文件夹并把项目移回
-    private func redoCreateFolderFromSelection(folderPath: String, movedPairs: [(src: String, dst: String)]) {
-        try? CoreBridge.shared.createDirectory(path: folderPath)
-        for pair in movedPairs {
-            try? CoreBridge.shared.moveFile(src: pair.src, dst: pair.dst)
-        }
-        try? CoreBridge.shared.invalidateCache(path: state.path)
-        loadDirectory()
-        // 注册反向撤销
-        undoManager?.registerUndo(withTarget: self) { vm in
-            for pair in movedPairs {
-                try? CoreBridge.shared.moveFile(src: pair.dst, dst: pair.src)
-            }
-            try? FileManager.default.removeItem(atPath: folderPath)
-            try? CoreBridge.shared.invalidateCache(path: vm.state.path)
-            vm.loadDirectory()
-            vm.undoManager?.registerUndo(withTarget: vm) { vm2 in
-                vm2.redoCreateFolderFromSelection(folderPath: folderPath, movedPairs: movedPairs)
-            }
-            vm.undoManager?.setActionName("新建文件夹")
-        }
-        undoManager?.setActionName("新建文件夹")
-    }
 
     // MARK: - v0.7.4 修订 2：标签操作撤销
 
