@@ -191,6 +191,27 @@ public class PaneViewModel: ObservableObject {
     private let paginationPageSize: Int = 500
     /// 任务 F10-10: 搜索防抖任务。快速输入时取消上一次挂起的递归搜索，300ms 后只触发一次。
     private var searchDebounceWorkItem: DispatchWorkItem?
+    private var recursiveScan: Progress?
+
+    private func cancelRecursiveSearch() {
+        searchDebounceWorkItem?.cancel()
+        searchDebounceWorkItem = nil
+        recursiveScan?.cancel()
+        recursiveScan = nil
+    }
+
+    private func leaveDirectory() {
+        cancelRecursiveSearch()
+        cancelPagination()
+        loadTask?.cancel()
+        loadGeneration += 1
+        pendingSelectionPath = nil
+        pendingRestoredSelectionPaths = nil
+        afterLoadReady = nil
+        allFiles = []
+        state.files = []
+        state.selectedFiles = []
+    }
     /// 任务 F11-11: loadDirectory 的加载代次（C5）。
     /// 每次发起新 loadDirectory 时自增，后台完成回主线程时校验代次一致才应用结果，
     /// 避免快速导航时旧后台加载覆盖新加载（竞态导致显示错误目录内容）。
@@ -231,6 +252,9 @@ public class PaneViewModel: ObservableObject {
     }
 
     deinit {
+        searchDebounceWorkItem?.cancel()
+        recursiveScan?.cancel()
+        loadTask?.cancel()
         smartFolderQuery?.stop()
     }
 
@@ -245,8 +269,11 @@ public class PaneViewModel: ObservableObject {
                 reloadSmartFolder()
                 return
             }
+            let wasFiltered = !state.searchQuery.isEmpty || !state.tagFilters.isEmpty
+            cancelRecursiveSearch()
             state.searchQuery = ""
             state.tagFilter = nil  // 任务 F11-8: 导航时清除标签筛选（与 searchQuery 一致）
+            if wasFiltered { applyFilter() }
             state.error = nil
             if let itemPath {
                 if let entry = state.files.first(where: { $0.path == itemPath }) {
@@ -257,7 +284,6 @@ public class PaneViewModel: ObservableObject {
                     // 「定位到该任务对象」点了等于没点（R4-24）。
                     pendingSelectionPath = itemPath
                     state.selectedFiles.removeAll()
-                    try? CoreBridge.shared.invalidateCache(path: state.path)
                     loadDirectory()
                 }
             } else {
@@ -266,6 +292,7 @@ public class PaneViewModel: ObservableObject {
             return
         }
         // 离开智能文件夹：清空虚拟源并停止查询，后续按真实目录加载。
+        leaveDirectory()
         clearSmartFolderSource()
         pendingSelectionPath = itemPath
         if state.historyIndex < state.history.count - 1 {
@@ -309,6 +336,7 @@ public class PaneViewModel: ObservableObject {
     /// 否则按真实目录加载——否则会对 `.savedSearch` 文件做目录枚举并报错。
     private func restoreHistoryLocation() {
         let target = state.history[state.historyIndex]
+        leaveDirectory()
         clearSmartFolderSource()
         state.path = target
         state.selectedFiles.removeAll()
@@ -346,8 +374,10 @@ public class PaneViewModel: ObservableObject {
         // 刷新前先失效缓存；FFI 放后台，完成后回主线程再重新加载，
         // 既保证顺序又不在主线程等待信号量。
         let path = state.path
+        let generation = loadGeneration
         CoreBridge.shared.invalidateCacheAsync(path: path) { [weak self] in
-            self?.loadDirectory()
+            guard let self, self.loadGeneration == generation, self.state.path == path else { return }
+            self.loadDirectory()
         }
     }
 
@@ -365,6 +395,7 @@ public class PaneViewModel: ObservableObject {
     /// `captureSession()` 会带上 `smartFolder`，切标签不丢。
     func loadSmartFolder(_ folder: SmartFolder, mode: SmartFolderLoadMode = .enter) {
         let entering = mode == .enter
+        if entering { leaveDirectory() } else { cancelRecursiveSearch() }
         state.smartFolder = folder
         state.path = folder.url.path
         // I1：记录路径 → 智能文件夹，后退/前进经过该路径时重新进入虚拟源。
@@ -524,7 +555,10 @@ public class PaneViewModel: ObservableObject {
     /// 恢复一个标签的浏览状态：整体替换 state 后重新列举当前路径。
     /// 不清空 history——标签页切换要保留各自的返回栈。
     func restoreSession(_ session: PaneState) {
+        leaveDirectory()
+        clearSmartFolderSource()
         state = session
+        allFiles = session.files
         refresh()
     }
 
@@ -734,18 +768,15 @@ public class PaneViewModel: ObservableObject {
     static let untaggedGroupKey = "无标签"
 
     func setSearchQuery(_ query: String) {
+        cancelRecursiveSearch()
         state.searchQuery = query
         // 任务 F10-10: 始终走 applyFilter（基于 allFiles），避免搜索清空时重新读盘（修复问题11辅助）
         // applyFilter 在 query 为空时恢复 allFiles，非空时从 allFiles 过滤
         // J2-07：只有「含子目录」才调度递归；本栏/双栏只过滤当前目录。
         if query.isEmpty {
-            searchDebounceWorkItem?.cancel()
-            searchDebounceWorkItem = nil
             applyFilter()
         } else {
             applyFilter()
-            searchDebounceWorkItem?.cancel()
-            searchDebounceWorkItem = nil
             guard state.searchScope.searchesSubdirectories else { return }
             let workItem = DispatchWorkItem { [weak self] in
                 self?.performRecursiveSearch(query: query)
@@ -759,8 +790,7 @@ public class PaneViewModel: ObservableObject {
     func setSearchScope(_ scope: FFSearchScope) {
         guard state.searchScope != scope else { return }
         state.searchScope = scope
-        searchDebounceWorkItem?.cancel()
-        searchDebounceWorkItem = nil
+        cancelRecursiveSearch()
         guard !state.searchQuery.isEmpty else {
             applyFilter()
             return
@@ -773,6 +803,7 @@ public class PaneViewModel: ObservableObject {
     /// - 传入 tag 为 nil：取消标签筛选，恢复完整列表
     /// - 再次点击当前已筛选的同一标签：自动取消（tagFilter 置 nil）
     func setTagFilter(_ tag: Tag?) {
+        cancelRecursiveSearch()
         if let tag = tag, state.tagFilter?.id == tag.id {
             // 再次点击同一标签 -> 取消筛选
             state.tagFilter = nil
@@ -784,6 +815,7 @@ public class PaneViewModel: ObservableObject {
 
     /// ⌘ 点选：累加/移除一个标签；普通点选：只保留该标签（再点一次取消）。
     func toggleTagFilter(_ tag: Tag, additive: Bool) {
+        cancelRecursiveSearch()
         let key = TagIndexStore.normalize(tag.name)
         if additive {
             if let index = state.tagFilters.firstIndex(where: {
@@ -1555,6 +1587,7 @@ public class PaneViewModel: ObservableObject {
     // MARK: - Private
 
     private func loadDirectory() {
+        cancelRecursiveSearch()
         // B3 SF-4：智能文件夹的「目录」是虚拟源，改走 Spotlight 查询。
         // review I5：redirect 属于重载语义，必须保留面板搜索/标签筛选。
         if let folder = state.smartFolder {
@@ -1579,15 +1612,13 @@ public class PaneViewModel: ObservableObject {
         // 在派发到后台队列前捕获 state 的不可变快照，避免后台线程读取 `state`
         // 与主线程并发写入（如用户在加载过程中导航/排序）造成数据竞争。
         let path = state.path
-        let sortField = state.sortField
-        let sortAscending = state.sortAscending
         // Task 4 review I1: 超时值同样在主线程快照，后台只读局部常量
         let timeout = directoryTimeout
 
         // 目录枚举走 FFDirectoryService（有界并发 + 可取消），不再用全局队列 + FFI
         // 信号量热路径；排序回 MainActor（B0 决策：sortEntries 可读 self.state，
         // 大目录主线程排序代价留待 B6 测量）。
-        loadTask = Task { [weak self] in
+        loadTask = Task { @MainActor [weak self] in
             // K02①：预探被 TCC 挂住（.unknown）时，随后的超时几乎必然是「授权对话框在等应答」，
             // 而不是真的读不完。这个标记带进 catch，用来把中性超时文案换成权限文案，
             // 否则用户看到的只有「重新加载」，而唯一能自救的「打开系统设置」被藏起来。
@@ -1617,10 +1648,25 @@ public class PaneViewModel: ObservableObject {
                 }
                 // 取消不保证阻塞中的枚举立刻返回；回主线程前再校验一次
                 try Task.checkCancellation()
-                await MainActor.run { [weak self] in
-                    // 任务 F11-11: 代次校验 - 若期间又发起新 loadDirectory 则丢弃本次结果（C5）
-                    guard let self, self.loadGeneration == generation else { return }
-                    let sortedEntries = self.sortEntries(entries, field: sortField, ascending: sortAscending)
+                var sortedEntries: [FileEntry] = []
+                while true {
+                    guard let self, self.loadGeneration == generation, self.state.path == path else { return }
+                    let field = self.state.sortField
+                    let ascending = self.state.sortAscending
+                    let foldersFirst = FFAppSettings.folderFirstSort()
+                    let sorted = await Task.detached(priority: .userInitiated) {
+                        FFSortPolicy.sorted(entries, field: field, ascending: ascending, folderFirst: foldersFirst)
+                    }.value
+                    try Task.checkCancellation()
+                    guard self.loadGeneration == generation && self.state.path == path else { return }
+                    if field == self.state.sortField && ascending == self.state.sortAscending
+                        && foldersFirst == FFAppSettings.folderFirstSort() {
+                        sortedEntries = sorted
+                        break
+                    }
+                }
+                do {
+                    guard let self else { return }
                     // 任务 F10-10: 保存原始列表到 allFiles，applyFilter 始终基于 allFiles 过滤（修复问题11辅助）
                     self.allFiles = sortedEntries
                     // Wave3 Task 7: 后台批量预热标签缓存（前 500 条，async P1-4）。
@@ -1661,7 +1707,10 @@ public class PaneViewModel: ObservableObject {
                     // receive(on: main) 排队触发，这个 async 块排在它们之后，此时新行已在列表里。
                     if let ready = self.afterLoadReady {
                         self.afterLoadReady = nil
-                        DispatchQueue.main.async(execute: ready)
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.loadGeneration == generation, self.state.path == path else { return }
+                            ready()
+                        }
                     }
                     // 诊断：记录加载完成后 state.files 是否包含预期文件名（验证数据层是否读到新名字）
                     // 小目录打印完整列表；大目录只打印前 8 个
@@ -1702,6 +1751,9 @@ public class PaneViewModel: ObservableObject {
                 await MainActor.run { [weak self] in
                     // 任务 F11-11: 代次校验 - 错误回退也需丢弃过时结果（C5）
                     guard let self, self.loadGeneration == generation else { return }
+                    self.afterLoadReady = nil
+                    self.pendingSelectionPath = nil
+                    self.pendingRestoredSelectionPaths = nil
                     self.state.error = message
                     self.state.isLoading = false
                 }
@@ -1839,7 +1891,10 @@ public class PaneViewModel: ObservableObject {
         let capturedTagFilterId = state.tagFilter?.id
 
         // 首批：立即显示前 pageSize 条
-        let firstBatchEnd = min(paginationPageSize, filtered.count)
+        // 定位和多选恢复在首次发布后立即消费，目标行必须已经可见。
+        let requested = Set(pendingSelectionPath.map { [$0] } ?? pendingRestoredSelectionPaths ?? [])
+        let through = requested.isEmpty ? 0 : (filtered.lastIndex { requested.contains($0.path) }.map { $0 + 1 } ?? 0)
+        let firstBatchEnd = min(max(paginationPageSize, through), filtered.count)
         state.files = Array(filtered.prefix(firstBatchEnd))
 
         // 其余分批异步追加
@@ -1871,6 +1926,10 @@ public class PaneViewModel: ObservableObject {
     /// 仅当 searchQuery 非空且未设置标签筛选时执行（标签筛选为精确集合，不递归）。
     private func performRecursiveSearch(query: String) {
         guard !query.isEmpty, state.tagFilter == nil, state.searchScope.searchesSubdirectories else { return }
+        cancelRecursiveSearch()
+        let scan = Progress(totalUnitCount: 1)
+        recursiveScan = scan
+        let generation = loadGeneration
         // 在派发到后台前捕获不可变快照，避免数据竞争
         let basePath = state.path
         let loweredQuery = query.lowercased()
@@ -1880,15 +1939,14 @@ public class PaneViewModel: ObservableObject {
         let existingPaths = Set(allFiles.map { $0.path })
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
             var results: [FileEntry] = []
             let fm = FileManager.default
             // 遍历子目录递归收集匹配项（深度优先）
             func walk(_ dir: String, depth: Int) {
-                guard depth <= maxDepth, results.count < maxResults else { return }
+                guard !scan.isCancelled, depth <= maxDepth, results.count < maxResults else { return }
                 guard let children = try? fm.contentsOfDirectory(atPath: dir) else { return }
                 for child in children {
-                    if results.count >= maxResults { return }
+                    if scan.isCancelled || results.count >= maxResults { return }
                     let childPath = (dir as NSString).appendingPathComponent(child)
                     // 跳过隐藏文件（与 listDirectory 行为一致，避免 .Trash 等噪音）
                     if child.hasPrefix(".") { continue }
@@ -1896,13 +1954,14 @@ public class PaneViewModel: ObservableObject {
                     guard fm.fileExists(atPath: childPath, isDirectory: &isDir) else { continue }
                     if isDir.boolValue {
                         // 递归进入子目录
+                        if (try? URL(fileURLWithPath: childPath).resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { continue }
                         walk(childPath, depth: depth + 1)
                     } else {
                         // 当前目录直接子项已由 applyFilter 处理，跳过避免重复
                         if existingPaths.contains(childPath) { continue }
                         if child.lowercased().contains(loweredQuery) {
                             // 构造 FileEntry（modificationDate 用文件属性填充，tags 留空）
-                            let entry = self.makeFileEntry(path: childPath, name: child, isDirectory: false)
+                            let entry = Self.makeFileEntry(path: childPath, name: child, isDirectory: false)
                             results.append(entry)
                         }
                     }
@@ -1910,10 +1969,11 @@ public class PaneViewModel: ObservableObject {
             }
             walk(basePath, depth: 1)
 
-            DispatchQueue.main.async {
-                // 外层已强引用解包 self，此处直接使用（注意：仍需校验查询未变）
-                // 仅当用户搜索查询未变时才应用结果（避免异步竞态：用户已清空或改字）
-                guard self.state.searchQuery == query else { return }
+            guard !scan.isCancelled else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.recursiveScan === scan, !scan.isCancelled,
+                      self.loadGeneration == generation, self.state.path == basePath,
+                      self.state.searchQuery == query else { return }
                 // 仅当未启用标签筛选且范围仍为「含子目录」时才合并
                 guard self.state.tagFilter == nil, self.state.searchScope.searchesSubdirectories else { return }
                 // 合并：当前已显示的（当前目录直接匹配项）+ 递归匹配项
@@ -1928,7 +1988,7 @@ public class PaneViewModel: ObservableObject {
 
     /// 任务 F11-8: 通过 FileManager.attributes 构造 FileEntry（供递归搜索结果使用）。
     /// tags 字段读取 xattr（标签筛选时可命中）
-    private func makeFileEntry(path: String, name: String, isDirectory: Bool) -> FileEntry {
+    private static func makeFileEntry(path: String, name: String, isDirectory: Bool) -> FileEntry {
         let fm = FileManager.default
         var size: UInt64 = 0
         var modDate = Date()
