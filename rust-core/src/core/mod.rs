@@ -20,3 +20,6 @@ pub mod task_scheduler;
 pub mod thumbnails;
 pub mod utils;
 pub mod volumes;
+
+#[cfg(test)]
+mod reliability_tests;

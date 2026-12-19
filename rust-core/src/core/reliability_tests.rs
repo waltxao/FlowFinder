@@ -1,0 +1,64 @@
+//! Destructive-operation regressions always use throwaway directories.
+use super::{archive_ops, cow_copy, parallel_ops};
+use std::fs;
+use tempfile::tempdir;
+
+#[test]
+fn batch_same_name_never_loses_a_source() {
+    let root = tempdir().unwrap();
+    for d in ["a", "b", "out"] {
+        fs::create_dir(root.path().join(d)).unwrap();
+    }
+    let a = root.path().join("a/report.txt");
+    let b = root.path().join("b/report.txt");
+    fs::write(&a, b"one").unwrap();
+    fs::write(&b, b"two").unwrap();
+    let srcs = [a.display().to_string(), b.display().to_string()];
+    let out = root.path().join("out");
+    let results = parallel_ops::parallel_move_files(&srcs, out.to_str().unwrap(), |_, _| {});
+    assert!(results.iter().all(|(_, r)| r.is_err()), "two moves claimed the same destination");
+    assert_eq!(fs::read(a).unwrap(), b"one");
+    assert_eq!(fs::read(b).unwrap(), b"two");
+    assert!(!out.join("report.txt").exists());
+}
+
+#[test]
+fn directory_copy_rejects_self_even_when_empty() {
+    let root = tempdir().unwrap();
+    assert!(cow_copy::copy_file_cow(root.path(), root.path()).is_err());
+}
+
+#[test]
+fn failed_zip_creation_preserves_previous_archive() {
+    let root = tempdir().unwrap();
+    let archive = root.path().join("report.zip");
+    fs::write(&archive, b"previous bytes").unwrap();
+    assert!(archive_ops::create_zip(&[root.path().join("missing")], &archive).is_err());
+    assert_eq!(fs::read(archive).unwrap(), b"previous bytes");
+}
+
+#[test]
+fn failed_zip_creation_leaves_no_placeholder() {
+    let root = tempdir().unwrap();
+    let archive = root.path().join("report.zip");
+    assert!(archive_ops::create_zip(&[root.path().join("missing")], &archive).is_err());
+    assert!(!archive.exists());
+}
+
+#[test]
+fn extracting_here_preserves_existing_files() {
+    let root = tempdir().unwrap();
+    let one = root.path().join("one");
+    let two = root.path().join("two");
+    fs::write(&one, b"archive one").unwrap();
+    fs::write(&two, b"archive two").unwrap();
+    let archive = root.path().join("input.zip");
+    archive_ops::create_zip(&[one, two], &archive).unwrap();
+    let output = root.path().join("output");
+    fs::create_dir(&output).unwrap();
+    fs::write(output.join("two"), b"local changes").unwrap();
+    let result = archive_ops::extract_zip_all(&archive, &output);
+    assert_eq!(fs::read(output.join("two")).unwrap(), b"local changes");
+    assert!(result.is_err());
+    assert!(!output.join("one").exists());
+}
