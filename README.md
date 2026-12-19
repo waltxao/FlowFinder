@@ -15,6 +15,8 @@
 
 🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📖 [交接文档](docs/HANDOVER.md) · 📝 [变更日志](CHANGELOG.md)
 
+**运行要求：Apple Silicon（arm64）· macOS 26.0 或更高版本。** 系统不兼容和首次打开时的开发者验证是两个不同问题。
+
 **当前状态：** **`V0.8.1-Alpha` 技术预览** · 开源协议 **`GPL-3.0`** · **插件系统 SDK v1 已公开**
 
 </div>
@@ -103,8 +105,8 @@ FlowFinder 已公开 **`plugin.json` 清单规范**、严格路径沙盒、权�
 
 | 文件 | 说明 | 适用架构 |
 |---|---|---|
-| `FlowFinder-0.8.1-Alpha.dmg` | macOS 安装镜像（拖入「应用程序」） | Apple Silicon (arm64) |
-| `FlowFinder-0.8.1-Alpha.zip` | 压缩包（解压即得 `FlowFinder.app`） | Apple Silicon (arm64) |
+| `FlowFinder-0.8.1-Alpha.dmg` | macOS 安装镜像（拖入「应用程序」） | Apple Silicon（arm64）· macOS 26.0 或更高版本 |
+| `FlowFinder-0.8.1-Alpha.zip` | 压缩包（解压即得 `FlowFinder.app`） | Apple Silicon（arm64）· macOS 26.0 或更高版本 |
 | `FlowFinder-0.8.1-Alpha.sha256` | 发布产物 SHA-256 校验文件 | — |
 
 ### 安装与校验步骤
