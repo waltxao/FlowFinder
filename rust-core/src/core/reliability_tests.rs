@@ -4,6 +4,25 @@ use std::fs;
 use tempfile::tempdir;
 
 #[test]
+fn nested_directory_and_alias_copy_leave_no_target() {
+    let root = tempdir().unwrap();
+    let src = root.path().join("tree");
+    let inner = src.join("sub");
+    fs::create_dir_all(&inner).unwrap();
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&inner, &alias).unwrap();
+    for parent in [&inner, &alias] {
+        assert!(cow_copy::copy_file_cow(&src, &parent.join("nested")).is_err());
+        let r = parallel_ops::parallel_copy_files(
+            &[src.display().to_string()], parent.to_str().unwrap(), |_, _| {});
+        assert!(r[0].1.is_err());
+    }
+    assert_eq!(fs::read_dir(&inner).unwrap().count(), 0);
+    assert!(super::file_ops::move_file(&inner, &src).is_err());
+    assert!(inner.exists());
+}
+
+#[test]
 fn batch_same_name_never_loses_a_source() {
     let root = tempdir().unwrap();
     for d in ["a", "b", "out"] {

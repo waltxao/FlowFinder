@@ -171,11 +171,48 @@ fn write_file_to_temp(src: &Path, tmp: &Path) -> io::Result<u64> {
 /// On success returns the number of bytes "copied" (the file size reported by
 /// the destination metadata — for a CoW clone this is the logical size, not
 /// the zero physical bytes that were actually written).
+/// Check the final target before a temporary directory can appear inside the input tree.
+/// Resolve the nearest existing ancestor even when the final component is new.
+pub(crate) fn check_transfer(src: &Path, dst: &Path) -> io::Result<()> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "源和目标相同或互相包含");
+    let source = std::fs::metadata(src)?;
+    let target = match std::fs::metadata(dst) {
+        Ok(meta) => Some(meta),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    if let Some(other) = &target {
+        if (source.dev(), source.ino()) == (other.dev(), other.ino()) {
+            return Err(invalid());
+        }
+    }
+    if !source.is_dir() && !target.as_ref().is_some_and(|v| v.is_dir()) {
+        return Ok(());
+    }
+    let source_path = src.canonicalize()?;
+    for ancestor in dst.ancestors() {
+        let path = if ancestor.as_os_str().is_empty() { Path::new(".") } else { ancestor };
+        match path.canonicalize() {
+            Ok(resolved) => {
+                if resolved.starts_with(&source_path)
+                    || (ancestor == dst && source_path.starts_with(&resolved)) {
+                    return Err(invalid());
+                }
+                return Ok(());
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(invalid())
+}
+
 pub fn copy_file_cow(src: &Path, dst: &Path) -> io::Result<u64> {
     // Handle directories recursively — clonefile can clone an empty directory
     // but not a populated one, and std::fs::copy does not work on directories.
     let src_meta = std::fs::metadata(src)?;
     if src_meta.is_dir() {
+        check_transfer(src, dst)?;
         return copy_dir_recursive(src, dst);
     }
 
