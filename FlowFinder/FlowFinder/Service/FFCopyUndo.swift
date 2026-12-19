@@ -242,9 +242,8 @@ final class FFCopyReceiptBox {
 }
 
 /// 复制凭证的捕获门槛。
-/// 只有整批复制全部成功才捕获凭证：批量接口只返回成功计数，无法逐项得知哪些目标
-/// 真的被写入；部分失败时（"替换"冲突下失败的目标仍是用户原有文件）按存在性捕获
-/// 会让 ⌘Z 把用户原有文件移入废纸篓。捕获不到凭证 => 撤销跳过，宁可少删。
+/// total 是候选撤销路径数，必须与已经确认的成功项数一致。
+/// 无逐项回执的旧调用仍需全批成功才能捕获，不能从目标存在推断操作成功。
 enum FFCopyCaptureGate {
     static func shouldCapture(success: Int, total: Int) -> Bool {
         total > 0 && success == total

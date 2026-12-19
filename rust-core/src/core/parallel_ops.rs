@@ -159,12 +159,7 @@ fn copy_single(src: &str, dst_dir: &str) -> io::Result<()> {
     let dst_path = Path::new(dst_dir).join(file_name);
     crate::core::cow_copy::check_transfer(src_path, &dst_path)?;
 
-    // Task 7：改为"先复制到临时路径再换入"，失败时不再碰已存在的目标。
-    //
-    // 已知不对称（review M8）：src == dst（同目录复制到自身）时本函数返回 Ok
-    // 且内容不变，而 `move_single` 仍返回 InvalidInput。Swift 侧两处共用同一
-    // 前置校验（MainWindowController+MenuActions 的同目录保护），因此不会到达
-    // 这里；若将来新增调用方，不要依赖 "复制到自身必须报错" 做校验。
+    // Check the final path before staging: the temporary path has a different identity.
     replace_path_atomically(&dst_path, |tmp| {
         crate::core::cow_copy::copy_file_cow(src_path, tmp).map(|_| ())
     })

@@ -3235,12 +3235,9 @@ extension FileListView: NSTableViewDelegate {
                     }
                 }
 
-                // I3: 在异步 UI 刷新前捕获详细的部分失败信息（getLastError 为读一次即失效）
                 let partialDetail = (success < total) ? (report.failure.isEmpty ? "部分项目未能移动或复制" : report.failure) : ""
 
-                // 计算 dst 路径用于撤销注册（best-effort：假设都成功）。
-                // 保留两者项仅计入成功者，normalDstPaths 与 keepBothPairs 顺序对齐，
-                // undoPairs 由 src 列表 + 成功项组成，避免单项失败时 zip 错配 src↔dst
+                // 仅从本次批量回执和成功的保留两者项构造撤销，绝不从磁盘存在性推测。
                 let normalDstPaths = report.completed.map { src -> String in
                     let name = (src as NSString).lastPathComponent
                     return (destPath as NSString).appendingPathComponent(name)
@@ -3249,9 +3246,6 @@ extension FileListView: NSTableViewDelegate {
 
                 // 复制凭证：在复制完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
                 // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
-                // 只有整批成功才捕获：部分失败时（"替换"冲突下复制失败）目标位置可能
-                // 仍是用户原有文件，捕获它会让 ⌘Z 把这份原有文件移入废纸篓。
-                // 移动不需要凭证（撤销是移回源），保持原有移动语义。
                 let copyReceipts: FFCopyReceiptBox? = !isMove
                     && FFCopyCaptureGate.shouldCapture(success: success, total: undoPairs.count)
                     ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: undoPairs.map { $0.dst }))
@@ -3290,7 +3284,6 @@ extension FileListView: NSTableViewDelegate {
                             undoManager.setActionName(actionName)
                         } else {
                             let pairs = undoPairs
-                            // 整批未全部成功时 copyReceipts 为 nil：空凭证盒 => 撤销全部跳过。
                             let receipts = copyReceipts ?? FFCopyReceiptBox()
                             let actionName = "复制 \(success) 个项目"
                             // 注册撤销：校验凭证后把复制项移入废纸篓。undoDragCopy 会同步注册 redo（redoDragCopy），

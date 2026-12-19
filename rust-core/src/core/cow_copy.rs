@@ -160,17 +160,6 @@ fn write_file_to_temp(src: &Path, tmp: &Path) -> io::Result<u64> {
     std::fs::copy(src, tmp)
 }
 
-/// Copy a file, using `clonefile()` on same-volume APFS, `std::fs::copy`
-/// otherwise.
-///
-/// P0-2 覆盖语义：先把完整内容写进 `dst` 同目录的唯一临时路径，成功后
-/// `rename(tmp, dst)` 原子换入；写入或换入任一步失败都只清理临时路径，
-/// 原 `dst` 保持不动（旧的「先删 dst 再复制」在失败时会永久丢失原文件）。
-/// 源与目标指向同一物理文件（含软/硬链接）时直接返回 `InvalidInput`，绝不进入替换流程。
-///
-/// On success returns the number of bytes "copied" (the file size reported by
-/// the destination metadata — for a CoW clone this is the logical size, not
-/// the zero physical bytes that were actually written).
 /// Check the final target before a temporary directory can appear inside the input tree.
 /// Resolve the nearest existing ancestor even when the final component is new.
 pub(crate) fn check_transfer(src: &Path, dst: &Path) -> io::Result<()> {
@@ -207,6 +196,17 @@ pub(crate) fn check_transfer(src: &Path, dst: &Path) -> io::Result<()> {
     Err(invalid())
 }
 
+/// Copy a file, using `clonefile()` on same-volume APFS, `std::fs::copy`
+/// otherwise.
+///
+/// P0-2 覆盖语义：先把完整内容写进 `dst` 同目录的唯一临时路径，成功后
+/// `rename(tmp, dst)` 原子换入；写入或换入任一步失败都只清理临时路径，
+/// 原 `dst` 保持不动（旧的「先删 dst 再复制」在失败时会永久丢失原文件）。
+/// 源与目标指向同一物理文件（含软/硬链接）时直接返回 `InvalidInput`，绝不进入替换流程。
+///
+/// On success returns the number of bytes "copied" (the file size reported by
+/// the destination metadata — for a CoW clone this is the logical size, not
+/// the zero physical bytes that were actually written).
 pub fn copy_file_cow(src: &Path, dst: &Path) -> io::Result<u64> {
     // Handle directories recursively — clonefile can clone an empty directory
     // but not a populated one, and std::fs::copy does not work on directories.
