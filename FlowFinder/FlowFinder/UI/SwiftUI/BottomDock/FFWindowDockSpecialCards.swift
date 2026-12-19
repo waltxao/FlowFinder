@@ -81,12 +81,12 @@ extension FFWindowDockView {
                         .foregroundStyle(accentColor)
                         .frame(width: 26, height: 26)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("+\(model.payload.addedCount) 新增 · ~\(model.payload.overwrittenCount) 覆盖 · !\(model.payload.conflictCount) 冲突")
+                        Text("可新增 \(model.payload.addedCount) 项 · 跳过 \(model.payload.conflictCount) 项")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(labelColor)
                             .lineLimit(1)
                             .monospacedDigit()
-                        Text("共 \(model.payload.diffTotal) 项差异 · 比对只读，执行前可预演")
+                        Text("仅复制筛选内符合方向的文件，不覆盖已有项")
                             .font(.system(size: 10.5))
                             .foregroundStyle(secondaryColor)
                             .lineLimit(1)
@@ -95,13 +95,13 @@ extension FFWindowDockView {
                 }
             }
             orbButton(symbol: "eye",
-                      help: "预演同步结果（不写盘）",
+                      help: "重新比对（不写盘）",
                       tint: labelColor,
                       size: FFUnifiedDockMetrics.orbSize,
                       identifier: "unifiedDock.sync.preview",
                       glassID: FFDockGlassUnitID.action(.showInfo)) { callbacks.syncCompare() }
             Button { callbacks.syncExecute() } label: {
-                let canExecute = model.payload.diffTotal > 0
+                let canExecute = model.payload.addedCount > 0
                 Text("执行同步")
                     .font(.system(size: 11, weight: .semibold))
                     .lineLimit(1)
@@ -116,8 +116,8 @@ extension FFWindowDockView {
                     .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(model.payload.diffTotal == 0)
-            .help("按当前方向执行同步")
+            .disabled(model.payload.addedCount == 0)
+            .help("仅新增当前筛选中符合方向的文件，跳过冲突、目录和反向项")
             .accessibilityIdentifier("unifiedDock.sync.execute")
         }
         .dockCanvas()

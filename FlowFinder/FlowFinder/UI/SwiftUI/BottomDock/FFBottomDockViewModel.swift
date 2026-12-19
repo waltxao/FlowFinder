@@ -153,6 +153,37 @@ final class FFBottomDockViewModel: ObservableObject {
     @Published var inspectorActiveTags: Set<String> = []
     /// 态 4 的注释文本。
     @Published var inspectorComment: String = ""
+    @Published var commentFeedback = ""
+    private(set) var commentRequest = UUID()
+    private var commentDrafts: [String: String] = [:]
+    private var commentKey: String?
+
+    func beginComment(card: UUID?, path: String?) -> UUID {
+        commentRequest = UUID()
+        commentKey = path.map { (card?.uuidString ?? "") + ":" + $0 }
+        let draft = commentKey.flatMap { commentDrafts[$0] }
+        inspectorComment = draft ?? ""
+        commentFeedback = draft == nil ? "" : "尚未保存"
+        return commentRequest
+    }
+
+    func receiveComment(_ value: String, request: UUID) {
+        guard request == commentRequest, let key = commentKey, commentDrafts[key] == nil else { return }
+        inspectorComment = value
+    }
+
+    func editComment(_ value: String, request: UUID) {
+        guard request == commentRequest, let key = commentKey else { return }
+        commentDrafts[key] = value
+        inspectorComment = value
+        commentFeedback = "尚未保存"
+    }
+
+    func commentSaved() {
+        if let key = commentKey { commentDrafts.removeValue(forKey: key) }
+        commentRequest = UUID()
+        commentFeedback = "已保存"
+    }
     /// 态 3/4「移动到…」popover 的目标卡列表。
     @Published var moveTargets: [FFDockMoveTarget] = []
 

@@ -403,7 +403,7 @@ final class FFPillItemView: NSView, FFRegionAware {
         iconView.imageScaling = .scaleProportionallyDown
         addSubview(iconView)
         titleField.font = FFDesign.Font.system(FFPillRailMath.titleFontSize, weight: .medium)
-        titleField.lineBreakMode = .byTruncatingTail
+        titleField.lineBreakMode = .byTruncatingMiddle
         titleField.maximumNumberOfLines = 1
         titleField.isEditable = false
         titleField.isSelectable = false
@@ -480,14 +480,12 @@ final class FFPillItemView: NSView, FFRegionAware {
         let accent = FFAccent.current
         let isDark = FFCardSurface.isDark(effectiveAppearance)
         // 图 A：叠边卡（不在完整前景窗口里）的药丸自然淡化，让「谁在台面上」一眼可读。
-        let offstage = !spec.isVisibleCard && !spec.isLocked
         iconView.contentTintColor = focused
             ? FFAccent.readableForeground()
-            : (offstage ? .tertiaryLabelColor : .secondaryLabelColor)
-        titleField.textColor = focused
-            ? .labelColor
-            : (offstage ? .tertiaryLabelColor : .secondaryLabelColor)
-        alphaValue = offstage && !isHovered ? 0.72 : 1.0
+            : .labelColor
+        titleField.textColor = .labelColor
+        alphaValue = 1.0
+        toolTip = titleField.stringValue
         let hasTransientHover = isHovered || isExternallyHovered
         let showAction = isActionVisible
         actionButton.isHidden = !showAction

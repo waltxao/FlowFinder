@@ -383,11 +383,11 @@ impl TaskScheduler {
         tasks.remove(&task.id);
     }
 
-    /// 清除任务历史中已完成/失败的任务（保留 Cancelled 及仍在执行的任务）。
+    /// 仅清除已完成、已取消记录，保留失败原因供排查。
     pub fn clear_history(&self) {
         let mut history = self.inner.history.lock();
         history.retain(|task| {
-            task.status != TaskStatus::Completed && task.status != TaskStatus::Failed
+            task.status != TaskStatus::Completed && task.status != TaskStatus::Cancelled
         });
     }
 }
@@ -594,12 +594,12 @@ mod tests {
         assert_eq!(
             history.len(),
             2,
-            "only Cancelled and Pending must survive clear_history, got {:?}",
+            "only Failed and Pending must survive clear_history, got {:?}",
             history.iter().map(|t| t.status).collect::<Vec<_>>()
         );
         assert!(
-            history.iter().any(|t| t.status == TaskStatus::Cancelled),
-            "Cancelled task must be retained"
+            history.iter().any(|t| t.status == TaskStatus::Failed),
+            "Failed task must be retained"
         );
         assert!(
             history.iter().any(|t| t.status == TaskStatus::Pending),
@@ -610,8 +610,8 @@ mod tests {
             "Completed task must be removed"
         );
         assert!(
-            !history.iter().any(|t| t.status == TaskStatus::Failed),
-            "Failed task must be removed"
+            !history.iter().any(|t| t.status == TaskStatus::Cancelled),
+            "Cancelled task must be removed"
         );
     }
 

@@ -116,6 +116,7 @@ final class FFSearchCardModel: ObservableObject {
     /// 激活的筛选片 id 集合。筛选片由插件注册，这里只记账。
     @Published var activeChipIDs: Set<String> = []
 
+    private let spotlight = SpotlightBridge()
     private var generation = 0
     private var pendingBatch = 0
     private var hasAutoRun = false
@@ -179,6 +180,7 @@ final class FFSearchCardModel: ObservableObject {
     }
 
     func run() {
+        spotlight.cancel()
         let keyword = trimmedQuery
         guard !keyword.isEmpty else {
             cancel()
@@ -224,7 +226,7 @@ final class FFSearchCardModel: ObservableObject {
         } else {
             // 全盘走 Spotlight：Rust 侧遍历整台 Mac 会在权限目录上长时间阻塞，
             // 而系统索引本来就在，没必要重走一遍文件树。
-            SpotlightBridge.shared.search(query: keyword,
+            spotlight.search(query: keyword,
                                           scopes: [NSMetadataQueryLocalComputerScope]) { [weak self] results in
                 guard let self, self.generation == current else { return }
                 self.items = results.map {
@@ -243,8 +245,8 @@ final class FFSearchCardModel: ObservableObject {
     func cancel() {
         generation += 1
         _ = resultBuffer.beginEpoch()
-        SearchBridge.shared.cancelSearch()
-        SpotlightBridge.shared.cancel()
+        spotlight.cancel()
+        hasAutoRun = false
         isSearching = false
     }
 
@@ -319,6 +321,7 @@ struct FFSearchCardSwiftUIView: View {
     @ObservedObject private var accentStore = FFAccentStore.shared
 
     @ObservedObject var model: FFSearchCardModel
+    @FocusState private var listFocused: Bool
     /// 可选范围（全盘 + 各已打开目录卡的具名项），由控制器的卡片流顺序生成。
     var scopeOptions: [FFSearchCardScope] = [.allDisks]
     /// 回车 / 双击：打开这一条（目录就进去，文件就预览）。
@@ -342,7 +345,9 @@ struct FFSearchCardSwiftUIView: View {
             // P2-2：必须带上搜索结果真实 size —— 旧实现走 FileEntry 默认 size = 0，
             // 底坞副标题于是恒显示「0 KB · APP」，与列表行（读 item.size，如 165.3 MB）不一致。
             let entry = FileEntry(path: item.path, name: item.name,
-                                  isDirectory: item.isDirectory, size: item.size)
+                                  isDirectory: item.isDirectory, size: item.size,
+                                  modificationDate: item.modified > 0 ? Date(timeIntervalSince1970: TimeInterval(item.modified)) : .distantPast,
+                                  creationDate: .distantPast)
             out.selectedFiles = [entry]
             // Wave 2 · W2-B2：缩略图只取**缓存**（纯内存查表，微秒级）。
             // 载荷在每次选中变化时都会重建一次，这里若同步查 LaunchServices，
@@ -354,7 +359,7 @@ struct FFSearchCardSwiftUIView: View {
             }
             out.selectedThumbnailPaths = [item.path]
         }
-        out.itemCount = model.items.count
+        out.itemCount = model.visibleItems.count
         return out
     }
     /// R04（2026-12-03，Plan 05）· 方案 3A：全宽结果流 + 窗口级底坞。
@@ -381,6 +386,10 @@ struct FFSearchCardSwiftUIView: View {
             model.runIfNeededOnAppear()
         }
         .onDisappear { model.cancel() }
+        .onReceive(NotificationCenter.default.publisher(for: .ffPluginsDidChange)) { _ in
+            model.activeChipIDs.formIntersection(FFSearchExtensionRegistry.shared.filterChips.map(\.id))
+            if model.selectedItem == nil { model.select(id: model.visibleItems.first?.id) }
+        }
     }
 
 
@@ -570,14 +579,15 @@ struct FFSearchCardSwiftUIView: View {
                                         : AnyShapeStyle(Color.primary.opacity(available ? 0.78 : 0.62)))
         }
         .buttonStyle(.plain)
-        .allowsHitTesting(available)
-        .accessibilityAddTraits(available ? [] : .isStaticText)
+        .disabled(!available)
+        .accessibilityHint(available ? "" : chip.unavailableHint)
         .help(available ? chip.title : chip.unavailableHint)
     }
 
     // MARK: 结果列表
 
     private var resultList: some View {
+        ScrollViewReader { reader in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(model.visibleItems) { item in
@@ -598,6 +608,24 @@ struct FFSearchCardSwiftUIView: View {
         // 内容本身与轨道导航表达，不需要常驻指示器。
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay { emptyOverlay }
+        .focusable()
+        .focused($listFocused)
+        .onKeyPress(.upArrow) { model.moveSelection(by: -1); return .handled }
+        .onKeyPress(.downArrow) { model.moveSelection(by: 1); return .handled }
+        .onKeyPress(keys: [.return]) { key in
+            guard let item = model.selectedItem else { return .ignored }
+            if key.modifiers.contains(.command) { onReveal(item) } else { onOpen(item) }
+            return .handled
+        }
+        .onKeyPress(.space) {
+            guard let item = model.selectedItem else { return .ignored }
+            onQuickLook(item)
+            return .handled
+        }
+        .onChange(of: model.selectedID) { _, id in
+            if let id { reader.scrollTo(id) }
+        }
+        }
     }
 
     private func resultRow(_ item: FFSearchItem) -> some View {
@@ -613,8 +641,8 @@ struct FFSearchCardSwiftUIView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(item.parentDirectory)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 12, weight: selected ? .medium : .regular))
+                    .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.82))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -643,7 +671,12 @@ struct FFSearchCardSwiftUIView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { onOpen(item) }
-        .onTapGesture { model.select(id: item.id) }
+        .onTapGesture { listFocused = true; model.select(id: item.id) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.path)
+        .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+        .accessibilityAction { onOpen(item) }
+        .accessibilityAction(named: "在访达中显示") { onReveal(item) }
         .onDrag { NSItemProvider(object: URL(fileURLWithPath: item.path) as NSURL) }
         .help(item.path)
     }

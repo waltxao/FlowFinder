@@ -1088,7 +1088,7 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
     func refreshInfoBar() {
         let text = stTextView.text ?? ""
         let lines = text.isEmpty ? 0 : text.components(separatedBy: "\n").count
-        var parts = ["UTF-8", "\(lines) 行"]
+        var parts = [isReadonly ? "编码未确认" : "UTF-8", "\(lines) 行"]
         if let result = loadResult {
             let bytes: Int?
             switch result {

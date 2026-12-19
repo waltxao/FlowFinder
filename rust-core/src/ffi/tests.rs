@@ -701,14 +701,13 @@ use std::ptr;
         let (_, status) = hits.iter().find(|(tid, _)| tid == &id).unwrap();
         assert_eq!(*status, 4, "cancelled task must report status 4 (Cancelled)");
 
-        // clear_history keeps Cancelled tasks (documented behaviour), so the
-        // task must still be listed afterwards.
+        // Completed and cancelled records are cleared; failures remain available.
         assert_eq!(crate::core::task_scheduler::ff_task_clear_history(), FF_OK);
         let mut hits: Vec<(String, i32)> = Vec::new();
         assert_eq!(ff_task_history(collect_task_info, &mut hits as *mut _ as *mut c_void), FF_OK);
         assert!(
-            hits.iter().any(|(tid, _)| tid == &id),
-            "Cancelled task must survive clear_history"
+            !hits.iter().any(|(tid, _)| tid == &id),
+            "Cancelled task must be cleared"
         );
     }
 

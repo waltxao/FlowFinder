@@ -199,25 +199,25 @@ final class FFSearchExtensionRegistry: ObservableObject {
     /// 内置插件挂到搜索卡上的入口。
     ///
     /// 幂等：重复调用不会叠出重复筛选片（`FFPluginRegistry` 在启动与热开时都会调它）。
-    func installBuiltinDefaults() {
-        if filterChips.contains(where: { $0.id == "chip.dedup.onlyDuplicates" }) == false {
+    func installBuiltinDefaults(only pluginID: String? = nil) {
+        if pluginID == nil || pluginID == BuiltinID.dedup, filterChips.contains(where: { $0.id == "chip.dedup.onlyDuplicates" }) == false {
             registerFilterChip(FFSearchFilterChip(
                 id: "chip.dedup.onlyDuplicates",
-                title: "仅看重复项",
+                title: "重复项（暂不支持）",
                 pluginID: BuiltinID.dedup,
                 matches: { _ in false },
                 isAvailable: { false },
-                unavailableHint: "先在查重工作台跑一次扫描，再来这里按重复项筛选"
+                unavailableHint: "此版本暂不支持在搜索结果中筛选重复项"
             ))
         }
-        if filterChips.contains(where: { $0.id == "chip.tagRules.taggedOnly" }) == false {
+        if pluginID == nil || pluginID == BuiltinID.tagRules, filterChips.contains(where: { $0.id == "chip.tagRules.taggedOnly" }) == false {
             registerFilterChip(FFSearchFilterChip(
                 id: "chip.tagRules.taggedOnly",
-                title: "已打标文件",
+                title: "已打标（暂不支持）",
                 pluginID: BuiltinID.tagRules,
                 matches: { _ in false },
                 isAvailable: { false },
-                unavailableHint: "先给文件打上标签，再来这里按标签筛选"
+                unavailableHint: "此版本暂不支持在搜索结果中筛选标签"
             ))
         }
     }

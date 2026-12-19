@@ -7,7 +7,8 @@ public final class SpotlightBridge {
     private var query: NSMetadataQuery?
     private var resultHandler: (([FFSearchResult]) -> Void)?
 
-    private init() {}
+    init() {}
+    deinit { cancel() }
 
     /// 启动 Spotlight 搜索
     /// - Parameters:
@@ -35,7 +36,10 @@ public final class SpotlightBridge {
             name: .NSMetadataQueryDidFinishGathering, object: metadataQuery)
 
         self.query = metadataQuery
-        metadataQuery.start()
+        if !metadataQuery.start() {
+            cancel()
+            resultHandler([])
+        }
     }
 
     /// 取消搜索
@@ -80,9 +84,8 @@ public final class SpotlightBridge {
         NotificationCenter.default.removeObserver(self, name: .NSMetadataQueryDidFinishGathering, object: query)
         self.query = nil
 
-        DispatchQueue.main.async { [weak self] in
-            self?.resultHandler?(results)
-            self?.resultHandler = nil
-        }
+        let completion = resultHandler
+        resultHandler = nil
+        completion?(results)
     }
 }

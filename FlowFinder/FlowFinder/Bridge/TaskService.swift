@@ -253,7 +253,12 @@ final class FFTaskService: ObservableObject {
 
     func removeFinished() {
         let removed = tasks.filter { !$0.isActive }.map(\.id)
-        tasks.removeAll { !$0.isActive }
+        tasks.removeAll { task in
+            switch task.state {
+            case .finished, .cancelled: return true
+            default: return false
+            }
+        }
         for id in removed {
             cancelHandlers.removeValue(forKey: id)
             retryHandlers.removeValue(forKey: id)

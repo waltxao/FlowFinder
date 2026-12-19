@@ -72,7 +72,7 @@ enum FFBuiltinPlugins {
         switch pluginID {
         case FFSearchExtensionRegistry.BuiltinID.dedup,
              FFSearchExtensionRegistry.BuiltinID.tagRules:
-            FFSearchExtensionRegistry.shared.installBuiltinDefaults()
+            FFSearchExtensionRegistry.shared.installBuiltinDefaults(only: pluginID)
         default:
             break
         }

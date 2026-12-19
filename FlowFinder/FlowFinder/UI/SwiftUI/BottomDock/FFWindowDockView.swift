@@ -272,6 +272,7 @@ struct FFWindowDockView: View {
     func expandedCard(availableHeight: CGFloat) -> some View {
         let target = model.expandedContentHeight(available: availableHeight)
         let callbacks = self.callbacks.forSelection(in: model)
+        let request = model.commentRequest
         let radius = FFUnifiedDockMetrics.expandedGlassRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return FFBottomDockInspectorView(
@@ -287,11 +288,11 @@ struct FFWindowDockView: View {
             comment: model.inspectorComment,
             availableHeight: target,
             onCollapse: { callbacks.collapse() },
-            onToggleTag: { callbacks.toggleTag($0) },
-            onCommitComment: { callbacks.commitComment($0) },
+            onToggleTag: { if model.commentRequest == request { callbacks.toggleTag($0) } },
+            onCommitComment: { if model.commentRequest == request { callbacks.commitComment($0) } },
             onQuickLook: { callbacks.openPreviewCard([], 0) },
             onLocateResult: { callbacks.locateResult() },
-            onRename: { callbacks.rename($0) },
+            onRename: { if model.commentRequest == request { callbacks.rename($0) } },
             onAction: { callbacks.action($0) },
             onAI: { callbacks.openAI() },
             onKillSwitch: { callbacks.killSwitch() },

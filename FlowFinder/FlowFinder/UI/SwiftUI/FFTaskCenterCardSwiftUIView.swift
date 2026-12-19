@@ -152,9 +152,8 @@ struct FFTaskCenterCardSwiftUIView: View {
             }
             .buttonStyle(.plain)
             .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
-            .disabled(historyRows.isEmpty)
-            .opacity(historyRows.isEmpty ? 0.45 : 1)
-            .help("清除已完成与已取消的历史记录（进行中的保留）")
+            .disabled(!allRows.contains { !$0.isActive && !$0.isFailed })
+            .help("清除全部已完成与已取消的记录，保留失败记录")
             .accessibilityIdentifier("taskCenter.action.clear")
         }
         .padding(.horizontal, 14)
@@ -321,9 +320,10 @@ struct FFTaskCenterCardSwiftUIView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 56, height: 56)
                 .background(Circle().fill(Color.primary.opacity(0.045)))
-            Text("暂无后台任务")
+            Text(allRows.isEmpty ? "暂无后台任务" : "当前筛选无匹配任务")
                 .font(.system(size: 13, weight: .semibold))
-            Text("复制、移动、查重或同步任务会在此实时显示")
+            if !allRows.isEmpty { Button("查看全部任务") { stage = .all } }
+            Text(allRows.isEmpty ? "复制、移动、查重或同步任务会在此实时显示" : "可以切换到其他分类")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
         }

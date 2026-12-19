@@ -58,7 +58,7 @@ final class FFDuplicateScanToolPage {
                         id: group.id + "#" + String(index),
                         path: file.path,
                         modifiedText: Self.dateText(file.modified),
-                        isKept: index == 0
+                        isKept: index == 0, modified: file.modified
                     )
                 }
                 let firstName = group.files.first.map { ($0.path as NSString).lastPathComponent } ?? ""

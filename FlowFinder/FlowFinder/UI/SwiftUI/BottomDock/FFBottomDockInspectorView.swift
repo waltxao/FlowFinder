@@ -227,8 +227,8 @@ struct FFBottomDockInspectorContent: Equatable {
         out.sizeText = first.isDirectory ? "—" : formatter.string(fromByteCount: Int64(first.size))
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
-        let created = df.string(from: first.creationDate)
-        let modified = df.string(from: first.modificationDate)
+        let created = first.creationDate == .distantPast ? "—" : df.string(from: first.creationDate)
+        let modified = first.modificationDate == .distantPast ? "—" : df.string(from: first.modificationDate)
         let parent = (first.path as NSString).deletingLastPathComponent
         let perm = permissions ?? (first.isSystemProtected ? "只读保护" : "可读写")
         let group = kindGroup(for: first)
@@ -773,8 +773,11 @@ struct FFBottomDockInspectorView: View {
                         Button("在目录中定位", action: onLocateResult)
                             .buttonStyle(.link)
                             .font(.system(size: 12))
-                    } else {
+                    } else if model.payload.selectedFiles.count == 1 {
                         tagCommentRow
+                    } else {
+                        Text("选择单个文件后可改名、编辑标签和注释").font(.caption)
+
                     }
                     // T00e（Plan 07）：外露的 (i) 圆钮已从底坞移除，完整简介窗的唯一入口收到这里。
                     showMoreButton
@@ -834,7 +837,7 @@ struct FFBottomDockInspectorView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .onTapGesture { beginRename() }
-                    .help(model.capability != .search && content.selectionCount <= 1 ? "点按改名" : "")
+                    .help(model.capability != .search && model.payload.selectedFiles.count == 1 ? "点按改名" : "")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -845,7 +848,7 @@ struct FFBottomDockInspectorView: View {
     }
 
     private func beginRename() {
-        guard model.capability != .search, content.selectionCount <= 1 else { return }
+        guard model.capability != .search, model.payload.selectedFiles.count == 1 else { return }
         // 只选中主体（不含扩展名）：真机上用户改名 90% 是改前缀。
         let ns = content.fileName as NSString
         let base = ns.deletingPathExtension
@@ -888,27 +891,42 @@ struct FFBottomDockInspectorView: View {
     /// 上半截（2026-12-01 H07 取证 r2-05 复现）。设计稿本来就是一行，合成后
     /// 元数据 2 行 + 标签/注释 1 行 = 3 块，恰好落在 bodyHeight 内。
     private var tagCommentRow: some View {
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 1) {
             ForEach(Self.finderTagHexes, id: \.self) { hex in
-                Circle()
+                Button { onToggleTag(hex) } label: {
+                    Circle()
                     .fill(Color(nsColor: NSColor(hex: hex) ?? .systemGray))
                     .frame(width: 12, height: 12)
                     .overlay(
                         Circle().strokeBorder(activeTagColors.contains(hex)
                                               ? accent : Color.clear, lineWidth: 1.5)
                     )
-                    .onTapGesture { onToggleTag(hex) }
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(TagColor.fromHex(hex).displayName)
+                .accessibilityAddTraits(activeTagColors.contains(hex) ? .isSelected : [])
             }
-            commentField
+            }
+            HStack {
+                commentField
+                Button("保存") { onCommitComment(model.inspectorComment) }
+                    .disabled(model.commentFeedback.isEmpty || model.commentFeedback == "已保存")
+            }
+            if !model.commentFeedback.isEmpty { Text(model.commentFeedback).font(.caption) }
         }
-        .frame(height: 24)
     }
 
     private var commentField: some View {
-        TextField("添加文件注释…", text: Binding(
-            get: { comment },
-            set: { onCommitComment($0) }
+        let request = model.commentRequest
+        return TextField("添加文件注释…", text: Binding(
+            get: { model.inspectorComment },
+            set: { model.editComment($0, request: request) }
         ))
+        .id(request)
+        .onSubmit { onCommitComment(model.inspectorComment) }
         .textFieldStyle(.plain)
         .font(.system(size: 11))
         .padding(.horizontal, 9)

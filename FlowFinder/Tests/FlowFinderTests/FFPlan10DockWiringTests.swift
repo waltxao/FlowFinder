@@ -4,6 +4,66 @@ import AppKit
 
 @MainActor
 final class FFP0CardSafetyTests: XCTestCase {
+    func testScopedAdditionsSkipOppositeDirectoryAndConflict() {
+        func entry(_ status: FFSyncStatus, directory: Bool = false) -> FFSyncDiffEntry {
+            FFSyncDiffEntry(relativePath: status.rawValue, status: status, leftSize: nil, rightSize: nil, isDirectory: directory)
+        }
+        let rows = [entry(.leftOnly), entry(.rightOnly), entry(.leftOnly, directory: true),
+                    entry(.rightNewer), entry(.sizeOrTypeMismatch), entry(.identical)]
+        XCTAssertEqual(FFFolderSyncService.additions(rows, direction: .leftToRight), [rows[0]])
+        XCTAssertEqual(FFFolderSyncService.additions(rows, direction: .rightToLeft), [rows[1]])
+        XCTAssertTrue(FFFolderSyncService.additions(Array(rows.suffix(3)), direction: .bidirectional).isEmpty)
+    }
+
+    func testPartialTrashUndoAndCollision() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("sample")
+        let trash = dir.appendingPathComponent("trash")
+        try Data([1]).write(to: file)
+        let result = FFDedupTrashBatch.run([dir.appendingPathComponent("missing").path, file.path]) {
+            try fm.moveItem(at: $0, to: trash)
+            return trash
+        }
+        XCTAssertEqual(result.removed, [file.path])
+        XCTAssertEqual(result.failures.count, 1)
+        try Data([2]).write(to: file)
+        XCTAssertEqual(result.restore().count, 1)
+        XCTAssertEqual(try Data(contentsOf: file), Data([2]))
+        try fm.removeItem(at: file)
+        XCTAssertTrue(result.restore().isEmpty)
+        XCTAssertEqual(try Data(contentsOf: file), Data([1]))
+    }
+
+    func testEncodingAndReleaseChannels() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: file) }
+        for data in [Data([0xe9]), Data([0xd6, 0xd0]), Data("中文".utf8)] {
+            try data.write(to: file)
+            XCTAssertEqual(FFTextFilePolicy.load(url: file).isEditable, String(data: data, encoding: .utf8) != nil)
+            XCTAssertEqual(try Data(contentsOf: file), data)
+        }
+        let beta: [String: Any] = ["tag_name":"v2.0.0-beta","draft":false,"prerelease":true]
+        let alpha: [String: Any] = ["tag_name":"v3.0.0-Alpha","draft":false,"prerelease":true]
+        XCTAssertNil(FFUpdateChecker.release([alpha, beta], channel: .stable))
+        XCTAssertEqual(FFUpdateChecker.release([alpha, beta], channel: .beta)?["tag_name"] as? String, "v2.0.0-beta")
+    }
+
+    func testCommentGenerationAndDraftProtection() {
+        let model = FFBottomDockViewModel()
+        let id = UUID()
+        let first = model.beginComment(card: id, path: "/a")
+        _ = model.beginComment(card: id, path: "/b")
+        let new = model.beginComment(card: id, path: "/a")
+        model.receiveComment("old", request: first)
+        XCTAssertTrue(model.inspectorComment.isEmpty)
+        model.editComment("draft", request: new)
+        model.receiveComment("late", request: new)
+        XCTAssertEqual(model.inspectorComment, "draft")
+    }
+
     func testSearchDockOnlyActsOnTheRenderedCardAndExactResult() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

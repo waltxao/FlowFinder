@@ -14,13 +14,15 @@ public struct FFDedupCopyModel: Equatable, Identifiable {
     public let id: String
     public let path: String
     public let modifiedText: String
+    public let modified: Int64?
     public var isKept: Bool
 
-    public init(id: String, path: String, modifiedText: String, isKept: Bool) {
+    public init(id: String, path: String, modifiedText: String, isKept: Bool, modified: Int64? = nil) {
         self.id = id
         self.path = path
         self.modifiedText = modifiedText
         self.isKept = isKept
+        self.modified = modified
     }
 }
 
@@ -123,7 +125,11 @@ public final class FFDedupCardModel {
             let keepID: String
             switch strategy {
             case .keepNewest:
-                keepID = (copies.max { $0.modifiedText < $1.modifiedText })?.id ?? copies[0].id
+                keepID = copies.max {
+                    if $0.modified == nil && $1.modified == nil { return $0.modifiedText < $1.modifiedText }
+                    let lhs = max(0, $0.modified ?? 0), rhs = max(0, $1.modified ?? 0)
+                    return lhs == rhs ? $0.path > $1.path : lhs < rhs
+                }?.id ?? copies[0].id
             case .shortestPath:
                 keepID = (copies.min { $0.path.count < $1.path.count })?.id ?? copies[0].id
             }

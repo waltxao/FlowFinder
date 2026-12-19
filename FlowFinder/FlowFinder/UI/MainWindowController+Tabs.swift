@@ -677,10 +677,12 @@ extension MainWindowController: PaneTabStripDelegate {
                 //
                 // R1/T1：卡片种类必须按标签的真实内容映射。此前一律塞 `.folder(path)`，
                 // 于是设置卡 / 查重卡的卡头图标与类型全是「文件夹」，卡片流名存实亡。
+                let current = viewModel(slot: slot).state
+                let usesLiveState = tab.content.isFiles && boundTabID(slot: slot) == tab.id && current.path == path
                 cards.append(FFWorkspaceCardModel(id: tab.id,
                                                   kind: Self.cardKind(for: tab, path: path),
                                                   title: tab.title,
-                                                  subtitle: Self.cardSubtitle(for: tab)))
+                                                  subtitle: usesLiveState ? Self.liveCardSubtitle(for: current) : Self.cardSubtitle(for: tab)))
             }
         }
         // T10-A：按用户拖出来的顺序重排卡片（未记录过的卡按原相对次序排在后面）。
@@ -830,14 +832,17 @@ extension MainWindowController: PaneTabStripDelegate {
             case .welcome: return "快速上手"
             }
         }
-        return tab.state.files.isEmpty ? "空" : "\(tab.state.files.count) 项"
+        return tab.state.files.isEmpty ? "" : liveCardSubtitle(for: tab.state)
     }
 
     /// N00：卡头副标题的「活状态」版本 —— 与底坞 `lastItemCount` 同源（都读 PaneViewModel.state）。
     /// 标签快照（`tab.state`）在换绑/加载窗口里会滞后，卡头与底坞就分叉；
     /// 绑定成功那一刻按活状态回填一次即可对齐，后续由 `updatePaneUI` 持续同步。
     static func liveCardSubtitle(for state: PaneState) -> String {
-        state.files.isEmpty ? "空" : "\(state.files.count) 项"
+        if state.isLoading { return "读取中…" }
+        if state.error != nil { return "读取失败，请刷新" }
+        if !state.searchQuery.isEmpty && state.files.isEmpty { return "无匹配结果" }
+        return state.files.isEmpty ? "空" : "\(state.files.count) 项"
     }
 
     /// P1-11：活会话对应的卡头主标题（与 `PaneTabSession.title` 的目录/智能文件夹口径一致）。
@@ -1374,17 +1379,24 @@ extension MainWindowController: PaneTabStripDelegate {
         case .dedupWorkbench(let scope):
             let scopePath = scope.path
             var view = FFDedupCardSwiftUIView()
-            view.onScan = { [weak self] completion in
-                guard let self else { completion([]); return }
-                self.runSwiftUIDedupScan(scope: scopePath, completion: completion)
-            }
-            // P1-15：空态「选择文件夹并开始扫描」主按钮 —— 扫描用户刚选的目录，复用同一出口。
+            view.initialScope = scopePath
             view.onScanPath = { [weak self] path, completion in
-                guard let self else { completion([]); return }
+                guard let self else { completion([], "窗口已关闭"); return }
                 self.runSwiftUIDedupScan(scope: path, completion: completion)
             }
-            view.onTrash = { paths in
-                _ = FFDuplicateScanToolPage.shared.trashMarkedCopies(paths)
+            view.onTrash = { [weak self] paths in
+                guard let self else { return ([], ["窗口已关闭"]) }
+                let batch = FFDedupTrashBatch.run(paths)
+                if !batch.moves.isEmpty {
+                    self.ffUndoManager.registerUndo(withTarget: self) { _ in
+                        let failures = batch.restore()
+                        if !failures.isEmpty {
+                            FFGlassDialogHost.presentAlert(title: "部分文件未能还原", message: failures.joined(separator: "\n"))
+                        }
+                    }
+                    self.ffUndoManager.setActionName("移入废纸篓")
+                }
+                return (batch.removed, batch.failures)
             }
             // B17（Plan 08 · M4 · P0）：接线副本右侧的「眼睛」预览钮。
             // 旧实现这个回调从未被赋值（永远是 nil），按钮点下去毫无反应 —— 空壳。
@@ -1457,7 +1469,7 @@ extension MainWindowController: PaneTabStripDelegate {
             }
             // 身份取自形参 `model.id`（= 标签/卡片 id），与其余 4 类特化卡完全一致。
             view.dockBox = windowDockBox(for: model.id)
-            card.mountSwiftUIContent(view, tagID: "swiftui:search")
+            card.mountSwiftUIContent(view, tagID: "swiftui:search:\(model.id):\(query.utf8.count):\(query):\(scopePath ?? "")")
             return true
         case .tagManager, .taskCenter, .welcome:
             // P01（2026-12-03 真机缺陷「卡头写标签管理、正文是插件中心」）：
@@ -1578,10 +1590,10 @@ extension MainWindowController: PaneTabStripDelegate {
     }
 
     /// SwiftUI 查重卡的扫描出口：走与 AppKit 卡完全相同的 BLAKE3 后端与映射规则。
-    private func runSwiftUIDedupScan(scope: String, completion: @escaping ([FFDedupGroupModel]) -> Void) {
+    private func runSwiftUIDedupScan(scope: String, completion: @escaping ([FFDedupGroupModel], String?) -> Void) {
         guard let root = Self.dedupScanRoot(scope) else {
             FFDebug.log("[DEDUP] 拒绝扫描非法 scope=\(scope)")
-            DispatchQueue.main.async { completion([]) }
+            DispatchQueue.main.async { completion([], "选定目录不可用，请重新选择") }
             return
         }
         FFDebug.log("[DEDUP] runSwiftUIDedupScan scope=\(root)")
@@ -1594,7 +1606,7 @@ extension MainWindowController: PaneTabStripDelegate {
                     FFDedupCopyModel(id: group.id + "#" + String(index),
                                      path: file.path,
                                      modifiedText: FFDuplicateScanToolPage.dateText(file.modified),
-                                     isKept: index == 0)
+                                     isKept: index == 0, modified: file.modified)
                 }
                 let firstName = group.files.first.map { ($0.path as NSString).lastPathComponent } ?? ""
                 // S07：与 FFDupDuplicateScanToolPage 同口径 —— 组标题只放真实文件名。
@@ -1604,9 +1616,9 @@ extension MainWindowController: PaneTabStripDelegate {
                                                    sizeBytes: Int64(group.size),
                                                    copies: copies))
             },
-            completion: { _ in
-                FFDebug.log("[DEDUP] scan completed groups=\(collected.count)")
-                DispatchQueue.main.async { completion(collected) }
+            completion: { error in
+                let snapshot = collected
+                DispatchQueue.main.async { completion(snapshot, error?.localizedDescription) }
             }
         )
     }

@@ -144,19 +144,21 @@ struct FFFolderSyncSwiftUIView: View {
     var dockBox: FFDockPayloadBox?
 
     /// Wave 1：差异统计上报（无差异时 `shouldReveal` 返回 false，底坞自动隐退）。
+    private var executionDirection: FFFolderSyncService.SyncDirection {
+        switch direction {
+        case .leftToRight: return .leftToRight
+        case .rightToLeft: return .rightToLeft
+        case .bidirectional: return .bidirectional
+        }
+    }
+
     private var syncPayload: FFDockPayload {
         var out = FFDockPayload()
         guard let diff else { return out }
-        let visible = filtered(diff)
+        let visible = filtered(diff).filter { $0.status != .identical }
         out.diffTotal = visible.count
-        for entry in visible {
-            switch entry.status {
-            case .leftOnly, .rightOnly: out.addedCount += 1
-            case .leftNewer, .rightNewer: out.overwrittenCount += 1
-            case .sizeOrTypeMismatch: out.conflictCount += 1
-            case .identical: break
-            }
-        }
+        out.addedCount = FFFolderSyncService.additions(visible, direction: executionDirection).count
+        out.conflictCount = visible.count - out.addedCount
         return out
     }
 
@@ -200,7 +202,11 @@ struct FFFolderSyncSwiftUIView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header.disabled(comparison.isExecuting)
                 if let diff {
-                    if wide { mirrorTable(diff) } else { singleFlow(diff) }
+                    if diff.summary.actionableCount == 0 {
+                        Text("两个目录一致").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if filtered(diff).isEmpty {
+                        Text("当前筛选无匹配项").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if wide { mirrorTable(diff) } else { singleFlow(diff) }
                 } else if isComparing {
                     Text(comparison.isExecuting ? "正在同步…" : "正在比对…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -252,15 +258,11 @@ struct FFFolderSyncSwiftUIView: View {
                 // 仅在真正执行比对时显示转圈；空闲态（含 diff == nil 空态）绝不显示 ProgressView。
                 if isComparing { ProgressView().controlSize(.small) }
                 Spacer(minLength: 8)
-                if let errorText {
-                    Text(errorText)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.red)
-                        .lineLimit(2)
-                }
                 startCompareButton
             }
-            // P0-5：底坞在 diff == nil 时隐退，卡内必须有常驻、清晰可见的主操作按钮。
+            if let errorText {
+                Text(errorText).font(.caption).textSelection(.enabled)
+            }
             // 缺目录 / 两槽相同 / 比对中：按钮置灰，并用一行短提示说明原因。
             if let hint = compareDisabledHint {
                 Text(hint)
@@ -301,7 +303,7 @@ struct FFFolderSyncSwiftUIView: View {
                 Spacer(minLength: 8)
                 if let diff {
                     HStack(spacing: 6) {
-                        FFMetricBadge(value: "\(diff.summary.actionableCount)", label: "待处理")
+                        FFMetricBadge(value: "\(syncPayload.addedCount)", label: "可新增")
                         FFMetricBadge(value: "\(diff.summary.identical)", label: "已一致")
                     }
                 }
@@ -616,17 +618,14 @@ struct FFFolderSyncSwiftUIView: View {
 
     /// 按当前方向真正执行同步（后台线程写盘，主线程收尾）。
     private func executeSync() {
-        guard let plan = comparison.beginExecution(left: leftPath, right: rightPath) else { return }
+        let dir = executionDirection
+        guard let diff else { return }
+        let selected = FFFolderSyncService.additions(filtered(diff), direction: dir)
+        let skipped = syncPayload.conflictCount
+        guard !selected.isEmpty, let plan = comparison.beginExecution(left: leftPath, right: rightPath) else { return }
         errorText = nil
         let left = plan.request.left
         let right = plan.request.right
-        let dir: FFFolderSyncService.SyncDirection = {
-            switch direction {
-            case .leftToRight: return .leftToRight
-            case .rightToLeft: return .rightToLeft
-            case .bidirectional: return .bidirectional
-            }
-        }()
         Task.detached(priority: .userInitiated) {
             guard plan.rootsStillMatch else {
                 await MainActor.run {
@@ -635,25 +634,16 @@ struct FFFolderSyncSwiftUIView: View {
                 }
                 return
             }
-            let result = FFFolderSyncService.execute(plan.diff, left: left, right: right, direction: dir)
+            let scoped = FFSyncDiff(entries: selected, summary: plan.diff.summary)
+            let result = FFFolderSyncService.execute(scoped, left: left, right: right, direction: dir)
             // 写完之后必须重比对一次，否则底坞上的 +N/~M/!K 还是写盘前的旧数字。
             let refreshed = try? plan.request.compare()
             await MainActor.run {
                 guard comparison.pending == plan.request else { return }
                 comparison.finish(plan.request, result: refreshed)
-                if result.failures.isEmpty {
-                    errorText = result.applied > 0
-                        ? nil
-                        : "没有可执行的条目（跳过 \(result.skipped) 项）"
-                } else {
-                    let head = result.failures.prefix(3)
-                        .map { "\($0.path)：\($0.message)" }
-                        .joined(separator: "；")
-                    errorText = "同步完成 \(result.applied) 项，失败 \(result.failures.count) 项 — \(head)"
-                }
-                if refreshed == nil {
-                    errorText = "同步完成 \(result.applied) 项，失败 \(result.failures.count) 项。刷新失败，请重新比对。"
-                }
+                let counts = "新增 \(result.applied) 项，跳过 \(skipped + result.skipped) 项，失败 \(result.failures.count) 项"
+                let details = result.failures.prefix(3).map { "\($0.path)：\($0.message)" }
+                errorText = ([counts] + details + (refreshed == nil ? ["刷新失败，请重新比对"] : [])).joined(separator: "；")
             }
         }
     }

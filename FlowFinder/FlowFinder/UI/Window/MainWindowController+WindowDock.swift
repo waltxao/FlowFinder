@@ -114,7 +114,7 @@ extension MainWindowController {
             setInspectorThumbnail(for: payload.directoryPath.isEmpty ? nil : payload.directoryPath,
                                   expectedCardID: windowDockCoordinator.focusedCardID)
             model.inspectorActiveTags = []
-            model.inspectorComment = ""
+            _ = model.beginComment(card: nil, path: nil)
             return
         }
         let perms: String? = {
@@ -128,17 +128,30 @@ extension MainWindowController {
                               expectedCardID: windowDockCoordinator.focusedCardID)
         model.inspectorActiveTags = Set(payload.selectedFiles.flatMap { $0.tags.map(\.color) })
         // W4B-0.14：备注走异步真读 —— 同步 `getxattr` 在慢盘上会卡主线程。
-        let commentPath = payload.selectedFiles.first?.path
+        let commentPath = payload.selectedFiles.count == 1 ? payload.selectedFiles.first?.path : nil
         let expectedCard = windowDockCoordinator.focusedCardID
         // W4C-6：**不再**在主线程跑任何 `getxattr`。先置空，真值由后台读回。
         // 置空而不是保留旧值：换选后旧备注属于上一个文件，留着就是「张冠李戴」。
-        model.inspectorComment = ""
+        let request = model.beginComment(card: expectedCard, path: commentPath)
+        if model.capability == .search, let path = commentPath {
+            DispatchQueue.global(qos: .utility).async {
+                let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.creationDateKey])
+                guard let date = values?.creationDate else { return }
+                DispatchQueue.main.async {
+                    guard model.commentRequest == request,
+                          let file = model.payload.selectedFiles.first, file.path == path else { return }
+                    let entry = FileEntry(path: path, name: file.name, isDirectory: file.isDirectory,
+                                          size: file.size, modificationDate: file.modificationDate, creationDate: date)
+                    model.inspectorContent = FFBottomDockInspectorContent.make(entries: [entry], permissions: perms)
+                }
+            }
+        }
         if let commentPath {
             Self.loadDockInspectorComment(for: commentPath, expectedCardID: expectedCard) { [weak self] text in
                 guard let self,
                       self.windowDockCoordinator.focusedCardID == expectedCard,
                       self.windowDockCoordinator.model.payload.selectedFiles.first?.path == commentPath else { return }
-                self.windowDockCoordinator.model.inspectorComment = text
+                self.windowDockCoordinator.model.receiveComment(text, request: request)
             }
         }
     }
@@ -281,7 +294,7 @@ extension MainWindowController {
         guard windowDockCoordinator.model.capability != .search else { return }
         activatePane(slot: activePaneSlot)
         switch action {
-        case .copy: menuCopyToOther(nil)
+        case .copy: menuCopy(nil)
         case .cut: menuCut(nil)
         case .paste: menuPaste(nil)
         case .moveTo: menuMoveToOther(nil)
@@ -331,15 +344,21 @@ extension MainWindowController {
         openPreviewCard(for: paths, startingAt: index)
     }
 
+    private var editableDockItem: FileEntry? {
+        let model = windowDockCoordinator.model
+        let files = viewModel(slot: activePaneSlot).selectedFiles
+        guard model.capability == .folder, files.count == 1,
+              model.payload.selectedFiles.map(\.path) == files.map(\.path) else { return nil }
+        return files.first
+    }
+
     func dockRenameSelected(to newName: String) {
-        guard windowDockCoordinator.model.capability != .search else { return }
-        guard let first = viewModel(slot: activePaneSlot).selectedFiles.first else { return }
+        guard let first = editableDockItem else { return }
         viewModel(slot: activePaneSlot).renameFile(first.path, to: newName)
     }
 
     func dockToggleTag(_ hex: String) {
-        guard windowDockCoordinator.model.capability != .search else { return }
-        guard let first = viewModel(slot: activePaneSlot).selectedFiles.first else { return }
+        guard let first = editableDockItem else { return }
         let name = TagColor.fromHex(hex).displayName
         let has = first.tags.contains {
             FFTagColorPalette.normalizedHex($0.color).caseInsensitiveCompare(
@@ -355,15 +374,20 @@ extension MainWindowController {
     }
 
     func dockCommitComment(_ text: String) {
-        guard windowDockCoordinator.model.capability != .search else { return }
-        guard let path = viewModel(slot: activePaneSlot).selectedFiles.first?.path else { return }
-        let key = "com.apple.metadata:kMDItemFinderComment"
-        if text.isEmpty {
-            _ = removexattr(path, key, 0)
-        } else if let data = try? PropertyListSerialization.data(fromPropertyList: text,
-                                                                 format: .binary, options: 0) {
-            data.withUnsafeBytes { _ = setxattr(path, key, $0.baseAddress!, data.count, 0, 0) }
+        let model = windowDockCoordinator.model
+        guard let path = editableDockItem?.path, model.inspectorComment == text else {
+            model.commentFeedback = "选区已变化，未保存"
+            return
         }
+        let key = "com.apple.metadata:kMDItemFinderComment"
+        let success: Bool
+        if text.isEmpty {
+            success = removexattr(path, key, 0) == 0 || errno == ENOATTR
+        } else if let data = try? PropertyListSerialization.data(fromPropertyList: text, format: .binary, options: 0) {
+            success = data.withUnsafeBytes { setxattr(path, key, $0.baseAddress!, data.count, 0, 0) == 0 }
+        } else { success = false }
+        if success { model.commentSaved() }
+        else { model.commentFeedback = "保存失败，请检查写入权限后重试" }
     }
 
     // MARK: - AI / 过滤

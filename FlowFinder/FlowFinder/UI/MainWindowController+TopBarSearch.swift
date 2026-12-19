@@ -160,7 +160,7 @@ extension MainWindowController {
         topBarSearchHosting = nil
         topBarSearchDebounce?.cancel()
         topBarSearchDebounce = nil
-        SpotlightBridge.shared.cancel()
+        topBarSpotlight.cancel()
     }
 
     /// 把下拉钉在**搜索胶囊**正下方（屏幕坐标，右对齐胶囊右沿，靠屏右缘自动左移）。
@@ -211,7 +211,7 @@ extension MainWindowController {
             topBarSearchModel.diskHits = []
             topBarSearchModel.isSearching = false
             topBarSearchDebounce?.cancel()
-            SpotlightBridge.shared.cancel()
+            topBarSpotlight.cancel()
             layoutTopBarSearchDropdown()
             return
         }
@@ -238,7 +238,7 @@ extension MainWindowController {
         topBarSearchDebounce?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            SpotlightBridge.shared.search(query: trimmed,
+            self.topBarSpotlight.search(query: trimmed,
                                           scopes: [NSMetadataQueryLocalComputerScope]) { [weak self] results in
                 guard let self else { return }
                 // 迟到的结果不能覆盖新词：只接受与当前输入一致的回调。

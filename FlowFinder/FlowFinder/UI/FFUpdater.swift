@@ -104,7 +104,7 @@ final class FFUpdater: NSObject {
         // 改为纯中文状态描述；判定逻辑（isConfigured）与占位值常量一字未动。
         // QA-P0 · P23：未配置 Sparkle 时，手动检查实际走 GitHub Releases API；
         // 状态行与 checkForUpdates() 的真实行为一致。
-        if !Self.isConfigured() { return "通过 GitHub Releases 检查更新" }
+        if !Self.isConfigured() { return "GitHub · \(channel.title)（不含 Alpha，Beta 也接收正式版）" }
         #if canImport(Sparkle)
         return "更新源已就绪 · \(channel.title)"
         #else

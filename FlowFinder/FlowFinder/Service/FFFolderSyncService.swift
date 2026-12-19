@@ -168,6 +168,13 @@ enum FFFolderSyncService {
         var includesRightToLeft: Bool { self != .leftToRight }
     }
 
+    static func additions(_ entries: [FFSyncDiffEntry], direction: SyncDirection) -> [FFSyncDiffEntry] {
+        entries.filter {
+            !$0.isDirectory && (($0.status == .leftOnly && direction.includesLeftToRight)
+                || ($0.status == .rightOnly && direction.includesRightToLeft))
+        }
+    }
+
     /// 一次同步执行的结果。
     struct ExecuteResult: Equatable {
         /// 真正写成功的条目数。

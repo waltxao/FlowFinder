@@ -756,6 +756,7 @@ public class MainWindowController: NSWindowController {
     // MARK: - Q03 顶栏原地搜索
 
     /// 顶栏搜索下拉的模型（两组结果：已打开卡片 + 全盘快速匹配）。
+    let topBarSpotlight = SpotlightBridge()
     let topBarSearchModel = FFTopBarSearchDropdownModel()
     /// 下拉所在的非激活浮层：挂在窗口外，不抢顶栏输入框的焦点。
     var topBarSearchPanel: NSPanel?
