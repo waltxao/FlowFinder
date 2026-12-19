@@ -1810,8 +1810,6 @@ extension MainWindowController: NSMenuItemValidation {
                     FFDebug.log("[DROPSTACK] 已打包 \(count) 项 → \(target)")
                 }
             } catch {
-                // 失败时清掉可能残留的空壳 zip（Rust 在 add_file 中途失败不会 finish）。
-                try? FileManager.default.removeItem(atPath: target)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     FFGlassToast.show(kind: .error,

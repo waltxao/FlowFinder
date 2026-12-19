@@ -2,6 +2,24 @@
 use super::{archive_ops, cow_copy, parallel_ops};
 use std::fs;
 use tempfile::tempdir;
+#[test]
+fn zip_refuses_existing_output_and_nested_output() {
+    let root = tempdir().unwrap();
+    let folder = root.path().join("docs");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("a"), b"a").unwrap();
+    let input = std::slice::from_ref(&folder);
+    let zip = root.path().join("a.zip");
+    archive_ops::create_zip(input, &zip).unwrap();
+    let original = fs::read(&zip).unwrap();
+    assert!(archive_ops::create_zip(input, &zip).is_err());
+    assert_eq!(fs::read(&zip).unwrap(), original);
+    assert!(archive_ops::create_zip(input, &folder.join("nested.zip")).is_err());
+    assert!(!folder.join("nested.zip").exists());
+    assert!(archive_ops::extract_zip_entry(&zip, "docs/a", &folder).is_err());
+    assert_eq!(fs::read(folder.join("a")).unwrap(), b"a");
+}
+
 
 #[test]
 fn nested_directory_and_alias_copy_leave_no_target() {
