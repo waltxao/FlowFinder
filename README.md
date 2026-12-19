@@ -13,7 +13,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2021+-DEA584)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📖 [交接文档](docs/HANDOVER.md) · 📝 [变更日志](CHANGELOG.md)
+🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📖 [架构概览](#架构概览) · 📝 [变更日志](CHANGELOG.md)
 
 **运行要求：Apple Silicon（arm64）· macOS 26.0 或更高版本。** 系统不兼容和首次打开时的开发者验证是两个不同问题。
 
@@ -173,7 +173,7 @@ make run
 BETA_LABEL=Alpha bash scripts/package-beta.sh
 ```
 
-更多项目结构与工程约定详见 **[交接文档（docs/HANDOVER.md）](docs/HANDOVER.md)** 与 **[变更日志（CHANGELOG.md）](CHANGELOG.md)**。
+另见 **[架构概览](#架构概览)** 与 **[变更日志（CHANGELOG.md）](CHANGELOG.md)**。
 
 ---
 
@@ -198,7 +198,7 @@ GNU General Public License v3.0 (GPL-3.0) — 详见 [LICENSE](LICENSE) 文件�
 
 <div align="center">
 
-**[🌐 官方网站](https://waltxao.github.io/FlowFinder/)** · **[📦 下载](https://github.com/waltxao/FlowFinder/releases)** · **[📖 文档](docs/HANDOVER.md)** · **[🐛 报告问题](https://github.com/waltxao/FlowFinder/issues)**
+**[🌐 官方网站](https://waltxao.github.io/FlowFinder/)** · **[📦 下载](https://github.com/waltxao/FlowFinder/releases)** · **[📖 插件指南](docs/PLUGIN-GUIDE.md)** · **[🐛 报告问题](https://github.com/waltxao/FlowFinder/issues)**
 
 Made with ❤️ for macOS
 

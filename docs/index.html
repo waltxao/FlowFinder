@@ -412,7 +412,7 @@
     .stage-viewport img {
       display: block;
       width: 100%;
-      height: auto;
+      height: 100%;
       object-fit: contain;
       transition: opacity 220ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
     }
@@ -843,6 +843,30 @@
       cursor: pointer;
     }
     .lightbox-close:hover { background: rgba(255, 255, 255, 0.20); }
+    .showcase-wrap { scroll-margin-top: 84px; }
+    .stage-viewport { aspect-ratio: 16 / 10; }
+    .stage-viewport[disabled] { cursor: wait; }
+    .stage-viewport[disabled] img, .stage-viewport[disabled] .zoom-hint { visibility: hidden; }
+    .stage-caption { min-height: 5em; }
+    .stage-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text); }
+    .stage-status:empty { display: none; }
+    .lightbox-inner { width: 100%; max-height: 100%; }
+    .lightbox-inner img { min-height: 0; width: 100%; object-fit: contain; }
+    .lightbox-bar { flex-shrink: 0; }
+    .lightbox-bar a, .lightbox-close { white-space: nowrap; }
+    .lightbox-bar a { text-decoration: underline; }
+    .copy-feedback { color: #f8fafc; padding: 6px 14px; font-size: 14px; }
+    .copy-feedback:empty { display: none; }
+    @media (max-width: 600px) {
+      .lightbox { padding: 10px; }
+      .lightbox-bar { flex-wrap: wrap; }
+      #lightbox-caption { width: 100%; }
+      .stage-caption { min-height: 12em; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .stage-viewport:hover img, .thumb-card:hover { transform: none; }
+    }
 
     /* Footer */
     footer {
@@ -941,7 +965,7 @@
       <a class="alpha-link" href="#download">首次打开提示处理 →</a>
     </div>
 
-    <section class="hero" id="showcase">
+    <section class="hero">
       <div class="hero-eyebrow">
         <span class="eyebrow-dot" aria-hidden="true"></span>
         <span>原生 macOS 文件管理器 · Swift / AppKit + Rust Core · GPL-3.0</span>
@@ -954,7 +978,7 @@
         <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha" target="_blank" rel="noreferrer">
           下载 V0.8.1-Alpha 预览版
         </a>
-        <a class="btn btn-secondary" href="PLUGIN-GUIDE.md">
+        <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">
           插件适配指南 (SDK v1) →
         </a>
         <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">
@@ -970,7 +994,7 @@
       </div>
 
       <!-- Interactive Real-Device Screenshot Showcase -->
-      <div class="showcase-wrap">
+      <div id="showcase" class="showcase-wrap">
         <div class="showcase-controls">
           <div class="segmented" role="group" aria-label="切换真机功能视图">
             <button class="seg-btn active" type="button" aria-pressed="true" data-scene="hero">双栏卡片工作台</button>
@@ -986,8 +1010,10 @@
         <div class="stage-frame">
           <button type="button" aria-haspopup="dialog" class="stage-viewport" id="stage-viewport" title="点击放大查看高清真机截图">
             <img id="stage-img" src="images/hero-light.png?v=26121922" alt="FlowFinder 双栏卡片工作台真机截图" loading="eager" />
-            <span class="zoom-hint">⤢ 点击放大查看高清原图</span>
+            <span class="zoom-hint">⤢ 查看大图及原图</span>
+            <span class="stage-status" role="status"></span>
           </button>
+          <button id="retry-shot" type="button" hidden>重试加载截图</button>
           <div class="stage-caption">
             <div>
               <strong id="stage-title">双栏卡片工作台 · 液态玻璃舞台</strong>
@@ -1143,7 +1169,7 @@
           </div>
 
           <p style="margin:18px 0 0;font-size:13.5px">
-            <a href="PLUGIN-GUIDE.md" style="color:var(--accent);font-weight:650">阅读完整插件适配指南（docs/PLUGIN-GUIDE.md）→</a>
+            <a href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md" style="color:var(--accent);font-weight:650">阅读完整插件适配指南（docs/PLUGIN-GUIDE.md）→</a>
           </p>
         </div>
 
@@ -1225,7 +1251,7 @@ xattr -cr /Applications/FlowFinder.app</pre>
     <div class="container footer-inner">
       <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha 技术预览（可能存在大量 bug）</div>
       <div class="footer-links">
-        <a href="PLUGIN-GUIDE.md">插件适配指南</a>
+        <a href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">插件适配指南</a>
         <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha" target="_blank" rel="noreferrer">Releases</a>
         <a href="https://github.com/waltxao/FlowFinder/blob/main/LICENSE" target="_blank" rel="noreferrer">GPL-3.0</a>
         <a href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">GitHub</a>
@@ -1239,6 +1265,7 @@ xattr -cr /Applications/FlowFinder.app</pre>
       <img id="lightbox-img" src="" alt="" />
       <div class="lightbox-bar">
         <span id="lightbox-caption"></span>
+        <a id="original-shot" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
         <button class="lightbox-close" id="lightbox-close" type="button">关闭 (Esc)</button>
       </div>
     </div>
@@ -1291,16 +1318,39 @@ xattr -cr /Applications/FlowFinder.app</pre>
         themeIcon.textContent = mode === 'dark' ? '☀' : '☾';
       }
 
+      var renderID = 0;
+      var viewport = document.getElementById('stage-viewport');
+      var stageStatus = viewport.querySelector('.stage-status');
+      var retryShot = document.getElementById('retry-shot');
+      retryShot.addEventListener('click', function () { renderStage(); });
+
       function renderStage() {
         var s = scenes[currentScene];
         var nextSrc = s[shotMode];
-        stageImg.style.opacity = '0.65';
-        stageImg.src = nextSrc;
-        stageImg.alt = s.title + '（' + (shotMode === 'dark' ? '深色' : '浅色') + '）';
-        stageTitle.textContent = s.title;
-        stageDesc.textContent = s.desc;
-        stageBadge.textContent = s.badge;
-        setTimeout(function () { stageImg.style.opacity = '1'; }, 80);
+        var id = ++renderID;
+        viewport.disabled = true;
+        stageStatus.textContent = '正在加载截图…';
+        retryShot.hidden = true;
+        var shot = new Image();
+        shot.onload = function () {
+          if (id !== renderID) return;
+          stageImg.src = nextSrc;
+          stageImg.alt = s.title + '（' + (shotMode === 'dark' ? '深色' : '浅色') + '）';
+          stageTitle.textContent = s.title;
+          stageDesc.textContent = s.desc;
+          stageBadge.textContent = s.badge;
+          stageStatus.textContent = '';
+          viewport.disabled = false;
+        };
+        shot.onerror = function () {
+          if (id !== renderID) return;
+          stageStatus.textContent = '截图加载失败';
+          stageTitle.textContent = s.title;
+          stageDesc.textContent = '';
+          stageBadge.textContent = '图片不可用';
+          retryShot.hidden = false;
+        };
+        shot.src = nextSrc;
 
         document.querySelectorAll('[data-scene]').forEach(function (btn) {
           var active = btn.getAttribute('data-scene') === currentScene;
@@ -1346,6 +1396,7 @@ xattr -cr /Applications/FlowFinder.app</pre>
       function openLightbox(sceneKey) {
         var s = scenes[sceneKey || currentScene];
         lightboxImg.src = s[shotMode];
+        document.getElementById('original-shot').href = s[shotMode];
         lightboxImg.alt = s.title;
         lightboxCaption.textContent = s.title + ' · ' + (shotMode === 'dark' ? '深色外观' : '浅色外观');
         lightbox.showModal();
@@ -1367,8 +1418,13 @@ xattr -cr /Applications/FlowFinder.app</pre>
         });
         el.addEventListener('click', function () {
           var key = el.getAttribute('data-open-lightbox');
-          currentScene = key;
-          renderStage();
+          var image = el.querySelector('img');
+          if (!image.complete || !image.naturalWidth) {
+            currentScene = key;
+            renderStage();
+            viewport.scrollIntoView({block: 'center'});
+            return;
+          }
           openLightbox(key);
         });
       });
@@ -1379,22 +1435,43 @@ xattr -cr /Applications/FlowFinder.app</pre>
       lightbox.addEventListener('keydown', function (event) {
         if (event.key === 'Tab') {
           event.preventDefault();
-          document.getElementById('lightbox-close').focus();
+          var close = document.getElementById('lightbox-close');
+          var original = document.getElementById('original-shot');
+          (document.activeElement === close ? original : close).focus();
         }
       });
 
       // Copy buttons
       document.querySelectorAll('.copy-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var el = document.getElementById(btn.getAttribute('data-copy'));
-          if (!el) return;
-          var text = el.innerText;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () {
-              var prev = btn.textContent;
-              btn.textContent = '已复制 ✓';
-              setTimeout(function () { btn.textContent = prev; }, 1500);
-            });
+        var label = btn.textContent;
+        var timer;
+        var attempt = 0;
+        var feedback = document.createElement('div');
+        feedback.className = 'copy-feedback';
+        feedback.setAttribute('role', 'status');
+        btn.closest('.code-bar').after(feedback);
+        btn.addEventListener('click', async function () {
+          var el = document.getElementById(btn.dataset.copy);
+          var id = ++attempt;
+          clearTimeout(timer);
+          feedback.textContent = '';
+          btn.textContent = label;
+          try {
+            await navigator.clipboard.writeText(el.innerText);
+            if (id !== attempt) return;
+            btn.textContent = '已复制';
+            feedback.textContent = '已复制到剪贴板';
+            timer = setTimeout(function () {
+              btn.textContent = label;
+              feedback.textContent = '';
+            }, 1500);
+          } catch (error) {
+            if (id !== attempt) return;
+            feedback.textContent = '复制失败，可选中下方内容手动复制。';
+            var range = document.createRange();
+            range.selectNodeContents(el);
+            window.getSelection().removeAllRanges();
+            window.getSelection().addRange(range);
           }
         });
       });
