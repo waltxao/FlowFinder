@@ -35,6 +35,7 @@ final class FFBottomDockViewModel: ObservableObject {
     @Published private(set) var capability: FFDockCapability = .none
     /// 当前焦点卡的载荷快照。
     @Published private(set) var payload: FFDockPayload = .empty
+    @Published private(set) var searchTarget: FFSearchDockTarget?
 
     /// 该能力下底坞是否应在屏（查重 0 勾选 / 同步无差异 / 标签未选 → false）。
     var isRevealed: Bool { payload.shouldReveal(for: capability) }
@@ -173,6 +174,9 @@ final class FFBottomDockViewModel: ObservableObject {
     /// 作用对象，挂出来就是一枚点了没反应的死钮 —— 旧实现正是靠 `candidates` 默认值
     /// 把 copy/share 带到了空闲态。
     var slots: [FFBottomDockSlot] {
+        if capability == .search {
+            return candidates.map(FFBottomDockSlot.action)
+        }
         switch state {
         case .aiCommand, .filtering:
             return []
@@ -193,6 +197,7 @@ final class FFBottomDockViewModel: ObservableObject {
 
     /// 收纳进「…」菜单的动作（AI 条 / 过滤条没有槽位，也就没有溢出菜单）。
     var overflowActions: [FFBottomDockAction] {
+        guard capability != .search else { return [] }
         guard state != .aiCommand, state != .filtering else { return [] }
         return FFBottomDockSlotMath.overflowActions(cardWidth: cardWidth,
                                                     candidates: candidates,
@@ -236,7 +241,9 @@ final class FFBottomDockViewModel: ObservableObject {
     ///
     /// 单入口：能力与载荷必须**同时**落定，否则会出现「能力是查重卡、载荷还是目录卡」
     /// 这种半帧撕裂（视图会按错误能力取字段，画出一排不存在的圆钮）。
-    func apply(capability next: FFDockCapability, payload nextPayload: FFDockPayload) {
+    func apply(capability next: FFDockCapability, payload nextPayload: FFDockPayload, cardID: UUID? = nil) {
+        let target = next == .search ? FFSearchDockTarget(cardID: cardID, payload: nextPayload) : nil
+        if searchTarget != target { searchTarget = target }
         if capability != next { capability = next }
         if payload != nextPayload { payload = nextPayload }
         refreshDerivedState()
@@ -252,7 +259,9 @@ final class FFBottomDockViewModel: ObservableObject {
             allDeletable: payload.allDeletable && !payload.selectedFiles.isEmpty,
             visibleCardCount: payload.visibleCardCount,
             hasOtherWritableTarget: payload.hasOtherWritableTarget)
-        let next = FFBottomDockSlotMath.candidates(for: ctx)
+        let next: [FFBottomDockAction] = capability == .search
+            ? (searchTarget == nil ? [] : [.copy, .share])
+            : FFBottomDockSlotMath.candidates(for: ctx)
         if candidates != next { candidates = next }
     }
 

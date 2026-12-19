@@ -155,7 +155,7 @@ struct FFWindowDockView: View {
             neutralDockGlassGroup {
                 focusedIdlePillAndOrbs
             }
-            aiOrb(size: FFUnifiedDockMetrics.aiOrbSize)
+            if model.capability != .search { aiOrb(size: FFUnifiedDockMetrics.aiOrbSize) }
         }
         .dockCanvas()
         .frame(maxWidth: .infinity, alignment: .center)
@@ -165,10 +165,10 @@ struct FFWindowDockView: View {
     @ViewBuilder
     private var focusedIdlePillAndOrbs: some View {
         HStack(spacing: FFUnifiedDockMetrics.orbGap) {
-            mainPill(tap: { callbacks.expand() }) {
+            mainPill(tap: { if model.capability != .search { callbacks.expand() } }) {
                 HStack(spacing: 10) {
                     directoryGlyph
-                    Text(model.countText)
+                    Text(model.capability == .search ? "请选择搜索结果" : model.countText)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(labelColor)
                         .lineLimit(1)
@@ -189,7 +189,7 @@ struct FFWindowDockView: View {
             // 下限改为 `min(220, max(140, slotAvailable))`，保证三件套永远装得进卡片。
             .frame(minWidth: Self.mainPillMinWidth(slotWidth: model.cardWidth),
                    maxWidth: 360)
-            if model.hasClipboardFiles {
+            if model.capability != .search && model.hasClipboardFiles {
                 orbButton(symbol: FFDockActionCatalog.symbol(for: .paste),
                           help: "粘贴到当前目录 (⌘V)",
                           tint: accentColor,
@@ -203,13 +203,14 @@ struct FFWindowDockView: View {
     // MARK: - 态 2 · 焦点卡选中态：缩略图主药丸 + 动态圆钮群
 
     var focusedSelectedRow: some View {
+        let actions = callbacks.forSelection(in: model)
         // **P14-B1（P0）**：与 `focusedIdleRow` 同口径 —— 中性玻璃元素（主药丸 + 非 AI 圆钮）
         // 放进唯一 `GlassEffectContainer(spacing: 4)` 拉出液态融合桥，
         // `aiOrb` 独立留在容器外，杜绝紫色 tint 渗染整条底坞。
-        HStack(spacing: FFUnifiedDockMetrics.orbGap) {
+        return HStack(spacing: FFUnifiedDockMetrics.orbGap) {
             neutralDockGlassGroup {
                 HStack(spacing: FFUnifiedDockMetrics.orbGap) {
-                    mainPill(tap: { callbacks.expand() }) {
+                    mainPill(tap: { actions.expand() }) {
                         HStack(spacing: 10) {
                             thumbnailStack
                             VStack(alignment: .leading, spacing: 1) {
@@ -239,7 +240,7 @@ struct FFWindowDockView: View {
                                           size: FFUnifiedDockMetrics.orbSize,
                                           identifier: "unifiedDock.orb.\(action.rawValue)",
                                           glassID: FFDockGlassUnitID.action(action)) {
-                                    callbacks.action(action)
+                                    actions.action(action)
                                 }
                             }
                         case .overflow:
@@ -270,6 +271,7 @@ struct FFWindowDockView: View {
     ///   · `.clipShape` 把「内容 + 背衬」整体裁到同一条路径（三层共用，角上不留第二道边）。
     func expandedCard(availableHeight: CGFloat) -> some View {
         let target = model.expandedContentHeight(available: availableHeight)
+        let callbacks = self.callbacks.forSelection(in: model)
         let radius = FFUnifiedDockMetrics.expandedGlassRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return FFBottomDockInspectorView(

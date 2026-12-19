@@ -89,16 +89,16 @@ extension MainWindowController {
     // MARK: - 展开 / 收起
 
     func dockExpandInspector() {
-        guard !viewModel(slot: activePaneSlot).selectedFiles.isEmpty
-                || !viewModel(slot: activePaneSlot).state.path.isEmpty else { return }
+        let payload = windowDockCoordinator.model.payload
+        guard payload.hasSelection || !payload.directoryPath.isEmpty else { return }
         refreshDockInspectorContent()
         windowDockCoordinator.model.setState(.expanded)
         refreshWindowDock()
     }
 
     func dockCollapseInspector() {
-        let vm = viewModel(slot: activePaneSlot)
-        windowDockCoordinator.model.setState(vm.selectedFiles.isEmpty ? .focusedIdle : .focusedSelected)
+        let model = windowDockCoordinator.model
+        model.setState(model.payload.hasSelection ? .focusedSelected : .focusedIdle)
         refreshWindowDock()
     }
 
@@ -137,8 +137,7 @@ extension MainWindowController {
             Self.loadDockInspectorComment(for: commentPath, expectedCardID: expectedCard) { [weak self] text in
                 guard let self,
                       self.windowDockCoordinator.focusedCardID == expectedCard,
-                      self.windowDockCoordinator.model.inspectorThumbnailPath == commentPath
-                        || self.windowDockCoordinator.model.state == .expanded else { return }
+                      self.windowDockCoordinator.model.payload.selectedFiles.first?.path == commentPath else { return }
                 self.windowDockCoordinator.model.inspectorComment = text
             }
         }
@@ -251,7 +250,33 @@ extension MainWindowController {
     // MARK: - 动作
 
     /// 底坞动作圆钮 → 既有菜单/文件操作路径（不新造任何 IO）。
+    /// 搜索结果不是某一栏目录的选区。卡片、载荷和实时行任一变化都应中止，绝不回退到目录。
+    func performSearchDockAction(_ action: FFSearchDockAction, target: FFSearchDockTarget) {
+        let dock = windowDockCoordinator
+        let focus = isCardDeckTakeoverOn
+            ? cardDeck.focusedCardIDForQA
+            : FFWindowDockCoordinator.classicFocusTab(controller: self)?.id
+        guard dock.focusedCardID == focus,
+              let path = target.resolve(focus: focus, model: dock.model, box: focusedDockBox()) else {
+            refreshWindowDock()
+            FFGlassDialogHost.presentAlert(title: "搜索结果已变化或文件不可用", message: "请重新选择文件后再试。")
+            return
+        }
+        switch action {
+        case .expand: dockExpandInspector()
+        case .preview: openPreviewCard(for: [path], startingAt: 0)
+        case .file(.copy): copyFilePathsToClipboard([path])
+        case .file(.showInfo): showFileInfo(forPath: path)
+        case .file(.share):
+            NSSharingServicePicker(items: [URL(fileURLWithPath: path)])
+                .show(relativeTo: dock.host.bounds, of: dock.host, preferredEdge: .minY)
+        case .file:
+            FFGlassDialogHost.presentAlert(title: "请在文件所在的目录卡中执行此操作")
+        }
+    }
+
     func dockPerform(action: FFBottomDockAction) {
+        guard windowDockCoordinator.model.capability != .search else { return }
         activatePane(slot: activePaneSlot)
         switch action {
         case .copy: menuCopyToOther(nil)
@@ -277,6 +302,7 @@ extension MainWindowController {
     }
 
     func dockMoveTo(_ targetPath: String) {
+        guard windowDockCoordinator.model.capability != .search else { return }
         // W4B-0.14：`side` 只是 `explicitSourceSlot` 缺失时的兜底字符串，
         // 真正的源槽位由显式参数决定 —— 因此这里必须把 `activePaneSlot` 原样传下去，
         // 不能让「槽 2 被压成 right」的旧映射生效（第三栏的「移动到」会搬错源）。
@@ -286,9 +312,13 @@ extension MainWindowController {
                                   sourceSlot: activePaneSlot)
     }
 
-    func dockChooseFolder() { chooseDestinationFolderAndMove(sourceSlot: activePaneSlot) }
+    func dockChooseFolder() {
+        guard windowDockCoordinator.model.capability != .search else { return }
+        chooseDestinationFolderAndMove(sourceSlot: activePaneSlot)
+    }
 
     func dockOpenPreviewCard(paths: [String], index: Int) {
+        guard windowDockCoordinator.model.capability != .search else { return }
         guard !paths.isEmpty else {
             // 展开卡缩略图点击：用当前选中（或当前目录里的可预览项）开预览卡。
             let files = viewModel(slot: activePaneSlot).selectedFiles
@@ -300,11 +330,13 @@ extension MainWindowController {
     }
 
     func dockRenameSelected(to newName: String) {
+        guard windowDockCoordinator.model.capability != .search else { return }
         guard let first = viewModel(slot: activePaneSlot).selectedFiles.first else { return }
         viewModel(slot: activePaneSlot).renameFile(first.path, to: newName)
     }
 
     func dockToggleTag(_ hex: String) {
+        guard windowDockCoordinator.model.capability != .search else { return }
         guard let first = viewModel(slot: activePaneSlot).selectedFiles.first else { return }
         let name = TagColor.fromHex(hex).displayName
         let has = first.tags.contains {
@@ -321,6 +353,7 @@ extension MainWindowController {
     }
 
     func dockCommitComment(_ text: String) {
+        guard windowDockCoordinator.model.capability != .search else { return }
         guard let path = viewModel(slot: activePaneSlot).selectedFiles.first?.path else { return }
         let key = "com.apple.metadata:kMDItemFinderComment"
         if text.isEmpty {
@@ -334,6 +367,7 @@ extension MainWindowController {
     // MARK: - AI / 过滤
 
     func dockOpenAI() {
+        guard windowDockCoordinator.model.capability != .search else { return }
         windowDockCoordinator.model.setState(.aiCommand)
         refreshWindowDock()
     }
@@ -364,6 +398,7 @@ extension MainWindowController {
     }
 
     func dockRunQuickOrganize(_ action: FFQuickOrganizeAction) {
+        guard windowDockCoordinator.model.capability != .search else { return }
         dockCloseAI()
         presentQuickOrganize(action: action, for: viewModel(slot: activePaneSlot))
     }

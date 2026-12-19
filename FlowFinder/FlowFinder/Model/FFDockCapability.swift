@@ -19,7 +19,7 @@ import AppKit
 public enum FFDockCapability: Equatable {
     /// 目录卡：完整 5 态（空闲 / 选中 / 纯实底展开详情 / ⌘K AI / ⌘F 原地过滤）。
     case folder
-    /// 独立搜索卡：100% 复用目录卡底坞（单/多选、纯实底详情、✦ AI）。
+    /// 独立搜索卡：复用目录卡外观，动作只能使用搜索卡自己的选中项。
     case search
     /// BLAKE3 查重：0 勾选隐退，勾选 >= 1 浮现待清理统计 + 红色主胶囊。
     case dedupBatch
@@ -194,6 +194,8 @@ public final class FFDockPayloadBox: ObservableObject {
 
     // MARK: 底坞 → 卡片的动作闭包（由卡片在 `onAppear` / `task` 中注册）
 
+    /// 验证 SwiftUI 尚未上报新载荷时的真实选中项，不保留搜索卡本身。
+    var searchSelectedPath: (() -> String?)?
     /// 查重卡：把已勾选的副本移入废纸篓。
     public var onTrashMarked: (() -> Void)?
     /// 同步卡：只读比对预演（重新扫描两侧）。

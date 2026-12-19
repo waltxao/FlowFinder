@@ -200,7 +200,7 @@ final class FFWindowDockCoordinator {
         let selectionSignature = payload.selectedFiles.map(\.path).sorted().joined(separator: "|")
         let selectionChanged = (lastInspectorSelectionSignature != selectionSignature)
 
-        model.apply(capability: effectiveCapability, payload: payload)
+        model.apply(capability: effectiveCapability, payload: payload, cardID: focused)
         model.updateCardWidth(slotInWindow.width)
         model.setState(Self.state(for: model,
                                    capability: effectiveCapability,
@@ -211,13 +211,13 @@ final class FFWindowDockCoordinator {
         // 旧实现从不刷新：用户从 20 个文件里点另一个，右侧详情还停在上一个文件的
         // 大小/修改时间 —— 那是「看起来有详情、其实全是陈旧数据」，比不显示更糟。
         if !cardChanged, selectionChanged, model.state == .expanded,
-           case .folder = effectiveCapability {
+           effectiveCapability == .folder || effectiveCapability == .search {
             c.refreshDockInspectorContent()
         }
         lastFocusedCardID = focused
         lastInspectorSelectionSignature = selectionSignature
         // Wave 2 · W2-A4：目录卡选中态的缩略图叠层。
-        if case .folder = effectiveCapability, !payload.selectedFiles.isEmpty {
+        if effectiveCapability == .folder || effectiveCapability == .search, !payload.selectedFiles.isEmpty {
             fillSelectedThumbnails(for: focused, files: payload.selectedFiles)
         }
 
@@ -363,6 +363,9 @@ final class FFWindowDockCoordinator {
                       capability: FFDockCapability,
                       cardChanged: Bool = false) -> FFBottomDockState {
         let preserved = model.state
+        if capability == .search && (!model.payload.hasSelection || preserved != .expanded) {
+            return model.payload.hasSelection ? .focusedSelected : .focusedIdle
+        }
         let isInteractionState = preserved == .aiCommand
             || preserved == .filtering
             || preserved == .expanded
@@ -424,6 +427,9 @@ final class FFWindowDockCoordinator {
         callbacks.expand = { [weak self] in self?.controller?.dockExpandInspector() }
         callbacks.collapse = { [weak self] in self?.controller?.dockCollapseInspector() }
         callbacks.action = { [weak self] action in self?.controller?.dockPerform(action: action) }
+        callbacks.searchAction = { [weak self] target, action in
+            self?.controller?.performSearchDockAction(action, target: target)
+        }
         callbacks.openAI = { [weak self] in self?.controller?.dockOpenAI() }
         callbacks.closeAI = { [weak self] in self?.controller?.dockCloseAI() }
         callbacks.aiQueryChange = { [weak self] q in self?.controller?.dockAIQueryChange(q) }

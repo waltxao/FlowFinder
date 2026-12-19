@@ -4,6 +4,75 @@ import AppKit
 
 @MainActor
 final class FFP0CardSafetyTests: XCTestCase {
+    func testSearchDockOnlyActsOnTheRenderedCardAndExactResult() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        func payload(_ parent: String) throws -> FFDockPayload {
+            let dir = root.appendingPathComponent(parent)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("same.txt")
+            try Data().write(to: url)
+            var data = FFDockPayload()
+            data.selectedFiles = [FileEntry(path: url.path, name: url.lastPathComponent, isDirectory: false)]
+            return data
+        }
+        let a = try payload("A")
+        let b = try payload("B")
+        let model = FFBottomDockViewModel()
+        let box = FFDockPayloadBox(b)
+        let card = UUID()
+        var focus = card
+        var live = b.selectedFiles.first?.path
+        box.searchSelectedPath = { live }
+        let callbacks = FFBottomDockV2Callbacks()
+        var sent: [String] = []
+        callbacks.action = { _ in XCTFail("搜索不能回退到活动目录") }
+        callbacks.rename = { _ in XCTFail("不能借用目录的改名入口") }
+        callbacks.toggleTag = { _ in XCTFail("不能改目录选中项的标签") }
+        callbacks.commitComment = { _ in XCTFail("不能改目录选中项的注释") }
+        callbacks.searchAction = { target, _ in
+            if let path = target.resolve(focus: focus, model: model, box: box) {
+                sent.append(path)
+            }
+        }
+        model.apply(capability: .search, payload: b, cardID: card)
+        model.setState(.expanded)
+        let actions = callbacks.forSelection(in: model)
+        XCTAssertEqual(model.slots, [.action(.copy), .action(.share)])
+        XCTAssertTrue(model.overflowActions.isEmpty)
+        actions.action(.share)
+        actions.action(.showInfo)
+        actions.action(.copy)
+        actions.openPreviewCard([], 0)
+        actions.rename("renamed")
+        actions.toggleTag("#ffffff")
+        actions.commitComment("comment")
+        XCTAssertEqual(sent.count, 4)
+        XCTAssertEqual(Set(sent), Set(model.payload.selectedFiles.map(\.path)))
+        sent.removeAll()
+        focus = UUID()
+        actions.action(.share)
+        focus = card
+        live = a.selectedFiles.first?.path
+        actions.action(.showInfo) // SwiftUI 还没上报新选中项
+        box.update(a)
+        model.apply(capability: .search, payload: a, cardID: card)
+        XCTAssertEqual(FFWindowDockCoordinator.state(for: model, capability: .search), .expanded)
+        actions.openPreviewCard([], 0)
+        XCTAssertTrue(sent.isEmpty)
+        let fresh = callbacks.forSelection(in: model)
+        fresh.action(.share)
+        XCTAssertEqual(sent, a.selectedFiles.map(\.path))
+        try fm.removeItem(atPath: try XCTUnwrap(live))
+        fresh.action(.share)
+        var directory = a
+        directory.selectedFiles += b.selectedFiles
+        model.apply(capability: .folder, payload: directory)
+        actions.action(.share)
+        XCTAssertEqual(sent.count, 1)
+    }
+
     func testPreviewCloseFromHeaderPillAndTabPreservesTheRightDraft() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

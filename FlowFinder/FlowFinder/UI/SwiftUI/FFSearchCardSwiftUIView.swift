@@ -376,7 +376,10 @@ struct FFSearchCardSwiftUIView: View {
         // 投影被切平。现在搜索卡 100% 复用目录底坞能力（`FFDockCapability.search`），
         // 单/多选、纯实底详情、✦ AI 全部由窗口级底坞那一条链路承担。
         .modifier(FFDockPayloadReporter(box: dockBox, payload: searchPayload))
-        .onAppear { model.runIfNeededOnAppear() }
+        .onAppear {
+            dockBox?.searchSelectedPath = { [weak model] in model?.selectedItem?.path }
+            model.runIfNeededOnAppear()
+        }
         .onDisappear { model.cancel() }
     }
 

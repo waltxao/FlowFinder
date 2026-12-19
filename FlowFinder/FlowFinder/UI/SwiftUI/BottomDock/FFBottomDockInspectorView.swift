@@ -484,7 +484,7 @@ struct FFBottomDockInspectorView: View {
                     }
                     .ffGlassPopover(isPresented: $openOverflow, anchorSide: .above, overDock: true) { overflowMenu }
                 }
-                aiOrb
+                if model.capability != .search { aiOrb }
                 }
         }
         .frame(height: FFBottomDockInspectorMetrics.topRowHeight)
@@ -764,7 +764,14 @@ struct FFBottomDockInspectorView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 9) {
                     metaGrid
-                    tagCommentRow
+                    if model.capability == .search {
+                        Text("搜索结果仅供查看。请在所在文件夹中改名、编辑标签或注释。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        tagCommentRow
+                    }
                     // T00e（Plan 07）：外露的 (i) 圆钮已从底坞移除，完整简介窗的唯一入口收到这里。
                     showMoreButton
                         .padding(.top, 2)
@@ -823,7 +830,7 @@ struct FFBottomDockInspectorView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .onTapGesture { beginRename() }
-                    .help(content.selectionCount <= 1 ? "点按改名" : "")
+                    .help(model.capability != .search && content.selectionCount <= 1 ? "点按改名" : "")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -834,7 +841,7 @@ struct FFBottomDockInspectorView: View {
     }
 
     private func beginRename() {
-        guard content.selectionCount <= 1 else { return }
+        guard model.capability != .search, content.selectionCount <= 1 else { return }
         // 只选中主体（不含扩展名）：真机上用户改名 90% 是改前缀。
         let ns = content.fileName as NSString
         let base = ns.deletingPathExtension

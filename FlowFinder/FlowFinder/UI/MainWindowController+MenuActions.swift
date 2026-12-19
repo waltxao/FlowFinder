@@ -249,7 +249,11 @@ extension MainWindowController: NSMenuItemValidation {
     }
 
     @objc func menuCopy(_ sender: Any?) {
-        clipboardItems = activePaneViewModel.selectedFiles.map { $0.path }
+        copyFilePathsToClipboard(activePaneViewModel.selectedFiles.map { $0.path })
+    }
+
+    func copyFilePathsToClipboard(_ paths: [String]) {
+        clipboardItems = paths
         clipboardOperation = .copy
         // Wave2 P0-2：同步写入系统剪贴板（fileURL），Finder 可直接粘贴
         writeFileURLsToGeneralPasteboard(paths: clipboardItems)
