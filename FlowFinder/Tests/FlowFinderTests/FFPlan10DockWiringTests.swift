@@ -311,6 +311,26 @@ final class FFP0CardSafetyTests: XCTestCase {
 /// 查重卡更是传了空数组 `trashMarkedCopies([])` —— 按钮亮着、点下去什么都不发生。
 /// 下面这些用例把它们钉成「必须调到卡片自己的实现」。
 final class FFDockActionWiringTests: XCTestCase {
+    @MainActor
+    func testClearPreservesFailureAndRetryHandler() {
+        let service = FFTaskService()
+        func add(_ id: String, _ state: FFTaskState) {
+            service.upsert(FFTask(id: id, title: id, detail: "", completedBytes: 0,
+                                  totalBytes: 1, state: state, startedAt: Date()))
+        }
+        add("error", .failed("read"))
+        add("done", .finished)
+        add("cancel", .cancelled)
+        add("paused", .paused)
+        var retried = false
+        service.setRetryHandler(for: "error") { retried = true }
+        service.removeFinished()
+        XCTAssertEqual(service.tasks.map(\.id), ["error", "paused"])
+        XCTAssertTrue(service.canRetry("error"))
+        service.retry("error")
+        XCTAssertTrue(retried)
+    }
+
 
     // MARK: - 1. 载荷盒子：上行动作闭包与载荷通知
 
