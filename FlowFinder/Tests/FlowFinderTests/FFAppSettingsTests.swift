@@ -1,6 +1,67 @@
 import XCTest
 @testable import FlowFinder
 
+@MainActor
+final class FFCoreReliabilityTests: XCTestCase {
+    private func scratch() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func waitFor(_ check: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(8)
+        while !check() && Date() < end {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        return check()
+    }
+
+    func testEqualSortKeysKeepOrderInBothDirections() {
+        let files = ["a", "b", "c"].map {
+            FileEntry(path: "/\($0)/same.txt", name: "same.txt", isDirectory: false, size: 12, modificationDate: .distantPast)
+        }
+        for field in SortField.allCases {
+            for ascending in [false, true] {
+                XCTAssertFalse(FFSortPolicy.isOrderedBefore(files[0], files[1], field: field,
+                                                           ascending: ascending, folderFirst: true))
+                XCTAssertEqual(FFSortPolicy.sorted(files, field: field, ascending: ascending,
+                                                   folderFirst: true).map(\.path), files.map(\.path))
+            }
+        }
+    }
+
+    func testSelectionBeyondFirstPage() throws {
+        let root = try scratch()
+        for n in 0...512 {
+            try Data().write(to: root.appendingPathComponent(String(format: "item%04d", n)))
+        }
+        let vm = PaneViewModel()
+        let target = root.appendingPathComponent("item0512").path
+        vm.navigate(to: root.path, selecting: target)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.files.count == 513 })
+        XCTAssertEqual(vm.selectedFiles.map(\.path), [target])
+    }
+
+    func testSameDirectoryResetsFilterAndFailedNavigationClearsPreviousRows() throws {
+        let root = try scratch()
+        for name in ["one", "two"] { try Data().write(to: root.appendingPathComponent(name)) }
+        let vm = PaneViewModel(path: root.path)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.files.count == 2 })
+        vm.setSearchQuery("one")
+        XCTAssertEqual(vm.files.count, 1)
+        vm.navigate(to: root.path)
+        XCTAssertEqual(vm.files.count, 2)
+        vm.navigate(to: root.appendingPathComponent("missing").path)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.error != nil })
+        vm.setSearchQuery("")
+        XCTAssertTrue(vm.files.isEmpty)
+        XCTAssertTrue(vm.unfilteredFiles.isEmpty)
+    }
+}
+
+
 /// 批次 1：设置读取与策略纯函数。
 /// 每个设置都用注入的 UserDefaults 断言默认值与生效值，避免污染真实偏好。
 final class FFAppSettingsTests: XCTestCase {
