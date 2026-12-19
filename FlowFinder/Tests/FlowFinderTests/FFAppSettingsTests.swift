@@ -92,6 +92,33 @@ final class FFCoreReliabilityTests: XCTestCase {
         return check()
     }
 
+    func testConcurrentReportsKeepTheirOwnErrorPaths() throws {
+        let dir = try scratch()
+        DispatchQueue.concurrentPerform(iterations: 8) { i in
+            let missing = dir.appendingPathComponent("missing-\(i).txt").path
+            let report = FFTransferReport()
+            do {
+                let count = try CoreBridge.shared.parallelCopy(srcs: [missing], dstDir: dir.path, report: report)
+                XCTAssertEqual(count, 0)
+                XCTAssertTrue(report.completed.isEmpty)
+                XCTAssertTrue(report.failure.contains(missing), report.failure)
+            } catch {
+                XCTFail("Expected a per-source error, got \(error)")
+            }
+        }
+    }
+
+    func testChangedSortDuringLoadWins() throws {
+        let dir = try scratch()
+        for n in 0..<100 {
+            try Data(repeating: 1, count: n).write(to: dir.appendingPathComponent(String(format: "%04d", n)))
+        }
+        let vm = PaneViewModel(path: dir.path)
+        vm.setSortField(.size, ascending: false)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.files.count == 100 })
+        XCTAssertEqual(vm.files.map(\.size), (0..<100).reversed().map { UInt64($0) })
+    }
+
     func testEqualSortKeysKeepOrderInBothDirections() {
         let files = ["a", "b", "c"].map {
             FileEntry(path: "/\($0)/same.txt", name: "same.txt", isDirectory: false, size: 12, modificationDate: .distantPast)

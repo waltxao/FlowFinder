@@ -1444,13 +1444,13 @@ public class FileGridView: NSView, FFRegionAware {
     /// redoDragMove 处理器内又会注册反向 undo（= undoDragMove），从而形成无限撤销/重做闭环：
     /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
     func undoDragMove(pairs: [(src: String, dst: String)], counterpart: PaneViewModel?, actionName: String) {
-        replayMove(FFMoveReplay(pairs), undo: true, counterpart: counterpart, actionName: actionName)
+        replayTransfer(FFMoveReplay(pairs), undo: true, counterpart: counterpart, actionName: actionName)
     }
 
-    private func replayMove(_ replay: FFMoveReplay, undo: Bool, counterpart: PaneViewModel?, actionName: String) {
+    private func replayTransfer(_ replay: FFFileReplay, undo: Bool, counterpart: PaneViewModel?, actionName: String) {
         // Register synchronously with NSUndoManager; the serial queue owns the surviving pairs.
         undoManager?.registerUndo(withTarget: self) { [weak counterpart] owner in
-            owner.replayMove(replay, undo: !undo, counterpart: counterpart, actionName: actionName)
+            owner.replayTransfer(replay, undo: !undo, counterpart: counterpart, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
         MainWindowController.undoRedoQueue.async { [weak self, weak counterpart] in
@@ -1459,74 +1459,16 @@ public class FileGridView: NSView, FFRegionAware {
                 self?.viewModel?.refresh()
                 counterpart?.refresh()
                 if !failures.isEmpty {
-                    FFGlassDialogHost.presentAlert(title: "部分项目未移动，已有文件未被替换",
+                    FFGlassDialogHost.presentAlert(title: "部分项目已跳过或操作失败",
                                                    message: failures.prefix(4).joined(separator: "\n"))
                 }
             }
         }
     }
 
-    /// 撤销"拖拽复制"：校验目标仍是复制时那一份文件后移入废纸篓，并同步注册 redo（redoDragCopy）。
-    /// redoDragCopy 处理器内又会注册反向 undo（= undoDragCopy），从而形成无限撤销/重做闭环：
-    /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
-    /// - Parameter receipts: 复制完成时读取的目标凭证；目标被修改/替换/删除时跳过，绝不盲删。
     func undoDragCopy(pairs: [(src: String, dst: String)], receipts: FFCopyReceiptBox, counterpart: PaneViewModel?, actionName: String) {
-        // 必须先注册 redo 再排队文件操作：registerUndo 在撤销会话内（isUndoing）会路由到 redo 栈，
-        // 而文件操作异步执行，需先建立 redo 栈再排队，否则重做栈可能为空。
-        undoManager?.registerUndo(withTarget: self) { [weak counterpart] view in
-            view.redoDragCopy(pairs: pairs, counterpart: counterpart, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        MainWindowController.undoRedoQueue.async { [weak self, weak counterpart] in
-            let captured = receipts.snapshot()
-            for (_, dst) in pairs {
-                guard let receipt = captured[dst] else {
-                    FFDebug.log("[UNDO] 缺少复制凭证，跳过移入废纸篓: \(dst)")
-                    continue
-                }
-                do {
-                    if try !FFCopyUndoPolicy.undo(receipt, remover: FFTrashMover()) {
-                        FFDebug.log("[UNDO] 目标已变化，跳过移入废纸篓: \(dst)")
-                    }
-                } catch {
-                    FFDebug.log("[UNDO] 移到废纸篓失败: \(dst) \(error)")
-                }
-            }
-            DispatchQueue.main.async {
-                self?.viewModel?.refresh()
-                counterpart?.refresh()
-            }
-        }
-    }
-
-    /// 重做"拖拽复制"：重新复制目标文件（与初始复制相同）。
-    /// 处理器内同步注册反向 undo（undoDragCopy，路由到 undo 栈，isRedoing == true），
-    /// 从而形成无限撤销/重做闭环。
-    func redoDragCopy(pairs: [(src: String, dst: String)], counterpart: PaneViewModel?, actionName: String) {
-        // 重做会新建目标文件，撤销复制时的旧凭证必然失效：给本轮重做一个新的凭证盒，
-        // 复制成功后在 undoRedoQueue 上填充（撤销时只用这份快照，绝不在撤销时读文件）。
-        let receipts = FFCopyReceiptBox()
-        // 先注册反向 undo 再排队文件操作：registerUndo 在重做会话内（isRedoing）路由到 undo 栈。
-        undoManager?.registerUndo(withTarget: self) { [weak counterpart] view in
-            view.undoDragCopy(pairs: pairs, receipts: receipts, counterpart: counterpart, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        MainWindowController.undoRedoQueue.async { [weak self, weak counterpart] in
-            var copied: [String] = []
-            for (src, dst) in pairs {
-                do {
-                    try CoreBridge.shared.copyFile(src: src, dst: dst)
-                    copied.append(dst)
-                } catch {
-                    FFDebug.log("[REDO] 复制失败: \(dst) \(error)")
-                }
-            }
-            receipts.replace(withPaths: copied)
-            DispatchQueue.main.async {
-                self?.viewModel?.refresh()
-                counterpart?.refresh()
-            }
-        }
+        replayTransfer(FFCopyReplay(pairs, receipts: receipts), undo: true,
+                       counterpart: counterpart, actionName: actionName)
     }
 
     private func showError(error: Error) {

@@ -499,13 +499,13 @@ extension MainWindowController: NSMenuItemValidation {
     /// redoMove 处理器内又会注册反向 undo（= undoMoveBack），从而形成无限撤销/重做闭环：
     /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
     func undoMoveBack(pairs: [(src: String, dst: String)], actionName: String) {
-        replayMove(FFMoveReplay(pairs), undo: true, actionName: actionName)
+        replayTransfer(FFMoveReplay(pairs), undo: true, actionName: actionName)
     }
 
-    private func replayMove(_ replay: FFMoveReplay, undo: Bool, actionName: String) {
+    private func replayTransfer(_ replay: FFFileReplay, undo: Bool, actionName: String) {
         // Register synchronously with NSUndoManager; the serial queue owns the surviving pairs.
         undoManager?.registerUndo(withTarget: self) { owner in
-            owner.replayMove(replay, undo: !undo, actionName: actionName)
+            owner.replayTransfer(replay, undo: !undo, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
         Self.undoRedoQueue.async { [weak self] in
@@ -514,71 +514,16 @@ extension MainWindowController: NSMenuItemValidation {
                 self?.refreshPane(.left)
                 self?.refreshPane(.right)
                 if !failures.isEmpty {
-                    FFGlassDialogHost.presentAlert(title: "部分项目未移动，已有文件未被替换",
+                    FFGlassDialogHost.presentAlert(title: "部分项目已跳过或操作失败",
                                                    message: failures.prefix(4).joined(separator: "\n"))
                 }
             }
         }
     }
 
-    /// 撤销"复制"：校验目标仍是复制时那一份文件后移入废纸篓，并同步注册 redo（redoCopy）。
-    /// redoCopy 处理器内又会注册反向 undo（= undoDeleteCopied），从而形成无限撤销/重做闭环：
-    /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
-    /// - Parameter receipts: 复制完成时读取的目标凭证；目标被修改/替换/删除时跳过，绝不盲删。
     func undoDeleteCopied(pairs: [(src: String, dst: String)], receipts: FFCopyReceiptBox, actionName: String) {
-        // 必须先注册 redo 再排队文件操作：registerUndo 在撤销会话内（isUndoing）会路由到 redo 栈，
-        // 而文件操作异步执行，需先建立 redo 栈再排队，否则重做栈可能为空。
-        undoManager?.registerUndo(withTarget: self) { ctrl in
-            ctrl.redoCopy(pairs: pairs, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        Self.undoRedoQueue.async { [weak self] in
-            // v0.8.1 Task 4.1：改走全链原子撤销——预检全部目标凭证，
-            // 中途失败就把已删的从废纸篓搬回去，绝不留「删一半」的中间态。
-            let result = FFCopyUndoBatch.undo(pairs: pairs,
-                                              receipts: receipts.snapshot(),
-                                              remover: FFTrashRestoreMover())
-            if let failure = result.failure {
-                FFDebug.log("[UNDO] 批量撤销失败并已回滚：\(failure)")
-            }
-            if !result.skipped.isEmpty {
-                FFDebug.log("[UNDO] 目标已变化/缺凭证，跳过 \(result.skipped.count) 项")
-            }
-            DispatchQueue.main.async {
-                self?.refreshPane(.left)
-                self?.refreshPane(.right)
-            }
-        }
-    }
-
-    /// 重做"复制"：重新复制目标文件（与初始复制相同）。
-    /// 处理器内同步注册反向 undo（undoDeleteCopied，路由到 undo 栈，isRedoing == true），
-    /// 从而形成无限撤销/重做闭环。
-    func redoCopy(pairs: [(src: String, dst: String)], actionName: String) {
-        // 重做会新建目标文件，撤销复制时的旧凭证必然失效：给本轮重做一个新的凭证盒，
-        // 复制成功后在 undoRedoQueue 上填充（撤销时只用这份快照，绝不在撤销时读文件）。
-        let receipts = FFCopyReceiptBox()
-        // 先注册反向 undo 再排队文件操作：registerUndo 在重做会话内（isRedoing）路由到 undo 栈。
-        undoManager?.registerUndo(withTarget: self) { ctrl in
-            ctrl.undoDeleteCopied(pairs: pairs, receipts: receipts, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        Self.undoRedoQueue.async { [weak self] in
-            var copied: [String] = []
-            for (src, dst) in pairs {
-                do {
-                    try CoreBridge.shared.copyFile(src: src, dst: dst)
-                    copied.append(dst)
-                } catch {
-                    FFDebug.log("[REDO] 复制失败: \(dst) \(error)")
-                }
-            }
-            receipts.replace(withPaths: copied)
-            DispatchQueue.main.async {
-                self?.refreshPane(.left)
-                self?.refreshPane(.right)
-            }
-        }
+        replayTransfer(FFCopyReplay(pairs, receipts: receipts), undo: true,
+                       actionName: actionName)
     }
 
     // MARK: - FileListView 右键菜单通知处理
