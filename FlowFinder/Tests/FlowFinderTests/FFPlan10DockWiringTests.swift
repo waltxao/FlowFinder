@@ -4,6 +4,51 @@ import AppKit
 
 @MainActor
 final class FFP0CardSafetyTests: XCTestCase {
+    func testSyncRejectsChangedRootsLateResponsesAndDoubleExecution() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let dirs = ["A", "B", "C"].map { root.appendingPathComponent($0) }
+        for dir in dirs { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let (a, b, c) = (dirs[0].path, dirs[1].path, dirs[2].path)
+        try Data([1]).write(to: dirs[0].appendingPathComponent("sample"))
+        let diff = try FFFolderSyncService.diff(left: a, right: b)
+        var state = FFSyncComparisonState()
+        XCTAssertNil(state.begin(left: a, right: a + "/"))
+        XCTAssertNil(state.begin(left: "relative", right: c))
+        let initial = try XCTUnwrap(state.begin(left: a, right: b))
+        XCTAssertTrue(initial.hasDistinctDirectories)
+        let alias = root.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: dirs[0])
+        XCTAssertFalse(FFSyncComparisonState.Request(left: a, right: alias.path,
+                                                     generation: 0).hasDistinctDirectories)
+        state.finish(initial, diff: diff)
+        XCTAssertNil(state.beginExecution(left: a, right: c))
+        state.invalidate()
+        XCTAssertTrue(state.needsComparison)
+        XCTAssertNil(state.beginExecution(left: a, right: b))
+
+        let late = try XCTUnwrap(state.begin(left: a, right: b))
+        state.invalidate()
+        let latest = try XCTUnwrap(state.begin(left: a, right: b))
+        state.finish(late, diff: diff)
+        XCTAssertNil(state.plan)
+        XCTAssertEqual(state.pending, latest)
+        state.finish(latest, diff: diff)
+        let plan = try XCTUnwrap(state.beginExecution(left: a, right: b))
+        XCTAssertNil(state.beginExecution(left: a, right: b))
+        XCTAssertNil(state.begin(left: a, right: c))
+        state.invalidate()
+        XCTAssertTrue(state.isExecuting)
+        let result = FFFolderSyncService.execute(plan.diff, left: plan.request.left,
+                                                 right: plan.request.right, direction: .leftToRight)
+        XCTAssertEqual(result.applied, 1)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: b), ["sample"])
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: c).isEmpty)
+        state.finish(plan.request, diff: nil)
+        XCTAssertNil(state.beginExecution(left: a, right: b))
+    }
+
     func testRepeatedManualKeepsPreserveOtherRowsAndGroups() {
         func group(_ id: String) -> FFDedupGroupModel {
             let copies = ["A", "B", "C"].map { name in

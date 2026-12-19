@@ -2,6 +2,74 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// 把目录和读取代次作为一个整体传给后台。A → B → A 也不能复用第一次的清单。
+struct FFSyncComparisonState {
+    struct Request: Equatable {
+        let left: String
+        let right: String
+        let generation: Int
+
+        /// 目录可能已卸载，或两个别名实际指向同一处。只在后台任务中查询文件系统。
+        var hasDistinctDirectories: Bool {
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileResourceIdentifierKey]
+            func directoryID(_ path: String) -> NSObjectProtocol? {
+                let url = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+                guard let values = try? url.resourceValues(forKeys: keys),
+                      values.isDirectory == true else { return nil }
+                return values.fileResourceIdentifier
+            }
+            guard let lhs = directoryID(left), let rhs = directoryID(right) else { return false }
+            return !lhs.isEqual(rhs)
+        }
+    }
+
+    private(set) var compareGeneration = 0
+    private(set) var pending: Request?
+    private(set) var plan: (request: Request, diff: FFSyncDiff)?
+    private(set) var isExecuting = false
+    private(set) var needsComparison = false
+
+    mutating func invalidate() {
+        guard !isExecuting else { return }
+        if pending != nil || plan != nil { needsComparison = true }
+        compareGeneration &+= 1
+        pending = nil
+        plan = nil
+    }
+
+    mutating func begin(left: String, right: String) -> Request? {
+        guard !isExecuting, pending == nil else { return nil }
+        invalidate()
+        needsComparison = false
+        guard let roots = roots(left, right) else { return nil }
+        pending = roots
+        return roots
+    }
+
+    private func roots(_ left: String, _ right: String) -> Request? {
+        guard left.hasPrefix("/"), right.hasPrefix("/") else { return nil }
+        let lhs = URL(fileURLWithPath: left, isDirectory: true).standardizedFileURL.path
+        let rhs = URL(fileURLWithPath: right, isDirectory: true).standardizedFileURL.path
+        guard lhs != rhs else { return nil }
+        return Request(left: lhs, right: rhs, generation: compareGeneration)
+    }
+
+    mutating func finish(_ request: Request, diff: FFSyncDiff?) {
+        guard pending == request else { return }
+        pending = nil
+        isExecuting = false
+        plan = diff.map { (request, $0) }
+    }
+
+    mutating func beginExecution(left: String, right: String) -> (request: Request, diff: FFSyncDiff)? {
+        guard let plan, plan.request == roots(left, right), pending == nil else { return nil }
+        pending = plan.request
+        isExecuting = true
+        self.plan = nil
+        return plan
+    }
+}
+
 /// M6（2026-11-26）· 目录同步卡片的 SwiftUI 版本。
 ///
 /// 复用 `FFFolderSyncService.diff(left:right:)`（Rust 侧算好的 diff 与摘要），
@@ -84,11 +152,10 @@ struct FFFolderSyncSwiftUIView: View {
     @State private var leftPath: String = ""
     @State private var rightPath: String = ""
     @State private var didAutoCompare = false
-    @State private var diff: FFSyncDiff?
+    @State private var comparison = FFSyncComparisonState()
+    private var diff: FFSyncDiff? { comparison.plan?.diff }
     @State private var errorText: String?
-    @State private var isComparing = false
-    /// B19：比对代次（连点两次只认最后一次，旧结果不覆盖新结果）。
-    @State private var compareGeneration = 0
+    private var isComparing: Bool { comparison.pending != nil }
     @State private var direction: SyncDirection = .bidirectional
     @State private var filter: DiffFilter = .onlyDiff
 
@@ -109,9 +176,12 @@ struct FFFolderSyncSwiftUIView: View {
         GeometryReader { geo in
             let wide = geo.size.width >= Self.mirrorMinWidth
             VStack(alignment: .leading, spacing: 0) {
-                header
+                header.disabled(comparison.isExecuting)
                 if let diff {
                     if wide { mirrorTable(diff) } else { singleFlow(diff) }
+                } else if isComparing {
+                    Text(comparison.isExecuting ? "正在同步…" : "正在比对…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     emptyState
                 }
@@ -185,20 +255,20 @@ struct FFFolderSyncSwiftUIView: View {
             // （方向箭头移到右侧槽位标题旁，语义不丢），两槽之间补 8pt 间距。
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    pathSlot(title: "左侧目录", path: $leftPath) { pick(isLeft: true) }
+                    pathSlot(title: "左侧目录", path: directoryBinding($leftPath))
                     Image(systemName: direction.arrowSymbol)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color(nsColor: accentStore.color))
-                    pathSlot(title: "右侧目录", path: $rightPath) { pick(isLeft: false) }
+                    pathSlot(title: "右侧目录", path: directoryBinding($rightPath))
                 }
                 VStack(spacing: 8) {
-                    pathSlot(title: "左侧目录", path: $leftPath) { pick(isLeft: true) }
+                    pathSlot(title: "左侧目录", path: directoryBinding($leftPath))
                     HStack(spacing: 6) {
                         Image(systemName: direction.arrowSymbol)
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color(nsColor: accentStore.color))
                             .rotationEffect(.degrees(90))
-                        pathSlot(title: "右侧目录", path: $rightPath) { pick(isLeft: false) }
+                        pathSlot(title: "右侧目录", path: directoryBinding($rightPath))
                     }
                 }
             }
@@ -221,7 +291,17 @@ struct FFFolderSyncSwiftUIView: View {
     }
 
     /// 双槽目录配对卡：玻璃子卡 + 可拖入文件夹 + 「选择文件夹…」玻璃胶囊。
-    private func pathSlot(title: String, path: Binding<String>, onPick: @escaping () -> Void) -> some View {
+    /// 键入、粘贴、拖入和选择器共用同步失效入口，避免等下一次视图刷新才撤下旧计划。
+    private func directoryBinding(_ path: Binding<String>) -> Binding<String> {
+        Binding(get: { path.wrappedValue }, set: { value in
+            guard !comparison.isExecuting, value != path.wrappedValue else { return }
+            comparison.invalidate()
+            errorText = nil
+            path.wrappedValue = value
+        })
+    }
+
+    private func pathSlot(title: String, path: Binding<String>) -> some View {
         FFCardGlassSubcard {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
@@ -237,7 +317,7 @@ struct FFFolderSyncSwiftUIView: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 10.5, design: .monospaced))
                         .lineLimit(1)
-                    Button(action: onPick) {
+                    Button(action: { pick(path) }) {
                         Text("选择")
                             .font(.system(size: 10.5, weight: .medium))
                             .lineLimit(1)
@@ -284,6 +364,7 @@ struct FFFolderSyncSwiftUIView: View {
     private var compareDisabledHint: String? {
         if leftPath.isEmpty || rightPath.isEmpty { return "请选择两个不同的文件夹后再开始比对" }
         if leftPath == rightPath { return "左右目录相同，请选择两个不同的文件夹" }
+        if comparison.needsComparison { return "目录已变化，请重新比对" }
         return nil
     }
 
@@ -479,16 +560,14 @@ struct FFFolderSyncSwiftUIView: View {
         }
     }
 
-    private func pick(isLeft: Bool) {
+    private func pick(_ path: Binding<String>) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "选择文件夹"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if isLeft { leftPath = url.path } else { rightPath = url.path }
-        diff = nil
-        errorText = nil
+        path.wrappedValue = url.path
     }
 
     /// B19（Plan 08 · M4 · P0）：比对必须下后台。
@@ -515,11 +594,10 @@ struct FFFolderSyncSwiftUIView: View {
 
     /// 按当前方向真正执行同步（后台线程写盘，主线程收尾）。
     private func executeSync() {
-        guard let diff, !leftPath.isEmpty, !rightPath.isEmpty, !isComparing else { return }
-        isComparing = true
+        guard let plan = comparison.beginExecution(left: leftPath, right: rightPath) else { return }
         errorText = nil
-        let left = leftPath
-        let right = rightPath
+        let left = plan.request.left
+        let right = plan.request.right
         let dir: FFFolderSyncService.SyncDirection = {
             switch direction {
             case .leftToRight: return .leftToRight
@@ -527,20 +605,20 @@ struct FFFolderSyncSwiftUIView: View {
             case .bidirectional: return .bidirectional
             }
         }()
-        compareGeneration &+= 1
-        let generation = compareGeneration
         Task.detached(priority: .userInitiated) {
-            let result = FFFolderSyncService.execute(diff, left: left, right: right, direction: dir)
+            guard plan.request.hasDistinctDirectories else {
+                await MainActor.run {
+                    comparison.finish(plan.request, diff: nil)
+                    errorText = "目录不可用或指向同一位置，请重新选择并比对"
+                }
+                return
+            }
+            let result = FFFolderSyncService.execute(plan.diff, left: left, right: right, direction: dir)
             // 写完之后必须重比对一次，否则底坞上的 +N/~M/!K 还是写盘前的旧数字。
             let refreshed = try? FFFolderSyncService.diff(left: left, right: right)
             await MainActor.run {
-                guard generation == compareGeneration else { return }
-                isComparing = false
-                // 注意 `if let refreshed` 会遮蔽外层的 `diff` 状态 ——
-                // 赋值必须写 `self.diff`，否则编译器读成「给 let 常量赋值」。
-                if let refreshed {
-                    self.diff = refreshed
-                }
+                guard comparison.pending == plan.request else { return }
+                comparison.finish(plan.request, diff: refreshed)
                 if result.failures.isEmpty {
                     errorText = result.applied > 0
                         ? nil
@@ -551,36 +629,36 @@ struct FFFolderSyncSwiftUIView: View {
                         .joined(separator: "；")
                     errorText = "同步完成 \(result.applied) 项，失败 \(result.failures.count) 项 — \(head)"
                 }
+                if refreshed == nil {
+                    errorText = "同步完成 \(result.applied) 项，失败 \(result.failures.count) 项。刷新失败，请重新比对。"
+                }
             }
         }
     }
 
     private func compare() {
-        let left = leftPath
-        let right = rightPath
-        guard !left.isEmpty, !right.isEmpty else { return }
-        isComparing = true
+        guard !isComparing else { return }
+        guard let request = comparison.begin(left: leftPath, right: rightPath) else {
+            errorText = "请选择两个不同的文件夹，或输入完整路径"
+            return
+        }
         errorText = nil
-        compareGeneration &+= 1
-        let generation = compareGeneration
         Task.detached(priority: .userInitiated) {
-            let result: Result<FFSyncDiff, Error>
-            do {
-                result = .success(try FFFolderSyncService.diff(left: left, right: right))
-            } catch {
-                result = .failure(error)
+            let result = Result {
+                guard request.hasDistinctDirectories else {
+                    throw FFSyncError.ffiFailed("目录不可用或指向同一位置")
+                }
+                return try FFFolderSyncService.diff(left: request.left, right: request.right)
             }
             await MainActor.run {
-                guard generation == compareGeneration else { return }
+                guard comparison.pending == request else { return }
+                comparison.finish(request, diff: try? result.get())
                 switch result {
-                case .success(let value):
-                    diff = value
+                case .success:
                     errorText = nil
                 case .failure(let error):
-                    diff = nil
                     errorText = "比对失败：\(error.localizedDescription)"
                 }
-                isComparing = false
             }
         }
     }
