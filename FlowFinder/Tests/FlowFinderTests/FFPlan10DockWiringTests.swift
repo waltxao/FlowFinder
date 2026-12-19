@@ -4,6 +4,22 @@ import AppKit
 
 @MainActor
 final class FFP0CardSafetyTests: XCTestCase {
+    func testCancellationRequiresLiveHandlerAndIsConsumedOnce() {
+        let service = FFTaskService()
+        let id = "test-cancel"
+        service.upsert(FFTask(id: id, title: id, detail: "", completedBytes: 0, totalBytes: 1,
+                              state: .paused, startedAt: Date()))
+        service.cancel(id)
+        XCTAssertEqual(service.tasks.first?.state, .paused)
+        var calls = 0
+        service.setCancelHandler(for: id) { calls += 1 }
+        XCTAssertTrue(service.canCancel(id))
+        service.cancel(id)
+        service.cancel(id)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(service.tasks.first?.state, .cancelled)
+        XCTAssertFalse(service.canCancel(id))
+    }
     func testEditorTracksUTF8BufferAfterMultipleChanges() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         defer { try? FileManager.default.removeItem(at: file) }
