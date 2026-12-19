@@ -85,6 +85,9 @@ final class FFPluginRegistry: ObservableObject {
         guard let index = builtinItems.firstIndex(where: { $0.id == pluginID }) else { return }
         guard builtinItems[index].isEnabled != enabled else { return }
 
+        if pluginID == FFBuiltinPlugins.tagRulesID {
+            TagRuleService.shared.setAutomationEnabled(enabled)
+        }
         builtinItems[index].isEnabled = enabled
         var disabled = Self.disabledIDs
         if enabled {
@@ -101,6 +104,7 @@ final class FFPluginRegistry: ObservableObject {
 
     /// 启动时把「已启用」的插件接缝装好（被停用的不装）。
     func installEnabledBuiltins() {
+        TagRuleService.shared.setAutomationEnabled(isEnabled(FFBuiltinPlugins.tagRulesID))
         for item in builtinItems where item.isEnabled {
             FFBuiltinPlugins.activate(pluginID: item.id)
         }
@@ -108,6 +112,7 @@ final class FFPluginRegistry: ObservableObject {
 
     /// 测试隔离：恢复成「全部启用」并清空搜索接缝（不写盘）。
     func resetForTesting() {
+        TagRuleService.shared.setAutomationEnabled(true)
         for index in builtinItems.indices { builtinItems[index].isEnabled = true }
         Defaults[.disabledBuiltinPluginIDs] = []
         FFSearchExtensionRegistry.shared.removeAllForTesting()

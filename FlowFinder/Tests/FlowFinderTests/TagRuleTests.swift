@@ -675,6 +675,71 @@ final class TagRuleTests: XCTestCase {
 
 
 
+    func testDisableCancelsQueueAndBlocksOnlyAutomaticTagging() throws {
+        let store = TagRuleStore(fileURL: Self.tempURL("rules"))
+        store.add(rule())
+        let png = FileEntry(path: "/tmp/A.png", name: "A.png", isDirectory: false,
+                            size: 1, modificationDate: Date())
+        var current: [String: Set<String>] = [:]
+        var writes: [String] = []
+        let service = TagRuleService(
+            runLog: TagRunLogStore(fileURL: Self.tempURL("runs")), store: store,
+            availableTags: { ["工作"] }, readTags: { current[$0] ?? [] },
+            writeTags: { tags, path in
+                writes.append(path)
+                current[path] = Set(tags)
+                return .native
+            }, suppressionWindow: 0, autoRunDebounce: 30, beginWriteBatch: {}, endWriteBatch: {})
+
+        service.scheduleAutoRun(path: "/tmp", entries: [png])
+        XCTAssertEqual(service.pendingAutoRunCount, 1)
+        service.setAutomationEnabled(false)
+        service.scheduleAutoRun(path: "/tmp", entries: [png])
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [png])
+        XCTAssertNil(service.run(folder: "/tmp", entries: [png], trigger: .auto))
+        XCTAssertEqual(service.pendingAutoRunCount, 0)
+        XCTAssertTrue(service.recentRuns.isEmpty)
+        XCTAssertTrue(writes.isEmpty)
+
+        let manual = try XCTUnwrap(service.run(folder: "/tmp", entries: [png], trigger: .manual))
+        XCTAssertEqual(service.undo(runID: manual.id), .undone)
+        XCTAssertEqual(writes, [png.path, png.path])
+        service.setAutomationEnabled(true)
+        let txt = FileEntry(path: "/tmp/B.txt", name: "B.txt", isDirectory: false,
+                            size: 1, modificationDate: Date())
+        service.handlePaneDidFinishLoading(path: "/tmp", entries: [png, txt])
+        XCTAssertEqual(writes, [png.path, png.path, png.path])
+    }
+
+    func testAutoRunCannotResumeOldBatchAfterDisableAndReenable() throws {
+        var current: [String: Set<String>] = [:]
+        var onWrite: (() -> Void)?
+        let entries = ["A.png", "B.png"].map {
+            FileEntry(path: "/tmp/" + $0, name: $0, isDirectory: false, size: 1, modificationDate: Date())
+        }
+        let service = TagRuleService(
+            runLog: TagRunLogStore(fileURL: Self.tempURL("runs")),
+            store: TagRuleStore(fileURL: Self.tempURL("rules")),
+            availableTags: { ["工作"] }, readTags: { current[$0] ?? [] },
+            writeTags: { tags, path in
+                current[path] = Set(tags)
+                onWrite?()
+                return .native
+            }, beginWriteBatch: {}, endWriteBatch: {})
+        onWrite = { [weak service] in
+            service?.setAutomationEnabled(false)
+            service?.setAutomationEnabled(true)
+        }
+        let run = try XCTUnwrap(service.run(folder: "/tmp", entries: entries, trigger: .auto, rules: [rule()]))
+        XCTAssertEqual(current.count, 1)
+        XCTAssertEqual(run.changes.count, 1)
+        XCTAssertEqual(run.status, .partial)
+        onWrite = nil
+        service.setAutomationEnabled(false)
+        XCTAssertEqual(service.undo(runID: run.id), .undone)
+        XCTAssertTrue(current.values.allSatisfy { $0.isEmpty })
+    }
+
     func testHandlePaneDidFinishLoadingAppliesMatchingRulesOnly() {
         var clock = Date(timeIntervalSince1970: 7_000)
         let log = TagRunLogStore(fileURL: Self.tempURL("runs"))

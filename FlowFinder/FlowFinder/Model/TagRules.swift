@@ -652,10 +652,12 @@ final class TagRuleService {
     private var lastSkipNotice: [String: Date] = [:]
     /// 防抖 + 在途合并（只由 `scheduleAutoRun` / `beginAutoRun` 在锁内读写）。
     private let autoRunLock = NSLock()
+    // 每次重新启用都换一代，关掉再打开也不能让旧的规则快照继续写入。
+    private var automationID: UUID? = UUID()
     private let autoRunScheduler = DispatchQueue(label: "com.flowfinder.tagrules.debounce")
     private var pendingAutoRuns: [String: DispatchWorkItem] = [:]
     private var coalescer = TagRuleAutoRunCoalescer()
-    private var trailingAutoRuns: [String: (entries: [FileEntry], rules: [TagRule],
+    private var trailingAutoRuns: [String: (id: UUID, entries: [FileEntry], rules: [TagRule],
                                            availableTags: Set<String>)] = [:]
     private var observer: NSObjectProtocol?
 
@@ -704,6 +706,18 @@ final class TagRuleService {
 
     var recentRuns: [TagRunRecord] { runLog.records }
 
+    func setAutomationEnabled(_ enabled: Bool) {
+        autoRunLock.withLock {
+            guard enabled != (automationID != nil) else { return }
+            automationID = enabled ? UUID() : nil
+            pendingAutoRuns.values.forEach { $0.cancel() }
+            pendingAutoRuns.removeAll()
+            trailingAutoRuns.removeAll()
+        }
+    }
+
+    private var activeAutomationID: UUID? { autoRunLock.withLock { automationID } }
+
     /// 订阅「目录加载完成」并自动运行规则。幂等：重复调用只保留一个观察者。
     ///
     /// 通知在主线程发出：规则/标签库快照仍在主线程读取（与 UI 写入同线程），
@@ -738,14 +752,15 @@ final class TagRuleService {
     func scheduleAutoRun(path: String, entries: [FileEntry],
                          rules: [TagRule]? = nil,
                          availableTags: Set<String>? = nil) {
-        guard !path.isEmpty else { return }
+        guard !path.isEmpty, let id = activeAutomationID else { return }
         let snapshotRules = rules ?? store.rules
         let snapshotTags = availableTags ?? self.availableTags()
         let work = DispatchWorkItem { [weak self] in
-            self?.beginAutoRun(path: path, entries: entries,
+            self?.beginAutoRun(id: id, path: path, entries: entries,
                                rules: snapshotRules, availableTags: snapshotTags)
         }
         autoRunLock.lock()
+        guard automationID == id else { autoRunLock.unlock(); return }
         pendingAutoRuns[path]?.cancel()
         pendingAutoRuns[path] = work
         autoRunLock.unlock()
@@ -764,14 +779,15 @@ final class TagRuleService {
         return coalescer.inFlight.count
     }
 
-    private func beginAutoRun(path: String, entries: [FileEntry],
+    private func beginAutoRun(id: UUID, path: String, entries: [FileEntry],
                               rules: [TagRule], availableTags: Set<String>) {
         autoRunLock.lock()
+        guard automationID == id else { autoRunLock.unlock(); return }
         pendingAutoRuns.removeValue(forKey: path)
         let begin = coalescer.begin(folder: path)
         guard begin == .start else {
             // 已有在途运行：只保留最新一次 trailing，结束后补跑。
-            trailingAutoRuns[path] = (entries, rules, availableTags)
+            trailingAutoRuns[path] = (id, entries, rules, availableTags)
             autoRunLock.unlock()
             return
         }
@@ -783,7 +799,7 @@ final class TagRuleService {
                                                          availableTags: availableTags,
                                                          folder: path,
                                                          entryCount: entries.count)
-            self.performAutoRun(decision: decision, path: path, entries: entries, rules: rules,
+            self.performAutoRun(id: id, decision: decision, path: path, entries: entries, rules: rules,
                                 availableTags: availableTags)
             self.finishAutoRun(path: path)
         }
@@ -795,7 +811,7 @@ final class TagRuleService {
         let trailing = trailingAutoRuns.removeValue(forKey: path)
         autoRunLock.unlock()
         guard needsTrailing, let trailing else { return }
-        beginAutoRun(path: path, entries: trailing.entries,
+        beginAutoRun(id: trailing.id, path: path, entries: trailing.entries,
                      rules: trailing.rules, availableTags: trailing.availableTags)
     }
 
@@ -804,20 +820,22 @@ final class TagRuleService {
     /// 同步执行（由观察者切到后台）；测试可直接调用并断言副作用。
     /// 规则/标签库快照在调用线程抓取，避免后台访问存储。
     func handlePaneDidFinishLoading(path: String, entries: [FileEntry]) {
+        guard let id = activeAutomationID else { return }
         let rules = store.rules
         let tags = availableTags()
         let decision = TagRuleAutoRunPolicy.decision(rules: rules, availableTags: tags,
                                                      folder: path, entryCount: entries.count)
-        performAutoRun(decision: decision, path: path, entries: entries, rules: rules,
+        performAutoRun(id: id, decision: decision, path: path, entries: entries, rules: rules,
                        availableTags: tags)
     }
 
-    private func performAutoRun(decision: TagRuleAutoRunDecision,
+    private func performAutoRun(id: UUID, decision: TagRuleAutoRunDecision,
                                 path: String, entries: [FileEntry], rules: [TagRule],
                                 availableTags: Set<String>) {
+        guard activeAutomationID == id else { return }
         // I2：无论本次是运行、超限还是无规则，评估之后都记录目录活动。
         // 否则 FSEvents 刷新每 0.3s 一次就会把整目录预览反复重放。
-        defer { noteFolderActivity(path) }
+        defer { if activeAutomationID == id { noteFolderActivity(path) } }
         switch decision {
         case .skipNoRules:
             return
@@ -837,7 +855,7 @@ final class TagRuleService {
             defer { lock.unlock() }
             guard !isAutoRunSuppressed(folder: path) else { return }
             _ = performRun(folder: path, entries: entries, trigger: .auto, rules: rules,
-                           availableTags: availableTags)
+                           availableTags: availableTags, automation: id)
         }
     }
 
@@ -904,14 +922,19 @@ final class TagRuleService {
     @discardableResult
     func run(folder: String, entries: [FileEntry], trigger: TagRunTrigger,
              rules: [TagRule]? = nil, availableTags: Set<String>? = nil) -> TagRunRecord? {
+        let id = activeAutomationID
         lock.lock()
         defer { lock.unlock() }
         return performRun(folder: folder, entries: entries, trigger: trigger, rules: rules,
-                          availableTags: availableTags)
+                          availableTags: availableTags, automation: id)
     }
 
     private func performRun(folder: String, entries: [FileEntry], trigger: TagRunTrigger,
-                            rules: [TagRule]?, availableTags: Set<String>? = nil) -> TagRunRecord? {
+                            rules: [TagRule]?, availableTags: Set<String>?, automation: UUID?) -> TagRunRecord? {
+        func canContinue() -> Bool {
+            trigger == .manual || (automation != nil && automation == activeAutomationID)
+        }
+        guard canContinue() else { return nil }
         // 自动运行有 5000 上限（防止切进超大目录即全量写 xattr）；
         // 手动运行是用户显式动作，也是超限提示的逃生口，不套用该上限。
         guard trigger == .manual || entries.count <= Self.maxEntriesPerRun else { return nil }
@@ -921,6 +944,7 @@ final class TagRuleService {
 
         var recorded: [TagRuleChange] = []
         var failed = 0
+        var interrupted = false
         // I2：一次运行内逐文件写 xattr，`.fileTagsDidChange` 合并到批次结束时广播一次。
         beginWriteBatch()
         defer { endWriteBatch() }
@@ -939,6 +963,11 @@ final class TagRuleService {
             } else {
                 names = names.filter { TagIndexStore.normalize($0) != key }
             }
+            // 预览、读标签或上一项写入期间均可能停用。保留已成功的记录供撤销。
+            guard canContinue() else {
+                interrupted = true
+                break
+            }
             switch writeTags(Array(names), change.path) {
             case .native, .session:
                 recorded.append(TagRuleChange(path: change.path, tag: change.tag,
@@ -952,11 +981,11 @@ final class TagRuleService {
 
         let record = TagRunRecord(id: UUID(), startedAt: Date(), folder: folder, trigger: trigger,
                                   changes: recorded,
-                                  status: failed == 0 ? .applied : .partial,
+                                  status: failed == 0 && !interrupted ? .applied : .partial,
                                   conflicts: failed)
         runLog.append(record)
         // I3：刚运行过的目录短时间内不再自动运行，避免与用户撤销互相拉扯。
-        noteFolderActivity(folder)
+        if canContinue() { noteFolderActivity(folder) }
         Self.postRulesDidApply(recordID: record.id, count: recorded.count, folder: folder)
         return record
     }
