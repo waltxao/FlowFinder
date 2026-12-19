@@ -44,17 +44,19 @@ final class FFP0CardSafetyTests: XCTestCase {
         actions.action(.share)
         actions.action(.showInfo)
         actions.action(.copy)
+        actions.locateResult()
         actions.openPreviewCard([], 0)
         actions.rename("renamed")
         actions.toggleTag("#ffffff")
         actions.commitComment("comment")
-        XCTAssertEqual(sent.count, 4)
+        XCTAssertEqual(sent.count, 5)
         XCTAssertEqual(Set(sent), Set(model.payload.selectedFiles.map(\.path)))
         sent.removeAll()
         focus = UUID()
         actions.action(.share)
         focus = card
         live = a.selectedFiles.first?.path
+        actions.locateResult()
         actions.action(.showInfo) // SwiftUI 还没上报新选中项
         box.update(a)
         model.apply(capability: .search, payload: a, cardID: card)

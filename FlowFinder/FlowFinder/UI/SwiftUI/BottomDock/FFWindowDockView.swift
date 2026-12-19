@@ -290,6 +290,7 @@ struct FFWindowDockView: View {
             onToggleTag: { callbacks.toggleTag($0) },
             onCommitComment: { callbacks.commitComment($0) },
             onQuickLook: { callbacks.openPreviewCard([], 0) },
+            onLocateResult: { callbacks.locateResult() },
             onRename: { callbacks.rename($0) },
             onAction: { callbacks.action($0) },
             onAI: { callbacks.openAI() },

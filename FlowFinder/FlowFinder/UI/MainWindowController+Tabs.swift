@@ -2296,7 +2296,10 @@ extension MainWindowController: PaneTabStripDelegate {
         // 而且它写的是「活动槽位的 VM」，同侧双卡时可能改到另一张卡的会话上。
         let targetDirectory = item.isDirectory ? item.path : item.parentDirectory
         let selection = item.isDirectory ? nil : item.path
+        locateSearchResult(in: targetDirectory, selecting: selection)
+    }
 
+    func locateSearchResult(in targetDirectory: String, selecting selection: String?) {
         // ① 已有目录卡停在这个目录 → 直接聚焦它（同侧/另一侧、可见/不可见都算）。
         if focusFolderCard(path: targetDirectory) {
             let slot = activePaneSlot

@@ -264,6 +264,8 @@ extension MainWindowController {
         }
         switch action {
         case .expand: dockExpandInspector()
+        case .locate:
+            locateSearchResult(in: (path as NSString).deletingLastPathComponent, selecting: path)
         case .preview: openPreviewCard(for: [path], startingAt: 0)
         case .file(.copy): copyFilePathsToClipboard([path])
         case .file(.showInfo): showFileInfo(forPath: path)

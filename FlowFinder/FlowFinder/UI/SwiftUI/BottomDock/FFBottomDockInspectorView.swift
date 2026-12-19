@@ -330,6 +330,7 @@ struct FFBottomDockInspectorView: View {
     var onToggleTag: (String) -> Void = { _ in }
     var onCommitComment: (String) -> Void = { _ in }
     var onQuickLook: () -> Void = {}
+    var onLocateResult: () -> Void = {}
     var onRename: (String) -> Void = { _ in }
     var onAction: (FFBottomDockAction) -> Void = { _ in }
     /// G02：右上角 ✦ AI 圆钮 → 打开 AI 输入条（态 5）。
@@ -765,10 +766,13 @@ struct FFBottomDockInspectorView: View {
                 VStack(alignment: .leading, spacing: 9) {
                     metaGrid
                     if model.capability == .search {
-                        Text("搜索结果仅供查看。请在所在文件夹中改名、编辑标签或注释。")
+                        Text("搜索结果只读。改名、标签和注释请在目录中编辑。")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        Button("在目录中定位", action: onLocateResult)
+                            .buttonStyle(.link)
+                            .font(.system(size: 12))
                     } else {
                         tagCommentRow
                     }

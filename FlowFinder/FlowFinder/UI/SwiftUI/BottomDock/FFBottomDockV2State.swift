@@ -332,11 +332,6 @@ struct FFDockAIRule: Identifiable, Equatable {
 
 // MARK: - 回调出口
 
-/// 底坞的全部业务出口。视图只发事件，业务由窗口级宿主（MainWindowController）决定。
-///
-/// **必须是引用类型（class）**：`NSHostingView(rootView:)` 在 init 时会把当刻的闭包
-/// 按值拷进视图；若是 struct，之后 `host.callbacks = make()` 只改了宿主那一份，
-/// SwiftUI 里那份永远是空实现 —— 真机表现就是「点了完全没反应」。
 /// 与某一帧底坞一起捕获。不能在动作回调里重新从活动目录推断目标。
 struct FFSearchDockTarget: Equatable {
     let cardID: UUID
@@ -359,9 +354,14 @@ struct FFSearchDockTarget: Equatable {
 }
 
 enum FFSearchDockAction {
-    case expand, preview, file(FFBottomDockAction)
+    case expand, preview, locate, file(FFBottomDockAction)
 }
 
+/// 底坞的全部业务出口。视图只发事件，业务由窗口级宿主（MainWindowController）决定。
+///
+/// **必须是引用类型（class）**：`NSHostingView(rootView:)` 在 init 时会把当刻的闭包
+/// 按值拷进视图；若是 struct，之后 `host.callbacks = make()` 只改了宿主那一份，
+/// SwiftUI 里那份永远是空实现 —— 真机表现就是「点了完全没反应」。
 @MainActor
 final class FFBottomDockV2Callbacks {
     init() {}
@@ -373,6 +373,7 @@ final class FFBottomDockV2Callbacks {
     /// 动作圆钮（复制 / 剪切 / 移动到 / 删除 / 分享 / 重命名）。
     var action: (FFBottomDockAction) -> Void = { _ in }
     var searchAction: (FFSearchDockTarget, FFSearchDockAction) -> Void = { _, _ in }
+    var locateResult: () -> Void = {}
 
     /// 搜索按钮捕获渲染时的卡和路径；即使焦点随后移回目录，旧回调也不会变成目录操作。
     func forSelection(in model: FFBottomDockViewModel) -> FFBottomDockV2Callbacks {
@@ -380,6 +381,7 @@ final class FFBottomDockV2Callbacks {
         let scoped = FFBottomDockV2Callbacks()
         guard let target = model.searchTarget else { return scoped }
         scoped.expand = { [searchAction] in searchAction(target, .expand) }
+        scoped.locateResult = { [searchAction] in searchAction(target, .locate) }
         scoped.openPreviewCard = { [searchAction] _, _ in searchAction(target, .preview) }
         scoped.action = { [searchAction] action in searchAction(target, .file(action)) }
         scoped.collapse = collapse
