@@ -117,7 +117,7 @@ NC := \033[0m
 bump-version:
 	@bash $(SCRIPT_DIR)/bump-version.sh
 
-## build: Debug 构建（Rust + Swift），构建号自动递增，并自动覆盖桌面副本
+## build: 仅构建；部署请显式执行 make desktop-copy
 build: rust
 	@echo "$(BLUE)Bumping build number...$(NC)"
 	@echo "$(GREEN)✓ 版本 $$(bash $(SCRIPT_DIR)/bump-version.sh)$(NC)"
@@ -126,8 +126,6 @@ build: rust
 	  grep -E "error:|BUILD SUCCEEDED|BUILD FAILED" /tmp/ff-build.log | tail -5 || true; \
 	  grep -q "BUILD SUCCEEDED" /tmp/ff-build.log
 	@test -d "$(APP_DEBUG)" && echo "$(GREEN)✓ $(APP_DEBUG)$(NC)" || (echo "$(RED)✗ 构建失败$(NC)"; exit 1)
-	@echo "$(BLUE)Deploying to Desktop copy...$(NC)"
-	@bash $(SCRIPT_DIR)/deploy-desktop-copy.sh "$(APP_DEBUG)"
 
 ## desktop-copy: 只把当前 Debug 产物覆盖到桌面副本（不重新构建）
 desktop-copy:
@@ -252,19 +250,18 @@ QA_TOUR_APP ?= $(APP_DEBUG)
 
 qa-tour:
 	@echo "$(BLUE)Running built-in QA tour...$(NC)"
-	@mkdir -p "$(QA_TOUR_DIR)"
-	@pkill -f "MacOS/FlowFinder" 2>/dev/null || true
-	@sleep 1
-	@"$(QA_TOUR_APP)/Contents/MacOS/FlowFinder" --qa-tour --qa-output "$(QA_TOUR_DIR)" > /tmp/ff-qa-tour.log 2>&1 || true
-	@grep -E "^\[QA-TOUR\]" /tmp/ff-qa-tour.log || true
-	@test -f "$(QA_TOUR_DIR)/qa-report.json" || (echo "$(RED)✗ 未生成 qa-report.json$(NC)"; exit 1)
-	@grep -q '"allPassed" : true' "$(QA_TOUR_DIR)/qa-report.json" && echo "$(GREEN)✓ [QA-TOUR] PASS$(NC)" || (echo "$(RED)✗ [QA-TOUR] FAIL$(NC)"; exit 1)
+	@set -eu; root="$(QA_TOUR_DIR)"; mkdir -p "$$root"; \
+	  run=$$(mktemp -d "$$root/run.XXXXXXXX"); echo "QA: $$run"; \
+	  "$(QA_TOUR_APP)/Contents/MacOS/FlowFinder" --qa-tour --qa-output "$$run" > "$$run/tour.log" 2>&1; \
+	  /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d["assertions"]; sys.exit(0 if d["allPassed"] is True and d["buildVersion"]==sys.argv[2] and len(a)>=15 and all(x["passed"] is True for x in a) else 1)' "$run/qa-report.json" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$(QA_TOUR_APP)/Contents/Info.plist")"; \
+	  echo "$$run" > "$$root/last-passed"; echo "✓ [QA-TOUR] PASS"
 
 ## visual-diff: 生成离线 visual-diff.html（qa-report 断言 + 深/浅并排 + difference 叠层）
 visual-diff:
 	@echo "$(BLUE)Building visual diff report...$(NC)"
-	@/usr/bin/python3 $(SCRIPT_DIR)/qa-visual-diff.py --input "$(QA_TOUR_DIR)" --output "$(QA_TOUR_DIR)/visual-diff.html"
-	@test -f "$(QA_TOUR_DIR)/visual-diff.html" && echo "$(GREEN)✓ $(QA_TOUR_DIR)/visual-diff.html$(NC)" || (echo "$(RED)✗ visual-diff.html 未生成$(NC)"; exit 1)
+	@set -eu; run=$$(cat "$(QA_TOUR_DIR)/last-passed"); \
+	  /usr/bin/python3 $(SCRIPT_DIR)/qa-visual-diff.py --input "$$run" --output "$$run/visual-diff.html"; \
+	  test -s "$$run/visual-diff.html"; echo "$$run/visual-diff.html"
 
 ## integration-test: 集成测试
 integration-test: rust
@@ -296,9 +293,6 @@ clean:
 	@echo "$(BLUE)Cleaning...$(NC)"
 	@cd $(RUST_DIR) && cargo clean 2>/dev/null || true
 	@rm -rf build build-beta
-	@rm -f $(SWIFT_DIR)/FlowFinder/Libraries/*.dylib
-	@rm -f $(SWIFT_DIR)/FlowFinder/Libraries/*.a
-	@rm -rf $(XCODEPROJ)/project.xcworkspace $(XCODEPROJ)/xcuserdata
 	@echo "$(GREEN)✓ Clean completed$(NC)"
 
 ## setup: 首次环境配置

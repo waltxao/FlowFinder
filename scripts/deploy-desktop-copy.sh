@@ -3,16 +3,12 @@
 # 用法：deploy-desktop-copy.sh <FlowFinder.app>
 # 环境变量：
 #   FF_DESKTOP_RELAUNCH=0   只覆盖不重启（自动化/截图场景）
-#   FF_DESKTOP_BACKUP_DIR   备份目录，默认外置 /Volumes/Iris-Data/FF-Cache/desktop-backup
-#   FF_DESKTOP_BACKUP_KEEP  保留最近几份（默认 2）
+#   FF_DESKTOP_BACKUP_DIR   旧版本保留目录（按本次部署独立存放）
 set -euo pipefail
 
 SRC="${1:?用法: deploy-desktop-copy.sh <FlowFinder.app>}"
 DESKTOP="${HOME}/Desktop/FlowFinder.app"
-# M00（2026-12-02）：桌面副本备份改放外置盘并滚动保留最近 2 份，
-# 内置盘不再被 /tmp/ff-desktop-backup（实测 704 MB）长期占用。
-BACKUP_DIR="${FF_DESKTOP_BACKUP_DIR:-/Volumes/Iris-Data/FF-Cache/desktop-backup}"
-BACKUP_KEEP="${FF_DESKTOP_BACKUP_KEEP:-2}"
+BACKUP_DIR="${FF_DESKTOP_BACKUP_DIR:-$HOME/Library/Application Support/FlowFinder/DesktopBackups}"
 # 批次 1（P0-1）：稳定本地签名证书。ad-hoc 每次重编都改 CDHash → TCC 授权反复失效。
 # 证书固定后主体不变，桌面副本与构建产物的 CDHash 稳定，权限一次授予长期有效。
 SIGN_IDENTITY="${FF_SIGN_IDENTITY:-FlowFinder Local Dev}"
@@ -45,36 +41,21 @@ codesign --verify --deep --strict "$SRC" >/dev/null 2>&1 || {
   exit 1
 }
 
-# 备份旧桌面副本（版本不同才备份，避免重复）
-mkdir -p "$BACKUP_DIR"
-if [ -d "$DESKTOP" ]; then
-  OLD_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$DESKTOP/Contents/Info.plist" 2>/dev/null || true)
-  if [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$SRC_VERSION" ]; then
-    BACKUP="$BACKUP_DIR/FlowFinder-$OLD_VERSION.app"
-    if [ ! -d "$BACKUP" ]; then
-      ditto "$DESKTOP" "$BACKUP"
-      echo "✓ 已备份旧桌面副本 $OLD_VERSION → $BACKUP"
+# Stage on the same volume. Never mutate or terminate an existing user app.
+bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist"; }
+test "$(bundle_id "$SRC")" = com.flowfinder.native
+test ! -L "$DESKTOP"
+if [ -e "$DESKTOP" ]; then
+    test "$(bundle_id "$DESKTOP")" = com.flowfinder.native
+    if pgrep -x FlowFinder >/dev/null; then
+        echo "请先保存文档并退出 FlowFinder" >&2
+        exit 1
     fi
-  fi
 fi
-
-# M00：滚动保留最近 BACKUP_KEEP 份（按版本号 yymmddNN 排序，越大越新），
-# 其余整份移出备份目录，避免外置备份目录无限膨胀。
-# 注意：macOS 自带 bash 3.2 没有 mapfile，这里用 while read 逐行消费。
-if [ -d "$BACKUP_DIR" ] && [ "${BACKUP_KEEP}" -gt 0 ] 2>/dev/null; then
-  _IDX=0
-  ls -1d "$BACKUP_DIR"/FlowFinder-*.app 2>/dev/null | sort -r | while IFS= read -r _B; do
-    _IDX=$((_IDX + 1))
-    if [ "$_IDX" -gt "$BACKUP_KEEP" ]; then
-      rm -rf "$_B"
-      echo "✓ 滚动清理旧备份（保留最近 $BACKUP_KEEP 份）: $(basename "$_B")"
-    fi
-  done
-fi
-
-# 覆盖
-rm -rf "$DESKTOP"
-ditto "$SRC" "$DESKTOP"
+WORK=$(mktemp -d "$HOME/Desktop/.flowfinder-deploy.XXXXXXXX")
+STAGE="$WORK/FlowFinder.app"
+trap 'rm -rf "$WORK"' EXIT
+ditto "$SRC" "$STAGE"
 
 # Wave 4C · W4C-8：**扩展属性清零 + 统一 ad-hoc 深签**。
 #
@@ -94,20 +75,20 @@ ditto "$SRC" "$DESKTOP"
 #
 # B4-2：旧实现用 `codesign ... --preserve-metadata=entitlements || codesign ...` 吞掉第一次失败，
 # 证书不可用时可能静默降级。现在只调用一次；失败立即报错 exit 1，绝不回退 ad-hoc。
-if ! SIGN_OUTPUT="$(codesign --force --deep --sign "$SIGN_IDENTITY" --preserve-metadata=entitlements "$DESKTOP" 2>&1)"; then
+if ! SIGN_OUTPUT="$(codesign --force --deep --sign "$SIGN_IDENTITY" --preserve-metadata=entitlements "$STAGE" 2>&1)"; then
   echo "✗ 桌面副本签名失败（身份：${SIGN_IDENTITY}，未回退 ad-hoc）: ${SIGN_OUTPUT}" >&2
   exit 1
 fi
-xattr -cr "$DESKTOP"
+xattr -cr "$STAGE"
 
 # 门禁 2：覆盖后签名与版本
-codesign --verify --deep --strict "$DESKTOP" >/dev/null 2>&1 || {
+codesign --verify --deep --strict "$STAGE" >/dev/null 2>&1 || {
   echo "✗ 桌面副本签名校验失败" >&2
   exit 1
 }
 # B4-2：不仅验签名「有效」，还必须确认实际签名身份就是指定身份（ad-hoc 的 verify 也会通过）。
 # 注意：awk 不得提前 exit（会让 codesign 收到 SIGPIPE → pipefail 下整条脚本 141）。
-SIGN_AUTHORITY=$(codesign -dv --verbose=2 "$DESKTOP" 2>&1 | awk -F= '/^Authority=/ && !seen {a=$2; seen=1} END {print a}')
+SIGN_AUTHORITY=$(codesign -dv --verbose=2 "$STAGE" 2>&1 | awk -F= '/^Authority=/ && !seen {a=$2; seen=1} END {print a}')
 if [ "$SIGN_AUTHORITY" != "$SIGN_IDENTITY" ]; then
   echo "✗ 桌面副本签名身份不符：期望 ${SIGN_IDENTITY}，实际 ${SIGN_AUTHORITY:-<无>}（拒绝 ad-hoc 回退）" >&2
   exit 1
@@ -120,15 +101,33 @@ fi
 #   但属性依然存在（受系统保护，非 root 不可移除）。它是「谁写的这个二进制」的
 #   审计标记，本身不阻断启动 —— 真正的拦截条件是 `quarantine` 与签名不一致。
 #   因此门禁按「quarantine = 0 且 codesign --verify 通过 且 spctl accepted」判定。
-if xattr -rl "$DESKTOP" 2>/dev/null | grep -qiE "com\.apple\.quarantine"; then
+if xattr -rl "$STAGE" 2>/dev/null | grep -qiE "com\.apple\.quarantine"; then
   echo "✗ 桌面副本仍残留 com.apple.quarantine 扩展属性" >&2
   exit 1
 fi
-NEW_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$DESKTOP/Contents/Info.plist" 2>/dev/null || true)
+NEW_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$STAGE/Contents/Info.plist" 2>/dev/null || true)
 if [ "$NEW_VERSION" != "$SRC_VERSION" ]; then
   echo "✗ 桌面副本版本不一致: $NEW_VERSION != $SRC_VERSION" >&2
   exit 1
 fi
+flags=4 # RENAME_EXCL
+if [ -e "$DESKTOP" ]; then
+    test ! -L "$DESKTOP"
+    test "$(bundle_id "$DESKTOP")" = com.flowfinder.native
+    mkdir -p "$BACKUP_DIR"
+    backup=$(mktemp -d "$BACKUP_DIR/restore.XXXXXXXX")
+    ditto "$DESKTOP" "$backup/FlowFinder.app"
+    codesign --verify --deep --strict "$backup/FlowFinder.app"
+    echo "旧版备份: $backup"
+    flags=2 # RENAME_SWAP
+fi
+/usr/bin/python3 - "$STAGE" "$DESKTOP" "$flags" <<'PY'
+import ctypes, os, sys
+rename = ctypes.CDLL(None, use_errno=True).renamex_np
+if rename(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), int(sys.argv[3])):
+    code = ctypes.get_errno()
+    raise OSError(code, os.strerror(code))
+PY
 
 # P0-4（2026-12-03 用户裁定）：覆盖完必须刷 LaunchServices 注册并 touch 包，
 # 否则 Finder/Dock 仍按旧 inode 缓存解析，双击桌面图标会出现「应用已在运行但窗口不出」
@@ -138,8 +137,6 @@ touch "$DESKTOP"
 
 # 重启桌面副本（只匹配桌面路径，避免误杀测试/缓存构建）
 if [ "${FF_DESKTOP_RELAUNCH:-1}" != "0" ]; then
-  pkill -f "$DESKTOP/Contents/MacOS/FlowFinder" 2>/dev/null || true
-  sleep 1
   open "$DESKTOP"
   echo "✓ 桌面副本已重启: $DESKTOP ($NEW_VERSION)"
 else

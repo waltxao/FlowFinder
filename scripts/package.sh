@@ -251,6 +251,23 @@ fi
 log_success "签名验证通过"
 
 # ---------------------------------------------------------------------------
+# Developer ID builds are release builds: require accepted notarization before packaging.
+if [ -n "$DEVELOPER_ID" ]; then
+    submit="$BUILD_DIR/notary-input.zip"
+    rm -f "$submit"
+    ditto -c -k --keepParent "$APP_PATH" "$submit"
+    auth=(--keychain-profile "${NOTARY_PROFILE:-FlowFinderNotary}")
+    if [ -n "${NOTARY_API_KEY:-}" ]; then
+        auth=(--key "$NOTARY_API_KEY" --key-id "${NOTARY_KEY_ID:?}" --issuer "${NOTARY_ISSUER:?}")
+    fi
+    xcrun notarytool submit "$submit" "${auth[@]}" --wait --output-format json > "$BUILD_DIR/notarization.json"
+    test "$(plutil -extract status raw "$BUILD_DIR/notarization.json")" = Accepted || die "公证未通过"
+    xcrun stapler staple "$APP_PATH"
+    xcrun stapler validate "$APP_PATH"
+    rm -f "$submit"
+else
+    log_warn "本地 ad-hoc 构建，不用于正式发布"
+fi
 # [4/4] Create DMG
 # ---------------------------------------------------------------------------
 
@@ -314,28 +331,20 @@ if [ ! -f "$ZIP_PATH" ]; then
 fi
 log_success "ZIP 生成: $ZIP_PATH"
 
-log_info "生成 SHA256 checksums..."
-( cd "$BUILD_DIR" && shasum -a 256 "${DMG_NAME}-${VERSION}.dmg" "${DMG_NAME}-${VERSION}.zip" > "${DMG_NAME}-${VERSION}.sha256" )
-log_success "checksums: $BUILD_DIR/${DMG_NAME}-${VERSION}.sha256"
-
-# 公证（凭据存在时执行；缺失则明确警告并继续 ad-hoc 本地分发）
-NOTARY_PROFILE="${NOTARY_PROFILE:-FlowFinderNotary}"
-if [ -n "$DEVELOPER_ID" ] && { [ -n "$NOTARY_API_KEY" ] || [ -n "$NOTARY_ISSUER" ]; }; then
-    log_info "提交公证（notarytool）..."
-    xcrun notarytool submit "$ZIP_PATH"         ${NOTARY_API_KEY:+--api-key "$NOTARY_API_KEY"}         ${NOTARY_ISSUER:+--api-issuer "$NOTARY_ISSUER"}         ${NOTARY_KEY_ID:+--api-key-id "$NOTARY_KEY_ID"}         --wait --output-format json > "$BUILD_DIR/notarization.json" || {
-            log_warn "公证提交失败（详见 notarization.json）"
-        }
-    if grep -q '"status" : "Accepted"' "$BUILD_DIR/notarization.json" 2>/dev/null; then
-        log_info "公证通过，staple..."
-        xcrun stapler staple "$APP_PATH" || log_warn "staple 失败"
-        log_success "公证与 staple 完成"
-    else
-        log_warn "公证未通过；发布前请人工检查 notarization.json"
-    fi
-else
-    log_warn "未配置公证凭据（DEVELOPER_ID + NOTARY_API_KEY/NOTARY_ISSUER）。产物为 ad-hoc 本地分发，"
-    log_warn "Gatekeeper 首次打开需右键 -> 打开。CI 发布需在仓库 Secrets 配置凭据。"
+hdiutil verify "$DMG_PATH"
+if [ -n "$DEVELOPER_ID" ]; then
+    (
+        check=$(mktemp -d "$BUILD_DIR/check.XXXXXXXX")
+        trap 'rm -rf "$check"' EXIT
+        ditto -x -k "$ZIP_PATH" "$check"
+        xcrun stapler validate "$check/$DMG_NAME.app"
+        mkdir "$check/mount"
+        hdiutil attach -readonly -nobrowse -mountpoint "$check/mount" "$DMG_PATH"
+        trap 'hdiutil detach "$check/mount" && rm -rf "$check"' EXIT
+        xcrun stapler validate "$check/mount/$APP_NAME.app"
+    )
 fi
+( cd "$BUILD_DIR" && shasum -a 256 "${DMG_NAME}-${VERSION}.dmg" "${DMG_NAME}-${VERSION}.zip" > "${DMG_NAME}-${VERSION}.sha256" )
 
 echo ""
 echo "=== 打包完成 ==="

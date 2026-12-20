@@ -58,7 +58,7 @@ SKIPS=(
 )
 
 mkdir -p "$TEST_HOME/Desktop" "$TEST_HOME/Documents" "$DERIVED" "$RUN_PRODUCTS"
-pkill -f "MacOS/FlowFinder" 2>/dev/null || true
+# XCTest owns its host. Never terminate other instances by executable name.
 
 # R09（2026-12-03，Plan 05）：把冒烟测试要断言的几个源文件预拷贝到内置 /tmp。
 # 为什么：测试宿主读**外置卷**上的 .swift 会卡死在 open()（sample 实测 1535s 停在
