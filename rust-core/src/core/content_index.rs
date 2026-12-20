@@ -928,10 +928,21 @@ fn incremental(
     pause: &AtomicBool,
 ) -> Result<BuildResult, ContentIndexError> {
     ensure_root_dir(root)?;
-    let saved_root = read_meta(&open_configured(db_path)?, "root_path")?;
-    if saved_root.as_deref().is_some_and(|previous| previous != root) {
-        return rebuild(db_path, root, cancel, pause);
+    let conn = open_configured(db_path)?;
+    let saved_root = read_meta(&conn, "root_path")?;
+    match saved_root {
+        Some(previous) if previous != root => {
+            drop(conn);
+            return rebuild(db_path, root, cancel, pause);
+        }
+        None if doc_count(&conn)? != 0 => {
+            drop(conn);
+            return rebuild(db_path, root, cancel, pause);
+        }
+        None => upsert_meta(&conn, "root_path", root)?,
+        _ => {}
     }
+    drop(conn);
     let dirty: Vec<String> = DIRTY.lock().drain()
         .filter(|path| Path::new(path).starts_with(root)).collect();
 
@@ -1704,6 +1715,33 @@ mod tests {
         let conn = Connection::open(&db).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn dirty_reloads_same_timestamp_and_switching_root_replaces_index() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let a = scratch_dir("root-a");
+        let b = scratch_dir("root-b");
+        let p = write_file(a.path(), "a.txt", b"alpha");
+        write_file(b.path(), "b.txt", &[255, 254, b'g', 0, b'a', 0, b'm', 0, b'm', 0, b'a', 0]);
+        init(&db).unwrap();
+        let cancel = TestBool::new(false);
+        let pause = TestBool::new(false);
+        let build = |dir: &Path| build_for_test(&db, dir.to_str().unwrap(), Mode::Incremental, &cancel, &pause);
+        let time = std::fs::metadata(&p).unwrap().modified().unwrap();
+        assert_eq!(build(a.path()), BuildOutcome::Completed);
+        std::fs::write(&p, b"bravo").unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(time).unwrap();
+        mark_dirty(&p);
+        assert_eq!(build(a.path()), BuildOutcome::Completed);
+        assert_eq!(run_query(&db, "bravo").len(), 1);
+        assert!(run_query(&db, "alpha").is_empty());
+        mark_dirty(&p);
+        assert_eq!(build(b.path()), BuildOutcome::Completed);
+        assert!(run_query(&db, "bravo").is_empty());
+        assert_eq!(run_query(&db, "gamma").len(), 1);
     }
 
     #[test]

@@ -385,4 +385,41 @@ final class FFAuditRegressionTests: XCTestCase {
         let diff = FFOrganizePlanDiff(items: [.init(operation: .rename, sourcePath: "/tmp/a", targetPath: "/tmp/b")])
         XCTAssertEqual(diff.legacyPlan().moves.first?.targetPath, "/tmp/b")
     }
+
+    func testBoundaryAndMalformedResponse() throws {
+        let dir = try temporary()
+        let path = dir.appendingPathComponent("text.txt")
+        try Data(String(repeating: "汉", count: 700_000).utf8).write(to: path)
+        guard case let .readonlyPreview(text, _) = FFTextFilePolicy.load(url: path) else {
+            return XCTFail("Expected a bounded preview")
+        }
+        XCTAssertEqual(text, String(repeating: "汉", count: FFTextFilePolicy.readonlyPrefixBytes / 3))
+        XCTAssertThrowsError(try FFThirdPartyOrganizeCompiler.checkedPlan(reply: "invalid", directory: dir, entries: []))
+        XCTAssertTrue(try FFThirdPartyOrganizeCompiler.checkedPlan(reply: #"{"renames":[]}"#, directory: dir, entries: []).isEmpty)
+    }
+
+    func testCardWriteRollback() throws {
+        let dir = try temporary()
+        let path = dir.appendingPathComponent("sets.json")
+        let store = FFSavedCardSetStore(fileURL: path)
+        let entry = FFSavedCardSet.Entry(kind: "folder", path: "/tmp")
+        let group = try XCTUnwrap(store.add(name: "before", cards: [entry]))
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        XCTAssertFalse(store.rename(group.id, to: "after"))
+        XCTAssertEqual(store.sets.first?.name, "before")
+        XCTAssertFalse(store.remove(group.id))
+        XCTAssertEqual(store.sets.count, 1)
+    }
+
+    func testEmptyDirectorySyncAndOverlappingRoots() throws {
+        let left = try temporary(), right = try temporary()
+        let child = left.appendingPathComponent("empty")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+        let diff = try FFFolderSyncService.diff(left: left.path, right: right.path)
+        let result = FFFolderSyncService.execute(diff, left: left.path, right: right.path, direction: .leftToRight)
+        XCTAssertEqual(result.applied, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: right.appendingPathComponent("empty").path))
+        XCTAssertThrowsError(try FFFolderSyncService.diff(left: left.path, right: child.path))
+    }
 }
