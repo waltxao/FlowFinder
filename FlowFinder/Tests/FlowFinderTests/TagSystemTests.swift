@@ -904,6 +904,7 @@ final class TagSystemTests: XCTestCase {
         let tags = service.tags(for: "/tmp/unreadable.txt")
         XCTAssertEqual(tags.map(\.name), ["旧红"])
         XCTAssertEqual(tags.first?.colorIndex, .red)
+        XCTAssertEqual(service.addTag(Tag(name: "new", color: "#FF453A"), for: "/tmp/unreadable.txt"), .failed)
         XCTAssertEqual(io.writeCount, 0, "原生读失败时不得写原生覆盖未知内容")
         XCTAssertEqual(io.removeLegacyCount, 0, "原生读失败时不得删除旧自有 xattr")
     }
