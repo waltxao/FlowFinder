@@ -296,13 +296,13 @@ final class FFPaneActionsController: NSObject {
         guard !entries.isEmpty else { return }
         guard let destDir = host?.viewModel?.currentPath else { return }
         let sources = entries.map { $0.path }
-        let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: destDir)) ?? [])
-        let zipName = FFArchiveService.suggestedCompressTarget(sources: sources,
-                                                               inDirectory: destDir,
-                                                               existingNames: existing)
-        let zipPath = (destDir as NSString).appendingPathComponent(zipName)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
+                let existing = Set(try FileManager.default.contentsOfDirectory(atPath: destDir))
+                let zipName = FFArchiveService.suggestedCompressTarget(sources: sources,
+                                                                       inDirectory: destDir,
+                                                                       existingNames: existing)
+                let zipPath = (destDir as NSString).appendingPathComponent(zipName)
                 let count = try FFArchiveService.create(sources: sources, destination: zipPath)
                 try? CoreBridge.shared.invalidateCache(path: zipPath)
                 try? CoreBridge.shared.invalidateCache(path: destDir)
@@ -311,8 +311,6 @@ final class FFPaneActionsController: NSObject {
                     FFLog.debug("[T04] 压缩完成 \(count) 项 -> \(zipPath)", log: FFLog.ui)
                 }
             } catch {
-                // 失败时要清掉半成品 zip：留着会让用户以为「压缩成功了」。
-                try? FileManager.default.removeItem(atPath: zipPath)
                 DispatchQueue.main.async {
                     self?.presentError("压缩失败：\(error.localizedDescription)")
                 }
@@ -336,16 +334,18 @@ final class FFPaneActionsController: NSObject {
         guard entries.count == 1, let zip = entries.first else { return }
         guard zip.path.lowercased().hasSuffix(".zip") else { return }
         guard let parent = host?.viewModel?.currentPath else { return }
-        let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? [])
-        var destDir = parent
-        if intoSelfNamedFolder {
-            let folderName = FFArchiveService.suggestedExtractFolderName(forZipName: zip.name,
-                                                                        existingNames: existing)
-            destDir = (parent as NSString).appendingPathComponent(folderName)
-        }
         let zipPath = zip.path
+        let zipName = zip.name
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
+                let destDir: String
+                if intoSelfNamedFolder {
+                    let existing = Set(try FileManager.default.contentsOfDirectory(atPath: parent))
+                    let name = FFArchiveService.suggestedExtractFolderName(forZipName: zipName, existingNames: existing)
+                    destDir = (parent as NSString).appendingPathComponent(name)
+                } else {
+                    destDir = parent
+                }
                 let count = try FFArchiveService.extract(zipPath: zipPath,
                                                          destinationDirectory: destDir)
                 try? CoreBridge.shared.invalidateCache(path: destDir)

@@ -2130,104 +2130,31 @@ public class FileListView: NSView, FFRegionAware {
     /// redoDragMove 处理器内又会注册反向 undo（= undoDragMove），从而形成无限撤销/重做闭环：
     /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
     func undoDragMove(pairs: [(src: String, dst: String)], counterpart: PaneViewModel?, actionName: String) {
-        // 必须先注册 redo 再排队文件操作：registerUndo 在撤销会话内（isUndoing）会路由到 redo 栈，
-        // 而文件操作异步执行，需先建立 redo 栈再排队，否则重做栈可能为空。
-        undoManager?.registerUndo(withTarget: self) { [weak counterpart] view in
-            view.redoDragMove(pairs: pairs, counterpart: counterpart, actionName: actionName)
+        replayTransfer(FFMoveReplay(pairs), undo: true, counterpart: counterpart, actionName: actionName)
+    }
+
+    private func replayTransfer(_ replay: FFFileReplay, undo: Bool, counterpart: PaneViewModel?, actionName: String) {
+        // Register synchronously with NSUndoManager; the serial queue owns the surviving pairs.
+        undoManager?.registerUndo(withTarget: self) { [weak counterpart] owner in
+            owner.replayTransfer(replay, undo: !undo, counterpart: counterpart, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
         MainWindowController.undoRedoQueue.async { [weak self, weak counterpart] in
-            for (src, dst) in pairs {
-                try? CoreBridge.shared.moveFile(src: dst, dst: src)
-            }
+            let failures = replay.perform(undo: undo)
             DispatchQueue.main.async {
                 self?.viewModel?.refresh()
                 counterpart?.refresh()
+                if !failures.isEmpty {
+                    FFGlassDialogHost.presentAlert(title: "部分项目已跳过或操作失败",
+                                                   message: failures.prefix(4).joined(separator: "\n"))
+                }
             }
         }
     }
 
-    /// 重做"拖拽移动"：把文件再次移动到目标位置（与初始移动相同）。
-    /// 处理器内同步注册反向 undo（undoDragMove，路由到 undo 栈，isRedoing == true），
-    /// 从而形成无限撤销/重做闭环。
-    func redoDragMove(pairs: [(src: String, dst: String)], counterpart: PaneViewModel?, actionName: String) {
-        // 先注册反向 undo 再排队文件操作：registerUndo 在重做会话内（isRedoing）路由到 undo 栈。
-        undoManager?.registerUndo(withTarget: self) { [weak counterpart] view in
-            view.undoDragMove(pairs: pairs, counterpart: counterpart, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        MainWindowController.undoRedoQueue.async { [weak self, weak counterpart] in
-            for (src, dst) in pairs {
-                try? CoreBridge.shared.moveFile(src: src, dst: dst)
-            }
-            DispatchQueue.main.async {
-                self?.viewModel?.refresh()
-                counterpart?.refresh()
-            }
-        }
-    }
-
-    /// 撤销"拖拽复制"：校验目标仍是复制时那一份文件后移入废纸篓，并同步注册 redo（redoDragCopy）。
-    /// redoDragCopy 处理器内又会注册反向 undo（= undoDragCopy），从而形成无限撤销/重做闭环：
-    /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
-    /// - Parameter receipts: 复制完成时读取的目标凭证；目标被修改/替换/删除时跳过，绝不盲删。
     func undoDragCopy(pairs: [(src: String, dst: String)], receipts: FFCopyReceiptBox, counterpart: PaneViewModel?, actionName: String) {
-        // 必须先注册 redo 再排队文件操作：registerUndo 在撤销会话内（isUndoing）会路由到 redo 栈，
-        // 而文件操作异步执行，需先建立 redo 栈再排队，否则重做栈可能为空。
-        undoManager?.registerUndo(withTarget: self) { [weak counterpart] view in
-            view.redoDragCopy(pairs: pairs, counterpart: counterpart, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        MainWindowController.undoRedoQueue.async { [weak self, weak counterpart] in
-            let captured = receipts.snapshot()
-            for (_, dst) in pairs {
-                guard let receipt = captured[dst] else {
-                    FFDebug.log("[UNDO] 缺少复制凭证，跳过移入废纸篓: \(dst)")
-                    continue
-                }
-                do {
-                    if try !FFCopyUndoPolicy.undo(receipt, remover: FFTrashMover()) {
-                        FFDebug.log("[UNDO] 目标已变化，跳过移入废纸篓: \(dst)")
-                    }
-                } catch {
-                    FFDebug.log("[UNDO] 移到废纸篓失败: \(dst) \(error)")
-                }
-            }
-            DispatchQueue.main.async {
-                self?.viewModel?.refresh()
-                counterpart?.refresh()
-            }
-        }
-    }
-
-    /// 重做"拖拽复制"：重新复制目标文件（与初始复制相同）。
-    /// 处理器内同步注册反向 undo（undoDragCopy，路由到 undo 栈，isRedoing == true），
-    /// 从而形成无限撤销/重做闭环。
-    func redoDragCopy(pairs: [(src: String, dst: String)], counterpart: PaneViewModel?, actionName: String) {
-        // 重做会新建目标文件，撤销复制时的旧凭证必然失效：给本轮重做一个新的凭证盒，
-        // 复制成功后在 undoRedoQueue 上填充（撤销时只用这份快照，绝不在撤销时读文件）。
-        let receipts = FFCopyReceiptBox()
-        // 先注册反向 undo 再排队文件操作：registerUndo 在重做会话内（isRedoing）路由到 undo 栈。
-        undoManager?.registerUndo(withTarget: self) { [weak counterpart] view in
-            view.undoDragCopy(pairs: pairs, receipts: receipts, counterpart: counterpart, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
-        MainWindowController.undoRedoQueue.async { [weak self, weak counterpart] in
-            var copied: [String] = []
-            for (src, dst) in pairs {
-                do {
-                    try CoreBridge.shared.copyFile(src: src, dst: dst)
-                    copied.append(dst)
-                } catch {
-                    FFDebug.log("[REDO] 复制失败: \(dst) \(error)")
-                }
-            }
-            receipts.replace(withPaths: copied)
-            DispatchQueue.main.async {
-                self?.viewModel?.refresh()
-                counterpart?.refresh()
-            }
-        }
+        replayTransfer(FFCopyReplay(pairs, receipts: receipts), undo: true,
+                       counterpart: counterpart, actionName: actionName)
     }
 
     private func showError(error: Error) {
@@ -3253,9 +3180,10 @@ extension FileListView: NSTableViewDelegate {
             let allSrcs = srcs + conflictPlan.keepBoth.map { $0.src }
             let total = allSrcs.count
             do {
+                let report = FFTransferReport()
                 var success: Int
                 if isMove {
-                    success = try CoreBridge.shared.parallelMove(srcs: srcs, dstDir: destPath) { completed, total in
+                    success = try CoreBridge.shared.parallelMove(srcs: srcs, dstDir: destPath, report: report) { completed, total in
                         // progress 回调来自 ffi 工作线程，切主线程更新 UI（Wave 1 线程纪律）
                         DispatchQueue.main.async {
                             progressBar?.updateDirectProgress(
@@ -3267,7 +3195,7 @@ extension FileListView: NSTableViewDelegate {
                         }
                     }
                 } else {
-                    success = try CoreBridge.shared.parallelCopy(srcs: srcs, dstDir: destPath) { completed, total in
+                    success = try CoreBridge.shared.parallelCopy(srcs: srcs, dstDir: destPath, report: report) { completed, total in
                         DispatchQueue.main.async {
                             progressBar?.updateDirectProgress(
                                 operation: operationName,
@@ -3307,25 +3235,19 @@ extension FileListView: NSTableViewDelegate {
                     }
                 }
 
-                // I3: 在异步 UI 刷新前捕获详细的部分失败信息（getLastError 为读一次即失效）
-                let partialDetail = (success < total) ? CoreBridge.shared.getLastError() : ""
+                let partialDetail = (success < total) ? (report.failure.isEmpty ? "部分项目未能移动或复制" : report.failure) : ""
 
-                // 计算 dst 路径用于撤销注册（best-effort：假设都成功）。
-                // 保留两者项仅计入成功者，normalDstPaths 与 keepBothPairs 顺序对齐，
-                // undoPairs 由 src 列表 + 成功项组成，避免单项失败时 zip 错配 src↔dst
-                let normalDstPaths = srcs.map { src -> String in
+                // 仅从本次批量回执和成功的保留两者项构造撤销，绝不从磁盘存在性推测。
+                let normalDstPaths = report.completed.map { src -> String in
                     let name = (src as NSString).lastPathComponent
                     return (destPath as NSString).appendingPathComponent(name)
                 }
-                let undoPairs = zip(srcs, normalDstPaths).map { (src: $0, dst: $1) } + keepBothPairs
+                let undoPairs = zip(report.completed, normalDstPaths).map { (src: $0, dst: $1) } + keepBothPairs
 
                 // 复制凭证：在复制完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
                 // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
-                // 只有整批成功才捕获：部分失败时（"替换"冲突下复制失败）目标位置可能
-                // 仍是用户原有文件，捕获它会让 ⌘Z 把这份原有文件移入废纸篓。
-                // 移动不需要凭证（撤销是移回源），保持原有移动语义。
                 let copyReceipts: FFCopyReceiptBox? = !isMove
-                    && FFCopyCaptureGate.shouldCapture(success: success, total: total)
+                    && FFCopyCaptureGate.shouldCapture(success: success, total: undoPairs.count)
                     ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: undoPairs.map { $0.dst }))
                     : nil
 
@@ -3362,7 +3284,6 @@ extension FileListView: NSTableViewDelegate {
                             undoManager.setActionName(actionName)
                         } else {
                             let pairs = undoPairs
-                            // 整批未全部成功时 copyReceipts 为 nil：空凭证盒 => 撤销全部跳过。
                             let receipts = copyReceipts ?? FFCopyReceiptBox()
                             let actionName = "复制 \(success) 个项目"
                             // 注册撤销：校验凭证后把复制项移入废纸篓。undoDragCopy 会同步注册 redo（redoDragCopy），

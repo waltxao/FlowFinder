@@ -9,6 +9,35 @@ final class FFCopyUndoTests: XCTestCase {
     }
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
+    private struct StagedTrash: FFTrashRestoring {
+        func trashReturningLocation(_ url: URL) throws -> URL {
+            let trash = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            try FileManager.default.moveItem(at: url, to: trash)
+            return trash
+        }
+        func restore(from trashURL: URL, to original: URL) throws {
+            try FileManager.default.moveItem(at: trashURL, to: original)
+        }
+    }
+
+    func testRedoCopySkipsChangedOrReoccupiedDestination() throws {
+        let src = root.appendingPathComponent("src")
+        try Data([1]).write(to: src)
+        for scenario in ["modified", "replaced", "normal"] {
+            let dst = root.appendingPathComponent(scenario)
+            try FileManager.default.copyItem(at: src, to: dst)
+            let receipts = FFCopyReceiptBox(FFCopyReceipt.readAll(paths: [dst.path]))
+            let replay = FFCopyReplay([(src.path, dst.path)], receipts: receipts, remover: StagedTrash())
+            if scenario == "modified" { try Data([2, 3]).write(to: dst) }
+            XCTAssertEqual(replay.perform(undo: true).isEmpty, scenario != "modified")
+            if scenario == "replaced" { try Data([2, 3]).write(to: dst) }
+            XCTAssertEqual(replay.perform(undo: false).isEmpty, scenario != "replaced")
+            XCTAssertEqual(try Data(contentsOf: dst), scenario == "normal" ? Data([1]) : Data([2, 3]))
+            _ = replay.perform(undo: true)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: dst.path), scenario != "normal")
+        }
+    }
+
     private final class FakeTrash: FFMovingToTrash {
         var trashed: [URL] = []
         func trash(_ url: URL) throws { trashed.append(url) }

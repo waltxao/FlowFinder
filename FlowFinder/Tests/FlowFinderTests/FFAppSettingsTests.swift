@@ -1,6 +1,168 @@
 import XCTest
 @testable import FlowFinder
 
+@MainActor
+final class FFCoreReliabilityTests: XCTestCase {
+    func testFolderUndoNeverDeletesNewChildrenOrReplacement() throws {
+        let root = try scratch()
+        let directory = root.appendingPathComponent("folder")
+        let folder = try FFCreatedFolder(path: directory.path)
+        let replay = FFMoveReplay([])
+        let later = directory.appendingPathComponent("created-later")
+        try Data([9]).write(to: later)
+        XCTAssertFalse(folder.replay(replay, undo: true).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: later), Data([9]))
+        try FileManager.default.removeItem(at: later)
+        XCTAssertTrue(folder.replay(replay, undo: true).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertTrue(folder.replay(replay, undo: false).isEmpty)
+        try FileManager.default.moveItem(at: directory, to: root.appendingPathComponent("old"))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        XCTAssertFalse(folder.replay(replay, undo: true).isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testPartialMoveReceiptAndUndoCollision() throws {
+        let root = try scratch()
+        let folder = root.appendingPathComponent("moved")
+        let input = root.appendingPathComponent("input")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data([1]).write(to: input)
+        let missing = root.appendingPathComponent("missing")
+        let receipt = FFTransferReport()
+        let count = try CoreBridge.shared.parallelMove(srcs: [missing.path, input.path],
+                                                       dstDir: folder.path, report: receipt)
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(receipt.completed, [input.path])
+        XCTAssertTrue(receipt.failure.contains("missing"))
+        let moved = folder.appendingPathComponent("input")
+        let replay = FFMoveReplay([(src: input.path, dst: moved.path)])
+        try Data([2]).write(to: input)
+        XCTAssertEqual(replay.perform(undo: true).count, 1)
+        XCTAssertTrue(replay.pairs.isEmpty)
+        XCTAssertTrue(replay.perform(undo: false).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: input), Data([2]))
+        XCTAssertEqual(try Data(contentsOf: moved), Data([1]))
+        XCTAssertThrowsError(try CoreBridge.shared.copyFile(src: missing.path, dst: input.path)) {
+            XCTAssertTrue($0.localizedDescription.contains("copy_file failed"))
+        }
+        XCTAssertEqual(try CoreBridge.shared.parallelCopy(srcs: [], dstDir: folder.path, report: receipt), 0)
+        XCTAssertTrue(receipt.failure.isEmpty && receipt.completed.isEmpty)
+    }
+
+    func testSameBatchNamesAreReservedBeforeAnyWrites() throws {
+        let root = try scratch()
+        let paths = ["/one/a.txt", "/two/a.txt", "/three/a 副本.txt"]
+        let plan = ConflictResolver.resolveConflicts(srcPaths: paths, destDir: root.path, window: nil)
+        XCTAssertEqual(plan.normalSrcs, [paths[0], paths[2]])
+        XCTAssertEqual(plan.keepBoth.first?.dstName, "a 副本 2.txt")
+    }
+
+    func testRecursiveSearchFollowedBySameTermInOtherRoot() throws {
+        let a = try scratch(), b = try scratch()
+        for dir in [a, b] {
+            let child = dir.appendingPathComponent("sub")
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            try Data([1]).write(to: child.appendingPathComponent("needle"))
+        }
+        let vm = PaneViewModel(path: a.path)
+        vm.setSearchScope(.recursive)
+        vm.setSearchQuery("needle")
+        vm.navigate(to: b.path)
+        vm.setSearchQuery("needle")
+        let expected = b.appendingPathComponent("sub/needle").path
+        XCTAssertTrue(waitFor { vm.files.contains { $0.path == expected } })
+        XCTAssertEqual(vm.files.map(\.path), [expected])
+        vm.setSearchQuery("")
+        XCTAssertTrue(vm.files.allSatisfy { $0.isDirectory })
+    }
+
+    private func scratch() throws -> URL {
+        let url = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func waitFor(_ check: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(8)
+        while !check() && Date() < end {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        return check()
+    }
+
+    func testConcurrentReportsKeepTheirOwnErrorPaths() throws {
+        let dir = try scratch()
+        DispatchQueue.concurrentPerform(iterations: 8) { i in
+            let missing = dir.appendingPathComponent("missing-\(i).txt").path
+            let report = FFTransferReport()
+            do {
+                let count = try CoreBridge.shared.parallelCopy(srcs: [missing], dstDir: dir.path, report: report)
+                XCTAssertEqual(count, 0)
+                XCTAssertTrue(report.completed.isEmpty)
+                XCTAssertTrue(report.failure.contains(missing), report.failure)
+            } catch {
+                XCTFail("Expected a per-source error, got \(error)")
+            }
+        }
+    }
+
+    func testChangedSortDuringLoadWins() throws {
+        let dir = try scratch()
+        for n in 0..<100 {
+            try Data(repeating: 1, count: n).write(to: dir.appendingPathComponent(String(format: "%04d", n)))
+        }
+        let vm = PaneViewModel(path: dir.path)
+        vm.setSortField(.size, ascending: false)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.files.count == 100 })
+        XCTAssertEqual(vm.files.map(\.size), (0..<100).reversed().map { UInt64($0) })
+    }
+
+    func testEqualSortKeysKeepOrderInBothDirections() {
+        let files = ["a", "b", "c"].map {
+            FileEntry(path: "/\($0)/same.txt", name: "same.txt", isDirectory: false, size: 12, modificationDate: .distantPast)
+        }
+        for field in SortField.allCases {
+            for ascending in [false, true] {
+                XCTAssertFalse(FFSortPolicy.isOrderedBefore(files[0], files[1], field: field,
+                                                           ascending: ascending, folderFirst: true))
+                XCTAssertEqual(FFSortPolicy.sorted(files, field: field, ascending: ascending,
+                                                   folderFirst: true).map(\.path), files.map(\.path))
+            }
+        }
+    }
+
+    func testSelectionBeyondFirstPage() throws {
+        let root = try scratch()
+        for n in 0...512 {
+            try Data().write(to: root.appendingPathComponent(String(format: "item%04d", n)))
+        }
+        let vm = PaneViewModel()
+        let target = root.appendingPathComponent("item0512").path
+        vm.navigate(to: root.path, selecting: target)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.files.count == 513 })
+        XCTAssertEqual(vm.selectedFiles.map(\.path), [target])
+    }
+
+    func testSameDirectoryResetsFilterAndFailedNavigationClearsPreviousRows() throws {
+        let root = try scratch()
+        for name in ["one", "two"] { try Data().write(to: root.appendingPathComponent(name)) }
+        let vm = PaneViewModel(path: root.path)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.files.count == 2 })
+        vm.setSearchQuery("one")
+        XCTAssertEqual(vm.files.count, 1)
+        vm.navigate(to: root.path)
+        XCTAssertEqual(vm.files.count, 2)
+        vm.navigate(to: root.appendingPathComponent("missing").path)
+        XCTAssertTrue(waitFor { !vm.isLoading && vm.error != nil })
+        vm.setSearchQuery("")
+        XCTAssertTrue(vm.files.isEmpty)
+        XCTAssertTrue(vm.unfilteredFiles.isEmpty)
+    }
+}
+
+
 /// 批次 1：设置读取与策略纯函数。
 /// 每个设置都用注入的 UserDefaults 断言默认值与生效值，避免污染真实偏好。
 final class FFAppSettingsTests: XCTestCase {

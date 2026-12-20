@@ -43,16 +43,28 @@ enum ConflictResolver {
         var keepBoth: [(src: String, dstName: String)] = []
         // 本批次内已占用的目标文件名（含其它源的原名与已生成的"副本"名），
         // 避免两个同名源在"保留两者"时生成相同的副本名。
-        var takenNames = Set(srcPaths.map { ($0 as NSString).lastPathComponent })
+        var takenNames = Set(srcPaths.map { ($0 as NSString).lastPathComponent.lowercased() })
+        var claimed = Set<String>()
+        var seenPaths = Set<String>()
         var applyToAll = false
         var globalChoice: ConflictResolution?
 
         for src in srcPaths {
+            guard seenPaths.insert(src).inserted else { continue }
             let name = (src as NSString).lastPathComponent
             let dst = (destDir as NSString).appendingPathComponent(name)
+            let key = name.lowercased()
+            if claimed.contains(key) {
+                if let newName = uniqueDestinationName(srcPath: src, destDir: destDir, taken: &takenNames) {
+                    keepBoth.append((src, newName))
+                    takenNames.insert(newName.lowercased())
+                }
+                continue
+            }
 
             // 无冲突：直接放行
             if !FileManager.default.fileExists(atPath: dst) {
+                claimed.insert(key)
                 normal.append(src)
                 continue
             }
@@ -70,13 +82,14 @@ enum ConflictResolver {
 
             switch choice {
             case .replace:
+                claimed.insert(key)
                 normal.append(src)
             case .skip:
                 break
             case .keepBoth:
                 if let newName = uniqueDestinationName(srcPath: src, destDir: destDir, taken: &takenNames) {
                     keepBoth.append((src: src, dstName: newName))
-                    takenNames.insert(newName)
+                    takenNames.insert(newName.lowercased())
                 }
             }
         }
@@ -95,7 +108,7 @@ enum ConflictResolver {
             let suffix = index == 1 ? "副本" : "副本 \(index)"
             let candidate = ext.isEmpty ? "\(base) \(suffix)" : "\(base) \(suffix).\(ext)"
             let dst = (destDir as NSString).appendingPathComponent(candidate)
-            if !taken.contains(candidate) && !FileManager.default.fileExists(atPath: dst) {
+            if !taken.contains(candidate.lowercased()) && !FileManager.default.fileExists(atPath: dst) {
                 return candidate
             }
             index += 1

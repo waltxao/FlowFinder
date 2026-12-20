@@ -61,6 +61,7 @@ extension MainWindowController {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var success = 0
+            let report = FFTransferReport()
             var keepBothPairs: [(src: String, dst: String)] = []
             if !normalSrcs.isEmpty {
                 let progress: (Int, Int) -> Void = { completed, count in
@@ -73,8 +74,8 @@ extension MainWindowController {
                 }
                 do {
                     success = isMove
-                        ? try CoreBridge.shared.parallelMove(srcs: normalSrcs, dstDir: destPath, progress: progress)
-                        : try CoreBridge.shared.parallelCopy(srcs: normalSrcs, dstDir: destPath, progress: progress)
+                        ? try CoreBridge.shared.parallelMove(srcs: normalSrcs, dstDir: destPath, report: report, progress: progress)
+                        : try CoreBridge.shared.parallelCopy(srcs: normalSrcs, dstDir: destPath, report: report, progress: progress)
                 } catch {
                     FFDebug.log("[PILLDROP] 批量\(operationName)失败: \(error)")
                 }
@@ -95,7 +96,7 @@ extension MainWindowController {
                 }
             }
 
-            let normalPairs = normalSrcs.map { src -> (src: String, dst: String) in
+            let normalPairs = report.completed.map { src -> (src: String, dst: String) in
                 (src: src, dst: (destPath as NSString).appendingPathComponent((src as NSString).lastPathComponent))
             }
             let pairs = normalPairs + keepBothPairs
@@ -106,7 +107,7 @@ extension MainWindowController {
                 }
             }
             // 复制凭证必须在后台这一批里读（目标刚写完，读到的就是最终状态）。
-            let receipts: FFCopyReceiptBox? = (!isMove && FFCopyCaptureGate.shouldCapture(success: success, total: total))
+            let receipts: FFCopyReceiptBox? = (!isMove && FFCopyCaptureGate.shouldCapture(success: success, total: pairs.count))
                 ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: pairs.map { $0.dst }))
                 : nil
 

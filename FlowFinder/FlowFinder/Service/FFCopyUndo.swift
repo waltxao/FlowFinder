@@ -1,4 +1,120 @@
 import Foundation
+import Darwin
+
+/// A path alone is not proof that the directory belongs to this undo action.
+final class FFCreatedFolder {
+    let path: String
+    private var identity: Identity?
+    private struct Identity: Equatable {
+        let device: UInt64
+        let inode: UInt64
+        let created: Date?
+
+        init?(_ path: String) {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                  attributes[.type] as? FileAttributeType == .typeDirectory,
+                  let device = attributes[.systemNumber] as? NSNumber,
+                  let inode = attributes[.systemFileNumber] as? NSNumber else { return nil }
+            self.device = device.uint64Value
+            self.inode = inode.uint64Value
+            created = attributes[.creationDate] as? Date
+        }
+    }
+
+    init(path: String) throws {
+        self.path = path
+        try create()
+    }
+
+    private func create() throws {
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        identity = Identity(path)
+    }
+
+    func replay(_ moves: FFMoveReplay, undo: Bool) -> [String] {
+        if !undo && identity == nil {
+            do { try create() }
+            catch { return ["无法重建 \(path)：\(error.localizedDescription)"] }
+        }
+        guard let original = identity, original == Identity(path) else {
+            return ["文件夹已变更，未操作：\(path)"]
+        }
+        var errors = moves.perform(undo: undo)
+        if undo && errors.isEmpty {
+            // Atomic empty-only removal. Never enumerate-then-recursively-delete.
+            if original == Identity(path), path.withCString({ Darwin.rmdir($0) }) == 0 {
+                identity = nil
+            } else {
+                errors.append("文件夹非空或已变更，已保留：\(path)")
+            }
+        }
+        return errors
+    }
+}
+
+protocol FFFileReplay: AnyObject {
+    func perform(undo: Bool) -> [String]
+}
+
+/// Accessed serially by the window undo/redo queue. Never replace a file created
+/// after the original move. An unsuccessful undo must not become a redo.
+final class FFMoveReplay: FFFileReplay {
+    typealias Pair = (src: String, dst: String)
+    private(set) var pairs: [Pair]
+
+    init(_ pairs: [Pair]) { self.pairs = pairs }
+
+    func perform(undo: Bool) -> [String] {
+        var failures: [String] = []
+        pairs = pairs.filter { pair in
+            let from = undo ? pair.dst : pair.src
+            let to = undo ? pair.src : pair.dst
+            do {
+                try FileManager.default.moveItem(atPath: from, toPath: to)
+                return true
+            } catch {
+                failures.append("\(to)：\(error.localizedDescription)")
+                return false
+            }
+        }
+        return failures
+    }
+}
+
+final class FFCopyReplay: FFFileReplay {
+    private var pairs: [FFMoveReplay.Pair]
+    private let receipts: FFCopyReceiptBox
+    private let remover: FFTrashRestoring
+
+    init(_ pairs: [FFMoveReplay.Pair], receipts: FFCopyReceiptBox,
+         remover: FFTrashRestoring = FFTrashRestoreMover()) {
+        self.pairs = pairs
+        self.receipts = receipts
+        self.remover = remover
+    }
+
+    func perform(undo: Bool) -> [String] {
+        if undo {
+            let result = FFCopyUndoBatch.undo(pairs: pairs, receipts: receipts.snapshot(), remover: remover)
+            let undone = Set(result.trashed)
+            pairs.removeAll { !undone.contains($0.dst) }
+            return result.skipped + [result.failure].compactMap { $0 }
+        }
+        var failures: [String] = []
+        pairs = pairs.filter { pair in
+            do {
+                // Never reuse the normal replacement path: the name may have been taken since undo.
+                try FileManager.default.copyItem(atPath: pair.src, toPath: pair.dst)
+                return true
+            } catch {
+                failures.append("\(pair.dst)：\(error.localizedDescription)")
+                return false
+            }
+        }
+        receipts.replace(withPaths: pairs.map(\.dst))
+        return failures
+    }
+}
 
 protocol FFMovingToTrash {
     func trash(_ url: URL) throws
@@ -126,9 +242,8 @@ final class FFCopyReceiptBox {
 }
 
 /// 复制凭证的捕获门槛。
-/// 只有整批复制全部成功才捕获凭证：批量接口只返回成功计数，无法逐项得知哪些目标
-/// 真的被写入；部分失败时（"替换"冲突下失败的目标仍是用户原有文件）按存在性捕获
-/// 会让 ⌘Z 把用户原有文件移入废纸篓。捕获不到凭证 => 撤销跳过，宁可少删。
+/// total 是候选撤销路径数，必须与已经确认的成功项数一致。
+/// 无逐项回执的旧调用仍需全批成功才能捕获，不能从目标存在推断操作成功。
 enum FFCopyCaptureGate {
     static func shouldCapture(success: Int, total: Int) -> Bool {
         total > 0 && success == total

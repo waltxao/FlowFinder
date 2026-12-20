@@ -37,12 +37,7 @@ pub fn move_file(src: &Path, dst: &Path) -> io::Result<()> {
 
     // P0-2：同一物理文件（软链接 / 硬链接指向同一 inode，或字面同路径）
     // 直接返回明确错误，绝不删除或替换目标。
-    if cow_copy::is_same_physical_file(src, dst)? {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("源与目标指向同一文件，无法替换: {}", dst.display()),
-        ));
-    }
+    cow_copy::check_transfer(src, dst)?;
 
     // Try rename first (same volume, fast)
     match std::fs::rename(src, dst) {
@@ -64,8 +59,10 @@ pub fn move_file(src: &Path, dst: &Path) -> io::Result<()> {
     }
 
     // Cross-volume: copy then delete.
-    // copy_file_cow 内部已是「同目录临时文件写完整 → rename 换入」，失败时原目标不动。
-    cow_copy::copy_file_cow(src, dst)?;
+    // 跨卷时先构建完整的临时副本，包含目录；换入成功后才删除来源。
+    super::parallel_ops::replace_path_atomically(dst, |tmp| {
+        cow_copy::copy_file_cow(src, tmp).map(|_| ())
+    })?;
     cow_copy::remove_path(src)?;
     Ok(())
 }

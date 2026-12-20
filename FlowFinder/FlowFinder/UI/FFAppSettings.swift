@@ -109,18 +109,19 @@ enum FFSortPolicy {
         }
         let ordered = keyed.sorted { a, b in
             if folderFirst, a.isDirectory != b.isDirectory { return a.isDirectory }
+            let (lhs, rhs) = ascending ? (a, b) : (b, a)
             let comparison: Bool
             switch field {
             case .name:
-                comparison = a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+                comparison = lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             case .modifiedAt:
-                comparison = a.modificationDate < b.modificationDate
+                comparison = lhs.modificationDate < rhs.modificationDate
             case .type:
-                comparison = a.fileExtension.localizedCaseInsensitiveCompare(b.fileExtension) == .orderedAscending
+                comparison = lhs.fileExtension.localizedCaseInsensitiveCompare(rhs.fileExtension) == .orderedAscending
             case .size:
-                comparison = a.size < b.size
+                comparison = lhs.size < rhs.size
             }
-            return ascending ? comparison : !comparison
+            return comparison
         }
         return ordered.map { entries[$0.index] }
     }
@@ -142,18 +143,19 @@ enum FFSortPolicy {
         if folderFirst, a.isDirectory != b.isDirectory {
             return a.isDirectory
         }
+        let (lhs, rhs) = ascending ? (a, b) : (b, a)
         let comparison: Bool
         switch field {
         case .name:
-            comparison = a.sortName.localizedCaseInsensitiveCompare(b.sortName) == .orderedAscending
+            comparison = lhs.sortName.localizedCaseInsensitiveCompare(rhs.sortName) == .orderedAscending
         case .modifiedAt:
-            comparison = a.modificationDate < b.modificationDate
+            comparison = lhs.modificationDate < rhs.modificationDate
         case .type:
-            comparison = a.fileExtension.localizedCaseInsensitiveCompare(b.fileExtension) == .orderedAscending
+            comparison = lhs.fileExtension.localizedCaseInsensitiveCompare(rhs.fileExtension) == .orderedAscending
         case .size:
-            comparison = a.size < b.size
+            comparison = lhs.size < rhs.size
         }
-        return ascending ? comparison : !comparison
+        return comparison
     }
 }
 

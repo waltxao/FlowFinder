@@ -3,11 +3,26 @@ use std::io;
 use std::path::Path;
 
 /// 并行复制文件（使用 clonefile CoW）
+pub(crate) fn duplicate_target(srcs: &[String]) -> bool {
+    let mut names = std::collections::HashSet::with_capacity(srcs.len());
+    srcs.iter().filter_map(|s| Path::new(s).file_name())
+        .any(|name| !names.insert(name.to_string_lossy().to_lowercase()))
+}
+
+fn conflict(src: &str) -> (String, io::Result<()>) {
+    (src.to_owned(), Err(io::Error::new(io::ErrorKind::AlreadyExists,
+        "同批项目包含重名目标，请分别操作或保留两者")))
+}
+
 pub fn parallel_copy_files(
     srcs: &[String],
     dst_dir: &str,
     progress: impl Fn(usize, usize) + Sync,
 ) -> Vec<(String, io::Result<()>)> {
+    if duplicate_target(srcs) {
+        progress(srcs.len(), srcs.len());
+        return srcs.iter().map(|s| conflict(s)).collect();
+    }
     let total = srcs.len();
     let counter = std::sync::atomic::AtomicUsize::new(0);
 
@@ -27,6 +42,10 @@ pub fn parallel_move_files(
     dst_dir: &str,
     progress: impl Fn(usize, usize) + Sync,
 ) -> Vec<(String, io::Result<()>)> {
+    if duplicate_target(srcs) {
+        progress(srcs.len(), srcs.len());
+        return srcs.iter().map(|s| conflict(s)).collect();
+    }
     let total = srcs.len();
     let counter = std::sync::atomic::AtomicUsize::new(0);
 
@@ -76,7 +95,7 @@ pub fn parallel_delete_files(
 /// `RENAME_SWAP`，已记为独立后续任务。可以保证的是：任何一步失败都不会删除
 /// 已存在的目标（旧实现在 `copy_file_cow` 失败后直接 `remove_file(dst)`，
 /// 冲突"替换"场景下会把用户原文件删掉）。
-fn replace_path_atomically<F>(dst: &Path, copy_into: F) -> io::Result<()>
+pub(crate) fn replace_path_atomically<F>(dst: &Path, copy_into: F) -> io::Result<()>
 where
     F: FnOnce(&Path) -> io::Result<()>,
 {
@@ -138,13 +157,9 @@ fn copy_single(src: &str, dst_dir: &str) -> io::Result<()> {
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "无法获取文件名"))?;
     let dst_path = Path::new(dst_dir).join(file_name);
+    crate::core::cow_copy::check_transfer(src_path, &dst_path)?;
 
-    // Task 7：改为"先复制到临时路径再换入"，失败时不再碰已存在的目标。
-    //
-    // 已知不对称（review M8）：src == dst（同目录复制到自身）时本函数返回 Ok
-    // 且内容不变，而 `move_single` 仍返回 InvalidInput。Swift 侧两处共用同一
-    // 前置校验（MainWindowController+MenuActions 的同目录保护），因此不会到达
-    // 这里；若将来新增调用方，不要依赖 "复制到自身必须报错" 做校验。
+    // Check the final path before staging: the temporary path has a different identity.
     replace_path_atomically(&dst_path, |tmp| {
         crate::core::cow_copy::copy_file_cow(src_path, tmp).map(|_| ())
     })
@@ -156,37 +171,7 @@ fn move_single(src: &str, dst_dir: &str) -> io::Result<()> {
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "无法获取文件名"))?;
     let dst_path = Path::new(dst_dir).join(file_name);
-
-    // 修复替换语义 + 目录移动：
-    // 1) ENOTEMPTY/EEXIST（目标已存在，冲突弹窗选"替换"）→ 先删目标（文件或目录）再 rename
-    // 2) EXDEV（跨卷）→ 复制 + 删除源；删源用 remove_path（兼容目录，remove_file 对目录报 EPERM）
-    match std::fs::rename(src, &dst_path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let errno = e.raw_os_error().unwrap_or(0);
-            const EEXIST: i32 = 17;
-            const ENOTEMPTY: i32 = 66;
-            const EXDEV: i32 = 18;
-            if errno == ENOTEMPTY || errno == EEXIST {
-                // 替换：删除旧目标后重试 rename（src == dst 保护）
-                if src_path == dst_path {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("源与目标相同，无法替换: {}", dst_path.display()),
-                    ));
-                }
-                crate::core::cow_copy::remove_path(&dst_path)?;
-                return std::fs::rename(src, &dst_path);
-            }
-            if errno != EXDEV {
-                return Err(e);
-            }
-            // 跨卷：复制后删除源（remove_path 兼容目录，修复目录移动 EPERM）
-            copy_single(src, dst_dir)?;
-            crate::core::cow_copy::remove_path(src_path)?;
-            Ok(())
-        }
-    }
+    crate::core::file_ops::move_file(src_path, &dst_path)
 }
 
 #[cfg(test)]

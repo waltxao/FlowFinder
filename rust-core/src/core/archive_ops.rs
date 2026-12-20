@@ -68,17 +68,22 @@ pub fn list_zip(archive: &Path) -> Result<Vec<ArchiveEntry>, String> {
 /// 打包：把 `sources` 里每一项（文件或目录）写进 `destination` 这个 zip。
 ///
 /// - 目录递归、保留相对路径；隐藏文件一并打包（`.gitignore` 之类不是本模块的事）。
-/// - `destination` 必须是不存在的路径或空文件：已存在的 zip 会被**覆盖**（调用方负责确认）。
+/// - 成功收尾后才发布新文件；已存在的目标绝不覆盖。
 /// - 返回打包的条目数。
 pub fn create_zip(sources: &[PathBuf], destination: &Path) -> Result<usize, String> {
     if sources.is_empty() {
         return Err("没有要打包的文件".into());
     }
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {}", e))?;
+    for source in sources {
+        super::cow_copy::check_transfer(source, destination)
+            .map_err(|e| format!("无法打包 {}: {}", source.display(), e))?;
+        validate_input(source)?;
     }
-    let file = fs::File::create(destination).map_err(|e| format!("创建 zip 失败: {}", e))?;
-    let mut writer = ZipWriter::new(file);
+    let parent = output_parent(destination);
+    fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {}", e))?;
+    let temp = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("创建临时 ZIP 失败: {}", e))?;
+    let mut writer = ZipWriter::new(temp);
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .unix_permissions(0o644);
@@ -113,8 +118,22 @@ pub fn create_zip(sources: &[PathBuf], destination: &Path) -> Result<usize, Stri
         }
     }
 
-    writer.finish().map_err(|e| format!("收尾写入失败: {}", e))?;
+    let temp = writer.finish().map_err(|e| format!("收尾写入失败: {}", e))?;
+    temp.persist_noclobber(destination)
+        .map_err(|e| format!("无法保存 ZIP（不会覆盖已有文件）: {}", e.error))?;
     Ok(count)
+}
+
+fn output_parent(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+// 不沿目录里的符号链接递归，也不读取可能无限阻塞的设备或管道。
+fn validate_input(path: &Path) -> Result<(), String> {
+    let kind = fs::symlink_metadata(path)
+        .map_err(|e| format!("无法读取 {}: {}", path.display(), e))?.file_type();
+    if kind.is_file() || kind.is_dir() { return Ok(()); }
+    Err(format!("无法打包符号链接或特殊文件：{}", path.display()))
 }
 
 fn write_file<W: Write + std::io::Seek>(
@@ -150,7 +169,9 @@ fn walk_dir(root: &Path) -> Result<Vec<PathBuf>, String> {
         let mut children: Vec<PathBuf> = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|e| format!("读取条目失败: {}", e))?;
-            children.push(entry.path());
+            let path = entry.path();
+            validate_input(&path)?;
+            children.push(path);
         }
         children.sort();
         // 逆序压栈，保证出栈时是字典序（稳定输出，测试可断言）。
@@ -165,7 +186,7 @@ fn walk_dir(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-/// 从 zip 里解出**单个**条目到 `destination`（已存在则覆盖）。
+/// 从 zip 里解出单个条目到 destination（已存在则报错）。
 ///
 /// 用 `safe_entry_path` 归一化条目名，防 zip-slip。返回解出的字节数。
 pub fn extract_zip_entry(archive: &Path, entry_name: &str, destination: &Path) -> Result<u64, String> {
@@ -192,18 +213,10 @@ pub fn extract_zip_entry(archive: &Path, entry_name: &str, destination: &Path) -
         fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
     }
 
-    let mut out = fs::File::create(&target).map_err(|e| format!("创建 {} 失败: {}", target.display(), e))?;
-    let mut buf = [0u8; 64 * 1024];
-    let mut total = 0u64;
-    loop {
-        let n = entry.read(&mut buf).map_err(|e| format!("读取条目失败: {}", e))?;
-        if n == 0 {
-            break;
-        }
-        out.write_all(&buf[..n])
-            .map_err(|e| format!("写入 {} 失败: {}", target.display(), e))?;
-        total += n as u64;
-    }
+    let mut temp = tempfile::NamedTempFile::new_in(output_parent(&target)).map_err(|e| e.to_string())?;
+    let total = std::io::copy(&mut entry, &mut temp).map_err(|e| e.to_string())?;
+    temp.persist_noclobber(&target)
+        .map_err(|e| format!("无法解压 {}（不会覆盖已有文件）: {}", target.display(), e.error))?;
     Ok(total)
 }
 
@@ -221,36 +234,103 @@ pub fn extract_zip_all(archive: &Path, dest_dir: &Path) -> Result<usize, String>
     let file = fs::File::open(archive)
         .map_err(|e| format!("打开失败 {}: {}", archive.display(), e))?;
     let mut zip = ZipArchive::new(file).map_err(|e| format!("不是合法 zip: {}", e))?;
-    fs::create_dir_all(dest_dir).map_err(|e| format!("创建目录失败: {}", e))?;
-    let mut count = 0usize;
+    // Decode into private staging first. A corrupt later entry must not leave a
+    // half-extracted first entry, and cleanup never owns existing user files.
+    let mut names = Vec::with_capacity(zip.len());
     for i in 0..zip.len() {
-        let mut entry = zip
-            .by_index(i)
-            .map_err(|e| format!("读取第 {} 项失败: {}", i, e))?;
-        // 先做安全检查：任何条目越界都整包中止（见函数注释第 1 条）。
-        let safe_rel = safe_entry_path(entry.name())?;
-        let out_path = dest_dir.join(&safe_rel);
-        if entry.is_dir() {
-            fs::create_dir_all(&out_path).map_err(|e| format!("创建目录失败: {}", e))?;
-            continue;
-        }
-        if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-        }
-        let mut out = fs::File::create(&out_path)
-            .map_err(|e| format!("创建 {} 失败: {}", out_path.display(), e))?;
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            let n = entry.read(&mut buf).map_err(|e| format!("读取条目失败: {}", e))?;
-            if n == 0 {
-                break;
+        let entry = zip.by_index(i).map_err(|e| format!("读取第 {} 项失败: {}", i, e))?;
+        let rel = safe_entry_path(entry.name())?;
+        let path = dest_dir.join(&rel);
+        for dir in rel.ancestors().skip(1) {
+            let parent = dest_dir.join(dir);
+            if let Ok(meta) = fs::symlink_metadata(&parent) {
+                if !meta.is_dir() {
+                    return Err(format!("目录位置不可用：{}", parent.display()));
+                }
             }
-            out.write_all(&buf[..n])
-                .map_err(|e| format!("写入 {} 失败: {}", out_path.display(), e))?;
         }
-        count += 1;
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if !entry.is_dir() || !meta.is_dir() {
+                return Err(format!("目标已存在，未覆盖：{}", path.display()));
+            }
+        }
+        names.push((path, entry.is_dir()));
     }
-    Ok(count)
+    let mut batch = Extraction::default();
+    batch.ensure_dir(dest_dir)?;
+    let staging = tempfile::tempdir_in(dest_dir).map_err(|e| e.to_string())?;
+    let mut pending = Vec::new();
+    for (i, (path, directory)) in names.into_iter().enumerate() {
+        if directory {
+            batch.ensure_dir(&path)?;
+        } else {
+            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+            let mut file = tempfile::NamedTempFile::new_in(staging.path()).map_err(|e| e.to_string())?;
+            std::io::copy(&mut entry, &mut file)
+                .map_err(|e| format!("解压 {} 失败: {}", path.display(), e))?;
+            pending.push((path, file.into_temp_path()));
+        }
+    }
+    for (path, file) in pending {
+        batch.ensure_dir(output_parent(&path))?;
+        let identity = FileIdentity::read(&file).map_err(|e| e.to_string())?;
+        file.persist_noclobber(&path)
+            .map_err(|e| format!("无法保存 {}（不会覆盖已有文件）: {}", path.display(), e.error))?;
+        batch.files.push((path, identity));
+    }
+    batch.committed = true;
+    Ok(batch.files.len())
+}
+
+#[derive(PartialEq)]
+struct FileIdentity(u64, u64);
+
+impl FileIdentity {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::symlink_metadata(path)?;
+        Ok(Self(meta.dev(), meta.ino()))
+    }
+}
+
+#[derive(Default)]
+struct Extraction {
+    files: Vec<(PathBuf, FileIdentity)>,
+    dirs: Vec<PathBuf>,
+    committed: bool,
+}
+
+impl Extraction {
+    fn ensure_dir(&mut self, path: &Path) -> Result<(), String> {
+        let mut missing = Vec::new();
+        for dir in path.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
+            match fs::symlink_metadata(dir) {
+                Ok(m) if m.is_dir() => break,
+                Ok(_) => return Err(format!("目录位置不可用：{}", dir.display())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing.push(dir),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        for dir in missing.into_iter().rev() {
+            fs::create_dir(dir).map_err(|e| format!("创建目录 {} 失败: {}", dir.display(), e))?;
+            self.dirs.push(dir.to_owned());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Extraction {
+    fn drop(&mut self) {
+        if self.committed { return; }
+        for (path, identity) in &self.files {
+            if FileIdentity::read(path).as_ref().ok() == Some(identity) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        for path in self.dirs.iter().rev() {
+            let _ = fs::remove_dir(path);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -313,6 +313,13 @@ public func ff_parallel_copy(
     _ userData: UnsafeMutableRawPointer?
 ) -> Int32
 
+@_silgen_name("ff_parallel_transfer")
+func ff_parallel_transfer(
+    _ srcs: UnsafePointer<UnsafePointer<CChar>?>?, _ count: Int,
+    _ directory: UnsafePointer<CChar>, _ moving: Int32, _ outcomes: UnsafeMutablePointer<UInt8>?,
+    _ progress: FFBatchProgressCallback, _ context: UnsafeMutableRawPointer?
+) -> Int32
+
 /// Parallel move multiple files into a destination directory (rayon-backed).
 /// Same semantics as `ff_parallel_copy`, but moves files instead.
 @_silgen_name("ff_parallel_move")
