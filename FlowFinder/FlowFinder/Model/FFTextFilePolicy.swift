@@ -1,5 +1,38 @@
 import Foundation
 
+struct FFDocumentVersion: Equatable {
+    let volume: dev_t
+    let inode: ino_t
+    let bytes: Data
+    init?(_ url: URL) {
+        var st = stat()
+        guard lstat(url.path, &st) == 0, st.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              st.st_size <= Int64(FFTextFilePolicy.maxEditableBytes),
+              let bytes = try? Data(contentsOf: url) else { return nil }
+        volume = st.st_dev; inode = st.st_ino; self.bytes = bytes
+    }
+    func save(_ text: String, to url: URL) throws -> Self {
+        let conflict = NSError(domain: "FlowFinder", code: 1, userInfo: [NSLocalizedDescriptionKey:
+            "磁盘版本已变更或不可用。已保留草稿，请复制草稿后重新打开并核对。"])
+        var result: Self?
+        guard text.utf8.count <= FFTextFilePolicy.maxEditableBytes else { throw conflict }
+        var coordinationError: NSError?
+        var failure: Error?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
+            do {
+                guard self == Self(target) else { throw conflict }
+                try FFTextFileWriter.saveAtomically(text, to: target)
+                guard let next = Self(target), next.bytes == Data(text.utf8) else { throw conflict }
+                result = next
+            } catch { failure = error }
+        }
+        if let failure { throw failure }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw conflict }
+        return result
+    }
+}
+
 /// v0.8.1 Task 4.4 · HTML / JSON / Markdown / TXT 卡片式预览与编辑的纯策略层。
 ///
 /// 纪律（PLAN 模块 D 硬契约）：
@@ -97,6 +130,11 @@ public enum FFTextFilePolicy {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
                 let prefix = handle.readData(ofLength: readonlyPrefixBytes)
+                for cut in 0...min(3, prefix.count) {
+                    if let text = String(data: prefix.dropLast(cut), encoding: .utf8) {
+                        return .readonlyPreview(text: text, byteCount: byteCount)
+                    }
+                }
                 return .readonlyPreview(text: decode(prefix), byteCount: byteCount)
             }
             let data = try Data(contentsOf: url)

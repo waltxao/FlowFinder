@@ -31,13 +31,21 @@ public struct FFDropStackItem: Equatable, Hashable {
     public let referenceURL: URL?
     /// 文件系统 inode（`fileResourceIdentifier`）；用于引用退化时的兜底追踪。
     public let inode: UInt64?
+    private let volume: dev_t?
+    func matches(_ candidate: String) -> Bool {
+        var st = stat()
+        return lstat(candidate, &st) == 0 && volume == st.st_dev && inode == UInt64(st.st_ino)
+    }
     /// **W5-3**：原文件是否已不可达（被移动 / 删除 / 所在卷卸载）。
     /// 保留条目灰显而非静默消失 —— 用户需要知道「我暂存过这个东西，现在没了」。
     public let isMissing: Bool
 
     public init(path: String, name: String? = nil, isDirectory: Bool = false,
-                referenceURL: URL? = nil, inode: UInt64? = nil, isMissing: Bool = false) {
-        self.id = UUID()
+                referenceURL: URL? = nil, inode: UInt64? = nil, isMissing: Bool = false,
+                id: UUID = UUID(), volume: dev_t? = nil) {
+        self.id = id
+        var info = stat()
+        self.volume = volume ?? (lstat(path, &info) == 0 ? info.st_dev : nil)
         self.path = path
         self.name = name ?? (path as NSString).lastPathComponent
         self.isDirectory = isDirectory
@@ -55,7 +63,7 @@ public struct FFDropStackItem: Equatable, Hashable {
     /// 读 inode（同卷 rename 后不变；跨卷 / 删除后失效）。
     static func inodeOf(path: String) -> UInt64? {
         var st = stat()
-        guard stat(path, &st) == 0 else { return nil }
+        guard lstat(path, &st) == 0 else { return nil }
         return UInt64(st.st_ino)
     }
 
@@ -66,7 +74,7 @@ public struct FFDropStackItem: Equatable, Hashable {
                         isDirectory: isDirectory,
                         referenceURL: referenceURL,
                         inode: inode,
-                        isMissing: missing)
+                        isMissing: missing, id: id, volume: volume)
     }
 
     /// 与 `URL` 互转，便于拖拽来源直接入栈。
@@ -123,6 +131,18 @@ public final class FFDropStackStore {
 
     /// 当前暂存项（按入栈顺序）。
     public private(set) var items: [FFDropStackItem] = []
+    private var busy = false
+    func beginTransfer() -> [FFDropStackItem]? {
+        guard !busy else { return nil }
+        busy = true
+        return items
+    }
+    func finishTransfer(_ snapshot: [FFDropStackItem], result: FFDropStackFlushResult) {
+        busy = false
+        let moved = Set(result.pairs.map(\.src))
+        let ids = Set(snapshot.filter { moved.contains($0.path) }.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+    }
 
     public init(items: [FFDropStackItem] = []) {
         self.items = items
@@ -183,24 +203,24 @@ public final class FFDropStackStore {
             if let reference = item.referenceURL {
                 // `fileReferenceURL` 解析：改名 / 同卷移动后仍能拿到**最新路径**。
                 // 判定标准就是「这个引用现在指向的文件还在不在」。
-                if FileManager.default.fileExists(atPath: reference.path) {
+                if item.matches(reference.path) {
                     newPath = reference.path
                     missing = false
                 }
             }
-            if missing, FileManager.default.fileExists(atPath: item.path) {
+            if missing, item.matches(item.path) {
                 // 引用失效但原路径还在（跨卷移动后 inode 变了但路径碰巧没变）。
                 newPath = item.path
                 missing = false
             }
             // **inode 兜底**：`fileReferenceURL()` 在 tmpfs / 部分网络卷上会退化成纯路径，
             // 此时改名后引用仍指向旧名。这里扫一遍父目录，找 inode 相同的那一项。
-            if missing, let inode = item.inode {
+            if missing, item.inode != nil {
                 let parent = (item.path as NSString).deletingLastPathComponent
                 if let names = try? FileManager.default.contentsOfDirectory(atPath: parent) {
                     for name in names {
                         let candidate = (parent as NSString).appendingPathComponent(name)
-                        if FFDropStackItem.inodeOf(path: candidate) == inode {
+                        if item.matches(candidate) {
                             newPath = candidate
                             missing = false
                             break
@@ -260,7 +280,7 @@ public final class FFDropStackStore {
     @discardableResult
     public func flush(into directory: String,
                       mover: FFDropStackMover,
-                      fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> FFDropStackFlushResult {
+                      fileExists: ((String) -> Bool)? = nil) -> FFDropStackFlushResult {
         var pairs: [(src: String, dst: String)] = []
         var failures: [(path: String, reason: String)] = []
         for item in items {
@@ -270,7 +290,11 @@ public final class FFDropStackStore {
                 failures.append((item.path, "已在目标目录内"))
                 continue
             }
-            if fileExists(dst) {
+            if fileExists == nil && (item.isMissing || !item.matches(item.path)) {
+                failures.append((item.path, "原件已被替换或无法确认，请重新选择"))
+                continue
+            }
+            if fileExists?(dst) ?? FileManager.default.fileExists(atPath: dst) {
                 failures.append((item.path, "目标已存在同名项，未覆盖"))
                 continue
             }

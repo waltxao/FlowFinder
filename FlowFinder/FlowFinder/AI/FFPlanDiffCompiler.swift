@@ -134,9 +134,9 @@ struct FFOrganizePlanDiff: Equatable {
     /// 回落到既有执行器能吃的结构：只取 move 项（copy / rename / mkdir 的执行走后续 Task）。
     func legacyPlan() -> FFOrganizePlan {
         let moves = items.compactMap { item -> FFOrganizeMove? in
-            guard item.operation == .move else { return nil }
+            guard item.operation == .move || item.operation == .rename else { return nil }
             return FFOrganizeMove(sourcePath: item.sourcePath,
-                                  fileName: (item.sourcePath as NSString).lastPathComponent,
+                                  fileName: (item.targetPath as NSString).lastPathComponent,
                                   targetDirectory: (item.targetPath as NSString).deletingLastPathComponent)
         }
         return FFOrganizePlan(moves: moves, conflicts: skipped)

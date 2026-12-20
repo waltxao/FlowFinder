@@ -471,15 +471,39 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
     // MARK: - 打开文件
 
     /// 打开一个文件：决定格式、可编辑性与只读提示。
-    func open(url: URL) {
+    private var version: FFDocumentVersion?
+    private var documentID = UUID()
+    private var saving = false
+
+    func openAsync(url: URL) { load(url: url, background: true) }
+    func open(url: URL) { load(url: url, background: false) }
+
+    private func load(url: URL, background: Bool) {
+        let id = UUID()
+        documentID = id
+        version = nil
+        saving = false
+        stTextView.isEditable = false
+        saveButton.isEnabled = false
         self.url = url
         nameLabel.stringValue = url.lastPathComponent
         nameLabel.toolTip = url.path
         let fmt = FFTextFilePolicy.format(forExtension: url.pathExtension) ?? .plainText
         format = fmt
-        let result = FFTextFilePolicy.load(url: url)
-        loadResult = result
-        setContent(result)
+        if background {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let before = FFDocumentVersion(url)
+                let result = FFTextFilePolicy.load(url: url)
+                DispatchQueue.main.async {
+                    guard self.documentID == id else { return }
+                    self.version = before
+                    self.setContent(result)
+                }
+            }
+        } else {
+            version = FFDocumentVersion(url)
+            setContent(FFTextFilePolicy.load(url: url))
+        }
     }
 
     /// 直接把文本喂进卡片（测试与新建文件用）。
@@ -979,7 +1003,38 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
         }
     }
 
-    @objc private func saveClicked() { _ = saveNow() }
+    @objc private func saveClicked() { saveAsync() }
+
+    func saveAsync(onSaved: (() -> Void)? = nil) {
+        guard !saving else { return }
+        guard let url, !isReadonly, let version else {
+            showError("无法核实原件，不能保存")
+            return
+        }
+        let text = stTextView.text ?? ""
+        let id = documentID
+        saving = true
+        saveButton.isEnabled = false
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try version.save(text, to: url) }
+            DispatchQueue.main.async {
+                guard id == self.documentID else { return }
+                self.saving = false
+                self.saveButton.isEnabled = true
+                switch result {
+                case .success(let next):
+                    self.version = next
+                    guard text == (self.stTextView.text ?? "") else { return }
+                    self.setDirty(false)
+                    self.hideError()
+                    self.onStatus?("已保存 " + url.lastPathComponent)
+                    onSaved?()
+                case .failure(let error):
+                    self.showError(error.localizedDescription)
+                }
+            }
+        }
+    }
 
     /// ⌘S 与「保存」按钮唯一出口：原子写入 + dirty 复位。
     @discardableResult
@@ -990,7 +1045,8 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
             return false
         }
         do {
-            try FFTextFileWriter.saveAtomically(stTextView.text ?? "", to: url)
+            guard !saving, let baseline = version else { showError("无法核实原件"); return false }
+            version = try baseline.save(stTextView.text ?? "", to: url)
             setDirty(false)
             hideError()
             onStatus?("已保存 \(url.lastPathComponent)")
@@ -1063,7 +1119,7 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
             guard let self else { return }
             switch index {
             case 0:
-                if self.saveNow() { onRequestClose() }
+                self.saveAsync(onSaved: onRequestClose)
             case 1:
                 onRequestClose()
             default:

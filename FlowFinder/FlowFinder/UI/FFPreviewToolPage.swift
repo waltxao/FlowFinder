@@ -305,7 +305,7 @@ final class FFPreviewToolPage {
                 card.topAnchor.constraint(equalTo: container.topAnchor),
                 card.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             ])
-            card.open(url: target)
+            card.openAsync(url: target)
             // H06：卡片顶栏的 × 与 Esc 都走这个回调，把卡片从容器摘掉并回到空态。
             card.onRequestClose = { [weak self] in self?.closeEditorCard() }
             editorCard = card

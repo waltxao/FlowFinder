@@ -137,6 +137,7 @@ final class FFQuickOrganizeRouter {
             merged.append(contentsOf: FFLocalDupJunkPlanner.junkEntries(in: directory)
                 .filter { !known.contains($0.path) })
             let diff = FFLocalDupJunkPlanner.plan(directory: directory, entries: merged, fileExists: fileExists)
+            try Task.checkCancellation()
             return (.localRule, try FFPlanDiffCompiler.validate(diff, allowedRoot: directory))
 
         case .smartBatchRename, .invoicesAndScreenshots:
@@ -235,13 +236,20 @@ enum FFLocalDupJunkPlanner {
 
         // 2. 内容重复：按字节哈希分组，同组保留第一份。
         var buckets: [String: [FileEntry]] = [:]
-        for entry in entries where !entry.isDirectory && !junkEntries.contains(where: { $0.path == entry.path }) {
-            // 不看 FileEntry.size（candidates 造出来的条目 size 恒 0），直接问磁盘，空文件才跳过。
-            let attrs = try? FileManager.default.attributesOfItem(atPath: entry.path)
-            let onDiskSize = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
-            guard onDiskSize > 0 else { continue }
-            guard let digest = contentDigest(ofPath: entry.path) else { continue }
-            buckets[digest, default: []].append(entry)
+        var sizes: [UInt64: [FileEntry]] = [:]
+        let ignored = Set(junkEntries.map(\.path))
+        for entry in entries where !entry.isDirectory && !ignored.contains(entry.path) {
+            if Task.isCancelled { break }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: entry.path),
+                  let size = attrs[.size] as? NSNumber, size.uint64Value > 0 else { continue }
+            sizes[size.uint64Value, default: []].append(entry)
+        }
+        for group in sizes.values where group.count > 1 {
+            for entry in group {
+                if Task.isCancelled { break }
+                guard let digest = contentDigest(ofPath: entry.path) else { continue }
+                buckets[digest, default: []].append(entry)
+            }
         }
         let dupDir = (root as NSString).appendingPathComponent(duplicateFolderName)
         for (_, group) in buckets.sorted(by: { $0.key < $1.key }) where group.count > 1 {
@@ -290,6 +298,7 @@ enum FFLocalDupJunkPlanner {
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
+            if Task.isCancelled { return nil }
             let chunk = handle.readData(ofLength: 1 << 20)
             if chunk.isEmpty { break }
             hasher.update(data: chunk)

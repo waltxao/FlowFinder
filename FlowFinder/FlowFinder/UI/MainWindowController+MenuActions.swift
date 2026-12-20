@@ -1136,7 +1136,7 @@ extension MainWindowController: NSMenuItemValidation {
 
     @objc func menuSaveFocusedCard(_ sender: Any?) {
         guard let card = focusedTextEditorCard() else { return }
-        _ = card.saveNow()
+        card.saveAsync()
     }
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -1486,60 +1486,7 @@ extension MainWindowController: NSMenuItemValidation {
             presentOrganizeInfo("请先进入要整理的文件夹。")
             return
         }
-        let entries: [FileEntry]
-        do {
-            entries = try FFOrganizePlanner.candidates(inDirectory: directory)
-        } catch {
-            presentOrganizeInfo("无法读取目录内容：\(error.localizedDescription)", critical: true)
-            return
-        }
-        guard !entries.isEmpty else {
-            presentOrganizeInfo("当前目录没有可整理的文件（子文件夹与隐藏文件不参与）。")
-            return
-        }
-
-        let router = FFQuickOrganizeRouter(thirdParty: FFThirdPartyOrganizeCompiler())
-        let config = FFAISettings.load()
-        let url = URL(fileURLWithPath: directory)
-        Task { @MainActor [weak self, weak viewModel] in
-            guard let self, let viewModel else { return }
-            do {
-                let (engine, diff) = try await router.buildPlan(action: defaultAction,
-                                                                directory: url,
-                                                                entries: entries,
-                                                                aiConfig: config)
-                guard !diff.items.isEmpty || !diff.skipped.isEmpty else {
-                    self.presentOrganizeInfo("没有需要整理的文件。")
-                    return
-                }
-                let preview = FFQuickOrganizePreview.make(action: defaultAction, diff: diff)
-                let sheet = FFQuickOrganizeSheet(directory: directory,
-                                                 action: defaultAction,
-                                                 preview: preview,
-                                                 diff: diff)
-                sheet.replan = { next in
-                    let (_, nextDiff) = try await router.buildPlan(action: next,
-                                                                   directory: url,
-                                                                   entries: entries,
-                                                                   aiConfig: config)
-                    return nextDiff
-                }
-                sheet.onExecute = { [weak viewModel] planDiff, dir in
-                    // 出口是 Plan-Diff；本地规则产出的 move 项走既有执行器（整批一次 ⌘Z）。
-                    viewModel?.performOrganize(plan: planDiff.legacyPlan(), directory: dir)
-                }
-                if let window = self.window { sheet.beginSheetModal(for: window) }
-                FFDebug.log("[ORGANIZE] legacy-entry action=\(defaultAction.rawValue) engine=\(engine.rawValue) items=\(diff.items.count)")
-            } catch let error as FFQuickOrganizeError {
-                self.presentOrganizeInfo(error.localizedMessage, critical: true)
-            } catch let error as FFPlanDiffError {
-                self.presentOrganizeInfo(error.localizedMessage, critical: true)
-            } catch let error as FFThirdPartyAIError {
-                self.presentOrganizeInfo(error.localizedMessage, critical: true)
-            } catch {
-                self.presentOrganizeInfo("生成整理计划失败：\(error.localizedDescription)", critical: true)
-            }
-        }
+        presentQuickOrganize(action: defaultAction, for: viewModel)
     }
 
     // MARK: - v0.8.1 Task 5.2 ·「快捷整理」本地规则优先路由器
@@ -1550,25 +1497,16 @@ extension MainWindowController: NSMenuItemValidation {
         let directory = viewModel.currentPath
         guard SmartFolderActionPolicy.isAllowed(.directoryTool, isSmartFolder: viewModel.isSmartFolder),
               !directory.isEmpty else { return }
-        let entries: [FileEntry]
-        do {
-            entries = try FFOrganizePlanner.candidates(inDirectory: directory)
-        } catch {
-            presentOrganizeInfo("无法读取目录内容：\(error.localizedDescription)", critical: true)
-            return
-        }
-        guard !entries.isEmpty else {
-            presentOrganizeInfo("当前目录没有可整理的文件（子文件夹与隐藏文件不参与）。")
-            return
-        }
-        // 第三方 API 编译器在 Task 5.3 接上：本地 AI 尚无生成模型，仍走 FFUnavailableAICompiler，
-        // 但错误文案会明确说「本地 AI 模型尚未就绪」，不会被当成第三方失败。
         let router = FFQuickOrganizeRouter(thirdParty: FFThirdPartyOrganizeCompiler())
         let config = FFAISettings.load()
         let url = URL(fileURLWithPath: directory)
         Task { @MainActor [weak self, weak viewModel] in
             guard let self, let viewModel else { return }
             do {
+                let entries = try await Task.detached(priority: .userInitiated) {
+                    try FFOrganizePlanner.candidates(inDirectory: directory)
+                }.value
+                guard viewModel.currentPath == directory else { return }
                 let (engine, diff) = try await router.buildPlan(action: action,
                                                                directory: url,
                                                                entries: entries,
@@ -1593,6 +1531,7 @@ extension MainWindowController: NSMenuItemValidation {
                     return nextDiff
                 }
                 sheet.onExecute = { [weak viewModel] planDiff, dir in
+                    guard viewModel?.currentPath == dir else { return }
                     viewModel?.performOrganize(plan: planDiff.legacyPlan(), directory: dir)
                 }
                 if let window = self.window { sheet.beginSheetModal(for: window) }
@@ -1733,18 +1672,19 @@ extension MainWindowController: NSMenuItemValidation {
         guard !destination.isEmpty else { return }
         let mover: FFDropStackMover = { src, dst in
             do {
-                try CoreBridge.shared.moveFile(src: src, dst: dst)
+                try FileManager.default.moveItem(atPath: src, toPath: dst)
                 return nil
             } catch {
                 return error.localizedDescription
             }
         }
 
+        guard let snapshot = stackView.store.beginTransfer() else { return }
         Self.undoRedoQueue.async { [weak self, weak stackView] in
-            guard let stackView else { return }
-            let result = stackView.store.flush(into: destination, mover: mover)
+            let result = FFDropStackStore(items: snapshot).flush(into: destination, mover: mover)
             DispatchQueue.main.async { [weak self, weak stackView] in
                 guard let self, let stackView else { return }
+                stackView.store.finishTransfer(snapshot, result: result)
                 stackView.refresh()
                 self.refreshPane(.left)
                 self.refreshPane(.right)
@@ -1785,9 +1725,15 @@ extension MainWindowController: NSMenuItemValidation {
         guard !stackView.store.isEmpty else { return }
         let destinationDirectory = activePaneViewModel.currentPath
         guard !destinationDirectory.isEmpty else { return }
-        let sources = stackView.store.items.map { $0.path }
+        let snapshot = stackView.store.items
+        let sources = snapshot.map { $0.path }
 
         Self.undoRedoQueue.async { [weak self, weak stackView] in
+            guard snapshot.allSatisfy({ !$0.isMissing && $0.matches($0.path) }) else {
+                DispatchQueue.main.async { self?.showError(error: NSError(domain: "FlowFinder", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "原件已变化，请重新选择"])) }
+                return
+            }
             var target = (destinationDirectory as NSString)
                 .appendingPathComponent(FFArchiveService.suggestedZipName())
             var suffix = 2

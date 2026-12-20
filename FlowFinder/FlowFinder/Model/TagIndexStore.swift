@@ -249,7 +249,10 @@ final class TagIndexStore {
 struct TagMutationSummary: Equatable {
     let changed: Int
     let skippedPaths: [String]
-
+    var failed: [String] = []
+    var temporary = 0
+    var unchanged = 0
+    var hasWarnings: Bool { !failed.isEmpty || temporary > 0 || skippedCount > 0 }
     var skippedCount: Int { skippedPaths.count }
     static let empty = TagMutationSummary(changed: 0, skippedPaths: [])
 }
@@ -258,7 +261,10 @@ struct TagMutationSummary: Equatable {
 enum TagMutationSummaryText {
     /// 「N 个文件已更新 / M 个不可达已跳过」
     static func describe(_ summary: TagMutationSummary) -> String {
-        "\(summary.changed) 个文件已更新 / \(summary.skippedCount) 个不可达已跳过"
+        let base = "\(summary.changed) 个文件已更新 / \(summary.skippedCount) 个不可达已跳过"
+        return summary.failed.isEmpty && summary.temporary == 0 ? base :
+            base + " / 仅本次 " + String(summary.temporary) + " / 失败 " + String(summary.failed.count) + " " +
+            summary.failed.prefix(3).map { ($0 as NSString).lastPathComponent }.joined(separator: "、")
     }
 }
 
@@ -569,20 +575,27 @@ extension TagIndexStore {
         DispatchQueue.global(qos: .userInitiated).async {
             var changed = 0
             var skipped: [String] = []
+            var failures: [String] = []
+            var temporary = 0, unchanged = 0
             for path in paths.sorted() {
                 guard FileManager.default.fileExists(atPath: path) else {
                     skipped.append(path)
                     continue
                 }
-                let existing = TagBridge.shared.getTags(path: path)
-                guard let mutated = applyMutation(to: existing, oldName: oldName,
-                                                  newName: newName, newColor: newColor)
-                else { continue }
-                if TagBridge.shared.setTags(mutated, path: path) { changed += 1 }
+                let outcome = TagService.shared.mutate(path) {
+                    applyMutation(to: $0, oldName: oldName, newName: newName, newColor: newColor)
+                }
+                switch outcome {
+                case .native: changed += 1
+                case .failed: failures.append(path)
+                case .session: temporary += 1
+                case nil: unchanged += 1
+                }
             }
             DispatchQueue.main.async {
                 ffNotify(name: .fileTagsDidChange, object: nil)
-                completion?(TagMutationSummary(changed: changed, skippedPaths: skipped.sorted()))
+                completion?(TagMutationSummary(changed: changed, skippedPaths: skipped.sorted(),
+                                               failed: failures, temporary: temporary, unchanged: unchanged))
             }
         }
     }

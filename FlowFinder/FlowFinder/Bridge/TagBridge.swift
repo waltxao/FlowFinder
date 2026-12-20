@@ -26,18 +26,16 @@ public final class TagBridge {
     }
 
     public func addTag(_ tag: Tag, path: String) -> Bool {
-        setTags(getTags(path: path) + [tag], path: path)
+        TagService.shared.addTag(tag, for: path) != .failed
     }
 
     public func removeTag(_ tagId: String, path: String) -> Bool {
-        var tags = getTags(path: path)
-        tags.removeAll { $0.id == tagId || TagIndexStore.normalize($0.name) == TagIndexStore.normalize(tagId) }
-        return setTags(tags, path: path)
+        TagService.shared.mutate(path) { tags in
+            tags.filter { $0.id != tagId && TagIndexStore.normalize($0.name) != TagIndexStore.normalize(tagId) }
+        } != .failed
     }
 
     public func removeTagByName(_ name: String, path: String) -> Bool {
-        var tags = getTags(path: path)
-        tags.removeAll { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name) }
-        return setTags(tags, path: path)
+        TagService.shared.removeTag(named: name, for: path) != .failed
     }
 }

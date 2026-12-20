@@ -345,13 +345,18 @@ struct FFThirdPartyOrganizeCompiler: FFOrganizeAICompiler {
         let reply = try await client.complete(config: config,
                                               prompt: Self.prompt,
                                               entries: entries)
-        return Self.parse(reply: reply, directory: directory, entries: entries)
+        return try Self.checkedPlan(reply: reply, directory: directory, entries: entries)
     }
 
     /// 容错解析：模型常把 JSON 包在 ```json 围栏里，先把围栏剥掉。
     static func parse(reply: String,
                       directory: URL,
                       entries: [FileEntry]) -> FFOrganizePlanDiff {
+        (try? checkedPlan(reply: reply, directory: directory, entries: entries, strict: false))
+            ?? FFOrganizePlanDiff(engine: .thirdPartyAPI, items: [], skipped: [])
+    }
+
+    static func checkedPlan(reply: String, directory: URL, entries: [FileEntry], strict: Bool = true) throws -> FFOrganizePlanDiff {
         var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}") {
             text = String(text[start...end])
@@ -359,9 +364,11 @@ struct FFThirdPartyOrganizeCompiler: FFOrganizeAICompiler {
         guard let data = text.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let renames = root["renames"] as? [[String: Any]] else {
-            return FFOrganizePlanDiff(engine: .thirdPartyAPI, items: [], skipped: [])
+            throw FFThirdPartyAIError.transport("整理响应格式错误，请重试")
         }
-        let byName = Dictionary(uniqueKeysWithValues: entries.map { ($0.name, $0) })
+        let byName = Dictionary(entries.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var targets = Set<String>()
         var items: [FFPlanOperationItem] = []
         var skipped: [FFOrganizeConflict] = []
         for rename in renames {
@@ -373,13 +380,13 @@ struct FFThirdPartyOrganizeCompiler: FFOrganizeAICompiler {
             guard let entry = byName[from] else { continue }
             // 新名必须是纯文件名，且不含路径穿越；否则记为冲突由用户重试。
             let newName = (rawTo as NSString).lastPathComponent
-            guard !newName.isEmpty, newName != from,
+            guard newName == rawTo, !newName.isEmpty, newName != from,
                   newName != ".", newName != "..",
                   !newName.contains("/"), !newName.contains("\u{0}") else {
                 continue
             }
             let target = (directory.path as NSString).appendingPathComponent(newName)
-            if FileManager.default.fileExists(atPath: target) {
+            if !seen.insert(from).inserted || !targets.insert(target.lowercased()).inserted || FileManager.default.fileExists(atPath: target) {
                 skipped.append(FFOrganizeConflict(fileName: from, targetDirectory: newName))
                 continue
             }
@@ -388,6 +395,12 @@ struct FFThirdPartyOrganizeCompiler: FFOrganizeAICompiler {
                                              sourcePath: entry.path,
                                              targetPath: target,
                                              note: reason))
+        }
+        if !renames.isEmpty && items.isEmpty && skipped.isEmpty {
+            throw FFThirdPartyAIError.transport("整理响应没有可用的改名建议，请重试")
+        }
+        if strict && items.count + skipped.count < renames.count {
+            throw FFThirdPartyAIError.transport("建议部分无效：可用 " + String(items.count) + "，无效 " + String(renames.count - items.count - skipped.count) + "，请重试")
         }
         return FFOrganizePlanDiff(engine: .thirdPartyAPI, items: items, skipped: skipped)
     }

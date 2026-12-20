@@ -812,7 +812,7 @@ final class FFTagManagerViewController: NSViewController {
                     guard let self else { return }
                     var parts: [String] = []
                     if let ruleMessage { parts.append(ruleMessage) }
-                    if summary.skippedCount > 0 {
+                    if summary.hasWarnings {
                         parts.append(TagMutationSummaryText.describe(summary))
                     }
                     guard !parts.isEmpty else { return }
@@ -899,7 +899,7 @@ final class FFTagManagerViewController: NSViewController {
                 // 计数已由确认框算好，删除不再在主线程做同步索引估算。
                 _ = self.coordinator.delete(name: tag.name, affectedFiles: fileCount) { summary in
                     // I8：删除同样汇总不可达跳过数，避免「静默成功」。
-                    guard summary.skippedCount > 0 else { return }
+                    guard summary.hasWarnings else { return }
                     self.presentInfoAlert(title: "删除完成",
                                           message: TagMutationSummaryText.describe(summary))
                 }

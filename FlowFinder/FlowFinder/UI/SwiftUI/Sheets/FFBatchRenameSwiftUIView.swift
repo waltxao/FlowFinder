@@ -83,6 +83,9 @@ struct FFBatchRenameDraft: Equatable {
         func directory(_ entry: FileEntry) -> String {
             (entry.path as NSString).deletingLastPathComponent
         }
+        let groups = Dictionary(grouping: entries.indices) {
+            (directory(entries[$0]) as NSString).appendingPathComponent(names[$0]).lowercased()
+        }
         return entries.indices.map { i in
             let entry = entries[i]
             let newName = names[i]
@@ -91,13 +94,14 @@ struct FFBatchRenameDraft: Equatable {
                 conflict = "新名称为空"
             } else {
                 let dir = directory(entry)
-                let rivals = entries.indices.filter {
-                    $0 != i && names[$0] == newName && directory(entries[$0]) == dir
-                }
-                if !rivals.isEmpty {
-                    let involved = ([i] + rivals).map { entries[$0].name }.sorted()
+                let key = (dir as NSString).appendingPathComponent(newName).lowercased()
+                let rivals = groups[key] ?? []
+                if newName.contains("/") || newName.contains("\0") || [".",".."].contains(newName) {
+                    conflict = "无效文件名"
+                } else if rivals.count > 1 {
+                    let involved = rivals.prefix(4).map { entries[$0].name }.sorted()
                     conflict = "与「" + involved.joined(separator: "」「") + "」改成了同一个名字：" + newName
-                } else if (existingNames[dir] ?? []).contains(newName) {
+                } else if newName != entry.name && (existingNames[dir] ?? []).contains(newName) {
                     conflict = "目录里已有「" + newName + "」"
                 }
             }
