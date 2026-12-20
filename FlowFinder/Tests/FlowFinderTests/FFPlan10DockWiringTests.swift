@@ -135,8 +135,9 @@ final class FFP0CardSafetyTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: a, encoding: .utf8), "disk")
         XCTAssertTrue(host.previewEditor(for: bID) === second)
 
-        // 以同名目录代替文件，确保即使在可写的 CI 主机上，原子保存也会失败。
-        try fm.removeItem(at: b)
+        // 暂时移走原件并以同名目录占位，确保原子保存失败；随后放回同一原件。
+        let originalB = dir.appendingPathComponent("B.txt-original")
+        try fm.moveItem(at: b, to: originalB)
         try fm.createDirectory(at: b, withIntermediateDirectories: false)
         choice = 0
         let target = try XCTUnwrap(host.locateCardSlot(bID))
@@ -149,6 +150,7 @@ final class FFP0CardSafetyTests: XCTestCase {
         XCTAssertFalse(second.errorHiddenForTesting)
         XCTAssertEqual(second.textForTesting, "B.txt-draft")
         try fm.removeItem(at: b)
+        try fm.moveItem(at: originalB, to: b)
         host.closePill(bID.uuidString)
         XCTAssertEqual(prompts.count, 4)
         XCTAssertNil(host.tabSession(for: bID))

@@ -238,7 +238,7 @@ final class FFSidebarDropStackV081Tests: XCTestCase {
                 moved.append((src, dst))
                 return src.hasSuffix("b.txt") ? "模拟权限拒绝" : nil
             },
-            fileExists: { $0 == "/dst/conflict.txt" }   // 目标已存在同名
+            fileExists: { $0 == "/dst/conflict.txt" }, sourceMatches: { _ in true }
         )
 
         XCTAssertEqual(result.pairs.count, 1, "只有 a.txt 真正迁成")
@@ -278,6 +278,59 @@ final class FFSidebarDropStackV081Tests: XCTestCase {
         XCTAssertEqual(calls.map { $0.1 }, ["/src/a.txt", "/src/b.txt"])
         XCTAssertEqual(failures.count, 1)
         XCTAssertEqual(failures.first?.path, "/dst/b.txt")
+    }
+
+    // MARK: - P0 #85：原件被替换后不得迁走同名新文件
+
+    func testReplacedDropSourceIsNotMigrated() throws {
+        let root = URL(fileURLWithPath: "/tmp/ff-drop-\(UUID().uuidString)", isDirectory: true)
+        let src = root.appendingPathComponent("src", isDirectory: true)
+        let dst = root.appendingPathComponent("dst", isDirectory: true)
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = src.appendingPathComponent("test.txt")
+        try Data([1]).write(to: file)
+        let store = FFDropStackStore(items: [FFDropStackItem(path: file.path)])
+        try FileManager.default.removeItem(at: file)
+        try Data([2]).write(to: file)
+
+        XCTAssertTrue(store.resolveItems())
+        XCTAssertEqual(store.items.first?.isMissing, true)
+        var moved = 0
+        let result = store.flush(into: dst.path, mover: { _, _ in moved += 1; return nil })
+        XCTAssertEqual(moved, 0, "不得对同名替换文件调用 mover")
+        XCTAssertTrue(result.pairs.isEmpty)
+        XCTAssertEqual(result.failures.count, 1)
+        XCTAssertEqual(try Data(contentsOf: file), Data([2]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dst.appendingPathComponent("test.txt").path))
+    }
+
+    func testRenamedDropSourceFollowsOriginalInode() throws {
+        let root = URL(fileURLWithPath: "/tmp/ff-drop-\(UUID().uuidString)", isDirectory: true)
+        let src = root.appendingPathComponent("src", isDirectory: true)
+        let dst = root.appendingPathComponent("dst", isDirectory: true)
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = src.appendingPathComponent("test.bin")
+        let renamed = src.appendingPathComponent("renamed.bin")
+        try Data([1]).write(to: file)
+        let store = FFDropStackStore(items: [FFDropStackItem(path: file.path)])
+        try FileManager.default.moveItem(at: file, to: renamed)
+        try Data([2]).write(to: file)
+
+        XCTAssertTrue(store.resolveItems())
+        XCTAssertEqual(store.items.first?.isMissing, false)
+        let result = store.flush(into: dst.path, mover: { srcPath, dstPath in
+            do { try FileManager.default.moveItem(atPath: srcPath, toPath: dstPath); return nil }
+            catch { return error.localizedDescription }
+        })
+        XCTAssertEqual(result.pairs.count, 1)
+        XCTAssertEqual(URL(fileURLWithPath: result.pairs[0].src).resolvingSymlinksInPath().path,
+                       renamed.resolvingSymlinksInPath().path)
+        XCTAssertEqual(try Data(contentsOf: file), Data([2]), "原路径同名新文件必须保留")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: renamed.path))
     }
 
     // MARK: - 4. 窄窗自动折叠阈值

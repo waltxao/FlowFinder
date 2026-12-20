@@ -908,6 +908,42 @@ final class TagSystemTests: XCTestCase {
         XCTAssertEqual(io.removeLegacyCount, 0, "原生读失败时不得删除旧自有 xattr")
     }
 
+    // P0 #92：读标签失败必须拒绝增量写入，恢复后只改目标标签。
+    func testTagMutationFailsClosedWhenReadFailsAndRecovers() {
+        final class FlakyReadIO: TagIO {
+            var native: [Tag] = [Tag(name: "甲", color: "#FF453A"),
+                                 Tag(name: "乙", color: "#30D158")]
+            var failRead = true
+            var writeCount = 0
+            func read(path: String) throws -> [Tag] {
+                if failRead { throw TagIOError.failed(EIO) }
+                return native
+            }
+            func write(_ tags: [Tag], path: String) throws {
+                writeCount += 1
+                native = tags
+            }
+            func legacyTags(path: String) throws -> [Tag]? { nil }
+            func removeLegacy(path: String) {}
+        }
+
+        let io = FlakyReadIO()
+        let service = TagService(io: io, overlay: SessionTagOverlay())
+        let path = "/tmp/flaky-tags.txt"
+        let c = Tag(name: "丙", color: "#FF9F0A")
+        XCTAssertEqual(service.addTag(c, for: path), .failed)
+        XCTAssertEqual(service.removeTag(named: "甲", for: path), .failed)
+        XCTAssertEqual(io.writeCount, 0, "读失败时写调用必须为零")
+        XCTAssertEqual(io.native.map(\.name), ["甲", "乙"], "读失败不得覆盖原有标签")
+
+        io.failRead = false
+        XCTAssertEqual(service.addTag(c, for: path), .native)
+        XCTAssertEqual(io.native.map(\.name), ["甲", "乙", "丙"])
+        XCTAssertEqual(service.removeTag(named: "甲", for: path), .native)
+        XCTAssertEqual(io.native.map(\.name), ["乙", "丙"], "恢复后只移除目标标签")
+        XCTAssertEqual(io.writeCount, 2)
+    }
+
     // MARK: - B3 Task 7：标签 CRUD 与规则联动
 
     /// 合并把来源规则迁到目标标签，删除把该标签的规则一并清掉。

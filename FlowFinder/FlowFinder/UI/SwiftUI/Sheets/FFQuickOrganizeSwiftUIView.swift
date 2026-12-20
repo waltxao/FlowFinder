@@ -245,6 +245,9 @@ final class FFQuickOrganizeSheet: FFGlassSheetHost {
 
     private let directory: String
     private var diff: FFOrganizePlanDiff
+    private var revision = 0
+    private var planning: Task<Void, Never>?
+    private var submitted = false
     private var action: FFQuickOrganizeAction
     private var preview: FFQuickOrganizePreview
     /// Plan 10C-R3 · D1：宿主类型固定为「读盒子的视图」，只在 installContent 建一次。
@@ -312,22 +315,31 @@ final class FFQuickOrganizeSheet: FFGlassSheetHost {
                 set: { [weak self] value in self?.selectedActionState = value }
             ),
             onSelectAction: { [weak self] next in self?.switchAction(to: next) },
-            onCancel: { [weak self] in self?.close() },
+            onCancel: { [weak self] in self?.planning?.cancel(); self?.close() },
             onConfirm: { [weak self] in self?.execute() }
         )
     }
 
     /// 换预设：重跑路由器（本地规则同步返回，语义动作走 AI），拿新计划再刷新。
-    private func switchAction(to next: FFQuickOrganizeAction) {
+    func switchAction(to next: FFQuickOrganizeAction) {
+        guard !submitted else { return }
+        revision += 1
+        let request = revision
+        planning?.cancel()
+        selectedActionState = next
         action = next
+        preview = FFQuickOrganizePreview(action: next, outcome: .local, rows: [], skipped: [])
+        box.content = makeView()
         guard let replan else { return }
-        Task { @MainActor [weak self] in
+        planning = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let newDiff = try await replan(next)
+                guard !Task.isCancelled, request == revision else { return }
                 self.diff = newDiff
                 self.preview = FFQuickOrganizePreview.make(action: next, diff: newDiff)
             } catch {
+                guard !Task.isCancelled, request == revision else { return }
                 self.preview = FFQuickOrganizePreview(
                     action: next,
                     outcome: .aiUnavailable(error.localizedDescription),
@@ -339,8 +351,12 @@ final class FFQuickOrganizeSheet: FFGlassSheetHost {
         }
     }
 
-    private func execute() {
-        guard preview.canExecute else { return }
+    func execute() {
+        guard !submitted, preview.canExecute, preview.action == selectedActionState,
+              preview.action == action else { return }
+        submitted = true
+        revision += 1
+        planning?.cancel()
         let plan = diff
         close()
         onExecute?(plan, directory)

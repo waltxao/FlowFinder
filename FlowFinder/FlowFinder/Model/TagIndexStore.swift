@@ -379,11 +379,13 @@ extension TagIndexStore {
                 let fm = FileManager.default
                 for path in paths {
                     guard fm.fileExists(atPath: path) else { continue }
-                    var tags = TagBridge.shared.getTags(path: path)
-                    guard let index = tags.firstIndex(where: { $0.name == tagName }) else { continue }
-                    guard tags[index].color.lowercased() != newHex.lowercased() else { continue }
-                    tags[index].color = newHex
-                    _ = TagBridge.shared.setTags(tags, path: path)
+                    _ = TagService.shared.mutate(path) { tags in
+                        guard let index = tags.firstIndex(where: { $0.name == tagName }) else { return nil }
+                        guard tags[index].color.lowercased() != newHex.lowercased() else { return nil }
+                        var next = tags
+                        next[index].color = newHex
+                        return next
+                    }
                 }
                 DispatchQueue.main.async {
                     ffNotify(name: .fileTagsDidChange, object: nil)
@@ -574,11 +576,10 @@ extension TagIndexStore {
                     skipped.append(path)
                     continue
                 }
-                let existing = TagBridge.shared.getTags(path: path)
-                guard let mutated = applyMutation(to: existing, oldName: oldName,
-                                                  newName: newName, newColor: newColor)
-                else { continue }
-                if TagBridge.shared.setTags(mutated, path: path) { changed += 1 }
+                let outcome = TagService.shared.mutate(path) {
+                    applyMutation(to: $0, oldName: oldName, newName: newName, newColor: newColor)
+                }
+                if let outcome, outcome != .failed { changed += 1 }
             }
             DispatchQueue.main.async {
                 ffNotify(name: .fileTagsDidChange, object: nil)

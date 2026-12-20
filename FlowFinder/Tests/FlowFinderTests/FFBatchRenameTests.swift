@@ -232,6 +232,49 @@ final class FFBatchRenameTests: XCTestCase {
                        "切到深色后窗口背景应是深色 windowBackgroundColor，实测 \(dark)")
     }
 
+    // MARK: - P0 #60：批量改名撤销不得覆盖后来创建的文件
+
+    @MainActor
+    func testZBatchRenameUndoKeepsNewOriginalAndSkipsFailedItems() throws {
+        let a = try makeFile("undo", "a.txt")
+        let b = try makeFile("undo", "b.txt")
+        let dir = (a.path as NSString).deletingLastPathComponent
+        let renamedA = (dir as NSString).appendingPathComponent("renamed-a.txt")
+        let renamedB = (dir as NSString).appendingPathComponent("renamed-b.txt")
+        try Data("block".utf8).write(to: URL(fileURLWithPath: renamedB))
+
+        let stepA = try XCTUnwrap(BatchRenameWindowController.RenameStep(a.path, renamedA))
+        let stepB = try XCTUnwrap(BatchRenameWindowController.RenameStep(b.path, renamedB))
+        let done = [stepA, stepB].filter { $0.run(backwards: false) }
+        XCTAssertEqual(done.count, 1, "目标已占用的一项不得记入成功历史")
+        XCTAssertEqual(try String(contentsOfFile: renamedA, encoding: .utf8), "x")
+        XCTAssertEqual(try String(contentsOfFile: b.path, encoding: .utf8), "x")
+        XCTAssertEqual(try String(contentsOfFile: renamedB, encoding: .utf8), "block")
+
+        try Data("new".utf8).write(to: URL(fileURLWithPath: a.path))
+        let history = BatchRenameWindowController.History(done)
+        history.steps = history.steps.filter { $0.run(backwards: true) }
+        XCTAssertTrue(history.steps.isEmpty, "撤销被新文件挡住后应移出后续历史")
+        XCTAssertEqual(try String(contentsOfFile: a.path, encoding: .utf8), "new")
+        XCTAssertEqual(try String(contentsOfFile: renamedA, encoding: .utf8), "x")
+        XCTAssertEqual(try String(contentsOfFile: b.path, encoding: .utf8), "x")
+        XCTAssertEqual(try String(contentsOfFile: renamedB, encoding: .utf8), "block")
+    }
+
+    @MainActor
+    func testZBatchRenameRedoRefusesOccupiedOriginalName() throws {
+        let a = try makeFile("redo", "a.txt")
+        let dir = (a.path as NSString).deletingLastPathComponent
+        let renamed = (dir as NSString).appendingPathComponent("b.txt")
+        let step = try XCTUnwrap(BatchRenameWindowController.RenameStep(a.path, renamed))
+        XCTAssertTrue(step.run(backwards: false))
+        XCTAssertTrue(step.run(backwards: true))
+        try Data("taken".utf8).write(to: URL(fileURLWithPath: renamed))
+        XCTAssertFalse(step.run(backwards: false), "重做必须使用不覆盖改名")
+        XCTAssertEqual(try String(contentsOfFile: a.path, encoding: .utf8), "x")
+        XCTAssertEqual(try String(contentsOfFile: renamed, encoding: .utf8), "taken")
+    }
+
     private func paintedBackground(of view: NSView, in name: NSAppearance.Name) -> [Int]? {
         view.window?.appearance = NSAppearance(named: name)
         view.needsDisplay = true

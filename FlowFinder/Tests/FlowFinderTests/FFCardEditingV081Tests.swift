@@ -327,6 +327,45 @@ final class FFCardEditingV081Tests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "abc中文")
     }
 
+    // MARK: - P0 #74：外部修改 / 同名替换后旧编辑卡不得静默覆盖
+
+    func testEditorSaveRefusesExternalChangeAndReplacement() throws {
+        let url = tempDir.appendingPathComponent("external.txt")
+        try "原始".write(to: url, atomically: true, encoding: .utf8)
+        let card = FFTextEditorCardView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        card.open(url: url)
+        card.typeForTesting("我的草稿")
+        try "外部新版本".write(to: url, atomically: false, encoding: .utf8)
+
+        XCTAssertFalse(card.saveForTesting(), "磁盘内容已变化时必须拒绝覆盖")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "外部新版本")
+        XCTAssertTrue(card.hasUnsavedChanges, "冲突后必须保留脏标记")
+        XCTAssertEqual(card.textForTesting, "我的草稿")
+
+        let replaced = tempDir.appendingPathComponent("replaced.txt")
+        try "原件".write(to: replaced, atomically: true, encoding: .utf8)
+        let second = FFTextEditorCardView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        second.open(url: replaced)
+        second.typeForTesting("另一份草稿")
+        try FileManager.default.removeItem(at: replaced)
+        try "同名替换".write(to: replaced, atomically: true, encoding: .utf8)
+        XCTAssertFalse(second.saveForTesting(), "同名新文件即使路径相同也不能覆盖")
+        XCTAssertEqual(try String(contentsOf: replaced, encoding: .utf8), "同名替换")
+        XCTAssertTrue(second.hasUnsavedChanges)
+    }
+
+    func testDocumentVersionUpdatesBaselineAfterOwnSave() throws {
+        let url = tempDir.appendingPathComponent("sequential.txt")
+        try Data("A".utf8).write(to: url)
+        let first = try XCTUnwrap(FFDocumentVersion(url))
+        let second = try first.save("B", to: url)
+        let third = try second.save("C", to: url)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "C")
+        try Data("D".utf8).write(to: url)
+        XCTAssertThrowsError(try third.save("E", to: url))
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "D")
+    }
+
     // MARK: - 设置卡片
 
     func testSettingsCardModesAndAPIBoxVisibility() {

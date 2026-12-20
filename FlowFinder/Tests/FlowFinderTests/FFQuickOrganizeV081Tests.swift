@@ -23,6 +23,8 @@ final class FFAICompilerStub: FFOrganizeAICompiler {
     }
 }
 
+private enum FFOrganizeTestError: Error { case replanFailed }
+
 final class FFQuickOrganizeV081Tests: XCTestCase {
 
     private var root: URL!
@@ -314,5 +316,74 @@ final class FFQuickOrganizeV081Tests: XCTestCase {
                 XCTAssertFalse(action.isLocalRuleOnly)
             }
         }
+    }
+
+    // MARK: - P0 #88：旧整理计划必须立即失效
+
+    @MainActor
+    func testOrganizeSwitchRevokesOldPlanAndIgnoresFailedReplan() async throws {
+        let plan = FFOrganizePlanDiff(items: [
+            FFPlanOperationItem(operation: .move, sourcePath: root.appendingPathComponent("a.txt").path,
+                                targetPath: root.appendingPathComponent("TXTs/a.txt").path)
+        ])
+        let initial = FFQuickOrganizeAction.byFileType
+        let sheet = FFQuickOrganizeSheet(directory: root.path, action: initial,
+                                         preview: FFQuickOrganizePreview.make(action: initial, diff: plan),
+                                         diff: plan)
+        var submitted: [FFOrganizePlanDiff] = []
+        sheet.onExecute = { diff, _ in submitted.append(diff) }
+        sheet.replan = { _ in
+            try await Task.sleep(nanoseconds: 60_000_000)
+            throw FFOrganizeTestError.replanFailed
+        }
+
+        sheet.switchAction(to: .byYearMonth)
+        sheet.execute()
+        XCTAssertTrue(submitted.isEmpty, "等待新计划期间不得执行旧计划")
+        try await Task.sleep(nanoseconds: 120_000_000)
+        sheet.execute()
+        XCTAssertTrue(submitted.isEmpty, "规划失败后旧计划也不得执行")
+
+        sheet.replan = { action in
+            try await Task.sleep(nanoseconds: 60_000_000)
+            return action == .smartBatchRename ? plan : FFOrganizePlanDiff()
+        }
+        sheet.switchAction(to: .smartBatchRename)
+        try await Task.sleep(nanoseconds: 130_000_000)
+        sheet.execute()
+        sheet.execute()
+        XCTAssertEqual(submitted, [plan], "快速连续确认只能提交当前规则的计划一次")
+    }
+
+    @MainActor
+    func testOrganizeOutOfOrderReplanOnlyPublishesLatestRequest() async throws {
+        let oldPlan = FFOrganizePlanDiff(items: [
+            FFPlanOperationItem(operation: .move, sourcePath: root.appendingPathComponent("old.txt").path,
+                                targetPath: root.appendingPathComponent("OLD/old.txt").path)
+        ])
+        let latestPlan = FFOrganizePlanDiff(items: [
+            FFPlanOperationItem(operation: .move, sourcePath: root.appendingPathComponent("new.txt").path,
+                                targetPath: root.appendingPathComponent("NEW/new.txt").path)
+        ])
+        let initial = FFQuickOrganizeAction.byFileType
+        let sheet = FFQuickOrganizeSheet(directory: root.path, action: initial,
+                                         preview: FFQuickOrganizePreview.make(action: initial, diff: oldPlan),
+                                         diff: oldPlan)
+        var submitted: [FFOrganizePlanDiff] = []
+        sheet.onExecute = { diff, _ in submitted.append(diff) }
+        sheet.replan = { action in
+            if action == .byYearMonth {
+                try await Task.sleep(nanoseconds: 220_000_000)
+                return oldPlan
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+            return latestPlan
+        }
+
+        sheet.switchAction(to: .byYearMonth)
+        sheet.switchAction(to: .smartBatchRename)
+        try await Task.sleep(nanoseconds: 320_000_000)
+        sheet.execute()
+        XCTAssertEqual(submitted, [latestPlan], "迟到的旧规则结果不得覆盖最后一次选择")
     }
 }

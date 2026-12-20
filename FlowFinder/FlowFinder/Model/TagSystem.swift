@@ -465,7 +465,7 @@ struct NativeTagIO: TagIO {
 
     func legacyTags(path: String) throws -> [Tag]? {
         guard let data = try readXattr(path: path, name: Self.legacyName) else { return nil }
-        return try? JSONDecoder().decode([Tag].self, from: data)
+        return try JSONDecoder().decode([Tag].self, from: data)
     }
 
     func removeLegacy(path: String) {
@@ -639,6 +639,31 @@ enum TagWriteOutcome: Equatable {
 
 /// 文件标签门面：原生 xattr 单源 + 缓存 + 会话覆盖层 + 旧数据迁移。
 final class TagService {
+    private let locks = (0..<64).map { _ in NSRecursiveLock() }
+    private func lockFor(_ path: String) -> NSRecursiveLock {
+        locks[Int(path.hashValue.magnitude % UInt(locks.count))]
+    }
+
+    /// 可靠读取当前标签后再做增量变更；读失败或损坏时返回 `.failed`，绝不写回空集合。
+    func mutate(_ path: String, transform: ([Tag]) -> [Tag]?) -> TagWriteOutcome? {
+        let lock = lockFor(path)
+        lock.lock(); defer { lock.unlock() }
+        do {
+            let original: [Tag]
+            if let current = overlay.tags(for: path) {
+                original = current
+            } else {
+                let native = try io.read(path: path)
+                let legacy = try io.legacyTags(path: path) ?? []
+                original = NativeTagIO.dedupe(native + legacy)
+            }
+            guard let next = transform(original) else { return nil }
+            return setTags(next, for: path)
+        } catch {
+            return .failed
+        }
+    }
+
     static let shared = TagService()
     private let io: TagIO
     private let overlay: SessionTagOverlay
@@ -682,6 +707,8 @@ final class TagService {
     }
 
     private func loadTags(for path: String) -> [Tag] {
+        let lock = lockFor(path)
+        lock.lock(); defer { lock.unlock() }
         if let session = overlay.tags(for: path) { return session }
         if let cached = cache.object(forKey: path as NSString) as? [Tag] { return cached }
 
@@ -777,6 +804,8 @@ final class TagService {
 
     @discardableResult
     func setTags(_ tags: [Tag], for path: String) -> TagWriteOutcome {
+        let lock = lockFor(path)
+        lock.lock(); defer { lock.unlock() }
         let normalized = NativeTagIO.dedupe(tags)
         do {
             try io.write(normalized, path: path)
@@ -916,18 +945,18 @@ final class TagService {
 
     @discardableResult
     func addTag(_ tag: Tag, for path: String) -> TagWriteOutcome {
-        var tags = tags(for: path)
-        guard !tags.contains(where: { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(tag.name) }) else { return .native }
-        tags.append(tag)
-        return setTags(tags, for: path)
+        mutate(path) { existing in
+            guard !existing.contains(where: { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(tag.name) }) else { return nil }
+            return existing + [tag]
+        } ?? .native
     }
 
     @discardableResult
     func removeTag(named name: String, for path: String) -> TagWriteOutcome {
-        var tags = tags(for: path)
-        guard tags.contains(where: { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name) }) else { return .native }
-        tags.removeAll { TagIndexStore.normalize($0.name) == TagIndexStore.normalize(name) }
-        return setTags(tags, for: path)
+        mutate(path) { existing in
+            let next = existing.filter { TagIndexStore.normalize($0.name) != TagIndexStore.normalize(name) }
+            return next.count == existing.count ? nil : next
+        } ?? .native
     }
 
     func invalidate(path: String) { cache.removeObject(forKey: path as NSString) }
@@ -1005,4 +1034,3 @@ extension TagSyncPromptText {
         return response == .alertSecondButtonReturn ? .ignore : .cancel
     }
 }
-

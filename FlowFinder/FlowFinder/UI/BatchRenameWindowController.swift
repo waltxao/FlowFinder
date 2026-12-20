@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 // E05：内容层已换成 SwiftUI（外壳 / 撤销 / CoreBridge 不动）。
 import SwiftUI
 
@@ -59,6 +60,33 @@ public class BatchRenameWindowController: NSWindowController {
 
     /// 计算后的预览结果（与 files 一一对应）
     private var previewNames: [String] = []
+    private var submitting = false
+    private var originals: [String: RenameStep] = [:]
+
+    /// 每个改名步骤绑定原件身份，并用原子不覆盖改名执行。
+    struct RenameStep {
+        let from: String
+        let to: String
+        let device: dev_t
+        let inode: ino_t
+        init?(_ path: String, _ destination: String) {
+            var st = stat()
+            guard lstat(path, &st) == 0 else { return nil }
+            from = path; to = destination; device = st.st_dev; inode = st.st_ino
+        }
+        func run(backwards: Bool) -> Bool {
+            let src = backwards ? to : from
+            let dst = backwards ? from : to
+            var st = stat()
+            return lstat(src, &st) == 0 && st.st_dev == device && st.st_ino == inode
+                && renamex_np(src, dst, UInt32(RENAME_EXCL)) == 0
+        }
+    }
+    final class History {
+        var steps: [RenameStep]
+        init(_ steps: [RenameStep]) { self.steps = steps }
+    }
+
     /// 每行的冲突原因（与 files 一一对应；nil 表示该行可用）。红字之外必须能说出撞了谁（R4-12）。
     private var conflictReasons: [String?] = []
     /// 每行的扩展名改写提示（与 files 一一对应；nil 表示扩展名不变）。只提示，不拦下执行。
@@ -475,6 +503,7 @@ public class BatchRenameWindowController: NSWindowController {
     // MARK: - Public API
 
     public func showWindow(selectedFiles: [FileEntry], paneViewModel: PaneViewModel?) {
+        guard !submitting else { return }
         let fileCount = selectedFiles.filter { !$0.isDirectory }.count
         let ignoredFolders = selectedFiles.count - fileCount
         self.files = selectedFiles.filter { !$0.isDirectory }
@@ -500,6 +529,8 @@ public class BatchRenameWindowController: NSWindowController {
                                             scope: .window)
             return
         }
+        originals = [:]
+        for file in files { originals[file.path] = RenameStep(file.path, file.path) }
         computeExistingNames()
         updatePreview()
         // E05：内容层换成 SwiftUI 玻璃 Sheet（外壳与撤销链不动）。
@@ -693,27 +724,25 @@ public class BatchRenameWindowController: NSWindowController {
     // MARK: - Perform Rename
 
     @objc private func performRename(_ sender: Any?) {
-        var items: [(String, String)] = []
-        for (i, entry) in files.enumerated() {
-            let newName = previewNames[i]
-            if newName != entry.name && !newName.isEmpty {
-                items.append((entry.path, newName))
-            }
+        guard !submitting else { return }
+        let planned = files.indices.filter {
+            previewNames[$0] != files[$0].name && !previewNames[$0].isEmpty
         }
-
-        guard !items.isEmpty else {
-            close()
+        let items = planned.compactMap { i -> RenameStep? in
+            let entry = files[i]
+            let dst = (directory(of: entry) as NSString).appendingPathComponent(previewNames[i])
+            guard let original = originals[entry.path], let step = RenameStep(entry.path, dst),
+                  original.device == step.device, original.inode == step.inode else { return nil }
+            return step
+        }
+        guard items.count == planned.count else {
+            showError(error: NSError(domain: "FlowFinder", code: 1,
+                  userInfo: [NSLocalizedDescriptionKey: "文件已变更，请重新选择"]))
             return
         }
+        guard !items.isEmpty else { close(); return }
 
-        // 在跳到后台线程前，先收集成功后用于撤销的反向重命名对
-        let reverseItems: [(String, String)] = items.map { (oldPath, newName) -> (String, String) in
-            let dir = (oldPath as NSString).deletingLastPathComponent
-            let newPath = (dir as NSString).appendingPathComponent(newName)
-            let oldName = (oldPath as NSString).lastPathComponent
-            return (newPath, oldName)  // 从新路径 rename 回旧名
-        }
-
+        submitting = true
         renameButton.isEnabled = false
 
         let taskID = "rename-\(UUID().uuidString)"
@@ -723,38 +752,28 @@ public class BatchRenameWindowController: NSWindowController {
                                            state: .running, startedAt: Date(),
                                            locationPath: paneViewModel?.state.path))
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            do {
-                let success = try CoreBridge.shared.batchRename(items: items)
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    var task = FFTaskService.shared.tasks.first(where: { $0.id == taskID })
-                        ?? FFTask(id: taskID, title: "批量重命名", detail: "",
-                                  completedBytes: 0, totalBytes: Int64(items.count),
-                                  state: .running, startedAt: Date())
-                    task.completedBytes = Int64(success)
-                    task.state = success == items.count ? .finished : .failed("部分项目重命名失败")
-                    FFTaskService.shared.upsert(task)
+        let vm = paneViewModel
+        MainWindowController.undoRedoQueue.async { [weak self] in
+            let done = items.filter { $0.run(backwards: false) }
+            let success = done.count
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.submitting = false
+                var task = FFTaskService.shared.tasks.first(where: { $0.id == taskID })
+                    ?? FFTask(id: taskID, title: "批量重命名", detail: "",
+                              completedBytes: 0, totalBytes: Int64(items.count),
+                              state: .running, startedAt: Date())
+                task.completedBytes = Int64(success)
+                task.state = success == items.count ? .finished : .failed("部分项目重命名失败")
+                FFTaskService.shared.upsert(task)
 
-                    // 刷新面板：refresh() 内部异步失效缓存后再重读目录。
-                    self.paneViewModel?.refresh()
-                    self.registerUndoForBatchRename(items: items, reverseItems: reverseItems)
-                    if success < items.count {
-                        // 部分失败：提示用户但仍注册撤销（undo 用 try? 跳过失败项）
-                        self.showPartialFailure(success: success, total: items.count)
-                    } else {
-                        self.close()
-                    }
+                vm?.refresh()
+                if !done.isEmpty, let vm {
+                    self.registerHistory(History(done), vm: vm, backwards: true)
                 }
-            } catch {
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    self.renameButton.isEnabled = true
-                    if var task = FFTaskService.shared.tasks.first(where: { $0.id == taskID }) {
-                        task.state = .failed(error.localizedDescription)
-                        FFTaskService.shared.upsert(task)
-                    }
-                    self.showError(error: error)
+                self.close()
+                if success < items.count {
+                    self.showPartialFailure(success: success, total: items.count)
                 }
             }
         }
@@ -762,74 +781,20 @@ public class BatchRenameWindowController: NSWindowController {
 
     // MARK: - Undo
 
-    private func registerUndoForBatchRename(
-        items: [(String, String)],
-        reverseItems: [(String, String)]
-    ) {
-        guard let vm = paneViewModel, let undoManager = vm.undoManager else { return }
-        let count = items.count
-        let actionName = "批量重命名 \(count) 个项目"
-
-        // 注册撤销：反向 rename（从新路径改回旧名）。undoBatchRename 会同步注册 redo（redoBatchRename），
-        // 而 redoBatchRename 处理器内又会注册反向 undo（= undoBatchRename），
-        // 从而形成无限撤销/重做闭环。
-        undoManager.registerUndo(withTarget: self) { [weak self] ctrl in
-            ctrl.undoBatchRename(items: items, reverseItems: reverseItems, actionName: actionName)
-        }
-        undoManager.setActionName(actionName)
-    }
-
-    /// 撤销"批量重命名"：从新路径改回旧名，并同步注册 redo（redoBatchRename）。
-    /// redoBatchRename 处理器内又会注册反向 undo（= undoBatchRename），从而形成无限撤销/重做闭环：
-    /// 撤销→重做→撤销→重做…可无限进行。文件操作经 undoRedoQueue 串行化，排队在上一操作之后，避免竞态。
-    private func undoBatchRename(items: [(String, String)], reverseItems: [(String, String)], actionName: String) {
-        guard let undoManager = paneViewModel?.undoManager else { return }
-        // 必须先注册 redo 再排队文件操作：registerUndo 在撤销会话内（isUndoing）会路由到 redo 栈，
-        // 而文件操作异步执行，需先建立 redo 栈再排队，否则重做栈可能为空。
-        undoManager.registerUndo(withTarget: self) { [weak self] ctrl in
-            ctrl.redoBatchRename(items: items, reverseItems: reverseItems, actionName: actionName)
-        }
-        undoManager.setActionName(actionName)
-        MainWindowController.undoRedoQueue.async { [weak self] in
-            for (newPath, oldName) in reverseItems {
-                let dir = (newPath as NSString).deletingLastPathComponent
-                let restorePath = (dir as NSString).appendingPathComponent(oldName)
-                try? CoreBridge.shared.renameFile(src: newPath, dst: restorePath)
-            }
-            if let firstNew = reverseItems.first?.0 {
-                let dir = (firstNew as NSString).deletingLastPathComponent
-                try? CoreBridge.shared.invalidateCache(path: dir)
-            }
-            DispatchQueue.main.async {
-                self?.paneViewModel?.refresh()
+    private func registerHistory(_ history: History, vm: PaneViewModel, backwards: Bool) {
+        vm.undoManager?.registerUndo(withTarget: vm) { target in
+            self.registerHistory(history, vm: target, backwards: !backwards)
+            MainWindowController.undoRedoQueue.async {
+                let count = history.steps.count
+                history.steps = history.steps.filter { $0.run(backwards: backwards) }
+                let succeeded = history.steps.count
+                DispatchQueue.main.async {
+                    target.refresh()
+                    if succeeded != count { self.showPartialFailure(success: succeeded, total: count) }
+                }
             }
         }
-    }
-
-    /// 重做"批量重命名"：再次从旧名改到新名（与初始重命名相同）。
-    /// 处理器内同步注册反向 undo（undoBatchRename，路由到 undo 栈，isRedoing == true），
-    /// 从而形成无限撤销/重做闭环。
-    private func redoBatchRename(items: [(String, String)], reverseItems: [(String, String)], actionName: String) {
-        guard let undoManager = paneViewModel?.undoManager else { return }
-        // 先注册反向 undo 再排队文件操作：registerUndo 在重做会话内（isRedoing）路由到 undo 栈。
-        undoManager.registerUndo(withTarget: self) { [weak self] ctrl in
-            ctrl.undoBatchRename(items: items, reverseItems: reverseItems, actionName: actionName)
-        }
-        undoManager.setActionName(actionName)
-        MainWindowController.undoRedoQueue.async { [weak self] in
-            for (oldPath, newName) in items {
-                let dir = (oldPath as NSString).deletingLastPathComponent
-                let newPath = (dir as NSString).appendingPathComponent(newName)
-                try? CoreBridge.shared.renameFile(src: oldPath, dst: newPath)
-            }
-            if let firstOld = items.first?.0 {
-                let dir = (firstOld as NSString).deletingLastPathComponent
-                try? CoreBridge.shared.invalidateCache(path: dir)
-            }
-            DispatchQueue.main.async {
-                self?.paneViewModel?.refresh()
-            }
-        }
+        vm.undoManager?.setActionName("批量重命名")
     }
 
     // MARK: - Helpers

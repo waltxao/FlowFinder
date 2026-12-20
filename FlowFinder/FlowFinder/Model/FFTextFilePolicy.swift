@@ -1,5 +1,56 @@
 import Foundation
 
+/// 文本编辑基线：文件身份与内容版本。保存时先核对，避免覆盖外部新版本。
+struct FFDocumentVersion: Equatable {
+    let volume: dev_t
+    let inode: ino_t
+    let bytes: Data
+
+    init?(_ url: URL) {
+        var st = stat()
+        guard lstat(url.path, &st) == 0, st.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              st.st_size <= Int64(FFTextFilePolicy.maxEditableBytes),
+              let bytes = try? Data(contentsOf: url) else { return nil }
+        volume = st.st_dev
+        inode = st.st_ino
+        self.bytes = bytes
+    }
+
+    static func read(_ url: URL) -> (Self?, FFTextFilePolicy.LoadResult) {
+        guard FFTextFilePolicy.format(forExtension: url.pathExtension) != nil,
+              let snapshot = Self(url) else { return (nil, FFTextFilePolicy.load(url: url)) }
+        if let text = String(data: snapshot.bytes, encoding: .utf8) {
+            return (snapshot, .editable(text: text, byteCount: snapshot.bytes.count))
+        }
+        return (nil, .readonlyPreview(text: FFTextFilePolicy.decode(snapshot.bytes),
+                                      byteCount: snapshot.bytes.count))
+    }
+
+    func save(_ text: String, to url: URL) throws -> Self {
+        let conflict = NSError(domain: "FlowFinder", code: 1, userInfo: [NSLocalizedDescriptionKey:
+            "磁盘版本已变更或不可用。已保留草稿，请复制草稿后重新打开并核对。"])
+        var result: Self?
+        guard text.utf8.count <= FFTextFilePolicy.maxEditableBytes else {
+            throw NSError(domain: "FlowFinder", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "内容超过 2 MiB 编辑上限，请复制草稿到外部编辑器保存。"])
+        }
+        var coordinationError: NSError?
+        var failure: Error?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
+            do {
+                guard self == Self(target) else { throw conflict }
+                try FFTextFileWriter.saveAtomically(text, to: target)
+                guard let next = Self(target), next.bytes == Data(text.utf8) else { throw conflict }
+                result = next
+            } catch { failure = error }
+        }
+        if let failure { throw failure }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw conflict }
+        return result
+    }
+}
+
 /// v0.8.1 Task 4.4 · HTML / JSON / Markdown / TXT 卡片式预览与编辑的纯策略层。
 ///
 /// 纪律（PLAN 模块 D 硬契约）：
@@ -70,6 +121,9 @@ public enum FFTextFilePolicy {
         public var noticeText: String? {
             switch self {
             case let .readonlyPreview(_, bytes):
+                if !FFTextFilePolicy.exceedsEditableLimit(byteCount: bytes) {
+                    return "编码未确认，仅按 Latin-1 只读预览。请在外部编辑器确认编码并另存 UTF-8 副本。"
+                }
                 return "文件较大（\(FFTextFilePolicy.sizeText(bytes))），已以只读片段打开前 512KB"
             case .unsupported:
                 return "这种文件暂不支持在卡片中编辑"
@@ -153,4 +207,3 @@ public enum FFTextFileWriter {
         return data.count
     }
 }
-

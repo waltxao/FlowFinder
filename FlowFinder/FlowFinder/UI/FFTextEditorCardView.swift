@@ -470,14 +470,18 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
 
     // MARK: - 打开文件
 
+    private var version: FFDocumentVersion?
+
     /// 打开一个文件：决定格式、可编辑性与只读提示。
     func open(url: URL) {
+        version = nil
         self.url = url
         nameLabel.stringValue = url.lastPathComponent
         nameLabel.toolTip = url.path
         let fmt = FFTextFilePolicy.format(forExtension: url.pathExtension) ?? .plainText
         format = fmt
-        let result = FFTextFilePolicy.load(url: url)
+        let (baseline, result) = FFDocumentVersion.read(url)
+        version = baseline
         loadResult = result
         setContent(result)
     }
@@ -989,8 +993,12 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
             showError("这份文件是只读打开的，不能保存")
             return false
         }
+        guard let baseline = version else {
+            showError("无法核实原件，不能保存")
+            return false
+        }
         do {
-            try FFTextFileWriter.saveAtomically(stTextView.text ?? "", to: url)
+            version = try baseline.save(stTextView.text ?? "", to: url)
             setDirty(false)
             hideError()
             onStatus?("已保存 \(url.lastPathComponent)")

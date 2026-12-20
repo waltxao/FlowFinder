@@ -1449,6 +1449,7 @@ extension MainWindowController: NSMenuItemValidation {
                 }
                 sheet.onExecute = { [weak viewModel] planDiff, dir in
                     // 出口是 Plan-Diff；本地规则产出的 move 项走既有执行器（整批一次 ⌘Z）。
+                    guard viewModel?.currentPath == dir else { return }
                     viewModel?.performOrganize(plan: planDiff.legacyPlan(), directory: dir)
                 }
                 if let window = self.window { sheet.beginSheetModal(for: window) }
@@ -1508,7 +1509,7 @@ extension MainWindowController: NSMenuItemValidation {
                                                  preview: preview,
                                                  diff: diff)
                 sheet.replan = { [weak self] next in
-                    guard self != nil else { return diff }
+                    guard self != nil else { return FFOrganizePlanDiff() }
                     let (_, nextDiff) = try await router.buildPlan(action: next,
                                                                    directory: url,
                                                                    entries: entries,
@@ -1516,6 +1517,7 @@ extension MainWindowController: NSMenuItemValidation {
                     return nextDiff
                 }
                 sheet.onExecute = { [weak viewModel] planDiff, dir in
+                    guard viewModel?.currentPath == dir else { return }
                     viewModel?.performOrganize(plan: planDiff.legacyPlan(), directory: dir)
                 }
                 if let window = self.window { sheet.beginSheetModal(for: window) }
@@ -1656,7 +1658,7 @@ extension MainWindowController: NSMenuItemValidation {
         guard !destination.isEmpty else { return }
         let mover: FFDropStackMover = { src, dst in
             do {
-                try CoreBridge.shared.moveFile(src: src, dst: dst)
+                try FileManager.default.moveItem(atPath: src, toPath: dst)
                 return nil
             } catch {
                 return error.localizedDescription
@@ -1708,9 +1710,17 @@ extension MainWindowController: NSMenuItemValidation {
         guard !stackView.store.isEmpty else { return }
         let destinationDirectory = activePaneViewModel.currentPath
         guard !destinationDirectory.isEmpty else { return }
-        let sources = stackView.store.items.map { $0.path }
+        let snapshot = stackView.store.items
+        let sources = snapshot.map { $0.path }
 
-        Self.undoRedoQueue.async { [weak self, weak stackView] in
+        Self.undoRedoQueue.async { [weak self] in
+            guard snapshot.allSatisfy({ !$0.isMissing && $0.matches($0.path) }) else {
+                DispatchQueue.main.async {
+                    self?.showError(error: NSError(domain: "FlowFinder", code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "原件已变化，请重新选择"]))
+                }
+                return
+            }
             var target = (destinationDirectory as NSString)
                 .appendingPathComponent(FFArchiveService.suggestedZipName())
             var suffix = 2
