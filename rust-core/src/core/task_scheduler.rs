@@ -253,7 +253,16 @@ impl TaskScheduler {
         if let Some(task_arc) = tasks.get(&id) {
             let mut task = task_arc.lock();
             if task.status == TaskStatus::Pending || task.status == TaskStatus::Running {
+                let pending = task.status == TaskStatus::Pending;
                 task.status = TaskStatus::Cancelled;
+                task.completed_at = Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs());
+                if pending {
+                    let snapshot = task.clone();
+                    drop(task);
+                    drop(tasks);
+                    self.inner.queue.lock().retain(|&queued| queued != id);
+                    self.move_to_history(&snapshot);
+                }
                 return true;
             }
         }
@@ -275,6 +284,7 @@ impl TaskScheduler {
     }
 
     fn process_queue(&self) {
+        let mut queue = self.inner.queue.lock();
         let max = *self.inner.max_concurrent.lock();
         let active = self.inner.active_count.load(Ordering::SeqCst);
         
@@ -282,7 +292,6 @@ impl TaskScheduler {
             return;
         }
 
-        let mut queue = self.inner.queue.lock();
         while let Some(id) = queue.pop_front() {
             let tasks = self.inner.tasks.lock();
             if let Some(task_arc) = tasks.get(&id) {
@@ -298,9 +307,8 @@ impl TaskScheduler {
                     );
                     drop(task);
                     drop(tasks);
-                    drop(queue);
-
                     self.inner.active_count.fetch_add(1, Ordering::SeqCst);
+                    drop(queue);
 
                     // Spawn a worker that operates on *this* scheduler
                     // instance (a clone of the handle), so its history and
@@ -315,17 +323,31 @@ impl TaskScheduler {
                     // 确保即使任务执行过程中 panic，active_count 也一定递减
                     // 且 process_queue 被调用，避免计数器泄漏导致调度器卡死。
                     let self_clone = self.clone();
-                    thread::spawn(move || {
-                        let _ = catch_unwind(AssertUnwindSafe(|| {
-                            self_clone.execute_task(task_clone);
-                        }));
+                    let failed = task_clone.clone();
+                    if thread::Builder::new().spawn(move || {
+                        let worker = task_clone.clone();
+                        if catch_unwind(AssertUnwindSafe(|| self_clone.execute_task(worker))).is_err() {
+                            self_clone.fail_worker(&task_clone);
+                        }
                         self_clone.inner.active_count.fetch_sub(1, Ordering::SeqCst);
                         self_clone.process_queue();
-                    });
+                    }).is_err() {
+                        self.fail_worker(&failed);
+                        self.inner.active_count.fetch_sub(1, Ordering::SeqCst);
+                        self.process_queue();
+                    }
                     return;
                 }
             }
         }
+    }
+
+    fn fail_worker(&self, handle: &Arc<Mutex<Task>>) {
+        let mut task = handle.lock();
+        if task.status == TaskStatus::Running { task.status = TaskStatus::Failed; }
+        let snapshot = task.clone();
+        drop(task);
+        self.move_to_history(&snapshot);
     }
 
     fn execute_task(&self, task_arc: Arc<Mutex<Task>>) {
@@ -357,6 +379,12 @@ impl TaskScheduler {
         }
 
         let mut task = task_arc.lock();
+        if task.status == TaskStatus::Cancelled {
+            let snapshot = task.clone();
+            drop(task);
+            self.move_to_history(&snapshot);
+            return;
+        }
         task.progress = 1.0;
         task.status = TaskStatus::Completed;
         task.completed_at = Some(
@@ -551,6 +579,18 @@ mod tests {
         
         let tasks = scheduler.list_tasks();
         assert!(!tasks.is_empty());
+    }
+
+    #[test]
+    fn pending_cancel_is_archived_once() {
+        let s = TaskScheduler::new();
+        *s.inner.max_concurrent.lock() = 0;
+        let id = s.submit(TaskType::Scan, TaskPriority::Normal, HashMap::new());
+        assert!(s.cancel(id));
+        assert!(!s.cancel(id));
+        assert!(s.list_tasks().is_empty());
+        assert!(s.inner.queue.lock().is_empty());
+        assert_eq!(s.get_history().len(), 1);
     }
 
     #[test]

@@ -23,7 +23,7 @@ enum FFSyncStatus: String, Equatable {
         case .rightOnly: return "仅右侧"
         case .leftNewer: return "左侧较新"
         case .rightNewer: return "右侧较新"
-        case .sizeOrTypeMismatch: return "大小或类型不同"
+        case .sizeOrTypeMismatch: return "内容或类型不同"
         case .identical: return "一致"
         }
     }
@@ -210,6 +210,12 @@ enum FFFolderSyncService {
         let fm = FileManager.default
         let leftRoot = URL(fileURLWithPath: left, isDirectory: true)
         let rightRoot = URL(fileURLWithPath: right, isDirectory: true)
+        let a = leftRoot.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let b = rightRoot.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        guard !a.starts(with: b), !b.starts(with: a) else {
+            result.failures.append((path: right, message: "同步目录不得相同或嵌套"))
+            return result
+        }
 
         func copy(from srcRoot: URL, to dstRoot: URL, entry: FFSyncDiffEntry) {
             let src = srcRoot.appendingPathComponent(entry.relativePath)
@@ -225,7 +231,14 @@ enum FFFolderSyncService {
                     result.skipped += 1
                     return
                 }
-                try fm.copyItem(at: src, to: dst)
+                if entry.isDirectory {
+                    guard try src.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                        throw CocoaError(.fileReadNoSuchFile)
+                    }
+                    try fm.createDirectory(at: dst, withIntermediateDirectories: false)
+                } else {
+                    try fm.copyItem(at: src, to: dst)
+                }
                 result.applied += 1
             } catch {
                 result.failures.append((path: entry.relativePath,
@@ -233,11 +246,7 @@ enum FFFolderSyncService {
             }
         }
 
-        for entry in actionableEntries(diff) {
-            if entry.isDirectory {
-                // 目录本身不复制；其中每个文件会各自以 leftOnly / rightOnly 出现。
-                continue
-            }
+        for entry in actionableEntries(diff).sorted(by: { $0.relativePath < $1.relativePath }) {
             switch entry.status {
             case .leftOnly:
                 if direction.includesLeftToRight {

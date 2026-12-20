@@ -217,7 +217,8 @@ public enum FFContentExtractor {
         let fileSize = (attributes?[.size] as? NSNumber)?.intValue ?? data.count
         let truncated = fileSize > maxSourceBytes
 
-        if data.prefix(sniffBytes).contains(0) {
+        let utf16 = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
+        if utf16 ? !data.count.isMultiple(of: 2) : data.prefix(sniffBytes).contains(0) {
             return .failure(.binaryContent)
         }
         let kind = FFContentExtractor.kind(forExtension: url.pathExtension)

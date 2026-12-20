@@ -89,32 +89,14 @@ fn collect(root: &Path) -> Result<BTreeMap<String, (u64, u64, bool)>, String> {
     }
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if dir == root => return Err(format!("读取失败 {}: {}", dir.display(), e)),
-            Err(e) => {
-                // 子目录不可读：记录警告并跳过该子树，不中止整次比对。
-                log::warn!("folder_sync: 跳过不可读目录 {}: {}", dir.display(), e);
-                continue;
-            }
-        };
+        let entries = fs::read_dir(&dir)
+            .map_err(|e| format!("扫描不完整，无法读取 {}: {}", dir.display(), e))?;
         for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(e) => {
-                    log::warn!("folder_sync: 跳过无法读取的条目 (dir={}): {}", dir.display(), e);
-                    continue;
-                }
-            };
+            let entry = entry.map_err(|e| format!("扫描不完整，目录项 {}: {}", dir.display(), e))?;
             let path = entry.path();
             // P0-3：用 symlink_metadata（lstat）读取条目自身，软链不再被 `entry.metadata()` 穿透成目录。
-            let meta = match fs::symlink_metadata(&path) {
-                Ok(meta) => meta,
-                Err(e) => {
-                    log::warn!("folder_sync: 跳过无法读取元数据的条目 {}: {}", path.display(), e);
-                    continue;
-                }
-            };
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("扫描不完整，元数据 {}: {}", path.display(), e))?;
             let file_type = meta.file_type();
             if file_type.is_symlink() {
                 // 断链（目标无法解析）→ 记录警告并跳过，不中断整次 collect()。
@@ -142,8 +124,35 @@ fn collect(root: &Path) -> Result<BTreeMap<String, (u64, u64, bool)>, String> {
     Ok(out)
 }
 
+fn same_contents(a: &Path, b: &Path, len: u64) -> std::io::Result<bool> {
+    use std::io::Read;
+    let ma = fs::symlink_metadata(a)?;
+    let mb = fs::symlink_metadata(b)?;
+    if ma.is_symlink() && mb.is_symlink() {
+        return Ok(fs::read_link(a)? == fs::read_link(b)?);
+    }
+    if !ma.is_file() || !mb.is_file() { return Ok(false); }
+    let mut a = fs::File::open(a)?;
+    let mut b = fs::File::open(b)?;
+    let (mut x, mut y) = ([0; 16384], [0; 16384]);
+    let mut left = len;
+    while left > 0 {
+        let n = left.min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] { return Ok(false); }
+        left -= n as u64;
+    }
+    Ok(a.read(&mut x)? == 0 && b.read(&mut y)? == 0)
+}
+
 /// 比对两个目录树，返回按路径排序的差异列表（含 Identical 项，便于 UI 显示总览）。
 pub fn compare(left: &Path, right: &Path) -> Result<Vec<SyncDiffEntry>, String> {
+    let lhs = fs::canonicalize(left).map_err(|e| e.to_string())?;
+    let rhs = fs::canonicalize(right).map_err(|e| e.to_string())?;
+    if lhs.starts_with(&rhs) || rhs.starts_with(&lhs) {
+        return Err("同步目录不得相同或相互嵌套".into());
+    }
     let l = collect(left)?;
     let r = collect(right)?;
     let mut keys: Vec<&String> = l.keys().chain(r.keys()).collect();
@@ -164,7 +173,12 @@ pub fn compare(left: &Path, right: &Path) -> Result<Vec<SyncDiffEntry>, String> 
                 } else {
                     let diff = lm.abs_diff(rm);
                     if diff <= MTIME_TOLERANCE_SECS {
+                    if same_contents(&left.join(key), &right.join(key), ls)
+                        .map_err(|e| format!("无法核对内容 {}: {}", key, e))? {
                         SyncStatus::Identical
+                    } else {
+                        SyncStatus::SizeOrTypeMismatch
+                    }
                     } else if lm > rm {
                         SyncStatus::LeftNewer
                     } else {
@@ -268,6 +282,17 @@ mod tests {
         assert_eq!(a.status, SyncStatus::LeftOnly);
         let b = entries.iter().find(|e| e.relative_path == "b.txt").unwrap();
         assert_eq!(b.status, SyncStatus::RightOnly);
+    }
+
+    #[test]
+    fn equal_lengths_and_nested_roots_are_not_safe_matches() {
+        let l = tempfile::tempdir().unwrap();
+        let r = tempfile::tempdir().unwrap();
+        write(&l.path().join("same.txt"), "abc");
+        write(&r.path().join("same.txt"), "xyz");
+        assert_ne!(compare(l.path(), r.path()).unwrap()[0].status, SyncStatus::Identical);
+        fs::create_dir(l.path().join("sub")).unwrap();
+        assert!(compare(l.path(), &l.path().join("sub")).is_err());
     }
 
     #[test]

@@ -288,7 +288,6 @@ pub fn run_build(
         st.paused = false;
         st.processed = 0;
         st.total_candidates = 0;
-        st.root_path = Some(root.to_string());
     }
 
     let result = match mode {
@@ -928,7 +927,13 @@ fn incremental(
     cancel: &AtomicBool,
     pause: &AtomicBool,
 ) -> Result<BuildResult, ContentIndexError> {
-    let dirty: Vec<String> = DIRTY.lock().drain().collect();
+    ensure_root_dir(root)?;
+    let saved_root = read_meta(&open_configured(db_path)?, "root_path")?;
+    if saved_root.as_deref().is_some_and(|previous| previous != root) {
+        return rebuild(db_path, root, cancel, pause);
+    }
+    let dirty: Vec<String> = DIRTY.lock().drain()
+        .filter(|path| Path::new(path).starts_with(root)).collect();
 
     match prior {
         Status::Cancelled => {
@@ -1012,7 +1017,7 @@ fn index_tree(
             return Ok(BuildResult::Cancelled);
         }
 
-        if let Some(op) = prepare_doc(conn, &cand.path, cand.mtime, cand.size)? {
+        if let Some(op) = prepare_doc(conn, &cand.path, cand.mtime, cand.size, false)? {
             batch.push(op);
         }
         processed += 1;
@@ -1066,7 +1071,7 @@ fn process_dirty(
                 let mtime = mtime_secs(&m);
                 let size = m.len();
                 if size <= MAX_FILE_SIZE && is_indexable_path(path) {
-                    if let Some(op) = prepare_doc(conn, path, mtime, size)? {
+                    if let Some(op) = prepare_doc(conn, path, mtime, size, true)? {
                         ops.push(op);
                     }
                 } else if let Some((id, body)) = existing_doc(conn, path)? {
@@ -1119,6 +1124,7 @@ fn prepare_doc(
     path: &str,
     mtime: i64,
     size: u64,
+    force: bool,
 ) -> Result<Option<DocOp>, ContentIndexError> {
     let existing = conn
         .query_row(
@@ -1136,7 +1142,7 @@ fn prepare_doc(
         .optional()?;
 
     match existing {
-        Some((id, dm, ds, body)) if dm == mtime && ds == size as i64 => {
+        Some((id, dm, ds, body)) if !force && dm == mtime && ds == size as i64 => {
             // Up-to-date text, but an index built by schema v1 has no vectors
             // for this document. Re-emit it so the vector arm gets populated
             // without forcing a full rebuild on upgrade (§9 additive migration).
@@ -1374,7 +1380,9 @@ fn read_body(path: &str, size: u64) -> Option<String> {
     }
     let bytes = std::fs::read(path).ok()?;
     let sniff_len = bytes.len().min(SNIFF_LEN);
-    if bytes[..sniff_len].contains(&0u8) {
+    let utf16 = bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
+    if utf16 && bytes.len() % 2 != 0 { return None; }
+    if !utf16 && bytes[..sniff_len].contains(&0u8) {
         return None;
     }
     Some(decode_text(&bytes))
