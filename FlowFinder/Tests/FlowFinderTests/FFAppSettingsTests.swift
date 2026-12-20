@@ -238,7 +238,7 @@ final class FFAppSettingsTests: XCTestCase {
         XCTAssertEqual(parsed.password, "p@ss:word/密")
         XCTAssertEqual(parsed.host, "server.local")
         XCTAssertEqual(parsed.share, "Team Docs")
-        XCTAssertEqual(parsed.credentialAccount, "alice@server.local/Team Docs")
+        XCTAssertEqual(parsed.credentialAccount, "v2:" + parsed.sanitizedURL)
         let expectedSanitized = FFSMBURL.build(server: "server.local", port: "445", share: "Team Docs",
                                                user: "alice", password: "", domain: "WORKGROUP")?.absoluteString
         XCTAssertEqual(parsed.sanitizedURL, expectedSanitized)
@@ -276,14 +276,14 @@ final class FFAppSettingsTests: XCTestCase {
         }
         XCTAssertFalse(json.contains("TopSecret123"), "UserDefaults 序列化输出不得包含明文密码")
         XCTAssertFalse(json.contains("password"), "持久化结构不得包含密码字段")
-        XCTAssertEqual(fake.saved["alice@nas.local/Team"], "TopSecret123", "密码应存入独立凭据存储")
+        XCTAssertEqual(fake.saved["v2:" + stored[0].url], "TopSecret123", "密码应存入独立凭据存储")
 
         // 只在真正挂载时临时取回密码并拼进本次挂载 URL
         XCTAssertEqual(FFSMBConnectionStore.mountURLString(for: stored[0], credentials: fake), rawURL)
 
         // 移除保存的连接时同步清理钥匙串条目
         FFSMBConnectionStore.remove(url: stored[0].url, defaults: defaults, credentials: fake)
-        XCTAssertNil(fake.saved["alice@nas.local/Team"])
+        XCTAssertNil(fake.saved["v2:" + stored[0].url])
         XCTAssertTrue(FFSMBConnectionStore.load(defaults: defaults, credentials: fake).isEmpty)
     }
 
@@ -299,7 +299,7 @@ final class FFAppSettingsTests: XCTestCase {
         XCTAssertEqual(loaded.count, 1)
         XCTAssertEqual(loaded[0].url, "smb://WORKGROUP;alice@nas.local:445/Team")
         XCTAssertEqual(loaded[0].mountPoint, "/Volumes/Team")
-        XCTAssertEqual(fake.saved["alice@nas.local/Team"], "LegacySecret", "遗留明文密码应迁移进钥匙串")
+        XCTAssertEqual(fake.saved["v2:" + loaded[0].url], "LegacySecret", "遗留明文密码应迁移进钥匙串")
 
         guard let afterData = defaults.data(forKey: FFSMBConnectionStore.storageKey),
               let afterJSON = String(data: afterData, encoding: .utf8) else {

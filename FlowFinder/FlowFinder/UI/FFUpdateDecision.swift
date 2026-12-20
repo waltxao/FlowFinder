@@ -19,23 +19,24 @@ enum FFUpdateDecision {
                          localBuild: String,
                          releaseText: String,
                          releaseTag: String) -> FFUpdateVerdict {
-        let haystack = releaseText + " " + releaseTag
-
-        if let best = stamps(in: haystack).max(by: { $0.build < $1.build }) {
-            let local = Int(localBuild) ?? 0
-            return best.build > local
-                ? .updateAvailable(remoteVersion: best.display)
-                : .upToDate
+        let title = String(releaseText.prefix { !$0.isNewline })
+        let tag = releaseTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let version = tag.isEmpty ? title : tag
+        guard version.range(of: #"^(?:FlowFinder\s+)?[vV]?\d+\.\d+\.\d+"#, options: .regularExpression) != nil else { return .unknown }
+        let remote = semver(version)
+        let local = semver(localMarketing)
+        if isNewer(local, than: remote) { return .upToDate }
+        let base = "\(remote.major).\(remote.minor).\(remote.patch)"
+        let stamp = [tag, title].compactMap { value -> Stamp? in
+            guard let first = stamps(in: value).first, first.display.hasPrefix(base + "-"),
+                  ["", "v", "V", "FlowFinder ", "FlowFinder v"].contains(String(value.prefix(while: { !$0.isNumber })))
+            else { return nil }
+            return first
+        }.first
+        if isNewer(remote, than: local) || (stamp?.build ?? 0) > (Int(localBuild) ?? 0) {
+            return .updateAvailable(remoteVersion: stamp?.display ?? base)
         }
-
-        if let remote = highestSemver(in: haystack),
-           isNewer(remote, than: semver(localMarketing)) {
-            return .updateAvailable(remoteVersion: "\(remote.major).\(remote.minor).\(remote.patch)")
-        }
-        if highestSemver(in: haystack) != nil {
-            return .upToDate
-        }
-        return .unknown
+        return .upToDate
     }
 
     // MARK: - 解析

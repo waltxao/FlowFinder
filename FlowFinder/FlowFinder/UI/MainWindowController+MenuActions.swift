@@ -1345,10 +1345,13 @@ extension MainWindowController: NSMenuItemValidation {
                         // 批次 1 B1-08：勾选「下次自动连接」的连接写入持久列表
                         // （持久重连链目前只覆盖 SMB，其余协议按需连接。）
                         if result.autoConnect, result.`protocol` == .smb {
-                            FFSMBConnectionStore.save(FFSavedSMBConnection(
+                            if !FFSMBConnectionStore.save(FFSavedSMBConnection(
                                 url: url.absoluteString,
                                 mountPoint: nil,
-                                volumeName: (mountedPath as NSString).lastPathComponent))
+                                volumeName: (mountedPath as NSString).lastPathComponent)) {
+                                FFGlassToast.show(kind: .warning, title: "已连接，未保存自动连接",
+                                                  message: "请检查钥匙串后重试。", scope: .window)
+                            }
                         }
                     case .failure(let error):
                         FFGlassToast.show(kind: .error,
@@ -1587,8 +1590,8 @@ extension MainWindowController: NSMenuItemValidation {
                 self.rightPaneViewModel.refresh()
                 // 授权成功是「好消息」，弹模态会让用户以为自己还要做什么。
                 FFGlassToast.show(kind: .success,
-                                                title: "文件访问权限已就绪",
-                                                message: "桌面、文稿、下载与外置磁盘均可访问。",
+                                                title: report.checked.isEmpty ? "没有可检查的位置" : "已检查的位置可读",
+                                                message: report.checked.joined(separator: "、") + "（未逐卷检查外置磁盘）",
                                                 scope: .window)
             }
         }

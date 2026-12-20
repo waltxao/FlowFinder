@@ -57,10 +57,10 @@ public final class ThumbnailManager {
     private let maxDiskCacheBytes: Int64 = 100 * 1024 * 1024  // 100 MB
 
     /// 活跃请求（用于取消）。请求完成后必须移除，否则会泄漏 QLThumbnailGenerator.Request 对象。
-    private var activeRequests: [String: QLThumbnailGenerator.Request] = [:]
+    private var activeRequests: [Int: QLThumbnailGenerator.Request] = [:]
     /// K02②：每个在飞请求的票根。cancelGeneration 把票根作废后，迟到的回调
     /// 发现票根失配就直接丢弃 —— 快速滑动胶片条时旧图不会盖住新图，也不写缓存。
-    private var requestTokens: [String: Int] = [:]
+    private var requestTokens: [Int: (path: String, owner: ObjectIdentifier?)] = [:]
     private var nextRequestToken: Int = 0
     private let lock = NSLock()
 
@@ -90,22 +90,14 @@ public final class ThumbnailManager {
     public func generateThumbnail(
         path: String,
         size: CGSize = CGSize(width: 64, height: 64),
+        owner: AnyObject? = nil,
         completion: @escaping (NSImage?) -> Void
     ) {
-        let cacheKey = cacheKey(for: path, size: size)
-
-        // 1. 查内存缓存（命中才同步返回，避免主线程 I/O）
-        if let cached = memoryCache.object(forKey: cacheKey) {
-            completion(cached)
-            return
-        }
-
-        // K02②：登记票根。cancelGeneration(for:) 作废它之后，本请求后续所有
-        // 落库与回调都会在 isCurrentToken 处被丢弃。
+        if let owner { cancelGeneration(for: path, owner: owner) }
         lock.lock()
         nextRequestToken += 1
         let token = nextRequestToken
-        requestTokens[path] = token
+        requestTokens[token] = (path, owner.map(ObjectIdentifier.init))
         lock.unlock()
 
         // 2. 磁盘缓存 / 3. 生成 全部放到后台队列，主线程回调
@@ -115,12 +107,26 @@ public final class ThumbnailManager {
                 return
             }
             guard self.isCurrentToken(token, for: path) else { return }
+            let cacheKey = self.cacheKey(for: path, size: size)
+            let deliver: (NSImage?) -> Void = { image in
+                DispatchQueue.main.async {
+                    self.lock.lock()
+                    self.activeRequests.removeValue(forKey: token)
+                    let pending = self.requestTokens.removeValue(forKey: token)
+                    self.lock.unlock()
+                    if pending != nil { completion(image) }
+                }
+            }
+            if let image = self.memoryCache.object(forKey: cacheKey) {
+                deliver(image)
+                return
+            }
 
             // 2. 查磁盘缓存（后台线程）
             if let diskImage = self.loadFromDiskCache(cacheKey: cacheKey as String) {
-                guard self.isCurrentToken(token, for: path) else { return }
+                guard self.cacheKey(for: path, size: size) == cacheKey else { deliver(nil); return }
                 self.storeInMemoryCache(diskImage, forKey: cacheKey)
-                DispatchQueue.main.async { completion(diskImage) }
+                deliver(diskImage)
                 return
             }
 
@@ -143,9 +149,9 @@ public final class ThumbnailManager {
             // 留在表里，hasActiveGeneration 恒为 true（真机上表现为关窗/换图后仍有
             // 在飞 QL 请求，单跑不复现、全量跑必现）。票根失配就既不登记也不发请求。
             self.lock.lock()
-            let stillCurrentAtRegistration = (self.requestTokens[path] == token)
+            let stillCurrentAtRegistration = self.requestTokens[token] != nil
             if stillCurrentAtRegistration {
-                self.activeRequests[path] = reqRef
+                self.activeRequests[token] = reqRef
             }
             self.lock.unlock()
             guard stillCurrentAtRegistration else { return }
@@ -153,23 +159,16 @@ public final class ThumbnailManager {
             self.generator.generateBestRepresentation(for: request) { [weak self] thumbnail, error in
                 guard let self = self else { return }
                 // 请求完成（无论成功/失败）都必须从 activeRequests 移除，避免泄漏 Request 对象。
-                self.lock.lock()
-                self.activeRequests.removeValue(forKey: path)
-                let stillCurrent = (self.requestTokens[path] == token)
-                if stillCurrent { self.requestTokens.removeValue(forKey: path) }
-                self.lock.unlock()
-
-                // K02②：票根已作废（用户滑走了 / 换了图）→ 丢弃结果，不写缓存也不回调。
-                guard stillCurrent else { return }
+                guard self.isCurrentToken(token, for: path) else { return }
 
                 if let error = error {
                     FFLog.error("[Thumb] 生成失败: \(path) - \(error.localizedDescription)", log: FFLog.thumbnail)
-                    DispatchQueue.main.async { completion(nil) }
+                    deliver(nil)
                     return
                 }
 
                 guard let thumbnail = thumbnail else {
-                    DispatchQueue.main.async { completion(nil) }
+                    deliver(nil)
                     return
                 }
 
@@ -193,10 +192,11 @@ public final class ThumbnailManager {
                 FFLog.debug("[Thumb] 生成成功: \(path) \(Int(pixelW))x\(Int(pixelH)) point=\(image.size)", log: FFLog.thumbnail)
 
                 // 写入缓存（按像素字节计价，受 totalCostLimit 约束）
+                guard self.cacheKey(for: path, size: size) == cacheKey else { deliver(nil); return }
                 self.storeInMemoryCache(image, forKey: cacheKey)
                 self.saveToDiskCache(image: image, path: path, cacheKey: cacheKey as String)
 
-                DispatchQueue.main.async { completion(image) }
+                deliver(image)
             }
         }
     }
@@ -283,17 +283,19 @@ public final class ThumbnailManager {
     /// K02②：不只是 generator.cancel —— 同时作废票根，让已经进入回调队列的
     /// 旧结果也失效（QLThumbnailGenerator 对已开始渲染的请求不保证不再回调）。
     /// - Parameter path: 文件路径
-    public func cancelGeneration(for path: String) {
+    public func cancelGeneration(for path: String, owner: AnyObject? = nil) {
         lock.lock()
-        requestTokens.removeValue(forKey: path)
-        let request = activeRequests.removeValue(forKey: path)
-        statsLock.lock()
-        cancelledRequestCount += 1
-        statsLock.unlock()
-        lock.unlock()
-        if let request = request {
-            generator.cancel(request)
+        let id = owner.map(ObjectIdentifier.init)
+        let tokens = requestTokens.filter { $0.value.path == path && (id == nil || $0.value.owner == id) }.keys
+        let requests = tokens.compactMap { token -> QLThumbnailGenerator.Request? in
+            requestTokens.removeValue(forKey: token)
+            return activeRequests.removeValue(forKey: token)
         }
+        lock.unlock()
+        statsLock.lock()
+        cancelledRequestCount += tokens.count
+        statsLock.unlock()
+        for request in requests { generator.cancel(request) }
     }
 
     /// K02②：批量取消（胶片条换图 / 关窗时一次清干净）。
@@ -305,7 +307,7 @@ public final class ThumbnailManager {
     public func hasActiveGeneration(for path: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return activeRequests[path] != nil || requestTokens[path] != nil
+        return requestTokens.values.contains { $0.path == path }
     }
 
     // MARK: - K02② 内存红线诊断（测试用只读快照）
@@ -360,7 +362,7 @@ public final class ThumbnailManager {
     private func isCurrentToken(_ token: Int, for path: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return requestTokens[path] == token
+        return requestTokens[token]?.path == path
     }
 
     /// K02②：按像素字节数（RGBA8）计价写入内存缓存，受 totalCostLimit 约束。
@@ -448,7 +450,10 @@ public final class ThumbnailManager {
     }
 
     private func cacheKey(for path: String, size: CGSize) -> NSString {
-        return "v2_icon_\(path)_\(Int(size.width))x\(Int(size.height))" as NSString
+        var st = stat()
+        guard stat(path, &st) == 0 else { return UUID().uuidString as NSString }
+        let version = "\(st.st_dev)-\(st.st_ino)-\(st.st_size)-\(st.st_mtimespec.tv_sec)-\(st.st_mtimespec.tv_nsec)-\(st.st_ctimespec.tv_nsec)"
+        return "v3_\(version)_\(path)_\(Int(size.width))x\(Int(size.height))" as NSString
     }
 
     /// 任务 F11-7: 工作区图标缓存的 key。

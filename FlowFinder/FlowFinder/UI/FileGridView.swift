@@ -158,7 +158,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
                 // 3) 先显示占位图标，缩略图返回后再替换
                 let path = entry.path
                 if let oldPath = currentPath, oldPath != path {
-                    ThumbnailManager.shared.cancelGeneration(for: oldPath)
+                    ThumbnailManager.shared.cancelGeneration(for: oldPath, owner: self)
                 }
                 currentPath = path
 
@@ -185,7 +185,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
                 // 使用 ThumbnailManager 获取缩略图
                 // 修复 Bug 2：缩略图像素尺寸按 thumbnailMaxEdge × 2（@2x）生成，避免 48pt 源图被拉伸到 88pt
                 let thumbnailPixelSize = max(thumbnailMaxEdge * 2, 96)
-                ThumbnailManager.shared.generateThumbnail(path: path, size: CGSize(width: thumbnailPixelSize, height: thumbnailPixelSize)) { [weak self] image in
+                ThumbnailManager.shared.generateThumbnail(path: path, size: CGSize(width: thumbnailPixelSize, height: thumbnailPixelSize), owner: self) { [weak self] image in
                     guard let self = self else { return }
                     // 校验 item 仍显示同一文件（用完整路径而非文件名）
                     guard self.currentPath == path else { return }
@@ -217,7 +217,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         super.prepareForReuse()
         // 取消上一次未完成的缩略图请求
         if let oldPath = currentPath {
-            ThumbnailManager.shared.cancelGeneration(for: oldPath)
+            ThumbnailManager.shared.cancelGeneration(for: oldPath, owner: self)
         }
         currentPath = nil
         // 任务 F11-7: 复位缩略图标志

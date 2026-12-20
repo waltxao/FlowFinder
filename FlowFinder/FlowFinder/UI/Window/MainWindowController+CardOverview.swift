@@ -79,9 +79,9 @@ extension MainWindowController {
             },
             onDismiss: { [weak self] in self?.hideCardOverview() },
             onSaveSet: { [weak self] name, cardIDs in
-                guard let self else { return }
-                _ = self.saveCardSet(named: name, ids: cardIDs)
+                guard let self, self.saveCardSet(named: name, ids: cardIDs) != nil else { return false }
                 self.refreshCardOverviewIfVisible()
+                return true
             },
             onApplySet: { [weak self] setID in
                 guard let self else { return }
@@ -89,17 +89,19 @@ extension MainWindowController {
                 self.hideCardOverview()
             },
             onRenameSet: { [weak self] setID, newName in
-                FFSavedCardSetStore.shared.rename(setID, to: newName)
+                guard FFSavedCardSetStore.shared.rename(setID, to: newName) else { return false }
                 self?.refreshCardOverviewIfVisible()
+                return true
             },
             onUpdateSet: { [weak self] setID in
-                guard let self else { return }
-                self.updateCardSet(setID)
+                guard let self, self.updateCardSet(setID) else { return false }
                 self.refreshCardOverviewIfVisible()
+                return true
             },
             onDeleteSet: { [weak self] setID in
-                FFSavedCardSetStore.shared.remove(setID)
+                guard FFSavedCardSetStore.shared.remove(setID) else { return false }
                 self?.refreshCardOverviewIfVisible()
+                return true
             }
         )
         overlay.alphaValue = 0

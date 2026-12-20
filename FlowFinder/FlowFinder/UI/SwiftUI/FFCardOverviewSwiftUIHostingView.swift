@@ -41,11 +41,11 @@ final class FFCardOverviewSwiftUIHostingView: NSView {
     /// 头部 ✕：收起总览（与既有 `onClose` 语义不同，后者是「关掉某张卡」）。
     var onDismiss: (() -> Void)?
     /// N05：常用卡组（保存 / 恢复 / 重命名 / 覆盖更新 / 删除）。
-    var onSaveSet: ((String, [UUID]) -> Void)?
+    var onSaveSet: ((String, [UUID]) -> Bool)?
     var onApplySet: ((UUID) -> Void)?
-    var onRenameSet: ((UUID, String) -> Void)?
-    var onUpdateSet: ((UUID) -> Void)?
-    var onDeleteSet: ((UUID) -> Void)?
+    var onRenameSet: ((UUID, String) -> Bool)?
+    var onUpdateSet: ((UUID) -> Bool)?
+    var onDeleteSet: ((UUID) -> Bool)?
 
     /// 与 AppKit 版同名的测试钩子：格子数。
     var tileCount: Int { model.tiles.count }
@@ -67,11 +67,11 @@ final class FFCardOverviewSwiftUIHostingView: NSView {
          onReorder: ((UUID, UUID) -> Void)? = nil,
          onAddCard: (() -> Void)? = nil,
          onDismiss: (() -> Void)? = nil,
-         onSaveSet: ((String, [UUID]) -> Void)? = nil,
+         onSaveSet: ((String, [UUID]) -> Bool)? = nil,
          onApplySet: ((UUID) -> Void)? = nil,
-         onRenameSet: ((UUID, String) -> Void)? = nil,
-         onUpdateSet: ((UUID) -> Void)? = nil,
-         onDeleteSet: ((UUID) -> Void)? = nil) {
+         onRenameSet: ((UUID, String) -> Bool)? = nil,
+         onUpdateSet: ((UUID) -> Bool)? = nil,
+         onDeleteSet: ((UUID) -> Bool)? = nil) {
         self.model = FFCardOverviewModel(tiles: tiles, savedSets: savedSets)
         self.aspectRatio = aspectRatio
         self.onSelect = onSelect

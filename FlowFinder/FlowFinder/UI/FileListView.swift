@@ -2809,7 +2809,7 @@ extension FileListView: NSTableViewDelegate {
             if !entry.isDirectory, let fallbackIcon = FFListTextDocumentIconPolicy.iconName(forPath: entry.path) {
                 let path = entry.path
                 if let oldPath = cellView.currentFilePath, oldPath != path {
-                    ThumbnailManager.shared.cancelGeneration(for: oldPath)
+                    ThumbnailManager.shared.cancelGeneration(for: oldPath, owner: cellView)
                 }
                 cellView.currentFilePath = path
                 // 阻止仍在途的工作区图标 / 缩略图回调覆盖分类图标。
@@ -2822,14 +2822,14 @@ extension FileListView: NSTableViewDelegate {
                 let path = entry.path
                 // 取消旧请求（用 cell 的 currentFilePath 记录上一次路径）
                 if let oldPath = cellView.currentFilePath, oldPath != path {
-                    ThumbnailManager.shared.cancelGeneration(for: oldPath)
+                    ThumbnailManager.shared.cancelGeneration(for: oldPath, owner: cellView)
                 }
                 // 更新 cell 的当前路径标记
                 cellView.currentFilePath = path
 
                 // ThumbnailManager 的 completion 已在主线程回调，
                 // 此处无需再包 DispatchQueue.main.async。
-                ThumbnailManager.shared.generateThumbnail(path: path, size: CGSize(width: 32, height: 32)) { [weak cellView] image in
+                ThumbnailManager.shared.generateThumbnail(path: path, size: CGSize(width: 32, height: 32), owner: cellView) { [weak cellView] image in
                     guard let image = image else { return }
                     // 校验 cell 仍显示同一文件（用完整路径而非文件名）
                     guard let cell = cellView,

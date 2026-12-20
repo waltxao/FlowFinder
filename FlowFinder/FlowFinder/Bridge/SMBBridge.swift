@@ -43,6 +43,18 @@ public final class SMBBridge {
 
     /// 正在重连的卷路径集合（避免重复重连）
     private var reconnectingPaths = Set<String>()
+    private var sessions: [String: UUID] = [:]
+    private var probing = Set<String>()
+    private var failures: [String: Int] = [:]
+    private let probes: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        return queue
+    }()
+    private func current(_ path: String, _ token: UUID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return sessions[path] == token
+    }
 
     private init() {
         refreshMountedVolumes()
@@ -59,6 +71,7 @@ public final class SMBBridge {
     public func mount(
         url: String,
         mountPoint: String? = nil,
+        reconnect: (String, UUID)? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
         let cfURL = URL(string: url) as CFURL?
@@ -91,6 +104,10 @@ public final class SMBBridge {
             DispatchQueue.main.async {
                 let mountpointsArray = mountpoints?.takeRetainedValue() as? [String]
 
+                if let reconnect, self?.current(reconnect.0, reconnect.1) != true {
+                    completion(.failure(SMBError.mountFailed(code: ECANCELED)))
+                    return
+                }
                 if result == 0 {
                     var mountedPath = mountPath
                     if let mps = mountpointsArray {
@@ -102,6 +119,8 @@ public final class SMBBridge {
                     // 存储连接信息用于自动重连
                     let volumeName = URL(string: url)?.lastPathComponent ?? "unknown"
                     self?.lock.lock()
+                    self?.sessions[mountedPath] = UUID()
+                    self?.failures[mountedPath] = 0
                     self?.connectionInfos[mountedPath] = ConnectionInfo(
                         url: url,
                         mountPoint: mountPoint,
@@ -121,13 +140,28 @@ public final class SMBBridge {
     public func unmount(mountPoint: String, completion: @escaping (Result<Void, Error>) -> Void) {
         // 清除连接信息，防止健康检查触发重连
         lock.lock()
-        connectionInfos.removeValue(forKey: mountPoint)
+        let prior = connectionInfos.removeValue(forKey: mountPoint)
+        let request = UUID()
+        sessions[mountPoint] = request
+        reconnectingPaths.remove(mountPoint)
         lock.unlock()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = self?.unmountVolume(at: mountPoint) ?? -1
 
             DispatchQueue.main.async {
+                if let self {
+                    self.lock.lock()
+                    if self.sessions[mountPoint] == request {
+                        if result == 0 {
+                            self.sessions.removeValue(forKey: mountPoint)
+                            self.failures.removeValue(forKey: mountPoint)
+                        } else {
+                            self.connectionInfos[mountPoint] = prior
+                        }
+                    }
+                    self.lock.unlock()
+                }
                 if result == 0 {
                     self?.refreshMountedVolumes()
                     completion(.success(()))
@@ -201,41 +235,34 @@ public final class SMBBridge {
     /// 检查所有已记录连接的卷的健康状态
     private func checkVolumesHealth() {
         lock.lock()
-        let infos = connectionInfos
-        let reconnecting = reconnectingPaths
+        let jobs = connectionInfos.keys.compactMap { path -> (String, UUID)? in
+            guard !reconnectingPaths.contains(path), !probing.contains(path),
+                  let token = sessions[path] else { return nil }
+            probing.insert(path)
+            return (path, token)
+        }
         lock.unlock()
-
-        for (path, _) in infos {
-            if reconnecting.contains(path) { continue }
-            if !isVolumeAccessible(path) {
-                attemptReconnect(path: path)
+        for (path, token) in jobs {
+            probes.addOperation { [weak self] in
+                guard let self else { return }
+                var info = statfs()
+                let status = path.withCString { statfs($0, &info) }
+                let code = errno
+                let offline = status != 0 && [ENOENT, ENOTCONN, ENXIO, ESTALE, EIO].contains(code)
+                self.lock.lock()
+                self.probing.remove(path)
+                guard self.sessions[path] == token else { self.lock.unlock(); return }
+                let count = offline ? (self.failures[path] ?? 0) + 1 : 0
+                self.failures[path] = count
+                self.lock.unlock()
+                if count >= 2 { self.attemptReconnect(path: path, token: token) }
             }
         }
     }
 
-    /// 检查卷是否仍可访问
-    private func isVolumeAccessible(_ path: String) -> Bool {
-        // 1. statfs 检查文件系统是否仍然挂载
-        var statbuf = statfs()
-        let statResult = path.withCString { statfs($0, &statbuf) }
-        if statResult != 0 {
-            return false
-        }
-        // 2. 尝试列举目录验证可访问性（非空检查）
-        guard let contents = try? FileManager.default.contentsOfDirectory(atPath: path) else {
-            return false
-        }
-        // 空目录也算可访问（新挂载的空共享）
-        _ = contents
-        return true
-    }
-
-    // MARK: - 自动重连
-
-    /// 尝试重连断开的卷
-    private func attemptReconnect(path: String) {
+    private func attemptReconnect(path: String, token: UUID) {
         lock.lock()
-        if reconnectingPaths.contains(path) {
+        if sessions[path] != token || reconnectingPaths.contains(path) {
             lock.unlock()
             return
         }
@@ -258,14 +285,16 @@ public final class SMBBridge {
         }
 
         // 先卸载残留挂载点
+        guard current(path, token) else { return }
         _ = unmountVolume(at: path)
 
         // 指数退避重试
-        attemptMount(url: info.url, mountPoint: info.mountPoint, attempt: 0, path: path, volumeName: info.volumeName)
+        attemptMount(url: info.url, mountPoint: info.mountPoint, token: token, attempt: 0, path: path, volumeName: info.volumeName)
     }
 
     /// 递归重试挂载
-    private func attemptMount(url: String, mountPoint: String?, attempt: Int, path: String, volumeName: String) {
+    private func attemptMount(url: String, mountPoint: String?, token: UUID, attempt: Int, path: String, volumeName: String) {
+        guard current(path, token) else { return }
         guard attempt < maxReconnectAttempts else {
             FFDebug.log("SMB 重连失败，已达最大重试次数 (\(maxReconnectAttempts)): \(path)")
             DispatchQueue.main.async { [weak self] in
@@ -281,9 +310,9 @@ public final class SMBBridge {
         FFDebug.log("SMB 重连第 \(attempt + 1)/\(maxReconnectAttempts) 次，\(delay)s 后重试: \(path)")
 
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self = self else { return }
+            guard let self, self.current(path, token) else { return }
 
-            self.mount(url: url, mountPoint: mountPoint) { result in
+            self.mount(url: url, mountPoint: mountPoint, reconnect: (path, token)) { result in
                 switch result {
                 case .success(let newPath):
                     FFDebug.log("SMB 重连成功: \(path) → \(newPath)")
@@ -291,6 +320,7 @@ public final class SMBBridge {
 
                     // 更新连接信息（挂载点可能变化）
                     self.lock.lock()
+                    if path != newPath { self.sessions.removeValue(forKey: path) }
                     self.connectionInfos.removeValue(forKey: path)
                     self.connectionInfos[newPath] = ConnectionInfo(
                         url: url,
@@ -303,7 +333,7 @@ public final class SMBBridge {
                     self.notifyReconnectSucceeded(path: newPath, volumeName: volumeName)
 
                 case .failure:
-                    self.attemptMount(url: url, mountPoint: mountPoint, attempt: attempt + 1, path: path, volumeName: volumeName)
+                    self.attemptMount(url: url, mountPoint: mountPoint, token: token, attempt: attempt + 1, path: path, volumeName: volumeName)
                 }
             }
         }

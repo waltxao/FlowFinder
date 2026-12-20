@@ -43,7 +43,9 @@ struct FFSMBCredentialStore: FFSMBCredentialStoring {
     func save(password: String, account: String) -> Bool {
         guard !password.isEmpty, !account.isEmpty else { return false }
         let query = baseQuery(account: account)
-        SecItemDelete(query as CFDictionary)
+        let update = SecItemUpdate(query as CFDictionary,
+            [kSecValueData as String: Data(password.utf8)] as CFDictionary)
+        guard update == errSecItemNotFound else { return update == errSecSuccess }
         var add = query
         add[kSecValueData as String] = Data(password.utf8)
         // 不随 iCloud 钥匙串同步，密码只留在本机。
@@ -89,13 +91,24 @@ enum FFSMBConnectionStore {
         var sanitized: [FFSavedSMBConnection] = []
         sanitized.reserveCapacity(list.count)
         var didMigrate = false
+        let groups = Dictionary(grouping: list.compactMap { FFSMBURL.parse($0.url) }, by: \.legacyAccount)
         for item in list {
+            if let p = FFSMBURL.parse(item.url), p.password == nil, !p.user.isEmpty,
+               credentials.load(account: p.credentialAccount) == nil,
+               let legacy = credentials.load(account: p.legacyAccount) {
+                if groups[p.legacyAccount]?.count == 1,
+                   credentials.save(password: legacy, account: p.credentialAccount) {
+                    credentials.delete(account: p.legacyAccount)
+                } else {
+                    reportUnavailable()
+                }
+            }
             guard let parts = FFSMBURL.parse(item.url), parts.sanitizedURL != item.url else {
                 sanitized.append(item)
                 continue
             }
             if let password = parts.password, !password.isEmpty, !parts.user.isEmpty {
-                _ = credentials.save(password: password, account: parts.credentialAccount)
+                if !credentials.save(password: password, account: parts.credentialAccount) { reportUnavailable() }
             }
             sanitized.append(FFSavedSMBConnection(
                 url: parts.sanitizedURL,
@@ -111,13 +124,23 @@ enum FFSMBConnectionStore {
     }
 
     /// 保存连接。P0-4：持久化结构里永远只写去密码 URL；URL 内嵌的密码在保存前被提取写入钥匙串。
+    private static func reportUnavailable() {
+        DispatchQueue.main.async {
+            FFGlassToast.show(kind: .warning, title: "无法恢复网络盘连接信息",
+                              message: "请分别重新输入连接信息并保存。", scope: .window)
+        }
+    }
+
+    @discardableResult
     static func save(_ connection: FFSavedSMBConnection,
                      defaults: UserDefaults = .standard,
-                     credentials: FFSMBCredentialStoring = FFSMBCredentialStore.shared) {
+                     credentials: FFSMBCredentialStoring = FFSMBCredentialStore.shared) -> Bool {
+        let stored = load(defaults: defaults, credentials: credentials)
+        guard FFSMBURL.parse(connection.url) != nil else { return false }
         var toStore = connection
         if let parts = FFSMBURL.parse(connection.url), parts.sanitizedURL != connection.url {
             if let password = parts.password, !password.isEmpty, !parts.user.isEmpty {
-                _ = credentials.save(password: password, account: parts.credentialAccount)
+                guard credentials.save(password: password, account: parts.credentialAccount) else { return false }
             }
             toStore = FFSavedSMBConnection(
                 url: parts.sanitizedURL,
@@ -125,10 +148,11 @@ enum FFSMBConnectionStore {
                 volumeName: connection.volumeName
             )
         }
-        var list = load(defaults: defaults, credentials: credentials).filter { $0.url != toStore.url }
+        var list = stored.filter { $0.url != toStore.url }
         list.append(toStore)
-        guard let data = try? JSONEncoder().encode(list) else { return }
+        guard let data = try? JSONEncoder().encode(list) else { return false }
         defaults.set(data, forKey: storageKey)
+        return true
     }
 
     /// 移除连接，同时删除它在钥匙串里的密码条目。
@@ -180,7 +204,8 @@ enum FFSMBURL {
         let host: String
         let share: String
         /// 同一连接在钥匙串里的唯一 account：`user@host/share`。
-        var credentialAccount: String { FFSMBCredentialStore.account(user: user, host: host, share: share) }
+        var legacyAccount: String { FFSMBCredentialStore.account(user: user, host: host, share: share) }
+        var credentialAccount: String { "v2:" + sanitizedURL }
         /// 去掉 userinfo 中 `:password` 之后、可安全写入 UserDefaults 的 URL 串。
         let sanitizedURL: String
     }

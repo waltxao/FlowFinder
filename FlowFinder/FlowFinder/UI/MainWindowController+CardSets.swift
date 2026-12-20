@@ -51,10 +51,10 @@ extension MainWindowController {
     }
 
     /// 用当前卡片覆盖更新某个卡组。
-    func updateCardSet(_ id: UUID) {
+    func updateCardSet(_ id: UUID) -> Bool {
         let entries = currentCardSetEntries()
-        guard !entries.isEmpty else { return }
-        FFSavedCardSetStore.shared.update(id, cards: entries, lockedCount: cardDeck.userPinnedCount)
+        guard !entries.isEmpty else { return false }
+        return FFSavedCardSetStore.shared.update(id, cards: entries, lockedCount: cardDeck.userPinnedCount)
     }
 
     /// 恢复卡组：目录卡按保存顺序轮流落到 0/1 槽，工具卡走既有落栏策略；

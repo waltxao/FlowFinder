@@ -220,12 +220,12 @@ struct FFCardOverviewSwiftUIView: View {
     var onAddCard: (() -> Void)?
     var onDismiss: (() -> Void)?
     /// N05：把当前勾选的卡片存成一个新卡组（name, 卡片 id 列表）。
-    var onSaveSet: ((String, [UUID]) -> Void)?
+    var onSaveSet: ((String, [UUID]) -> Bool)?
     /// N05：一键恢复某个卡组。
     var onApplySet: ((UUID) -> Void)?
-    var onRenameSet: ((UUID, String) -> Void)?
-    var onUpdateSet: ((UUID) -> Void)?
-    var onDeleteSet: ((UUID) -> Void)?
+    var onRenameSet: ((UUID, String) -> Bool)?
+    var onUpdateSet: ((UUID) -> Bool)?
+    var onDeleteSet: ((UUID) -> Bool)?
 
     @State private var query: String = ""
     @State private var hoveredID: UUID?
@@ -235,6 +235,7 @@ struct FFCardOverviewSwiftUIView: View {
     @State private var isPickingSet = false
     @State private var pickedIDs: Set<UUID> = []
     @State private var setDraftName = ""
+    @State private var saveFailed = false
     @State private var renamingSetID: UUID?
     @State private var renamingDraft = ""
     @State private var isCleaningMode = false
@@ -283,6 +284,7 @@ struct FFCardOverviewSwiftUIView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if saveFailed { Text("未保存：请检查卡组文件及写入权限，原配置已保留。").foregroundStyle(.red) }
             if !savedSets.isEmpty { savedSetBar }
             if isPickingSet || renamingSetID != nil { namingBar }
             if isCleaningMode { cleaningBar }
@@ -444,9 +446,9 @@ struct FFCardOverviewSwiftUIView: View {
                             renamingSetID = set.id
                             renamingDraft = set.name
                         }
-                        Button("用当前卡片覆盖更新") { onUpdateSet?(set.id) }
+                        Button("用当前卡片覆盖更新") { saveFailed = onUpdateSet?(set.id) != true }
                         Divider()
-                        Button("删除") { onDeleteSet?(set.id) }
+                        Button("删除") { saveFailed = onDeleteSet?(set.id) != true }
                     }
             }
         }
@@ -669,7 +671,8 @@ struct FFCardOverviewSwiftUIView: View {
         guard !name.isEmpty, !pickedIDs.isEmpty else { return }
         // 按网格顺序输出，恢复时卡片顺序与保存时一致。
         let ordered = tiles.map(\.id).filter { pickedIDs.contains($0) }
-        onSaveSet?(name, ordered)
+        saveFailed = onSaveSet?(name, ordered) != true
+        guard !saveFailed else { return }
         isPickingSet = false
         pickedIDs = []
         setDraftName = ""
@@ -678,7 +681,8 @@ struct FFCardOverviewSwiftUIView: View {
     private func commitRename(_ id: UUID) {
         let name = renamingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        onRenameSet?(id, name)
+        saveFailed = onRenameSet?(id, name) != true
+        guard !saveFailed else { return }
         renamingSetID = nil
         renamingDraft = ""
     }

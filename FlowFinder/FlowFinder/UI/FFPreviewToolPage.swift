@@ -684,7 +684,7 @@ final class FFPreviewFilmstripThumb: NSView {
         ThumbnailManager.shared.generateThumbnail(
             path: path,
             size: CGSize(width: FFPreviewFilmstripView.thumbSize,
-                         height: FFPreviewFilmstripView.thumbSize)
+                         height: FFPreviewFilmstripView.thumbSize), owner: self
         ) { [weak self] image in
             guard let self else { return }
             self.isThumbnailPending = false
@@ -697,7 +697,7 @@ final class FFPreviewFilmstripThumb: NSView {
     func cancelPendingThumbnail() {
         guard isThumbnailPending else { return }
         isThumbnailPending = false
-        ThumbnailManager.shared.cancelGeneration(for: path)
+        ThumbnailManager.shared.cancelGeneration(for: path, owner: self)
     }
 
     var isThumbnailPendingForTesting: Bool { isThumbnailPending }

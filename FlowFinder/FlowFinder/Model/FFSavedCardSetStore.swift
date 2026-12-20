@@ -79,18 +79,29 @@ final class FFSavedCardSetStore {
 
     // MARK: - 读写
 
+    private var lastSaved: [FFSavedCardSet] = []
+    private var readFailure = false
     func reload() {
-        guard let data = try? Data(contentsOf: fileURL) else {
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            sets = try decoder.decode([FFSavedCardSet].self, from: data)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             sets = []
+        } catch {
+            readFailure = true
             return
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        sets = (try? decoder.decode([FFSavedCardSet].self, from: data)) ?? []
+        readFailure = false
+        lastSaved = sets
     }
 
     @discardableResult
     func save() -> Bool {
+        var committed = false
+        defer { if !committed { sets = lastSaved } }
+        guard !readFailure else { return false }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -99,6 +110,8 @@ final class FFSavedCardSetStore {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
+            lastSaved = sets
+            committed = true
             return true
         } catch {
             FFDebug.log("[CARDSETS] 写入失败：\(error.localizedDescription)")
@@ -116,7 +129,7 @@ final class FFSavedCardSetStore {
         if let existing = sets.firstIndex(where: { $0.name == trimmed }) {
             sets[existing].cards = cards
             sets[existing].lockedCount = lockedCount
-            save()
+            guard save() else { return nil }
             return sets[existing]
         }
         let set = FFSavedCardSet(name: trimmed, cards: cards, lockedCount: lockedCount)
@@ -125,7 +138,7 @@ final class FFSavedCardSetStore {
             sets.sort { $0.createdAt < $1.createdAt }
             sets.removeFirst(sets.count - Self.maxSets)
         }
-        save()
+        guard save() else { return nil }
         return set
     }
 

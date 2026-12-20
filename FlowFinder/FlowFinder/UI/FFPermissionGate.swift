@@ -26,6 +26,7 @@ final class FFPermissionGate {
     struct Report {
         var denied: [Location] = []
         var timedOut: Bool = false
+        var checked: [String] = []
         var needsAttention: Bool { !denied.isEmpty || timedOut }
 
         var deniedTitles: String {
@@ -48,7 +49,7 @@ final class FFPermissionGate {
             Location(path: home + "/Desktop", title: "桌面"),
             Location(path: home + "/Documents", title: "文稿"),
             Location(path: home + "/Downloads", title: "下载"),
-            Location(path: "/Volumes", title: "外置磁盘"),
+            Location(path: "/Volumes", title: "挂载点列表"),
         ]
     }
 
@@ -94,6 +95,7 @@ final class FFPermissionGate {
         DispatchQueue.global(qos: .userInitiated).async {
             let waitResult = group.wait(timeout: .now() + timeout)
             var report = Report()
+            report.checked = targets.map(\.title)
             lock.lock()
             let deniedSnapshot = denied
             lock.unlock()
