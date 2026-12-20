@@ -253,7 +253,7 @@ qa-tour:
 	@set -eu; root="$(QA_TOUR_DIR)"; mkdir -p "$$root"; \
 	  run=$$(mktemp -d "$$root/run.XXXXXXXX"); echo "QA: $$run"; \
 	  "$(QA_TOUR_APP)/Contents/MacOS/FlowFinder" --qa-tour --qa-output "$$run" > "$$run/tour.log" 2>&1; \
-	  /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d["assertions"]; sys.exit(0 if d["allPassed"] is True and d["buildVersion"]==sys.argv[2] and len(a)>=15 and all(x["passed"] is True for x in a) else 1)' "$run/qa-report.json" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$(QA_TOUR_APP)/Contents/Info.plist")"; \
+	  /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d["assertions"]; sys.exit(0 if d["allPassed"] is True and d["buildVersion"]==sys.argv[2] and len(a)>=15 and all(x["passed"] is True for x in a) else 1)' "$$run/qa-report.json" "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$(QA_TOUR_APP)/Contents/Info.plist")"; \
 	  echo "$$run" > "$$root/last-passed"; echo "✓ [QA-TOUR] PASS"
 
 ## visual-diff: 生成离线 visual-diff.html（qa-report 断言 + 深/浅并排 + difference 叠层）
