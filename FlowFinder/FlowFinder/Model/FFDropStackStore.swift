@@ -32,7 +32,7 @@ public struct FFDropStackItem: Equatable, Hashable {
     /// 文件系统 inode（`fileResourceIdentifier`）；用于引用退化时的兜底追踪。
     public let inode: UInt64?
     private let volume: dev_t?
-    func matches(_ candidate: String) -> Bool {
+    public func matches(_ candidate: String) -> Bool {
         var st = stat()
         return lstat(candidate, &st) == 0 && volume == st.st_dev && inode == UInt64(st.st_ino)
     }
@@ -280,7 +280,8 @@ public final class FFDropStackStore {
     @discardableResult
     public func flush(into directory: String,
                       mover: FFDropStackMover,
-                      fileExists: ((String) -> Bool)? = nil) -> FFDropStackFlushResult {
+                      fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+                      sourceMatches: (FFDropStackItem) -> Bool = { $0.matches($0.path) }) -> FFDropStackFlushResult {
         var pairs: [(src: String, dst: String)] = []
         var failures: [(path: String, reason: String)] = []
         for item in items {
@@ -290,11 +291,11 @@ public final class FFDropStackStore {
                 failures.append((item.path, "已在目标目录内"))
                 continue
             }
-            if fileExists == nil && (item.isMissing || !item.matches(item.path)) {
+            if item.isMissing || !sourceMatches(item) {
                 failures.append((item.path, "原件已被替换或无法确认，请重新选择"))
                 continue
             }
-            if fileExists?(dst) ?? FileManager.default.fileExists(atPath: dst) {
+            if fileExists(dst) {
                 failures.append((item.path, "目标已存在同名项，未覆盖"))
                 continue
             }

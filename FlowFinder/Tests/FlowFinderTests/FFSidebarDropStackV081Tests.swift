@@ -238,7 +238,7 @@ final class FFSidebarDropStackV081Tests: XCTestCase {
                 moved.append((src, dst))
                 return src.hasSuffix("b.txt") ? "模拟权限拒绝" : nil
             },
-            fileExists: { $0 == "/dst/conflict.txt" }   // 目标已存在同名
+            fileExists: { $0 == "/dst/conflict.txt" }, sourceMatches: { _ in true }
         )
 
         XCTAssertEqual(result.pairs.count, 1, "只有 a.txt 真正迁成")

@@ -11,14 +11,27 @@ struct FFDocumentVersion: Equatable {
               let bytes = try? Data(contentsOf: url) else { return nil }
         volume = st.st_dev; inode = st.st_ino; self.bytes = bytes
     }
+    static func read(_ url: URL) -> (Self?, FFTextFilePolicy.LoadResult) {
+        guard FFTextFilePolicy.format(forExtension: url.pathExtension) != nil,
+              let snapshot = Self(url) else { return (nil, FFTextFilePolicy.load(url: url)) }
+        if let text = String(data: snapshot.bytes, encoding: .utf8) {
+            return (snapshot, .editable(text: text, byteCount: snapshot.bytes.count))
+        }
+        return (nil, .readonlyPreview(text: FFTextFilePolicy.decode(snapshot.bytes),
+                                      byteCount: snapshot.bytes.count))
+    }
+
     func save(_ text: String, to url: URL) throws -> Self {
         let conflict = NSError(domain: "FlowFinder", code: 1, userInfo: [NSLocalizedDescriptionKey:
             "磁盘版本已变更或不可用。已保留草稿，请复制草稿后重新打开并核对。"])
         var result: Self?
-        guard text.utf8.count <= FFTextFilePolicy.maxEditableBytes else { throw conflict }
+        guard text.utf8.count <= FFTextFilePolicy.maxEditableBytes else {
+            throw NSError(domain: "FlowFinder", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "内容超过 2 MiB 编辑上限，请复制草稿到外部编辑器保存。"])
+        }
         var coordinationError: NSError?
         var failure: Error?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
             do {
                 guard self == Self(target) else { throw conflict }
                 try FFTextFileWriter.saveAtomically(text, to: target)
