@@ -206,6 +206,49 @@ extension MainWindowController {
 
     /// 把引擎输出一次性落到 sidebarWidthConstraint / sidebarView / stageView 上。
     /// 热路径禁用隐式动画；不调用 layoutSubtreeIfNeeded / layoutIfNeeded。
+    /// 卡片接管期间锁死旧分栏骨架可见性：AppKit `NSSplitView` 在折叠首个 arrangedSubview
+    /// (`sidebarView.isHidden = true`) 时会自动把其余 arrangedSubview (`paneSplitView`) 取消隐藏，
+    /// 导致退回包裹视图的未用面板从 `y = 0` 漏到顶栏 `< | > / ↑` 后方与卡片底部下方。
+    func enforceDeckTakeoverSplitVisibility() {
+        guard deckTakeoverApplied else { return }
+        if paneSplitView?.isHidden == false { paneSplitView?.isHidden = true }
+        if leftActiveBorder?.isHidden == false { leftActiveBorder?.isHidden = true }
+        if rightActiveBorder?.isHidden == false { rightActiveBorder?.isHidden = true }
+    }
+
+    /// 同步右侧 99% 不透明背板 frame：侧栏区域（`0 ... sidebarWidth`）保持纯磨砂透明，
+    /// 右侧区域（以及侧栏收起后的全窗）由 `rightOpaqueBackingView` 铺设 99% 不透明底色。
+    func syncRightOpaqueBackingFrame() {
+        guard let backing = rightOpaqueBackingView,
+              let host = backing.superview,
+              host.bounds.width > 1,
+              host.bounds.height > 1 else {
+            return
+        }
+        let rightOriginX: CGFloat
+        if sidebarAnimationTimer != nil {
+            rightOriginX = max(0, sidebarView.frame.width)
+        } else if !isSidebarVisible {
+            rightOriginX = 0
+        } else {
+            rightOriginX = max(0, sidebarView.frame.width > 1 ? sidebarView.frame.width : layoutSidebarWidth)
+        }
+        let clampedX = min(rightOriginX, host.bounds.width)
+        let targetFrame = NSRect(x: clampedX,
+                                 y: 0,
+                                 width: max(0, host.bounds.width - clampedX),
+                                 height: host.bounds.height)
+        let current = backing.frame
+        if abs(current.origin.x - targetFrame.origin.x) > 0.25
+            || abs(current.origin.y - targetFrame.origin.y) > 0.25
+            || abs(current.width - targetFrame.width) > 0.25
+            || abs(current.height - targetFrame.height) > 0.25 {
+            let actions = ScopedCAActionDisabler()
+            backing.frame = targetFrame
+            actions.commit()
+        }
+    }
+
     func applyWindowLayoutGeometry(updateConstraint: Bool = true) {
         guard let container = mainContainerView, container.bounds.width > 1, container.bounds.height > 1 else {
             return
@@ -214,6 +257,8 @@ extension MainWindowController {
         let actions = ScopedCAActionDisabler()
         defer { actions.commit() }
         sidebarResizeHandle?.isHidden = !isSidebarVisible
+        enforceDeckTakeoverSplitVisibility()
+        syncRightOpaqueBackingFrame()
         // 几何唯一真源（2026-12-18 批次 4）：舞台 frame 完全由 Auto Layout 约束决定，
         // 这里绝不再写 `stage.frame`。旧实现同时用约束与手写 frame 两套真源，
         // 窗口缩放时两者互相覆盖 —— 卡片会在拖动过程中来回抖一下。
@@ -280,6 +325,8 @@ extension MainWindowController {
                 self.sidebarView.isHidden = true
                 (self.mainSplitView as? FFSplitView)?.leadingMinWidth = 0
             }
+            self.enforceDeckTakeoverSplitVisibility()
+            self.syncRightOpaqueBackingFrame()
             self.sidebarResizeHandle?.isHidden = !visible
             self.applyWindowLayoutGeometry()
             // 侧栏动画结束后 wrapperLeading 才变成最终值；必须再算一次标签条左缘，
@@ -739,6 +786,7 @@ extension MainWindowController {
             window?.contentView?.needsLayout = true
             paneSplitView?.adjustSubviews()
             paneSplitView?.needsLayout = true
+            enforceDeckTakeoverSplitVisibility()
         }
         // Wave 3 · W3-1.1：单双栏是窗口级真源的 5 个写入边界之一。
         // 写在这里而不是开头：上面的 `modeChanged` 分支可能已经驱动舞台重排，

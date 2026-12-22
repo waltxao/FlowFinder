@@ -77,6 +77,7 @@ extension MainWindowController {
         // 只对 mainContainerView 做一次局部求解（不整窗 layout，不写 stage.frame，不破单一几何真源）。
         mainContainerView?.needsLayout = true
         mainContainerView?.layoutSubtreeIfNeeded()
+        globalTopBar?.needsLayout = true
         applyWindowLayoutGeometry(updateConstraint: false)
         let output = currentWindowLayoutOutput()
         if output.stageFrame.width > 1, output.stageFrame.height > 1 {
@@ -89,6 +90,7 @@ extension MainWindowController {
     /// 松手：持久化偏好，只做一次完整落位校验（热路径绝不调用）。
     func finalizeSidebarWidthDrag() {
         saveSidebarWidthOnly()
+        globalTopBar?.needsLayout = true
         window?.contentView?.layoutSubtreeIfNeeded()
         applyWindowLayoutGeometry()
         let size = currentWindowLayoutOutput().stageFrame.size
@@ -282,11 +284,18 @@ extension MainWindowController {
     }
 
 
+    // receive(on:) 投递期间物理栏可能已换卡。旧路径（包括初始化空路径）
+    // 不能覆盖新绑定标签，也不能触发旧目录的再次换绑。
+    private func isCurrentDirectory(_ state: PaneState, slot: Int) -> Bool {
+        let current = viewModel(slot: slot).state
+        return state.path == current.path && state.smartFolder?.url == current.smartFolder?.url
+    }
+
     func setupBindings() {
         leftPaneViewModel.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
-                guard let self else { return }
+                guard let self, self.isCurrentDirectory(state, slot: 0) else { return }
                 self.leftPaneStore.apply(state: state)
                 self.leftPaneStore.syncSelection(from: state.selectedFiles)
                 self.updatePaneUI(side: .left, state: state)
@@ -296,7 +305,7 @@ extension MainWindowController {
         rightPaneViewModel.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
-                guard let self else { return }
+                guard let self, self.isCurrentDirectory(state, slot: 1) else { return }
                 self.rightPaneStore.apply(state: state)
                 self.rightPaneStore.syncSelection(from: state.selectedFiles)
                 self.updatePaneUI(side: .right, state: state)
@@ -308,7 +317,7 @@ extension MainWindowController {
         thirdPaneViewModel.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
-                guard let self else { return }
+                guard let self, self.isCurrentDirectory(state, slot: 2) else { return }
                 self.paneCoordinator.thirdStore.apply(state: state)
                 self.paneCoordinator.thirdStore.syncSelection(from: state.selectedFiles)
                 self.updatePaneUI(slot: 2, state: state)
@@ -1098,16 +1107,11 @@ extension MainWindowController {
         if fr is NSTextView { return }  // 文本编辑中（field editor）
         if let tf = fr as? NSTextField, tf.isEditable { return }
         // 目标面板当前视图模式的焦点落点（分支取值避免可选类型提升后成员解析失败）
-        let isGrid = (side == .left ? leftPaneViewModel : rightPaneViewModel).state.viewMode == .grid
-        let target: NSView?
-        let currentPane: NSView?
-        if isGrid {
-            target = (side == .left ? leftFileGridView : rightFileGridView)?.keyFocusTarget
-            currentPane = side == .left ? leftFileGridView : rightFileGridView
-        } else {
-            target = (side == .left ? leftFileListView : rightFileListView)?.keyFocusTarget
-            currentPane = side == .left ? leftFileListView : rightFileListView
-        }
+        let slot = deckTakeoverApplied ? focusedFolderNavigationSlot() : self.slot(for: side)
+        guard let slot else { return }
+        let isGrid = viewModel(slot: slot).state.viewMode == .grid
+        let target: NSView? = isGrid ? fileGridView(slot: slot)?.keyFocusTarget : fileListView(slot: slot)?.keyFocusTarget
+        let currentPane: NSView? = isGrid ? fileGridView(slot: slot) : fileListView(slot: slot)
         guard let target = target else { return }
         // 焦点已在目标面板的文件视图（或其子视图）内则无需转移
         if let frView = fr as? NSView,
@@ -1204,13 +1208,12 @@ extension MainWindowController {
         let content = focusedCardContent()
         if content?.isNewCard == true {
             // 起始页：就地换成这个目录的目录卡（与「新建卡片」里选中「常用位置」同一条路径）。
-            openNewCardTarget(folderURL: URL(fileURLWithPath: entry.path))
+            openNewCardTarget(folderURL: URL(fileURLWithPath: entry.path), cardID: cardDeck.focusedCardIDForQA)
             return
         }
         if content?.isFiles == true {
             // 目录卡：导航它此刻**真正占据**的那个容器槽位（不再按 activePane 猜）。
-            if let cardID = boundTabID(slot: activePaneSlot),
-               let slot = containerSlot(forCardID: cardID) {
+            if let slot = focusedFolderNavigationSlot() {
                 viewModel(slot: slot).navigate(to: entry.path)
                 refreshAllTitleHeaders()
                 refreshPillRail()
@@ -1273,7 +1276,7 @@ extension MainWindowController {
     private func openDirectoryInNewWindow(path: String, asTab: Bool) {
         // #7：新标签页 = 当前活动面板新增一个标签，不再使用系统窗口标签
         if asTab {
-            newTab(in: activePane, path: path)
+            newTab(slot: activePaneSlot, path: path)
             return
         }
         let controller = MainWindowController()

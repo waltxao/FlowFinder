@@ -29,6 +29,7 @@ FF0A11B2C3D4E5F607182931 /* MainWindowController+TopBarNavigation.swift in Sourc
 		FF779338EBE871EA3B2647B0 /* FFGlassPillCapsule.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD9CB0137C84BC5DE9F88DC /* FFGlassPillCapsule.swift */; };
 		FF60DD7863AC856D4D850636 /* FFGlassOrbButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFBBB20FAF3B8E2AFA1DD6F /* FFGlassOrbButton.swift */; };
 		FFE2B0060000000000000001 /* FFFinderCoreParityV081Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0060000000000000002 /* FFFinderCoreParityV081Tests.swift */; };
+		FFE2B0990000000000000001 /* FF02SidebarDeckColumnsRedesignTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0990000000000000002 /* FF02SidebarDeckColumnsRedesignTests.swift */; };
 		FFE2B0050000000000000001 /* MainWindowController+FinderParity.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0050000000000000002 /* MainWindowController+FinderParity.swift */; };
 		FFE2B0040000000000000001 /* FFFolderSizeCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0040000000000000002 /* FFFolderSizeCalculator.swift */; };
 		FFE2B0030000000000000001 /* FFAliasHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE2B0030000000000000002 /* FFAliasHelper.swift */; };
@@ -474,6 +475,7 @@ FF0A11B2C3D4E5F607182930 /* MainWindowController+TopBarNavigation.swift */ = {is
 		FFD9CB0137C84BC5DE9F88DC /* FFGlassPillCapsule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFGlassPillCapsule.swift; sourceTree = "<group>"; };
 		FFFBBB20FAF3B8E2AFA1DD6F /* FFGlassOrbButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls/FFGlassOrbButton.swift; sourceTree = "<group>"; };
 		FFE2B0060000000000000002 /* FFFinderCoreParityV081Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFinderCoreParityV081Tests.swift; sourceTree = "<group>"; };
+		FFE2B0990000000000000002 /* FF02SidebarDeckColumnsRedesignTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FF02SidebarDeckColumnsRedesignTests.swift; sourceTree = "<group>"; };
 		FFE2B0050000000000000002 /* MainWindowController+FinderParity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+FinderParity.swift"; sourceTree = "<group>"; };
 		FFE2B0040000000000000002 /* FFFolderSizeCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFFolderSizeCalculator.swift; sourceTree = "<group>"; };
 		FFE2B0030000000000000002 /* FFAliasHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFAliasHelper.swift; sourceTree = "<group>"; };
@@ -1390,6 +1392,7 @@ FF7400A0000000000000002A /* MainWindowController+FileOps.swift */ = {isa = PBXFi
 				FFEAC00A000000000000000A /* FFCardEditingV081Tests.swift */,
 				FFA17C0000000000000000D4 /* FFLiquidGlassCardsSmokeTests.swift */,
 				FFE2B0060000000000000002 /* FFFinderCoreParityV081Tests.swift */,
+				FFE2B0990000000000000002 /* FF02SidebarDeckColumnsRedesignTests.swift */,
 				FFA17C0000000000000000C4 /* FFSpecialCardsAndPluginsSmokeTests.swift */,
 				FFF020010000000000000001 /* FFK03VisualEvidenceTests.swift */,
 				FFEAD2000000000000000001 /* FlowFinderUITreeAuditTests.swift */,
@@ -2064,6 +2067,7 @@ FF7400A0000000000000002A /* MainWindowController+FileOps.swift */ = {isa = PBXFi
 				FFD0F4000000000000011A /* FFWave8UnifiedTrackAndCoreP0Tests.swift in Sources */,
 				FFD0C50000000000000000E1 /* FFPlan10DockWiringTests.swift in Sources */,
 				FFE2B0060000000000000001 /* FFFinderCoreParityV081Tests.swift in Sources */,
+				FFE2B0990000000000000001 /* FF02SidebarDeckColumnsRedesignTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2196,7 +2200,7 @@ FF7400A0000000000000002A /* MainWindowController+FileOps.swift */ = {isa = PBXFi
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26122013;
+				CURRENT_PROJECT_VERSION = 26122206;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -2241,7 +2245,7 @@ FF7400A0000000000000002A /* MainWindowController+FileOps.swift */ = {isa = PBXFi
 				CODE_SIGN_ENTITLEMENTS = FlowFinder/FlowFinder.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26122013;
+				CURRENT_PROJECT_VERSION = 26122206;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				FRAMEWORK_SEARCH_PATHS = (

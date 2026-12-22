@@ -47,6 +47,11 @@ struct FFTopBarLeftClusterView: View {
     var sidebarActive: Bool = false
     /// 02-A Stage 2：目录卡窄窗仅留 `[◧]` + 单独 `[‹]` 后退。
     var backOnlyCompact: Bool = false
+    /// 现代访达顶栏联动：侧边栏可见宽度（0 = 折叠）与左簇起点 X（红绿灯右侧）。
+    /// 侧边栏展开时：`◧` 贴齐侧边栏右上角（距分界发丝线 10pt，无玻璃圆环），
+    /// `< | >` 与 `↑` 落在侧边栏分界线右侧 +10pt（与工作区卡片左沿对齐）。
+    var sidebarWidth: CGFloat = 0
+    var contentStartX: CGFloat = 84
     /// 这一帧要画哪几组控件 —— 唯一可见性真源。
     var descriptor: FFTopBarContextDescriptor = .sidebarOnly
 
@@ -58,43 +63,73 @@ struct FFTopBarLeftClusterView: View {
     /// 卡片场景扩展动作点击：回宿主按 `id` 分发。
     var onContextAction: (String) -> Void = { _ in }
 
+    private var hasTrailingNavItems: Bool {
+        if backOnlyCompact && descriptor.showsNavigation { return true }
+        return FFTopBarLeftClusterLayout.plannedItems(for: descriptor).count > 1
+    }
+
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 4) {
-                // 折叠收藏夹：恒显，不受焦点卡片类型影响。
-                FFFinderGlassCircleButton(systemName: "sidebar.left",
-                                          tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
-                                          isActive: sidebarActive,
-                                          action: onSidebar)
-                // 其余控件按描述符出场；窄窗目录卡只保留单枚后退钮。
-                if backOnlyCompact && descriptor.showsNavigation {
-                    FFFinderGlassCircleButton(systemName: "chevron.left",
-                                              tooltip: "后退 — 焦点卡片历史 (⌘[)",
-                                              isDisabled: !descriptor.canGoBack,
-                                              action: onBack)
-                } else {
-                    ForEach(FFTopBarLeftClusterLayout.plannedItems(for: descriptor).dropFirst(),
-                            id: \.key) { item in
-                        itemView(for: item)
+        content.animation(FFAccessibilityDisplay.reduceMotion ? nil : .easeInOut(duration: 0.23),
+                          value: FFTopBarLeftClusterLayout.plannedItems(for: descriptor).map(\.key))
+    }
+
+    @ViewBuilder private var content: some View {
+        if sidebarWidth > 0 {
+            let toggleWidth: CGFloat = 28
+            let sidebarRightInset: CGFloat = 10
+            let leadingSpacer = max(0, (sidebarWidth - sidebarRightInset - toggleWidth) - contentStartX)
+            let gapToNav = sidebarRightInset + FFSidebarMetrics.cardGap
+            // 无导航钮（起始页/设置卡）时仍把左簇尾沿推至 sidebarWidth - 2，
+            // 使药丸轨（leftHost.maxX + 12）恒从 sidebarWidth + 10 起步，不侵入侧边栏顶部。
+            let trailingGapWithoutNav = max(0, gapToNav - 12)
+            HStack(spacing: 0) {
+                if leadingSpacer > 0 {
+                    Color.clear.frame(width: leadingSpacer, height: 1)
+                }
+                FFFinderSidebarToggleButton(
+                    tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
+                    action: onSidebar
+                )
+                if hasTrailingNavItems {
+                    Color.clear.frame(width: gapToNav, height: 1)
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 4) {
+                            trailingNavItems
+                        }
                     }
+                .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+                } else if trailingGapWithoutNav > 0 {
+                    Color.clear.frame(width: trailingGapWithoutNav, height: 1)
                 }
             }
-            // Plan 09.4 · P0-2（`◧` 防右飘 · 第二道保险）：明确 `.leading` 对齐。
-            //
-            // 宿主按 SwiftUI 固有宽度定宽；只要宿主宽度 > 内容宽（历史量宽峰值残留、
-            // 或 SwiftUI 额外给的余量），HStack 默认居中就会把 `◧` 往右推。
-            // 这里把整簇钉在左沿：`◧` 的 minX 恒等于宿主 minX = 红绿灯右侧内边距。
             .frame(maxWidth: .infinity, alignment: .leading)
-            // M5（Plan 09.1）· 玻璃画布余量**不能**用 padding 表达。
-            //
-            // 第一版写的是 `.padding(.vertical, glassBleed)`，本意是给容器上下各留 2pt
-            // 透明呼吸带，别把圆钮的边缘折射压成水平切线。实测立刻撞回一条硬契约：
-            // `FFTopBarV081Tests.testClusterHostContentHeightMatchesControlBand` 断言
-            // 「SwiftUI 内容高度必须 == 30pt 控件带」——加 padding 后 content 变 34pt，
-            // 顶栏布局又按 30pt 宿主去摆，玻璃簇被垂直压回并把药丸轨挤歪。
-            // 结论：呼吸带只能**画在 bounds 之外**，不能算进布局。做法在宿主侧：
-            // `FFGlassHostingView` 自身与内层 NSHostingView 都 masksToBounds = false，
-            // 于是 30pt 的布局高度不变，玻璃的外投影与折射仍能画到宿主矩形之外。
+        } else {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 4) {
+                    // 侧边栏折叠时：`◧` 紧邻红绿灯以玻璃圆钮呈现，便于一键唤回侧栏。
+                    FFFinderGlassCircleButton(systemName: "sidebar.left",
+                                              tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
+                                              isActive: sidebarActive,
+                                              action: onSidebar)
+                    trailingNavItems
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var trailingNavItems: some View {
+        if backOnlyCompact && descriptor.showsNavigation {
+            FFFinderGlassCircleButton(systemName: "chevron.left",
+                                      tooltip: "后退 — 焦点卡片历史 (⌘[)",
+                                      isDisabled: !descriptor.canGoBack,
+                                      action: onBack)
+        } else {
+            ForEach(FFTopBarLeftClusterLayout.plannedItems(for: descriptor).dropFirst(),
+                    id: \.key) { item in
+                itemView(for: item).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
+            }
         }
     }
 }
@@ -165,12 +200,21 @@ struct FFTopBarRightClusterView: View {
     @State private var quickSettingsShown = false
     /// 02-A：因窗宽被收进 `•••` 顶部的右侧入口 id；搜索可单独收入。
     var autoFoldedRightIDs: [String] = []
+    /// 栏数切换胶囊的拖拽令牌（与 FFTopBarCustomItem 共享 tb01: 命名空间）。
+    static let columnSwitcherDragToken = "tb01:columns"
+
+    /// 02 专项：1/2/3 栏手动切换分段胶囊的受控状态。
+    var effectiveColumns: Int = 2
+    var maxAllowedColumns: Int = 3
+    var onSelectColumns: (Int) -> Void = { _ in }
     /// 顶栏自定义项增删或任务环显隐导致固有宽度变化时，通知 AppKit 宿主重算宽度并重新布局。
     var onIntrinsicWidthChanged: () -> Void = {}
     /// 01 顶栏右侧统一自定义有序列表（互斥真源）。
     @Default(.topBarCustomOrder) private var topBarCustomOrder
     /// 01 「更多 (⋯)」面板统一自定义有序列表（互斥真源）。
     @Default(.topBarMoreOrder) private var topBarMoreOrder
+    /// 02 专项：1/2/3 栏切换胶囊是否已被用户收进「更多 (⋯)」。
+    @Default(.topBarColumnSwitcherStashed) private var isColumnSwitcherStashed
     @Default(.uiSizeLevel) private var uiSizeLevel
     @Default(.deleteConfirmDisabled) private var deleteConfirmDisabled
     /// P14-B3：搜索胶囊关闭钮悬停态（微圆底 + 轻缩放微交互）。
@@ -230,15 +274,17 @@ struct FFTopBarRightClusterView: View {
         // 再加回容器也不会重新粘连）。统一外径 30pt 由 `FFFinderGlassCircleButton`
         // 与 `FFTaskRingButton.diameter` 两侧对齐。
         HStack(spacing: 8) {
-                // 1. 搜索可在窄窗自动收入「更多」；输入胶囊展开期间仍留在顶栏。
-                if !autoFoldedRightIDs.contains("search") || isSearchExpanded {
-                    if isSearchExpanded {
-                        searchCapsule
-                    } else {
-                        FFFinderGlassCircleButton(systemName: "magnifyingglass",
-                                                  tooltip: "全局搜索 (⌘⇧F)",
-                                                  action: onSearch)
-                    }
+                // 0. 1/2/3 栏手动切换分段胶囊（窗宽不足 2 栏、手动收进「更多」、窄窗折叠或搜索展开时隐藏）。
+                if !isColumnSwitcherStashed
+                    && !autoFoldedRightIDs.contains("columns")
+                    && !isSearchExpanded
+                    && maxAllowedColumns >= 2 {
+                    columnSwitcherSlot
+                }
+
+                // 1. 搜索展开态输入框常驻；未展开时完全交由 FFTopBarCustomItem.search 统一控制收纳与排序。
+                if isSearchExpanded {
+                    searchCapsule
                 }
 
                 // 2. 动态可自定义项（统一互斥顺序，支持拖拽换序 / 拖回更多 / 编辑态抖动+收纳角标）
@@ -296,7 +342,10 @@ struct FFTopBarRightClusterView: View {
                                 quickSettingsShown = false
                                 onSearch()
                             },
-                            onDismissPopover: { quickSettingsShown = false }
+                            onDismissPopover: { quickSettingsShown = false },
+                            effectiveColumns: effectiveColumns,
+                            maxAllowedColumns: maxAllowedColumns,
+                            onSelectColumns: onSelectColumns
                         )
                     }
         }
@@ -322,6 +371,9 @@ struct FFTopBarRightClusterView: View {
             }
         }
         .onChange(of: topBarCustomOrder) { _, _ in
+            onIntrinsicWidthChanged()
+        }
+        .onChange(of: isColumnSwitcherStashed) { _, _ in
             onIntrinsicWidthChanged()
         }
         .onChange(of: shouldShowTaskRing) { _, _ in
@@ -432,6 +484,7 @@ extension FFTopBarRightClusterView {
                         stashCustomItem(item)
                     }
                     .offset(x: 4, y: -4)
+                    .zIndex(10)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
@@ -515,6 +568,13 @@ extension FFTopBarRightClusterView {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
             topBarCustomOrder = defaults.topBar
             topBarMoreOrder = defaults.more
+            isColumnSwitcherStashed = false
+        }
+    }
+
+    private func stashColumnSwitcher() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+            isColumnSwitcherStashed = true
         }
     }
 
@@ -532,12 +592,22 @@ extension FFTopBarRightClusterView {
     }
 
     private func stashIntoMore(_ token: String) -> Bool {
+        if token == Self.columnSwitcherDragToken {
+            stashColumnSwitcher()
+            return true
+        }
         guard let item = FFTopBarCustomItem.fromDragToken(token) else { return false }
         stashCustomItem(item)
         return true
     }
 
     private func moveTokenToTopBar(_ token: String, before target: String?) -> Bool {
+        if token == Self.columnSwitcherDragToken {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                isColumnSwitcherStashed = false
+            }
+            return true
+        }
         guard let item = FFTopBarCustomItem.fromDragToken(token) else { return false }
         let next = FFTopBarCustomItem.moveToTopBar(
             item.rawValue,
@@ -562,10 +632,49 @@ extension FFTopBarRightClusterView {
         }
     }
 
-    /// Q03：顶栏搜索圆钮**原地**展开成输入胶囊（不弹居中浮层、不新开窗口）。
-    ///
-    /// 宽度 264pt（窄窗 196pt）：够放下「玻璃」「发票」这类两三个词，
-    /// 又不会把药丸轨挤到看不见 —— 展开时右宿主变宽，药丸轨按剩余宽度自动收缩。
+    /// 02 专项：栏数切换胶囊的自定义编辑包装（抖动 + 右上角收纳角标 + 长按编辑 + 拖拽 + 右键菜单）。
+    fileprivate var columnSwitcherSlot: some View {
+        FFTopBarColumnSwitcherCapsule(
+            effectiveColumns: effectiveColumns,
+            maxAllowedColumns: maxAllowedColumns,
+            isEditingTopBar: isEditingTopBar,
+            onSelectColumns: onSelectColumns
+        )
+        .overlay {
+            // 编辑态下挡住子按钮的点击与拖拽拦截，让整枚胶囊都能直接拖动或右键收纳。
+            if isEditingTopBar {
+                Capsule(style: .continuous)
+                    .fill(Color.clear)
+                    .contentShape(Capsule(style: .continuous))
+            }
+        }
+        .transition(.asymmetric(insertion: .scale(scale: 0.72).combined(with: .opacity),
+                                removal: .scale(scale: 0.72).combined(with: .opacity)))
+        .overlay(alignment: .topTrailing) {
+            if isEditingTopBar {
+                FFTopBarStashBadgeButton(title: "视图栏数") {
+                    stashColumnSwitcher()
+                }
+                .offset(x: 4, y: -4)
+                .zIndex(10)
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
+        }
+        .modifier(FFIOSJiggleModifier(isActive: isEditingTopBar, index: 0, isWideCapsule: true))
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                if !isEditingTopBar { enterEditMode() }
+            }
+        )
+        .draggable(Self.columnSwitcherDragToken)
+        .contextMenu {
+            Button("收进「更多」") { stashColumnSwitcher() }
+            Button(isEditingTopBar ? "完成自定义顶栏" : "自定义顶栏…") {
+                if isEditingTopBar { exitEditMode() } else { enterEditMode() }
+            }
+        }
+    }
+
     fileprivate var searchCapsule: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -621,58 +730,5 @@ extension FFTopBarRightClusterView {
         searchText = ""
         onSearchQueryChange("")
         onSearchCancel()
-    }
-}
-
-// MARK: - 01-R3 · 真实 iOS 主屏图标抖动物理（纯正弦波 + 自然错相 + 零亚像素垂直颤动）
-
-/// 01-R3：真实 iOS 主屏图标抖动物理（TimelineView 纯正弦波 + 自然错相 + 零亚像素垂直颤动）。
-private struct FFIOSJiggleModifier: ViewModifier {
-    let isActive: Bool
-    let index: Int
-    let isWideCapsule: Bool
-
-    private var angleAmplitude: Double { isWideCapsule ? 0.85 : 2.1 }
-    private var period: Double { 0.36 + Double(index % 3) * 0.045 }
-    private var phaseOffset: Double { Double(index) * 1.47 }
-
-    func body(content: Content) -> some View {
-        if isActive {
-            TimelineView(.animation) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                let omega = (2.0 * Double.pi) / period
-                let angle = sin(t * omega + phaseOffset) * angleAmplitude
-                content.rotationEffect(.degrees(angle))
-            }
-        } else {
-            content.rotationEffect(.degrees(0))
-        }
-    }
-}
-
-/// 01-R3：编辑态的 `−` 收纳角标。中性克制圆底，悬停才转为警示红并轻微放大。
-private struct FFTopBarStashBadgeButton: View {
-    let title: String
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "minus")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 14, height: 14)
-                .background(
-                    Circle().fill(isHovered ? Color.red.opacity(0.86) : Color.secondary.opacity(0.88))
-                )
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 0.75))
-                .contentShape(Circle())
-                .scaleEffect(isHovered ? 1.14 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isHovered)
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in isHovered = inside }
-        .help("将「\(title)」收进更多")
-        .accessibilityLabel("收进更多：\(title)")
     }
 }

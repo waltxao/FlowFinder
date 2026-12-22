@@ -394,6 +394,70 @@ final class FFWindowCanvasGradientView: NSView {
     }
 }
 
+/// 右侧工作区 99% 不透明背板：与左侧磨砂透明侧栏分离材质。
+/// - 侧栏展开时，仅覆盖 `x = sidebarWidth ... width`（右侧顶栏 + 卡片舞台），
+///   让侧栏区域（`0 ... sidebarWidth`）透出底层 `.hudWindow` / `.sidebar` 磨砂玻璃。
+/// - 侧栏收起时，覆盖全窗（`x = 0 ... width`），保持整体 99% 不透明工作区观感。
+/// - 开启系统「降低透明度」时自动回退到 1.0 实底。
+final class FFWindowRightOpaqueBackingView: NSView {
+    static let opaqueAlpha: CGFloat = 0.99
+
+    static func resolvedAlpha(
+        reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    ) -> CGFloat {
+        reduceTransparency ? 1.0 : opaqueAlpha
+    }
+
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private var noteTokens: [FFNoteSelectorToken] = []
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = true
+        noteTokens.append(ffObserveSelector(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                            selector: #selector(handleAccessibilityDisplayOptionsChanged)))
+        updateColor()
+    }
+
+    required init?(coder: NSCoder) { fatalError("FFWindowRightOpaqueBackingView 不支持 IB 初始化") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColor()
+    }
+
+    @objc private func handleAccessibilityDisplayOptionsChanged() {
+        updateColor()
+    }
+
+    func refreshAppearance(in appearance: NSAppearance? = nil) {
+        self.appearance = appearance
+        updateColor()
+    }
+
+    private func updateColor() {
+        guard let backingLayer = layer else { return }
+        var resolvedCGColor: CGColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let alpha = Self.resolvedAlpha()
+            let base: NSColor = isDark
+                ? FFCardSurface.canvasColor(isDark: true).withAlphaComponent(alpha)
+                : FFDesign.Color.srgb(0.953, 0.961, 0.973, alpha: alpha)
+            resolvedCGColor = base.cgColor
+        }
+        let actions = ScopedCAActionDisabler()
+        backingLayer.backgroundColor = resolvedCGColor
+        actions.commit()
+    }
+}
+
 public class MainWindowController: NSWindowController {
 
     /// 撤销/重做文件操作串行队列：保证 undo 与 redo 的文件操作按序执行，
@@ -1001,6 +1065,8 @@ public class MainWindowController: NSWindowController {
     /// Plan 10A · T2：全窗 .behindWindow 磨砂背板（material = .sidebar）。
     /// 它是窗口里唯一一层「吃壁纸」的材质；上方所有卡片/胶囊/圆钮只管自己那层玻璃。
     var windowBackdropView: NSVisualEffectView!
+    /// 侧栏右侧 99% 不透明背板（侧栏展开时从侧栏右缘铺到窗口右缘；侧栏收起时铺满全窗）。
+    var rightOpaqueBackingView: FFWindowRightOpaqueBackingView!
     /// 拖动分栏时显示的宽度浮标（挂在 mainContainer，不能放进 NSSplitView）
      var dividerWidthBadge: FFDividerBadgeLabel!
     /// 诊断：鼠标事件监听器（必须强引用，否则会被立即释放）
@@ -1464,6 +1530,10 @@ public class MainWindowController: NSWindowController {
             guard let self else { return }
             self.setSidebarVisible(!self.isSidebarVisible, animated: true)
         }
+        topBar.onSidebarWidth = { [weak self] in
+            guard let self, self.isSidebarVisible else { return 0 }
+            return self.layoutSidebarWidth
+        }
         topBar.onThemeToggle = { [weak self] in
             self?.toggleThemeFromTopBar()
         }
@@ -1532,6 +1602,15 @@ public class MainWindowController: NSWindowController {
         }
         topBar.onOverview = { [weak self] in
             self?.toggleCardOverviewFromTopBar()
+        }
+        topBar.onMaxAllowedColumns = { [weak self] in
+            min(3, max(1, self?.maxAllowedColumnsNow ?? 3))
+        }
+        topBar.onEffectiveColumns = { [weak self] in
+            min(3, max(1, self?.effectiveColumnsNow ?? 1))
+        }
+        topBar.onSelectColumnCount = { [weak self] count in
+            self?.selectManualColumnCount(count)
         }
         topBar.onSync = { [weak self] in
             self?.openFolderSyncCardFromTopBar()
@@ -1656,18 +1735,13 @@ public class MainWindowController: NSWindowController {
             topBar.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor),
             topBar.heightAnchor.constraint(equalToConstant: FFTopBarMetrics.height),
 
-            // 内容区从全局顶栏下方开始；活动标签底边焊在顶栏底边。
-            // P0：整个工作区画布增加四周呼吸留白——卡片边缘绝不能是窗口边缘。
-            // 顶 8 / 左右 12 / 底 12：侧栏与操作区都落在这一层留白之内，视觉上托在画布上。
-            mainSplitView.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
-            // Plan 10C-R2 · T1.2：窗口左/右沿 ↔ 内容外沿的 12pt 呼吸带是**唯一真源**，
-            // 侧栏玻璃（outerInset 已归零）与舞台右沿都从它推导，不再各处写字面量。
-            mainSplitView.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor,
-                                                   constant: FFSidebarMetrics.windowEdgeInset),
+            // 现代 macOS 访达样式：侧边栏列从窗口顶/左/底三边贴齐延伸（无悬浮圆角留白），
+            // 顶部 42pt 留给红绿灯与顶栏左簇浮于其上；右侧卡片舞台仍由 deck 约束保持四周呼吸留白。
+            mainSplitView.topAnchor.constraint(equalTo: mainContainer.topAnchor),
+            mainSplitView.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor),
             mainSplitView.trailingAnchor.constraint(equalTo: mainContainer.trailingAnchor,
                                                     constant: -FFSidebarMetrics.windowEdgeInset),
-            // N06：双操作区直接贴到画布底边（原「贴进度栏上沿」随进度栏一起退役）。
-            mainSplitView.bottomAnchor.constraint(equalTo: mainContainer.bottomAnchor, constant: -12),
+            mainSplitView.bottomAnchor.constraint(equalTo: mainContainer.bottomAnchor),
 
             taskProgressBarHeightConstraint,
         ])
@@ -1715,6 +1789,12 @@ public class MainWindowController: NSWindowController {
             canvas.topAnchor.constraint(equalTo: containerView.topAnchor),
             canvas.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
         ])
+
+        // 左侧侧栏保持纯磨砂透明，右侧工作区（及侧栏折叠后的全窗）使用 99% 不透明背板。
+        let rightBacking = FFWindowRightOpaqueBackingView(frame: .zero)
+        rightBacking.appearance = NSApp.appearance
+        containerView.addSubview(rightBacking)
+        rightOpaqueBackingView = rightBacking
 
         // mainContainer 作为玻璃背景的兄弟视图（在上方），确保鼠标事件直达
         containerView.addSubview(mainContainer)
@@ -1860,6 +1940,7 @@ public class MainWindowController: NSWindowController {
                 // `.system` ↔ 显式深/浅切换后它会把旧外观的磨砂色一直留在窗口底，
                 // 于是画布色罩（已按新外观重算）与背板（旧外观）叠出一层脏色。
                 self?.windowBackdropView?.appearance = targetAppearance
+                self?.rightOpaqueBackingView?.refreshAppearance(in: targetAppearance)
                 // P9：卡片栈不保证收到 viewDidChangeEffectiveAppearance（真机实测 0 回调），
                 // 主题切换必须点名刷新，否则卡头停在浅色白带、下面列表却是深色。
                 self?.cardDeck.refreshAppearance(in: targetAppearance)

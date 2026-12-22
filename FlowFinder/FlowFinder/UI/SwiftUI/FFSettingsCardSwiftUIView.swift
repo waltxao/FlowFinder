@@ -137,6 +137,7 @@ struct FFSettingsCardSwiftUIView: View {
     /// P14+P19：顶栏常驻列表与「更多」收纳列表与 01 顶栏共用同一对 Defaults 真源。
     @Default(.topBarCustomOrder) private var topBarCustomOrder
     @Default(.topBarMoreOrder) private var topBarMoreOrder
+    @Default(.topBarColumnSwitcherStashed) private var isColumnSwitcherStashed
     /// P02-3：设置卡出现时消费一次「目标分区」，用完清零（一次性语义）。
     @ObservedObject private var navState = FFSettingsNavigationState.shared
 
@@ -205,7 +206,8 @@ struct FFSettingsCardSwiftUIView: View {
     @State private var hasAPIKey: Bool
     @State private var apiKeyDraft: String = ""
     @State private var statusText: String?
-    @State private var accentHex: String
+    @Default(.accentHex) private var storedAccentHex
+    private var accentHex: String { FFAccent.resolvedHex(forStoredHex: storedAccentHex) }
     @State private var appearanceMode: AppearanceMode
     // P02-2（2026-12-03）：玻璃档位开关已删除 —— 全应用玻璃回归 macOS 原生 `.regular`，
     // 不再有「标准透明 / 着色增强」这一档可调项。
@@ -232,7 +234,7 @@ struct FFSettingsCardSwiftUIView: View {
         _selection = State(initialValue: .general)
         _config = State(initialValue: FFAISettings.load())
         _hasAPIKey = State(initialValue: FFAISettings.hasAPIKey())
-        _accentHex = State(initialValue: FFAccent.resolvedHex(forStoredHex: Defaults[.accentHex]))
+
         _appearanceMode = State(initialValue: ThemeManager.shared.currentMode)
         // P02-2：玻璃档位状态已随开关一起移除。
     }
@@ -593,6 +595,11 @@ struct FFSettingsCardSwiftUIView: View {
             Text("勾选后常驻顶栏右侧，未勾选将收纳在顶栏『更多』面板中。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+            Toggle("视图栏数", isOn: Binding(
+                get: { !isColumnSwitcherStashed },
+                set: { isColumnSwitcherStashed = !$0 }
+            ))
+            .accessibilityIdentifier("settings-topbar-pin-columns")
             ForEach(FFTopBarCustomItem.allCases) { item in
                 Toggle(item.title, isOn: topBarCustomBinding(item))
                     .accessibilityIdentifier("settings-topbar-pin-\(item.rawValue)")
@@ -601,6 +608,7 @@ struct FFSettingsCardSwiftUIView: View {
                 let defaults = FFTopBarCustomItem.resetToDefaults()
                 topBarCustomOrder = defaults.topBar
                 topBarMoreOrder = defaults.more
+                isColumnSwitcherStashed = false
             }
             .accessibilityIdentifier("settings-topbar-restore-defaults")
         }
@@ -742,7 +750,6 @@ struct FFSettingsCardSwiftUIView: View {
                         let hex = Self.resolvedHex(forSwatchID: id)
                         let isSelected = accentHex.lowercased() == hex.lowercased()
                         Button {
-                            accentHex = hex
                             FFAccent.set(hex: hex)
                         } label: {
                             Self.swatchCircle(id: id, isSelected: isSelected)
@@ -820,7 +827,7 @@ struct FFSettingsCardSwiftUIView: View {
     /// 一枚色点。多色用 `NSColor.controlAccentColor` 画（它本身就是系统色，不做 sRGB 换算），
     /// 其余按 hex 解析；解析失败退回系统强调色，绝不画成透明洞。
     @ViewBuilder
-    private static func swatchCircle(id: String, isSelected: Bool) -> some View {
+    static func swatchCircle(id: String, isSelected: Bool) -> some View {
         let fill = id == "system"
             ? NSColor.controlAccentColor
             : (NSColor(hex: id) ?? .controlAccentColor)
@@ -876,7 +883,6 @@ struct FFSettingsCardSwiftUIView: View {
     /// （`NSColorPanel` 拖色环会每帧回调，等值守卫把重复值挡在重绘之外。）
     private func applyCustomAccent(_ hex: String) {
         guard hex.lowercased() != accentHex.lowercased() else { return }
-        accentHex = hex
         FFAccent.set(hex: hex)
     }
 

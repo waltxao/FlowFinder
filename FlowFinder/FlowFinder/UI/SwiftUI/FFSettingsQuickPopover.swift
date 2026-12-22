@@ -50,9 +50,14 @@ struct FFSettingsQuickPopover: View {
     var onSearch: () -> Void = {}
     /// 02-A-R2 A7：自动收纳搜索需要先关宿主浮层再触发真实动作。
     var onDismissPopover: (() -> Void)? = nil
+    /// 02 专项：1/2/3 栏切换胶囊收纳到「更多」后可直接在面板内操作与拖回顶栏。
+    var effectiveColumns: Int = 2
+    var maxAllowedColumns: Int = 3
+    var onSelectColumns: (Int) -> Void = { _ in }
 
     @Default(.topBarCustomOrder) private var topBarCustomOrder
     @Default(.topBarMoreOrder) private var topBarMoreOrder
+    @Default(.topBarColumnSwitcherStashed) private var isColumnSwitcherStashed
     @Default(.uiSizeLevel) private var uiSizeLevel
     @Default(.deleteConfirmDisabled) private var deleteConfirmDisabled
 
@@ -81,6 +86,9 @@ struct FFSettingsQuickPopover: View {
          autoFoldedRightIDs: [String] = [],
          onSearch: @escaping () -> Void = {},
          onDismissPopover: (() -> Void)? = nil,
+         effectiveColumns: Int = 2,
+         maxAllowedColumns: Int = 3,
+         onSelectColumns: @escaping (Int) -> Void = { _ in }
          ) {
         self.isEditingTopBar = isEditingTopBar
         self.onEnterEditMode = onEnterEditMode
@@ -92,6 +100,9 @@ struct FFSettingsQuickPopover: View {
         self.autoFoldedRightIDs = autoFoldedRightIDs
         self.onSearch = onSearch
         self.onDismissPopover = onDismissPopover
+        self.effectiveColumns = effectiveColumns
+        self.maxAllowedColumns = maxAllowedColumns
+        self.onSelectColumns = onSelectColumns
         _appearanceMode = State(initialValue: ThemeManager.shared.currentMode)
     }
 
@@ -119,13 +130,27 @@ struct FFSettingsQuickPopover: View {
                 Divider()
             }
 
-            if moreItems.isEmpty {
+            if moreItems.isEmpty && (!isColumnSwitcherStashed || maxAllowedColumns < 2) {
                 Text(FFMoreMenuAutoFoldedPolicy.presentation(autoFoldedCount: autoFoldedRightIDs.count).emptyText)
                     .font(.system(size: 12, weight: .medium))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
+                    if isColumnSwitcherStashed && maxAllowedColumns >= 2 {
+                        FFMoreColumnSwitcherRow(
+                            isAutoFolded: false,
+                            effectiveColumns: effectiveColumns,
+                            maxAllowedColumns: maxAllowedColumns,
+                            onSelectColumns: onSelectColumns,
+                            onRestoreToTopBar: {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                                    isColumnSwitcherStashed = false
+                                }
+                            }
+                        )
+                        if !moreItems.isEmpty { Divider() }
+                    }
                     ForEach(Array(moreItems.enumerated()), id: \.element.rawValue) { index, item in
                         if index > 0 { Divider() }
                         VStack(alignment: .leading, spacing: 0) {
@@ -160,6 +185,12 @@ struct FFSettingsQuickPopover: View {
                     }
                 }
             }
+
+            Divider()
+
+            FFQuickAccentPalette()
+            Divider()
+            FFMoreSidebarHighlightRow()
 
             Divider()
 
@@ -237,6 +268,15 @@ struct FFSettingsQuickPopover: View {
     @ViewBuilder
     private var autoFoldedSection: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if autoFoldedRightIDs.contains("columns") && !isColumnSwitcherStashed && maxAllowedColumns >= 2 {
+                FFMoreColumnSwitcherRow(
+                    isAutoFolded: true,
+                    effectiveColumns: effectiveColumns,
+                    maxAllowedColumns: maxAllowedColumns,
+                    onSelectColumns: onSelectColumns,
+                    onRestoreToTopBar: {}
+                )
+            }
             if autoFoldedRightIDs.contains("search") {
                 autoFoldedRow(key: "search", symbol: "magnifyingglass", title: "全局搜索", trailing: "⌘⇧F") {
                     onDismissPopover?()
@@ -531,6 +571,12 @@ struct FFSettingsQuickPopover: View {
     // MARK: - 动作
 
     private func moveTokenToMore(_ token: String, before target: String?) -> Bool {
+        if token == FFTopBarRightClusterView.columnSwitcherDragToken {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                isColumnSwitcherStashed = true
+            }
+            return true
+        }
         guard let item = FFTopBarCustomItem.fromDragToken(token) else { return false }
         let next = FFTopBarCustomItem.moveToMore(
             item.rawValue, before: target,
@@ -549,5 +595,32 @@ struct FFSettingsQuickPopover: View {
 
     private var confirmDeleteBinding: Binding<Bool> {
         Binding(get: { !deleteConfirmDisabled }, set: { deleteConfirmDisabled = !$0 })
+    }
+}
+
+private struct FFQuickAccentPalette: View {
+    @Default(.accentHex) private var storedHex
+    private typealias Settings = FFSettingsCardSwiftUIView
+
+    var body: some View {
+        let selected = FFAccent.resolvedHex(forStoredHex: storedHex).lowercased()
+        VStack(alignment: .leading, spacing: 7) {
+            Text("强调色").font(.system(size: 12, weight: .medium))
+            HStack(spacing: 3) {
+                ForEach(Settings.accentSwatchIDs, id: \.self) { id in
+                    let hex = Settings.resolvedHex(forSwatchID: id)
+                    Button { FFAccent.set(hex: hex) } label: {
+                        Settings.swatchCircle(id: id, isSelected: hex.lowercased() == selected)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Settings.swatchHelp(forSwatchID: id))
+                    .accessibilityLabel(Settings.swatchHelp(forSwatchID: id))
+                }
+                FFCircularColorPickerButton(selectedHex: selected,
+                    isCustomSelected: !Settings.accentSwatches.contains { $0.lowercased() == selected },
+                    diameter: 22, helpText: "自定义颜色…", onPickHex: { FFAccent.set(hex: $0) })
+            }
+        }
+        .padding(.horizontal, 4)
     }
 }

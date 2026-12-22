@@ -113,6 +113,8 @@ final class FFSidebarViewModel: ObservableObject {
     @Published var selectedPath: String? = nil
     /// 当前悬停行的 id（同一时刻只允许一行，避免整屏都在发亮）。
     @Published var hoveredRowID: String? = nil
+    /// 当前悬停的分区标题 id（由宿主 mouseMoved 基于 sectionHeaderFrames 驱动，确保稳定触发）。
+    @Published var hoveredSectionID: String? = nil
     /// F04：按下但尚未松手的行（画按压底色；松手前拖出该行即取消）。
     @Published var pressedRowID: String? = nil
     /// F04：拖文件悬停的落点行（画 1.5pt 主色圆角高亮框）。
@@ -204,6 +206,12 @@ final class FFSidebarViewModel: ObservableObject {
     func setHoveredRow(_ id: String?) {
         guard hoveredRowID != id else { return }
         hoveredRowID = id
+    }
+
+    /// 写入悬停分区标题 id。
+    func setHoveredSection(_ id: String?) {
+        guard hoveredSectionID != id else { return }
+        hoveredSectionID = id
     }
 
     /// F04：写入按下行（nil = 松手/取消）。

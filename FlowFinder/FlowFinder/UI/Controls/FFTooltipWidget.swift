@@ -224,9 +224,23 @@ final class FFTooltipWidget: NSPanel {
         let subWidth = ceil(subSize.width)
         let naturalWidth = Self.horizontalPadding * 2 + Self.iconSize
             + Self.iconTitleGap + max(titleWidth, subWidth) + Self.titleSafety
-        cardWidth = max(Self.minCardWidth, naturalWidth)
-        let titleH = ceil(titleSize.height)
-        let subH = ceil(subSize.height)
+        let usable = visible.flatMap { screen in windowFrame.map { screen.intersection($0) } ?? screen } ?? windowFrame
+        let limit = max(Self.minCardWidth, (usable?.width ?? naturalWidth + 8) - 8)
+        cardWidth = min(limit, max(Self.minCardWidth, naturalWidth))
+        let textW = max(1, cardWidth - Self.horizontalPadding * 2 - Self.iconSize - Self.iconTitleGap)
+        func height(_ label: NSTextField, text: String, font: NSFont, size: NSSize) -> CGFloat {
+            label.stringValue = text
+            label.font = font
+            let wrap = size.width > textW
+            label.usesSingleLineMode = !wrap
+            label.maximumNumberOfLines = wrap ? 0 : 1
+            label.lineBreakMode = wrap ? .byCharWrapping : .byClipping
+            guard wrap else { return ceil(size.height) }
+            label.preferredMaxLayoutWidth = textW
+            return ceil(label.sizeThatFits(NSSize(width: textW, height: .greatestFiniteMagnitude)).height)
+        }
+        let titleH = height(titleLabel, text: title, font: titleFont, size: titleSize)
+        let subH = height(subtitleLabel, text: subtitle, font: subFont, size: subSize)
         if subtitle.isEmpty {
             cardHeight = max(36, titleH + 16)
         } else {
@@ -234,16 +248,11 @@ final class FFTooltipWidget: NSPanel {
         }
         let panelSize = NSSize(width: cardWidth, height: cardHeight + Self.notchHeight)
         effectView.frame = NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight + Self.notchHeight)
-        let textW = max(1, cardWidth - Self.horizontalPadding * 2 - Self.iconSize - Self.iconTitleGap)
         let iconY = floor((cardHeight - Self.iconSize) / 2)
         iconView.image = FFIcon.template(icon, size: Self.iconSize)
         iconView.contentTintColor = .secondaryLabelColor
         iconView.frame = NSRect(x: Self.horizontalPadding, y: iconY,
                                 width: Self.iconSize, height: Self.iconSize)
-        titleLabel.stringValue = title
-        titleLabel.font = titleFont
-        subtitleLabel.stringValue = subtitle
-        subtitleLabel.font = subFont
         subtitleLabel.isHidden = subtitle.isEmpty
         let textX = Self.horizontalPadding + Self.iconSize + Self.iconTitleGap
         if subtitle.isEmpty {

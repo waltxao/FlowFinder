@@ -996,7 +996,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = FFDesign.Text.xs
-        subtitleLabel.textColor = .tertiaryLabelColor
+        subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingTail
         headerBar.addSubview(subtitleLabel)
 
@@ -2255,7 +2255,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // **W9-5.7**：徽章圆角 6 → 7（随 24×24 同步）。
         iconBadgeLayer.ff_applyContinuousCorner(7)
         iconBadgeLayer.backgroundColor = ffResolvedCGColor(
-            FFAccent.current.withAlphaComponent(isFocused ? 0.14 : 0.085), in: effectiveAppearance)
+            FFAccent.current.withAlphaComponent(isFocused ? 0.10 : 0.055), in: effectiveAppearance)
         // 项数胶囊：包住副标题文字，左 6pt、右 8pt、上下各 2pt，全圆角（避免中文末字贴右缘）。
         let pillRect = CGRect(x: subtitleFrame.minX - 6,
                               y: subtitleFrame.minY - 2,
@@ -2264,7 +2264,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         subtitlePillLayer.frame = pillRect
         subtitlePillLayer.ff_applyContinuousCorner(pillRect.height / 2)
         subtitlePillLayer.backgroundColor = ffResolvedCGColor(
-            NSColor.secondaryLabelColor.withAlphaComponent(isDark ? 0.16 : 0.10), in: effectiveAppearance)
+            NSColor.secondaryLabelColor.withAlphaComponent(isDark ? 0.12 : 0.06), in: effectiveAppearance)
         // 激活态微胶囊：终端开着 → 落在终端钮；分组依据非「无」→ 落在分组钮（终端优先）。
         // 与按钮 contentTintColor 的强调色是同一语义的两层表达（底 + 图标），
         // 24×24 的钮塞进 18pt 高的胶囊仍留 3pt 边，不会糊住图标。
@@ -2685,6 +2685,7 @@ final class FFUnderCardView: NSView {
     private let topHighlightStub = NSView()
     private var storedTitle: String = ""
     private(set) var isHovering: Bool = false
+    private(set) var isPressed: Bool = false
 
     var innerEdgeColorForTesting: CGColor? { (innerEdge.colors as? [CGColor])?.last }
     var innerEdgeWidthForTesting: CGFloat { innerEdge.frame.width }
@@ -2781,24 +2782,51 @@ final class FFUnderCardView: NSView {
     func setHovering(_ hovering: Bool) {
         guard hovering != isHovering else { return }
         isHovering = hovering
-        applyDepth()
+        applyDepth(animated: true)
     }
 
-    /// 单一 8*depth 内缩由舞台 frame 表达；本节点只维护单层 alphaValue 与边框，零额外缩放/降透。
-    func applyDepth() {
+    func setPressed(_ pressed: Bool) {
+        guard pressed != isPressed else { return }
+        isPressed = pressed
+        applyDepth(animated: true)
+    }
+
+    /// 单一 8*depth 内缩由舞台 frame 表达；首层纸片悬停/按下做纯 2D 水平位移，零透视。
+    func applyDepth(animated: Bool = false) {
         wantsLayer = true
         layer?.masksToBounds = false
-        let actions = ScopedCAActionDisabler()
-        layer?.transform = CATransform3DIdentity
-        // P1-3：悬停态旧实现用 FFAccent.current@0.65 —— 在侧边叠边上是一条刺眼蓝竖线，
-        // 抢过前景卡注意力。图 A 定案改为克制的纸面微亮边框（中性白提亮，不再引入强调色）：
-        // 浅色 white@0.70 / 深色 white@0.22；非悬停仍走底层卡外描边单一真源。
+        let tx: CGFloat
+        if depth == 1 {
+            if isPressed {
+                tx = facingEdge == .right ? FFDeckPeekMetrics.pressInsetOffset : -FFDeckPeekMetrics.pressInsetOffset
+            } else if isHovering {
+                tx = facingEdge == .right ? -FFDeckPeekMetrics.hoverPeekOffset : FFDeckPeekMetrics.hoverPeekOffset
+            } else {
+                tx = 0
+            }
+        } else {
+            tx = 0
+        }
+        let targetTransform = CATransform3DMakeTranslation(tx, 0, 0)
         let isDark = FFCardSurface.isDark(effectiveAppearance)
-        let borderColor: NSColor = isHovering
-            ? (isDark ? NSColor.white.withAlphaComponent(0.22) : NSColor.white.withAlphaComponent(0.70))
+        let borderColor: NSColor = (isHovering || isPressed)
+            ? (isDark ? NSColor.white.withAlphaComponent(0.24) : NSColor.white.withAlphaComponent(0.72))
             : FFCardSurface.underBorderColor(isDark: isDark)
-        layer?.borderColor = ffResolvedCGColor(borderColor, in: effectiveAppearance)
-        actions.commit()
+        let resolvedBorder = ffResolvedCGColor(borderColor, in: effectiveAppearance)
+        if animated && !FFAccessibilityDisplay.reduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = FFDeckPeekMetrics.fadeDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                context.allowsImplicitAnimation = true
+                layer?.transform = targetTransform
+                layer?.borderColor = resolvedBorder
+            }
+        } else {
+            let actions = ScopedCAActionDisabler()
+            layer?.transform = targetTransform
+            layer?.borderColor = resolvedBorder
+            actions.commit()
+        }
     }
 
     var hasPerspective: Bool {

@@ -6,22 +6,22 @@
 
 **流方达** · 原生 macOS 卡片式文件工作台 — Swift / AppKit · Rust Core · Liquid Glass
 
-![Version](https://img.shields.io/badge/version-V0.8.1--Alpha2-orange)
+![Version](https://img.shields.io/badge/version-V0.8.1--Alpha3-orange)
 ![Status](https://img.shields.io/badge/status-Technical%20Preview-red)
 ![Platform](https://img.shields.io/badge/platform-macOS-green)
 ![Swift](https://img.shields.io/badge/Swift-5.9+-F05138)
 ![Rust](https://img.shields.io/badge/Rust-2021+-DEA584)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha2](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha2) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📝 [变更日志](CHANGELOG.md)
+🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha3](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📝 [变更日志](CHANGELOG.md)
 
-**当前状态：** **`V0.8.1-Alpha2` 技术预览** · 开源协议 **`GPL-3.0`** · **插件系统 SDK v1 已公开**
+**当前状态：** **`V0.8.1-Alpha3` 技术预览** · 开源协议 **`GPL-3.0`** · **插件系统 SDK v1 已公开**
 
 </div>
 
 > ⚠️ **技术预览警告（必读）**
 >
-> 当前版本为 **`V0.8.1-Alpha2` 技术预览测试版**，**使用过程中可能存在大量 bug**，部分功能仍在快速迭代中。请勿将其用于唯一重要的生产文件操作；测试前请务必做好备份。
+> 当前版本为 **`V0.8.1-Alpha3` 技术预览测试版**，**使用过程中可能存在大量 bug**，部分功能仍在快速迭代中。请勿将其用于唯一重要的生产文件操作；测试前请务必做好备份。
 >
 > **macOS 首次打开提示**：本预览版尚未经过苹果官方 Developer ID 公证。下载解压并拖入「应用程序」后，如提示「无法验证开发者」，请右键打开，或在终端执行：
 > ```bash
@@ -97,21 +97,32 @@ FlowFinder 已公开 **`plugin.json` 清单规范**、严格路径沙盒、权�
 
 ---
 
-## 下载与安装（V0.8.1-Alpha2）
+## Alpha3 的窗口更新
 
-前往顶部 **下载 V0.8.1-Alpha2** 链接（GitHub Releases `V0.8.1-Alpha2`）获取以下安装包：
+- 可以并排查看轨道中不相邻的卡。锁定卡片后，它会停在左侧。选择目录时，内容进入当前焦点栏。
+- 拖动卡头空白处或顶部药丸，可调整顺序或将卡拖出成窗。拖动时显示卡片缩略图与对应药丸。多栏排序会同步到轨道，后台标签保留相对顺序。
+- 栏数选择随窗口宽度调整。空间只够两栏时显示两个选项，只够一栏时收起选择器。侧栏和栏间调宽手柄采用相同样式。
+- 悬停轨道标签可查看完整标题。切换目录卡时，后退、前进和向上按钮随过渡收起。更多菜单新增强调色，与设置同步。
+
+![Alpha3 导航轨在三种宽度下的局部实拍](docs/assets/alpha3/rail.png)
+
+## 下载与安装（V0.8.1-Alpha3）
+
+系统要求为 macOS 26.0 或更高版本，使用 Apple Silicon 芯片。
+
+前往顶部 **下载 V0.8.1-Alpha3** 链接（GitHub Releases `V0.8.1-Alpha3`）获取以下安装包：
 
 | 文件 | 说明 | 适用架构 |
 |---|---|---|
-| `FlowFinder-0.8.1-Alpha2.dmg` | macOS 安装镜像（拖入「应用程序」） | Apple Silicon (arm64) |
-| `FlowFinder-0.8.1-Alpha2.zip` | 压缩包（解压即得 `FlowFinder.app`） | Apple Silicon (arm64) |
-| `FlowFinder-0.8.1-Alpha2.sha256` | 发布产物 SHA-256 校验文件 | — |
+| `FlowFinder-0.8.1-Alpha3.dmg` | macOS 安装镜像（拖入「应用程序」） | Apple Silicon (arm64) |
+| `FlowFinder-0.8.1-Alpha3.zip` | 压缩包（解压即得 `FlowFinder.app`） | Apple Silicon (arm64) |
+| `FlowFinder-0.8.1-Alpha3.sha256` | 发布产物 SHA-256 校验文件 | — |
 
 ### 安装与校验步骤
 
 1. 下载 `.dmg` 或 `.zip` 及 `.sha256` 文件，可选执行完整性校验：
    ```bash
-   shasum -a 256 -c FlowFinder-0.8.1-Alpha2.sha256
+   shasum -a 256 -c FlowFinder-0.8.1-Alpha3.sha256
    ```
 2. 将 `FlowFinder.app` 拖入「应用程序（`/Applications`）」。
 3. 因当前预览版尚未进行苹果 Developer ID 公证，首次启动如提示「无法验证开发者」，请执行：
@@ -168,7 +179,7 @@ make swift-test
 make run
 
 # 本机打包 Alpha / Beta 安装包（生成 .dmg / .zip / .sha256 到 build-beta/）
-BETA_LABEL=Alpha2 bash scripts/package-beta.sh
+BETA_LABEL=Alpha3 bash scripts/package-beta.sh
 ```
 
 更多版本改动详见 **[变更日志（CHANGELOG.md）](CHANGELOG.md)**。
@@ -178,7 +189,7 @@ BETA_LABEL=Alpha2 bash scripts/package-beta.sh
 ## 常见问题（FAQ）
 
 **Q：启动时提示「无法验证开发者」怎么办？**  
-A：当前 `V0.8.1-Alpha2` 为未公证技术预览版。拖入 `/Applications` 后在终端运行 `xattr -cr /Applications/FlowFinder.app` 即可解除隔离属性正常打开。
+A：当前 `V0.8.1-Alpha3` 为未公证技术预览版。拖入 `/Applications` 后在终端运行 `xattr -cr /Applications/FlowFinder.app` 即可解除隔离属性正常打开。
 
 **Q：会上传我的文件或目录信息吗？**  
 A：不会。目录扫描、标签规则、重复文件查重、目录同步等核心能力全部在本地离线运行，插件权限默认强制 `network.none`。

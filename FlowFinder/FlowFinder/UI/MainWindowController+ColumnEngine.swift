@@ -24,15 +24,40 @@ extension MainWindowController {
 
     /// 当前窗宽允许的最大栏数（纯几何容量，与舞台 fittedCapacity 同源）。
     var maxAllowedColumnsNow: Int {
-        FFDeckLayoutMath.maxAllowedColumns(availableWidth: availableStageWidthForColumns)
+        Self.columnCapacity(stageWidth: availableStageWidthForColumns, cards: cardDeck.cards.count)
+    }
+
+    static func columnCapacity(stageWidth: CGFloat, cards: Int) -> Int {
+        // 手动升栏会补卡。已存在更多卡时，按舞台相同规则预留两侧叠边。
+        let raw = FFDeckLayoutMath.foregroundCapacity(stageWidth: stageWidth, totalCards: max(2, cards))
+        let fit = stageWidth >= FFDeckLayoutMath.threeColumnMinAvailableWidth ? 3 : raw
+        return min(3, FFDeckLayoutMath.clampedForegroundCapacity(fit, stageWidth: stageWidth))
     }
 
     /// 实际生效的栏数（意图 ∩ 容量 ∩ 卡数）。
     var effectiveColumnsNow: Int {
-        FFDeckLayoutMath.effectiveVisibleColumns(
-            targetColumns: targetColumns,
-            availableWidth: availableStageWidthForColumns,
-            totalCards: max(1, trackStore.cards.count))
+        min(maxAllowedColumnsNow, max(1, targetColumns), max(1, trackStore.cards.count))
+    }
+
+    /// 02 专项：顶部栏 1/2/3 栏手动切换入口（与窗口宽度容量钳制双向联动）。
+    func selectManualColumnCount(_ count: Int) {
+        let clamped = min(3, max(1, count))
+        guard clamped <= maxAllowedColumnsNow else { return }
+        cancelDemotionRecovery()
+        targetColumns = clamped
+        if clamped == 1 {
+            isSinglePaneMode = true
+            Defaults[.singlePaneMode] = true
+        } else {
+            isSinglePaneMode = false
+            Defaults[.singlePaneMode] = false
+            if totalLiveCardCount < clamped {
+                ensureCardCount(atLeast: clamped)
+            }
+        }
+        applyPaneMode()
+        relayoutCardDeck()
+        globalTopBar?.refreshColumnSwitcherState()
     }
 
     /// **W9-3.3**：立即取消降栏恢复记忆（手动切栏 / 拖中缝 / 关卡使卡数不足时调用）。

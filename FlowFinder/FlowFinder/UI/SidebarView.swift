@@ -600,15 +600,109 @@ class SidebarView: NSView, FFRegionAware {
     /// 为什么旧视图不删：收藏拖排、失效校验、标签 xattr 写入、卷容量读取、
     /// 右键菜单与四条测试钩子全挂在它们身上；这一轮只换「皮」，
     /// 内脏仍由 AppKit 承担（与 T10 药丸轨、T08 底坞同一策略）。
+    /// 现代 macOS 访达通栏侧边栏背景（全高贴顶/贴左/贴底 + 右侧 0.5pt 发丝分隔线，不吃点击）。
+    private final class FFFinderSidebarBackdropView: NSView {
+        private let effectView = NSVisualEffectView()
+        private let tintView = NSView()
+        private let rightDivider = NSView()
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            translatesAutoresizingMaskIntoConstraints = false
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.clear.cgColor
+
+            effectView.material = .sidebar
+            effectView.blendingMode = .behindWindow
+            effectView.state = .active
+            effectView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(effectView)
+
+            tintView.wantsLayer = true
+            tintView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(tintView)
+
+            rightDivider.wantsLayer = true
+            rightDivider.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(rightDivider)
+
+            NSLayoutConstraint.activate([
+                effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                effectView.topAnchor.constraint(equalTo: topAnchor),
+                effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+                tintView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                tintView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                tintView.topAnchor.constraint(equalTo: topAnchor),
+                tintView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+                rightDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+                rightDivider.topAnchor.constraint(equalTo: topAnchor),
+                rightDivider.bottomAnchor.constraint(equalTo: bottomAnchor),
+                rightDivider.widthAnchor.constraint(equalToConstant: FFGlassMetrics.hairlineWidth),
+            ])
+            refreshColors()
+        }
+
+        required init?(coder: NSCoder) { fatalError("FFFinderSidebarBackdropView 不支持 IB 初始化") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            refreshColors()
+        }
+
+        func refreshColors() {
+            effectView.appearance = NSApp.appearance
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            let tint: NSColor = isDark
+                ? FFDesign.Color.srgb(30.0 / 255.0, 35.0 / 255.0, 48.0 / 255.0,
+                                      alpha: reduceTransparency ? 0.96 : 0.62)
+                : FFDesign.Color.srgb(235.0 / 255.0, 238.0 / 255.0, 245.0 / 255.0,
+                                      alpha: reduceTransparency ? 0.96 : 0.56)
+            let divider: NSColor = isDark
+                ? NSColor.white.withAlphaComponent(0.08)
+                : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.08)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            tintView.layer?.backgroundColor = tint.cgColor
+            rightDivider.layer?.backgroundColor = divider.cgColor
+            CATransaction.commit()
+        }
+    }
+
+    private var finderBackdropView: FFFinderSidebarBackdropView?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        finderBackdropView?.refreshColors()
+    }
+
     private func installSwiftUISidebar() {
         guard sidebarHost == nil else { return }
+        // 全高访达侧栏材质背板：从窗口顶(y=0)到底，右侧 0.5pt 发丝线与卡片舞台分隔。
+        let backdrop = FFFinderSidebarBackdropView(frame: .zero)
+        addSubview(backdrop, positioned: .below, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            backdrop.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backdrop.topAnchor.constraint(equalTo: topAnchor),
+            backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        backdrop.layer?.zPosition = -1
+        finderBackdropView = backdrop
+
         let host = FFSidebarHostingView(model: sidebarModel)
         host.translatesAutoresizingMaskIntoConstraints = false
         addSubview(host)
+        // 顶部留出 FFTopBarMetrics.height (42pt) 给红绿灯与顶栏左簇，其余三边贴齐访达侧栏列。
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: leadingAnchor),
             host.trailingAnchor.constraint(equalTo: trailingAnchor),
-            host.topAnchor.constraint(equalTo: topAnchor),
+            host.topAnchor.constraint(equalTo: topAnchor, constant: FFTopBarMetrics.height),
             host.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         host.layer?.zPosition = 10

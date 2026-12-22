@@ -829,6 +829,10 @@ final class PaneTabStripView: NSView, FFRegionAware {
 ///
 /// 标签组仍保留在视图树里（Task 1.2 卡片栈接管后再移除），但默认隐藏：
 /// 中部空间交给药丸轨道，避免两套导航同时出现。
+private final class FFTopBarHairlineView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class FFGlobalTopBar: NSView, FFRegionAware {
     var ffRegion: FFRegion { .title }
 
@@ -844,6 +848,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     struct LeftClusterRenderSignature: Equatable {
         let sidebarActive: Bool
         let backOnlyCompact: Bool
+        let sidebarWidth: CGFloat
+        let contentStartX: CGFloat
         let showsNavigation: Bool
         let canGoBack: Bool
         let canGoForward: Bool
@@ -856,12 +862,14 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         let isOverviewActive: Bool
         let autoFoldedRightIDs: [String]
         let maxAllowedColumns: Int
+        let effectiveColumns: Int
         let isSearchExpanded: Bool
         let searchFieldWidth: CGFloat
         let topBarCustomOrder: [String]
         let topBarMoreOrder: [String]
         let uiSizeLevel: String
         let deleteConfirmDisabled: Bool
+        var isColumnSwitcherStashed: Bool = false
     }
 
     // MARK: 左导航簇
@@ -920,6 +928,12 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     // MARK: 回调
 
     var onSidebarToggle: (() -> Void)?
+    /// 现代访达顶栏联动：查询当前可见侧边栏宽度（折叠态为 0）。
+    var onSidebarWidth: (() -> CGFloat)?
+    /// 顶栏底部分界发丝线（仅从侧边栏分界线向右延伸至窗口右沿，不侵入侧边栏）。
+    private let bottomHairline = FFTopBarHairlineView()
+    private var lastLayoutSidebarWidth: CGFloat = -1
+    private var lastLayoutContentStartX: CGFloat = -1
     var onThemeToggle: (() -> Void)?
     var onPaneModeToggle: (() -> Void)?
     var onBack: (() -> Void)?
@@ -1092,7 +1106,31 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         }
         addSubview(pillRail)
 
+        bottomHairline.translatesAutoresizingMaskIntoConstraints = true
+        bottomHairline.wantsLayer = true
+        updateBottomHairlineAppearance()
+        addSubview(bottomHairline)
+
         installGlassClusters()
+    }
+
+    /// 当前可见侧边栏宽度（侧边栏折叠或无回调时为 0）。
+    private var effectiveSidebarWidth: CGFloat {
+        guard !sidebarButton.isActive else { return 0 }
+        return max(0, onSidebarWidth?() ?? 0)
+    }
+
+    private func updateBottomHairlineAppearance() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let dividerColor = isDark
+            ? NSColor.white.withAlphaComponent(0.08)
+            : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.08)
+        bottomHairline.layer?.backgroundColor = dividerColor.cgColor
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBottomHairlineAppearance()
     }
 
     /// T06：把左右按钮簇交给 SwiftUI 玻璃宿主；AppKit 圆钮退居布局度量与菜单锚点。
@@ -1114,6 +1152,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         LeftClusterRenderSignature(
             sidebarActive: sidebarButton.isActive,
             backOnlyCompact: backOnlyCompact,
+            sidebarWidth: (effectiveSidebarWidth * 2).rounded() / 2,
+            contentStartX: (contentStartX() * 2).rounded() / 2,
             showsNavigation: contextDescriptor.showsNavigation,
             canGoBack: contextDescriptor.canGoBack,
             canGoForward: contextDescriptor.canGoForward,
@@ -1128,22 +1168,28 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     }
 
     private func makeRightClusterSignature() -> RightClusterRenderSignature {
-        RightClusterRenderSignature(
+        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
+        return RightClusterRenderSignature(
             isOverviewActive: overviewButton.isActive,
             autoFoldedRightIDs: autoFoldedRightIDs,
-            maxAllowedColumns: onMaxAllowedColumns?() ?? 4,
+            maxAllowedColumns: maxCols,
+            effectiveColumns: effCols,
             isSearchExpanded: isSearchExpanded,
             searchFieldWidth: searchFieldWidthForCurrentWidth(),
             topBarCustomOrder: Defaults[.topBarCustomOrder],
             topBarMoreOrder: Defaults[.topBarMoreOrder],
             uiSizeLevel: Defaults[.uiSizeLevel],
-            deleteConfirmDisabled: Defaults[.deleteConfirmDisabled])
+            deleteConfirmDisabled: Defaults[.deleteConfirmDisabled],
+            isColumnSwitcherStashed: Defaults[.topBarColumnSwitcherStashed])
     }
 
     private func makeLeftClusterView() -> FFTopBarLeftClusterView {
         FFTopBarLeftClusterView(
             sidebarActive: sidebarButton.isActive,
             backOnlyCompact: backOnlyCompact,
+            sidebarWidth: effectiveSidebarWidth,
+            contentStartX: contentStartX(),
             descriptor: contextDescriptor,
             onSidebar: { [weak self] in self?.onSidebarToggle?() },
             onBack: { [weak self] in self?.onBack?() },
@@ -1174,12 +1220,15 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     /// 修法：只要渲染计划里的条目数变了（= 宿主的固有宽度一定会变），先
     /// `resetMeasuredWidth()` 再重建内容，下一次 `fittingWidth` 按新内容真实量宽；
     /// 视觉对齐由 `FFTopBarLeftClusterView` 的 `.leading` 兜底（双保险）。
+    private var contextTransitionUntil: CFTimeInterval = 0
+
     func setContextDescriptor(_ descriptor: FFTopBarContextDescriptor) {
         guard contextDescriptor.signature != descriptor.signature else { return }
         let previousItemCount = FFTopBarLeftClusterLayout.plannedItems(for: contextDescriptor).count
         let nextItemCount = FFTopBarLeftClusterLayout.plannedItems(for: descriptor).count
         contextDescriptor = descriptor
         if previousItemCount != nextItemCount {
+            contextTransitionUntil = CACurrentMediaTime() + 0.26
             leftClusterHost?.resetMeasuredWidth()
         }
         refreshClusterContent()
@@ -1203,6 +1252,19 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     func triggerContextActionForTesting(_ id: String) { invokeContextAction(id) }
 
     // MARK: - Q03 顶栏原地搜索
+
+    /// 02 专项：主动刷新顶栏 1/2/3 栏分段胶囊选中态与可用态。
+    func refreshColumnSwitcherState() {
+        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
+        if lastMaxAllowedColumns != maxCols {
+            rightClusterHost?.resetMeasuredWidth()
+            needsLayout = true
+        }
+        lastMaxAllowedColumns = maxCols
+        lastEffectiveColumns = effCols
+        refreshClusterContent()
+    }
 
     /// 顶栏搜索是否已从圆钮展开成输入胶囊（控制器唯一写入方）。
     private(set) var isSearchExpanded = false
@@ -1235,7 +1297,9 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     }
 
     private func makeRightClusterView() -> FFTopBarRightClusterView {
-        FFTopBarRightClusterView(
+        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
+        return FFTopBarRightClusterView(
             isOverviewActive: overviewButton.isActive,
             // N01：搜索圆钮回到顶栏常驻簇，走与 ⌘⇧F 完全同一条回调。
             onSearch: { [weak self] in _ = self?.onSearchToggle?() },
@@ -1247,6 +1311,9 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             onOpenFullSettings: { [weak self] in self?.onSettings?() },
             // P02-4（2026-12-03）：快捷面板里的单栏开关回到真实 `togglePaneMode()`。
             autoFoldedRightIDs: autoFoldedRightIDs,
+            effectiveColumns: effCols,
+            maxAllowedColumns: maxCols,
+            onSelectColumns: { [weak self] count in self?.onSelectColumnCount?(count) },
             onIntrinsicWidthChanged: { [weak self] in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -1276,6 +1343,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
 
     /// **W9-2.2**：当前窗宽允许的最大栏数（供顶栏分段胶囊禁用超限档位）。
     var onMaxAllowedColumns: (() -> Int)?
+    /// 02 专项：当前实际生效栏数（供顶栏分段胶囊高亮选中态）。
+    var onEffectiveColumns: (() -> Int)?
     /// **W9-2.2**：用户点 `N 栏` 的出口。
     var onSelectColumnCount: ((Int) -> Void)?
 
@@ -1295,6 +1364,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     private var lastSearchNarrowBucket: Bool?
     /// 上次灌进右簇的最大允许栏数：窗口缩放跨过栏数阈值时重灌右簇，刷新 1/2/3/4 栏按钮可用态。
     private var lastMaxAllowedColumns: Int?
+    private var lastEffectiveColumns: Int = -1
     /// 上次已提交给 `pillRail` 的自适应计划：只在结果真的变化时同步，避免每帧重灌。
     private var lastResponsivePlan: FFPillRailResponsivePlan?
     /// 02-A-R2 P3：最小窗宽去重与异步出栈，绝不在 layout 同步栈改 NSWindow。
@@ -1305,9 +1375,12 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                                                   more: Defaults[.topBarMoreOrder])
         var items: [(id: String, width: CGFloat)] = []
         for raw in pair.topBar where FFTopBarCustomItem(rawValue: raw) != nil {
-            items.append((id: raw, width: 30))
+            items.append((id: raw, width: 38))
         }
-        items.append((id: "search", width: 30))
+        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        if !Defaults[.topBarColumnSwitcherStashed] && maxCols >= 2 {
+            items.append((id: "columns", width: maxCols >= 3 ? 90 : 64))
+        }
         return items
     }
 
@@ -1410,6 +1483,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             ? "折叠 / 展开空间侧边栏 (⌘⌥S)"
             : "显示空间侧边栏 (⌘⌥S)"
         sidebarButton.isActive = !visible
+        // 侧栏显隐会改变左簇总宽（从右侧贴齐侧栏分界线切换回紧邻红绿灯），须先清旧量宽。
+        leftClusterHost?.resetMeasuredWidth()
         // 2026-11-26 返工：SwiftUI 玻璃簇必须跟着刷新，否则侧栏收起/展开后
         // 图标与高亮仍停在旧状态（宿主自己不会感知 AppKit 侧的 isActive 变化）。
         refreshClusterContent()
@@ -1494,6 +1569,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         for button in leftCluster + rightCluster {
             button.needsDisplay = true
         }
+        updateBottomHairlineAppearance()
         leftTabStrip.refreshAppearance()
         rightTabStrip.refreshAppearance()
     }
@@ -1511,11 +1587,24 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                 refreshClusterContent()
             }
         }
+        let roundedSidebarW = (effectiveSidebarWidth * 2).rounded() / 2
+        let roundedStartX = (contentStartX() * 2).rounded() / 2
+        if lastLayoutSidebarWidth != roundedSidebarW || lastLayoutContentStartX != roundedStartX {
+            lastLayoutSidebarWidth = roundedSidebarW
+            lastLayoutContentStartX = roundedStartX
+            leftClusterHost?.resetMeasuredWidth()
+            refreshClusterContent()
+        }
         // 先以最新内容量宽求解五阶退化，再仅按输入变化刷新左右簇。
         applyResponsivePlanForCurrentWidth()
-        let maxCols = onMaxAllowedColumns?() ?? 4
-        if lastMaxAllowedColumns != maxCols {
+        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
+        if lastMaxAllowedColumns != maxCols || lastEffectiveColumns != effCols {
+            if lastMaxAllowedColumns != maxCols {
+                rightClusterHost?.resetMeasuredWidth()
+            }
             lastMaxAllowedColumns = maxCols
+            lastEffectiveColumns = effCols
             refreshClusterContent()
         }
         let diameter = FFCircleIconButton.regularDiameter
@@ -1525,6 +1614,13 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         let controlHeight = FFGlassMetrics.toolbarControlHeight
         let controlY = centerY - controlHeight / 2
         let leftInset = contentStartX()
+
+        // 顶栏底部分界发丝线：从侧边栏右沿（分界线）延伸至窗口右沿，不横穿侧边栏。
+        let dividerStartX = effectiveSidebarWidth > 0 ? effectiveSidebarWidth : 0
+        bottomHairline.frame = NSRect(x: dividerStartX,
+                                      y: 0,
+                                      width: max(0, bounds.width - dividerStartX),
+                                      height: FFGlassMetrics.hairlineWidth)
 
         // 左导航簇：◧ → ‹ → › → ↩
         // 2026-11-26 返工：AppKit 圆钮只作「菜单锚点 / 隐藏度量」，不再参与定宽——
@@ -1586,10 +1682,26 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         // 实际可用宽直接落在 pillRail.frame（A4 唯一形态真源为 currentRailPlan）。
         if railMaxX > railMinX {
             pillRail.isHidden = false
+            let oldX = pillRail.frame.minX
+            let oldWidth = pillRail.frame.width
+            let displayedX = pillRail.layer?.presentation()?.frame.minX ?? oldX
             pillRail.frame = NSRect(x: railMinX,
                                     y: controlY,
                                     width: railMaxX - railMinX,
                                     height: controlHeight)
+            if abs(oldX - railMinX) > 0.5, oldWidth > 1, let layer = pillRail.layer {
+                layer.removeAnimation(forKey: "ff.contextSlide")
+                if CACurrentMediaTime() < contextTransitionUntil, !inLiveResize,
+                   !FFAccessibilityDisplay.reduceMotion, !FFLinkedCardDragCoordinator.shared.isDragging {
+                    let slide = CABasicAnimation(keyPath: "position.x")
+                    slide.isAdditive = true
+                    slide.fromValue = displayedX - railMinX
+                    slide.toValue = 0
+                    slide.duration = 0.23
+                    slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    layer.add(slide, forKey: "ff.contextSlide")
+                }
+            }
             pillRail.update(pills: pills,
                             compact: currentRailPlan.isCompact,
                             dotDiameter: currentRailPlan.dotDiameter,
@@ -1625,11 +1737,13 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     /// 用真实 chromeBase 与左右簇实测宽求解五阶计划；仅在结果跳阶时清量宽重灌。
     private func applyResponsivePlanForCurrentWidth() {
         let rightItems = rightFoldableItems
-        let sidebarWidth: CGFloat = 30
+        let sidebarSpan: CGFloat = effectiveSidebarWidth > 0
+            ? max(30, (effectiveSidebarWidth + FFSidebarMetrics.cardGap) - contentStartX())
+            : 30
         let navigationWidth: CGFloat = contextDescriptor.showsNavigation ? 32 * 2 + 8 + 8 : 0
         let goUpWidth: CGFloat = contextDescriptor.showsGoUp ? 8 + 30 : 0
-        let leftFullWidth: CGFloat = sidebarWidth + navigationWidth + goUpWidth
-        let backOnlyWidth: CGFloat = sidebarWidth + (contextDescriptor.showsNavigation ? 8 + 30 : 0)
+        let leftFullWidth: CGFloat = sidebarSpan + navigationWidth + goUpWidth
+        let backOnlyWidth: CGFloat = sidebarSpan + (contextDescriptor.showsNavigation ? 8 + 30 : 0)
         let chromeBaseWidth = contentStartX() + FFTopBarMetrics.horizontalMargin
             + 12 + FFTopBarMetrics.minDragGap
         let plan = FFPillRailResponsivePlan.solve(

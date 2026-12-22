@@ -37,7 +37,7 @@ public struct FFDeckTrackWindow: Equatable {
         self.rightHiddenIndices = rightHiddenIndices
     }
 
-    public var trackLength: Int { max(0, trackEnd - trackStart + 1) }
+    public var trackLength: Int { slotIndices.isEmpty ? max(0, trackEnd - trackStart + 1) : slotIndices.count }
     public var isEmpty: Bool { trackEnd < trackStart }
 
     /// 槽位绑定的卡片下标（`slotIndices` 为空时按连续区间展开）。
@@ -55,13 +55,19 @@ public struct FFDeckTrackWindow: Equatable {
     /// 由一组槽位下标重建窗口（M10：槽位可以不连续）。
     ///
     /// 露边堆叠按「不在槽位里但真实存在的卡片」重新编号，左右各自由近到远。
-    public static func from(slots rawSlots: [Int], totalCards: Int) -> FFDeckTrackWindow {
-        let slots = Array(Set(rawSlots.filter { $0 >= 0 && $0 < totalCards })).sorted()
-        guard let first = slots.first, let last = slots.last else {
+    public static func from(slots rawSlots: [Int], totalCards: Int, lockedCount: Int = 0,
+                            leftStackSize: Int? = nil) -> FFDeckTrackWindow {
+        // 数组顺序即物理栏位，轨道下标只用于查找卡片。锁定区不再重复计入叠边。
+        let lower = max(0, min(lockedCount, totalCards))
+        var seen = Set<Int>()
+        let slots = rawSlots.filter { $0 >= lower && $0 < totalCards && seen.insert($0).inserted }
+        guard let first = slots.min(), let last = slots.max() else {
             return FFDeckTrackWindow(trackStart: 0, trackEnd: -1, leftCount: 0, rightCount: 0)
         }
-        let leftHidden = Array((0..<first).reversed())
-        let rightHidden = last + 1 < totalCards ? Array((last + 1)..<totalCards) : []
+        let hidden = (lower..<totalCards).filter { !seen.contains($0) }
+        let split = min(hidden.count, max(0, leftStackSize ?? (first - lower)))
+        let leftHidden = Array(hidden.prefix(split).reversed())
+        let rightHidden = Array(hidden.dropFirst(split))
         return FFDeckTrackWindow(trackStart: first,
                                  trackEnd: last,
                                  leftCount: leftHidden.count,

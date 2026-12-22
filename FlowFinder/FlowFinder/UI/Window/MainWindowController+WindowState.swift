@@ -18,6 +18,7 @@ extension MainWindowController {
         let lower = max(0, min(cardDeck.trackWindow.trackStart, cardDeck.cards.count))
         let upper = max(lower, min(cardDeck.trackWindow.trackEnd + 1, cardDeck.cards.count))
         windowState.visibleRange = lower..<upper
+        windowState.visibleIndices = Array(0..<cardDeck.metrics.lockedCount) + cardDeck.visibleTrackIndices
         // 焦点卡以卡片流为权威；卡片流未接管时退回活动面板的活动标签。
         if let focused = cardDeck.focusedCardIDForQA {
             windowState.focusedCardID = focused

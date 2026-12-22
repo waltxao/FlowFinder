@@ -29,6 +29,9 @@ public final class FFWindowState {
     /// 轨道上当前可见的卡片区间（`Range<Int>`，按 `cards` 的下标）。
     public var visibleRange: Range<Int> = 0..<0
 
+    /// 物理显示顺序，含左侧锁定卡。旧的 visibleRange 只表示包围区间。
+    public var visibleIndices: [Int]?
+
     /// 单栏专注模式。
     public var isSinglePaneMode: Bool = false
 
@@ -59,11 +62,12 @@ public final class FFWindowState {
     ///   ① 不是单栏 —— 单栏只有一张卡，锁它没有语义（也锁不出第二张来对比）；
     ///   ② 可见区间里不止一张 —— 视口只有一张时同样没有可锁的目标。
     public var canLockFocusedCard: Bool {
-        !isSinglePaneMode && visibleRange.count > 1
+        !isSinglePaneMode && (visibleIndices?.count ?? visibleRange.count) > 1
     }
 
     /// 可见的那批卡片（越界自动夹紧，不返回半截）。
     public var visibleCards: [FFWorkspaceCardModel] {
+        if let visibleIndices { return visibleIndices.compactMap { cards.indices.contains($0) ? cards[$0] : nil } }
         let lower = max(0, min(visibleRange.lowerBound, cards.count))
         let upper = max(lower, min(visibleRange.upperBound, cards.count))
         return Array(cards[lower..<upper])

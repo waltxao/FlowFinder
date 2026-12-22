@@ -881,7 +881,10 @@ enum FFQATourRunner {
 /// 02 纯 AppKit 专项真机巡检：FlowFinder --qa-02 [--qa-output <dir>]
 @MainActor
 enum FFQA02Runner {
-    struct Options { var outputDirectory: String; var sandboxDirectory = "/tmp/ff-qa-02-sandbox" }
+    struct Options {
+        var outputDirectory: String
+        var sandboxDirectory = "/tmp/ff-qa-" + UUID().uuidString
+    }
     private static var assertions: [(id: String, title: String, passed: Bool, detail: String)] = []
     private static var shots: [[String: String]] = []
     private static var prefSnapshot: [String: Any] = [:]
@@ -1366,11 +1369,31 @@ enum FFQA02Runner {
             controller.focusCardForTesting(folderTab.id)
             await pause(0.25)
             controller.refreshWindowDock()
-            controller.leftFileListView?.scrollToBottomForTesting()
+            // 拖排后的首个标签不一定还绑定左槽。等待实际承载样例目录的列表。
+            let slot = controller.activeSlots.first { controller.boundTabID(slot: $0) == folderTab.id }
+            let list = slot.flatMap { controller.fileListView(slot: $0) }
+            if let slot, folderTab.state.path.hasPrefix(options.sandboxDirectory + "/") {
+                let vm = controller.viewModel(slot: slot)
+                if !vm.isLoading && vm.state.files.isEmpty {
+                    vm.navigate(to: folderTab.state.path)
+                }
+                for _ in 0..<30 where vm.isLoading || vm.state.files.isEmpty {
+                    await pause(0.05)
+                }
+                window.contentView?.layoutSubtreeIfNeeded()
+                // AppKit 卡片自身的离屏绘制仅用于诊断，不替代窗口合成截图或参与通过判定。
+                if vm.currentPath == folderTab.state.path,
+                   let card = controller.cardDeck.cardView(for: folderTab.id),
+                   let bitmap = card.bitmapImageRepForCachingDisplay(in: card.bounds) {
+                    card.cacheDisplay(in: card.bounds, to: bitmap)
+                    let url = URL(fileURLWithPath: options.outputDirectory).appendingPathComponent("card-render.png")
+                    try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+                }
+            }
+            list?.scrollToBottomForTesting()
             await pause(0.2)
             let host = controller.windowDockCoordinator.host
             let dockRect = host.convert(host.dockBodyRect, to: nil)
-            let list = controller.leftFileListView
             let inset = list?.bottomOverlayInsetForTesting ?? 0
             let rowRect = list?.lastRowRectInWindowForTesting
             let rowFull = list?.lastRowFullHeightForTesting ?? 0

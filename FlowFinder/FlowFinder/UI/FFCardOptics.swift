@@ -84,10 +84,10 @@ enum FFCardOptics {
         if t.isFocused {
             if t.isDark {
                 return [NSColor(hex: "#202736")?.withAlphaComponent(0.80) ?? .black,
-                        NSColor(hex: "#191E2A")?.withAlphaComponent(0.74) ?? .black]
+                        NSColor(hex: "#171D27")?.withAlphaComponent(0.74) ?? .black]
             }
             return [NSColor(hex: "#FFFFFF")?.withAlphaComponent(0.86) ?? .white,
-                    NSColor(hex: "#F7FAFE")?.withAlphaComponent(0.80) ?? .white]
+                    NSColor(hex: "#F3F6FA")?.withAlphaComponent(0.80) ?? .white]
         }
         if t.isDark {
             return [NSColor(hex: "#171C26")?.withAlphaComponent(0.68) ?? .black,
@@ -215,7 +215,7 @@ enum FFCardOptics {
             switch self {
             case .canvas: return (0, 0)
             case .panel: return (0.035, 0.22)
-            case .focused: return (0.08, 0.42)
+            case .focused: return (0.095, 0.42)
             case .floating: return (0.10, 0.46)
             }
         }
@@ -234,7 +234,7 @@ enum FFCardOptics {
             switch self {
             case .canvas: return (0, 0)
             case .panel: return (2, 1)
-            case .focused: return (3, 1)
+            case .focused: return (2.5, 1.5)
             case .floating: return (3, 1)
             }
         }
@@ -244,7 +244,7 @@ enum FFCardOptics {
             switch self {
             case .canvas: return (0, 0)
             case .panel: return (8, 2)
-            case .focused: return (16, 5)
+            case .focused: return (13, 5)
             case .floating: return (16, 6)
             }
         }

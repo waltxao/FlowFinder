@@ -373,7 +373,7 @@ final class FFPillItemView: NSView, FFRegionAware {
     private var glassView: NSGlassEffectView?
     private var trackingAreaRef: NSTrackingArea?
     private var hoverActivateWork: DispatchWorkItem?
-    private var mouseDownScreenPoint: NSPoint?
+    private(set) var mouseDownScreenPoint: NSPoint?
     private var didBeginDrag = false
     private var pressedOnAction = false
 
@@ -403,7 +403,7 @@ final class FFPillItemView: NSView, FFRegionAware {
         iconView.imageScaling = .scaleProportionallyDown
         addSubview(iconView)
         titleField.font = FFDesign.Font.system(FFPillRailMath.titleFontSize, weight: .medium)
-        titleField.lineBreakMode = .byTruncatingTail
+        titleField.lineBreakMode = .byTruncatingMiddle
         titleField.maximumNumberOfLines = 1
         titleField.isEditable = false
         titleField.isSelectable = false
@@ -484,10 +484,8 @@ final class FFPillItemView: NSView, FFRegionAware {
         iconView.contentTintColor = focused
             ? FFAccent.readableForeground()
             : (offstage ? .tertiaryLabelColor : .secondaryLabelColor)
-        titleField.textColor = focused
-            ? .labelColor
-            : (offstage ? .tertiaryLabelColor : .secondaryLabelColor)
-        alphaValue = offstage && !isHovered ? 0.72 : 1.0
+        // 叠边状态只淡化图标，保留标题对比度及入场动画对 alphaValue 的控制。
+        titleField.textColor = focused ? .labelColor : .secondaryLabelColor
         let hasTransientHover = isHovered || isExternallyHovered
         let showAction = isActionVisible
         actionButton.isHidden = !showAction
@@ -562,10 +560,10 @@ final class FFPillItemView: NSView, FFRegionAware {
         } else {
             iconView.isHidden = false
             titleField.isHidden = false
-            let tight = tightCapsule || b.width < 48
+            let tight = tightCapsule || b.width < FFPillRailAdaptiveWidth.minPillWidth
             let pad: CGFloat = tight ? 5 : FFPillRailMath.horizontalPadding
             let gap: CGFloat = tight ? 3 : FFPillRailMath.titleGap
-            let iconSlot = FFPillRailMath.iconSlot
+            let iconSlot = tight ? FFPillRailMath.iconSize : FFPillRailMath.iconSlot
             let iconSize = FFPillRailMath.iconSize
             iconView.frame = NSRect(x: pad + (iconSlot - iconSize) / 2,
                                     y: (b.height - iconSize) / 2,
@@ -576,6 +574,11 @@ final class FFPillItemView: NSView, FFRegionAware {
                 ? FFPillRailMath.closeGap + FFPillRailMath.closeHitSize + FFPillRailMath.closeTrailingInset
                 : pad
             let titleW = max(0, b.width - titleX - trailing)
+            // 过窄时不显示孤立省略号，悬停浮签仍给出完整名称。
+            titleField.isHidden = titleW < 16
+            if titleField.isHidden && !showAction {
+                iconView.frame.origin.x = (b.width - iconSize) / 2
+            }
             titleField.frame = NSRect(x: titleX, y: floor((b.height - titleHeight) / 2),
                                       width: titleW, height: titleHeight)
             actionButton.isHidden = !showAction
@@ -620,7 +623,7 @@ final class FFPillItemView: NSView, FFRegionAware {
     }
 
     override func mouseDown(with event: NSEvent) {
-        mouseDownScreenPoint = NSEvent.mouseLocation
+        mouseDownScreenPoint = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         didBeginDrag = false
         isPressed = true
         onPressChanged?(spec.id, true)
@@ -631,7 +634,7 @@ final class FFPillItemView: NSView, FFRegionAware {
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = mouseDownScreenPoint else { return }
-        let point = NSEvent.mouseLocation
+        let point = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         if !didBeginDrag {
             let dx = point.x - start.x, dy = point.y - start.y
             guard (dx * dx + dy * dy).squareRoot() >= FFPillRailMath.dragLiftThreshold else { return }
@@ -639,8 +642,9 @@ final class FFPillItemView: NSView, FFRegionAware {
             isPressed = false
             onPressChanged?(spec.id, false)
             onDragBegan?(spec.id)
+            // 本次事件在安装监视器之前发生。后续移动由窗口监视器接管，避免同一帧更新两遍。
+            onDragMoved?(spec.id, point)
         }
-        onDragMoved?(spec.id, point)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -666,7 +670,7 @@ final class FFPillItemView: NSView, FFRegionAware {
             } else { onSelect?() }
             return
         }
-        if isActionVisible && actionHitRect.contains(local) {
+        if pressedOnAction && isActionVisible && actionHitRect.contains(local) {
             if spec.isLocked { onToggleLock?() } else { onClose?() }
         } else { onSelect?() }
     }
@@ -813,6 +817,8 @@ final class FFPillRailView: NSView, FFRegionAware {
     private(set) var linkedInsertionIndex: Int?
     private(set) var pressedPillID: String?
     private(set) var scrollOffset: CGFloat = 0
+    private var revealFocusedPill = true
+    private var previousRailWidth: CGFloat = 0
     var hoveredPillID: String? { hoverState.hoveredID }
     private var railTrackingArea: NSTrackingArea?
     private var lockedPillWidths: [String: CGFloat]?
@@ -971,6 +977,7 @@ final class FFPillRailView: NSView, FFRegionAware {
         rebuildIfNeeded()
         needsLayout = true
         if oldFocusedID != newFocusedID {
+            revealFocusedPill = true
             clearTransientHoverStates()
         }
     }
@@ -987,12 +994,14 @@ final class FFPillRailView: NSView, FFRegionAware {
         linkedLiftedOriginPillID = id
         for view in pillViews {
             view.isLiftedOrigin = (view.spec.id == id && linkedDragPillID != id)
+            view.alphaValue = view.isLiftedOrigin ? 0 : 1
         }
     }
 
     func setLinkedPillGhostIndex(_ index: Int?) {
         guard linkedPillGhostIndex != index else { return }
         linkedPillGhostIndex = index
+        needsLayout = true
     }
 
     func setLinkedDragStage(pillID: String?, offsetX: CGFloat = 0, targetIndex: Int? = nil) {
@@ -1029,13 +1038,13 @@ final class FFPillRailView: NSView, FFRegionAware {
            let sourceIndex = pills.firstIndex(where: { $0.id == draggedID }),
            let target = linkedPillTargetIndex,
            frames.indices.contains(sourceIndex) {
-            let pitch = frames[sourceIndex].width + FFPillRailMath.pillGap
+            let pitch = frames[sourceIndex].width + (isCompact ? dotGap : FFPillRailMath.pillGap)
             if sourceIndex < target, index > sourceIndex, index <= target { return -pitch }
             if sourceIndex > target, index >= target, index < sourceIndex { return pitch }
             return 0
         }
         if let target = linkedInsertionIndex {
-            let pitch = (frames.first?.width ?? 68) + FFPillRailMath.pillGap
+            let pitch = (frames.first?.width ?? 68) + (isCompact ? dotGap : FFPillRailMath.pillGap)
             return index >= target ? pitch : 0
         }
         return 0
@@ -1100,7 +1109,7 @@ final class FFPillRailView: NSView, FFRegionAware {
             }
             let began = FFLinkedCardDragCoordinator.shared.begin(
                 fromPill: id, title: spec.title, icon: spec.icon,
-                isLocked: spec.isLocked, screenPoint: NSEvent.mouseLocation,
+                isLocked: spec.isLocked, screenPoint: view.mouseDownScreenPoint ?? NSEvent.mouseLocation,
                 sourceRail: self,
                 sourceController: self.window?.windowController as? MainWindowController,
                 sourceWindow: self.window)
@@ -1108,11 +1117,8 @@ final class FFPillRailView: NSView, FFRegionAware {
             self.draggedPillID = id
             self.lockedPillWidths = nil
         }
-        view.onDragMoved = { [weak self] _, screenPoint in
-            guard let self else { return }
-            let coord = FFLinkedCardDragCoordinator.shared
-            if coord.isDraggingForTesting { coord.update(screenPoint: screenPoint) }
-            _ = self
+        view.onDragMoved = { _, screenPoint in
+            FFLinkedCardDragCoordinator.shared.update(screenPoint: screenPoint)
         }
         view.onDragEnded = { [weak self] id, point in
             guard let self else { return }
@@ -1274,22 +1280,26 @@ final class FFPillRailView: NSView, FFRegionAware {
                                 title: spec.title, subtitle: subtitle)
     }
 
-    private func pointerWindowPoint() -> NSPoint? {
+    private func pointerRailPoint() -> NSPoint? {
         guard let window else { return nil }
         return convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
     }
 
     private func pointerIsInsideRail() -> Bool {
-        guard let local = pointerWindowPoint() else { return false }
+        guard let local = pointerRailPoint() else { return false }
         return bounds.contains(local)
     }
 
     private func pointerIsInsidePill(_ id: String) -> Bool {
-        guard let local = pointerWindowPoint(),
+        guard let local = pointerRailPoint() else { return false }
+        return containsPointer(local, inPill: id)
+    }
+
+    func containsPointer(_ local: NSPoint, inPill id: String) -> Bool {
+        guard bounds.contains(local),
               let view = pillViewsByID[id] ?? pillViews.first(where: { $0.spec.id == id }),
               view.window != nil, !view.isHidden, view.alphaValue > 0.01 else { return false }
-        let point = view.convert(local, from: nil)
-        return view.bounds.contains(point)
+        return view.bounds.contains(view.convert(local, from: self))
     }
 
     private func scheduleTooltip(for hoveredID: String, delay: TimeInterval, validatePointer: Bool) {
@@ -1392,9 +1402,8 @@ final class FFPillRailView: NSView, FFRegionAware {
     override func layout() {
         super.layout()
         guard bounds.width > 1, bounds.height > 1 else { return }
-        let maxOffset = max(0, contentWidth - bounds.width)
-        scrollOffset = min(max(0, scrollOffset), maxOffset)
-        layoutModel = FFPillRailLayout.compute(pills: pills,
+        func resolve(_ scrollOffset: CGFloat) -> FFPillRailLayout {
+            FFPillRailLayout.compute(pills: pills,
                                                compact: isCompact,
                                                railHeight: bounds.height,
                                                scrollOffset: scrollOffset,
@@ -1404,6 +1413,25 @@ final class FFPillRailView: NSView, FFRegionAware {
                                                dotDiameter: dotDiameter,
                                                dotGap: dotGap,
                                                showsAddButton: showsAddButton)
+        }
+        layoutModel = resolve(scrollOffset)
+        let maxOffset = max(0, layoutModel.contentWidth - bounds.width)
+        var offset = min(max(0, scrollOffset), maxOffset)
+        if revealFocusedPill || previousRailWidth != bounds.width {
+            if let i = pills.firstIndex(where: { $0.isFocused }), layoutModel.pillFrames.indices.contains(i) {
+                let frame = layoutModel.pillFrames[i].offsetBy(dx: scrollOffset, dy: 0)
+                let margin = FFPillRailMath.railPaddingH
+                offset = max(offset, frame.maxX + margin - bounds.width)
+                offset = min(offset, frame.minX - margin)
+            }
+            previousRailWidth = bounds.width
+            revealFocusedPill = false
+        }
+        offset = min(maxOffset, max(0, offset))
+        if offset != scrollOffset {
+            scrollOffset = offset
+            layoutModel = resolve(offset)
+        }
         let coordinatorDragging = FFLinkedCardDragCoordinator.shared.isDraggingForTesting
         let dragActive = coordinatorDragging || draggedPillID != nil || linkedDragPillID != nil
         let actions = ScopedCAActionDisabler()
@@ -1419,6 +1447,8 @@ final class FFPillRailView: NSView, FFRegionAware {
             lkPath.addPath(FFContinuousCornerPath.cgPath(in: frame, cornerRadius: frame.height / 2))
         }
         lockedLayer.path = lkPath
+        // 超量时裁掉两端越界内容，拖动时允许标签越出轨道。
+        layer?.masksToBounds = isScrollable && !dragActive
         let frameOpacity: Float = dragActive ? 0 : 1
         viewportLayer.opacity = frameOpacity
         lockedLayer.opacity = frameOpacity
@@ -1440,12 +1470,12 @@ final class FFPillRailView: NSView, FFRegionAware {
                     lastSiblingShiftAnimationKeyPathForTesting = "position.x"
                 }
                 if !isDragged, linkedDragPillID != nil || linkedInsertionIndex != nil,
-                   !MainWindowController.isRunningTests, view.window != nil {
+                   !MainWindowController.isRunningTests, !FFAccessibilityDisplay.reduceMotion, view.window != nil {
                     // AppKit 层 anchorPoint 默认 (0,0)：position.x 即 frame.minX。
                     // 只动画 X，严禁触碰 position.y，兄弟药丸恒守同一水平基线。
                     let anim = CASpringAnimation(keyPath: "position.x")
                     anim.mass = 1; anim.stiffness = 320; anim.damping = 26
-                    anim.fromValue = NSNumber(value: Double(oldFrame.minX))
+                    anim.fromValue = NSNumber(value: Double(view.layer?.presentation()?.position.x ?? oldFrame.minX))
                     anim.toValue = NSNumber(value: Double(frame.minX))
                     anim.duration = anim.settlingDuration
                     view.layer?.add(anim, forKey: "ff.pill.siblingShift")
@@ -1460,6 +1490,7 @@ final class FFPillRailView: NSView, FFRegionAware {
                 view.layer?.shadowOffset = CGSize(width: 0, height: -3)
             }
             view.isLiftedOrigin = (linkedLiftedOriginPillID == view.spec.id && !isDragged)
+            view.alphaValue = view.isLiftedOrigin ? 0 : 1
         }
         layoutPillGhostAndAddButton()
         addButton.isHidden = !showsAddButton

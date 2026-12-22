@@ -275,19 +275,18 @@ final class FFPlan10BBottomDockAndPolishTests: XCTestCase {
                         "悬停/拖拽必须有柔光辉光")
     }
 
-    /// 拉杆 Y 跟随指针并被钳制在安全范围内（永不越出把手）。
-    func testSeamBarFollowsPointerWithinBounds() {
-        let handle = FFDeckSeamHandle(frame: NSRect(x: 0, y: 0, width: 10, height: 400))
-        let top = handle.barFrame(forCenterY: 10000)
-        XCTAssertLessThanOrEqual(top.maxY, 400 + 0.01, "拉杆不得越出把手顶边")
-        let bottom = handle.barFrame(forCenterY: -10000)
-        XCTAssertGreaterThanOrEqual(bottom.minY, -0.01, "拉杆不得越出把手底边")
-        let mid = handle.barFrame(forCenterY: 200)
-        XCTAssertEqual(mid.midY, 200, accuracy: 0.01, "拉杆中心必须跟随指针 Y")
-        // Plan 10C-R2 · T7：把手静息态（未悬停/未拖动）走 idleHeight(36) 档；
-        // 悬停/拖拽才升到 activeHeight(52)。这里断言的是静息档（既有 44 已是包络值）。
-        XCTAssertEqual(mid.height, FFDeckSeamMetrics.idleHeight, accuracy: 0.01,
-                       "静息档拉手高必须是 36（T7 两档绘制）")
+    func testSeamAndSidebarShareCenteredGrip() {
+        let frame = NSRect(x: 0, y: 0, width: 16, height: 400)
+        let seam = FFDeckSeamHandle(frame: frame)
+        let sidebar = FFSidebarResizeHandle(frame: frame)
+        seam.layout()
+        sidebar.layout()
+        XCTAssertEqual(seam.barFrameForTesting, sidebar.barFrameForTesting)
+        XCTAssertEqual(seam.barFrameForTesting.midY, 200)
+        XCTAssertEqual(seam.barFrameForTesting.height, 168, accuracy: 0.01)
+        XCTAssertEqual(seam.barFrameForTesting.width, 2)
+        XCTAssertEqual(seam.barAlphaForTesting, 0)
+        XCTAssertFalse(seam.layer?.sublayers?.contains { $0 is CAGradientLayer } ?? false)
     }
 
     /// 双击中缝把相邻两卡复位为 50/50（偏移清零）。

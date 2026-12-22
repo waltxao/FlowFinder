@@ -90,15 +90,31 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         hoverTrackingArea = area
     }
 
+    private static let sectionHeaderIDs = ["favorites", "places", "tags", "smartFolders"]
+
+    private func sectionID(at point: CGPoint) -> String? {
+        let frames = layoutModel.sectionHeaderFrames
+        for (index, rect) in frames.enumerated() where rect.contains(point) {
+            return Self.sectionHeaderIDs.indices.contains(index) ? Self.sectionHeaderIDs[index] : nil
+        }
+        return nil
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let id = row(at: point).flatMap { identity(for: $0.kind, index: $0.index) }
-        guard model.hoveredRowID != id else { return }
-        model.setHoveredRow(id)
+        if model.hoveredRowID != id {
+            model.setHoveredRow(id)
+        }
+        let secID = sectionID(at: point)
+        if model.hoveredSectionID != secID {
+            model.setHoveredSection(secID)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
         model.setHoveredRow(nil)
+        model.setHoveredSection(nil)
     }
 
     /// E04：悬停/选中的身份 = 行自身的稳定标识（路径 / 标签 id）。

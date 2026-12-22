@@ -70,7 +70,7 @@ extension MainWindowController {
                 let matches: (PaneTabSession) -> Bool = {
                     $0.state.path == state.path && $0.state.smartFolder?.url == state.smartFolder?.url
                 }
-                if matches(active) {
+                if boundID == active.id || matches(active) {
                     store.updateActiveState(state)
                 } else if let boundID,
                           let boundIndex = store.tabs.firstIndex(where: { $0.id == boundID }),

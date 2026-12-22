@@ -68,8 +68,6 @@ struct FFPillRailLayout: Equatable {
         let pillHeight = compact ? dotDiameter : FFPillRailMath.pillHeight
         let y = (railHeight - pillHeight) / 2
         var x = FFPillRailMath.railPaddingH - scrollOffset
-        // 当前正在累积的那一段外框；遇到不可见药丸立刻封口进 viewportFrames。
-        var openSegment: CGRect?
         // 锁定卡连续段（同样按「连续」封口，离散的锁卡各自成框）。
         var openLockedSegment: CGRect?
 
@@ -99,22 +97,12 @@ struct FFPillRailLayout: Equatable {
         }
         for (index, spec) in pills.enumerated() {
             let width = widths.indices.contains(index) ? widths[index] : FFPillRailMath.pillWidth(for: spec, compact: compact)
-            // Wave 4C · W4C-9 #2：**蓝框（视口）只包未锁的可见卡**。
-            //
-            // 旧实现把已锁的可见卡同时算进 `viewportFrames` 与 `lockedGroupFrames`，
-            // 两条圆角胶囊描边叠在一起 —— 真机上就是一枚橙框与一枚蓝框互相咬边。
-            // 现在：锁卡与不可见卡一样**封口当前蓝段**，橙框只包锁卡，两者完全不重叠。
-            let belongsToViewport = spec.isVisibleCard && !spec.isLocked
-            if belongsToViewport {
-                let piece = CGRect(x: x - FFPillRailMath.framePaddingH,
-                                    y: y - FFPillRailMath.framePaddingV,
-                                    width: width + FFPillRailMath.framePaddingH * 2,
-                                    height: pillHeight + FFPillRailMath.framePaddingV * 2)
-                openSegment = openSegment.map { $0.union(piece) } ?? piece
-            } else if let segment = openSegment {
-                // 不可见卡 / 已锁卡都是段边界：绝不允许外框跨过它去合并后面的可见卡。
-                layout.viewportFrames.append(segment)
-                openSegment = nil
+            // 每个可见自由栏独立描边，即便轨道相邻也不合并。
+            if spec.isVisibleCard && !spec.isLocked {
+                let pad = max(0, min(FFPillRailMath.framePaddingH, (effectiveGap - 3) / 2))
+                layout.viewportFrames.append(CGRect(x: x - pad,
+                    y: y - FFPillRailMath.framePaddingV, width: width + 2 * pad,
+                    height: pillHeight + FFPillRailMath.framePaddingV * 2))
             }
             // 锁定卡左置独立分框：`[锁, 锁, 未锁, 锁]` 会得到两段（0-1 与 3）。
             if spec.isLocked, !compact {
@@ -132,7 +120,6 @@ struct FFPillRailLayout: Equatable {
             x += width + effectiveGap
         }
 
-        if let last = openSegment { layout.viewportFrames.append(last) }
         if let lastLocked = openLockedSegment { layout.lockedGroupFrames.append(lastLocked) }
 
         let addDiameter = FFPillRailMath.compactDiameter
@@ -251,12 +238,16 @@ enum FFPillRailAdaptiveWidth {
         // 连续收缩，短标题不拉长；显式展开分支原样保留，供既有纯函数契约使用。
         if expandedIndex == nil {
             // 唯一宽度求解器：180 → 68 → 48 → 28 → 24 → 14 连续单调曲线。
-            let perPill = max(0, min(maxPillWidth, room / CGFloat(pills.count)))
-            if perPill >= FFPillRailResponsivePlan.readableCapsuleFloor {
-                guard capped.reduce(0, +) > room + 0.5 else { return capped }
-                return capped.map { min(max($0, FFPillRailResponsivePlan.readableCapsuleFloor), perPill) }
+            // 先满足短标题的自然宽，剩余宽度均分给仍需压缩的长标题。
+            guard capped.reduce(0, +) > room else { return capped }
+            var remaining = room
+            var ceiling = room / CGFloat(capped.count)
+            for (i, width) in capped.sorted().enumerated() {
+                ceiling = remaining / CGFloat(capped.count - i)
+                if width >= ceiling { break }
+                remaining -= width
             }
-            return capped.map { min($0, perPill) }
+            return capped.map { min($0, ceiling) }
         }
         let budget: CGFloat = {
             guard let expandedWidth else {
@@ -379,7 +370,7 @@ struct FFPillRailResponsivePlan: Equatable {
     static let tightCapsuleFloor: CGFloat = 28
     static let standardCapsuleFloor: CGFloat = 48
     /// 右侧按钮从右向左最先被收纳的顺序；与 `FFTopBarClusterMetrics` 的目视位置一致。
-    static let foldOrder = ["plugins", "overview", "search"]
+    static let foldOrder = ["plugins", "overview", "columns", "search"]
 
     var foldedRightIDs: [String]
     var leftBackOnlyCompact: Bool
@@ -433,7 +424,7 @@ struct FFPillRailResponsivePlan: Equatable {
         if allFoldableFolded, railWidth() < readableNeed {
             backOnly = true
             leftWidth = max(0, leftBackOnlyWidth)
-            rightW = max(0, moreWidth)
+            // 自定义的常驻项仍占宽，不可把它们的空间重复分给轨道。
         }
         let rail = railWidth()
 

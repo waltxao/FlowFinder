@@ -63,32 +63,54 @@ final class FFCardDeckStageView: NSView, FFRegionAware {
     var onHorizontalSwipeStep: ((Int) -> Void)?
     private var swipeAccumulator: CGFloat = 0
     private var swipeConsumed = false
+    private var swipeLockedUntilGestureEnd = false
     private var lastSwipeStepTime: CFTimeInterval = 0
 
     override func scrollWheel(with event: NSEvent) {
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
+        // 手势开始时解除上一轮惯性锁，允许新一次横向轻扫。
+        if event.phase == .began {
+            swipeAccumulator = 0
+            swipeConsumed = false
+            swipeLockedUntilGestureEnd = false
+        }
+        // 惯性阶段结束/取消或主手势取消时重置锁与累计。
+        if event.momentumPhase == .ended || event.momentumPhase == .cancelled || event.phase == .cancelled {
+            swipeAccumulator = 0
+            swipeConsumed = false
+            swipeLockedUntilGestureEnd = false
+            return
+        }
         // 纵向占优（或等值）→ 完全放行，绝不打断列表滚动。
         guard abs(dx) > abs(dy), abs(dx) > 0.5 else {
             swipeAccumulator = 0
             super.scrollWheel(with: event)
             return
         }
-        if event.phase == .began { swipeAccumulator = 0; swipeConsumed = false }
+        // 已触发步进后的惯性尾巴一律吞掉，防止双跳。
+        if swipeLockedUntilGestureEnd {
+            return
+        }
+        // 未触发步进的纯惯性尾巴也忽略，避免意外翻页。
+        if !event.momentumPhase.isEmpty {
+            return
+        }
         swipeAccumulator += dx
-        let threshold: CGFloat = 60
+        let threshold: CGFloat = 34
         let now = CACurrentMediaTime()
         let cooledDown = now - lastSwipeStepTime > 0.22
         if !swipeConsumed, cooledDown, abs(swipeAccumulator) >= threshold {
             // 触控板「内容跟手」：向左滑（dx 为负）表示想看右边 → 前进一张。
             let step = swipeAccumulator < 0 ? 1 : -1
             swipeConsumed = true
+            swipeLockedUntilGestureEnd = true
             swipeAccumulator = 0
             lastSwipeStepTime = now
             onHorizontalSwipeStep?(step)
             return
         }
-        if event.phase == .ended || event.phase == .cancelled {
+        if event.phase == .ended {
             swipeAccumulator = 0
             swipeConsumed = false
         }
@@ -109,26 +131,18 @@ final class FFCardDeckStageView: NSView, FFRegionAware {
 /// 旧实现是 14×24 紫边窄椭圆（不稳定、被窗缘切半）。28×28 正圆是「悬浮玻璃圆钮」的最小可点尺寸：
 /// 圆内 11pt 箭头留 8.5pt 呼吸，热区宽度由 layoutPeekHits 保证 ≥32pt 才能完整居中不被切半。
 enum FFDeckPeekMetrics {
-    /// 正圆直径（也是玻璃底座直径）。
-    static let orbSide: CGFloat = 28
-    /// 圆内箭头画布边长（11pt 视觉尺寸，与卡头四钮同档）。
-    static let iconSide: CGFloat = 11
-    /// 热区最小宽度：orbSide + 4pt 两侧留白，保证正圆完整落在热区内不被窗口边缘切半。
+    /// 热区最小宽度，保证薄纸露边易于点击。
     static let minHitWidth: CGFloat = 32
-    /// 悬停时正圆的缩放终值（0.88 → 1.0 的淡入放大）。
-    static let hoverScale: CGFloat = 1.0
-    /// 图 A：悬停提示的最大不透明度 —— 只做柔和微亮，不抢前景卡注意力。
-    static let hoverAlpha: CGFloat = 0.62
-    /// 悬停淡入时长（秒）。
+    /// 悬停时首层底层纸片外探位移（pt）。
+    static let hoverPeekOffset: CGFloat = 2.5
+    /// 按下时首层底层纸片内收位移（pt）。
+    static let pressInsetOffset: CGFloat = 1.5
+    /// 悬停与按压过渡时长（秒）。
     static let fadeDuration: CFTimeInterval = 0.16
 }
 
 /// 单步切换热区：贴在露边上方，点击只走 ±1 张。
-/// B02（Plan 08 · M4）真实缺陷修复：露边切换钮此前**没有**声明区域，点击穿透到父视图
-/// `FFCardDeckStageView`（`ffRegion == .window`）→ `FFAreaResolver` 返回 `.dragWindow`
-/// → `FFPaneDragController` 把这一下当成拖窗口吞掉，`mouseDown/mouseUp` 根本收不到事件。
-/// 真机表现：`‹`/`›` 看得见、悬停会亮，**点了不切卡**。
-/// 实现 `FFRegionAware` 返回 `.panel` 即从根上阻断窗口拖拽劫持。
+/// 已移除 28pt 悬浮玻璃圆钮，改为纯粹的薄纸露边微探/内收物理反馈。
 final class FFDeckPeekHitView: NSView, FFRegionAware {
 
     /// B02：本视图属于面板区 —— 按下只给按压反馈，绝不翻译成 `.dragWindow`。
@@ -138,8 +152,10 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
 
     let side: Side
     var onStep: ((Int) -> Void)?
-    /// D03：悬停时把该侧 d1 底层卡纵向微抬（scaleY 0.985）。
+    /// D03：悬停时通知该侧 d1 底层卡做 2D 微探与边框提亮。
     var onHoverChanged: ((Bool) -> Void)?
+    /// 按下/松开时通知该侧 d1 底层卡做 2D 内收。
+    var onPressedChanged: ((Bool) -> Void)?
     private var hovering = false {
         didSet {
             updateChevron()
@@ -147,14 +163,8 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
         }
     }
     private var tracking: NSTrackingArea?
-    /// T00d：只作为文字钩子存在的隐形标签（chevronText 既有断言依赖它）。
+    /// 只作为文字钩子存在的隐形标签（chevronText 既有断言依赖它）。
     private let chevron = NSTextField(labelWithString: "")
-    /// T00d：28×28 正圆悬浮玻璃钮（承载玻璃底座 + 投影）。
-    private let orb = NSView()
-    /// T00d：玻璃底座（macOS 26+ 才有；更早的系统由 orb 自己的半透底色兜底）。
-    private var orbGlass: NSView?
-    /// T00d：居中 SF 箭头（11pt）。
-    private let iconView = NSImageView()
 
     init(side: Side) {
         self.side = side
@@ -166,10 +176,6 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
 
     override var isOpaque: Bool { false }
 
-    /// 真缺陷（D03）：热区里叠着一枚 14×24 的 ‹ / › 提示标签，鼠标落在标签身上时
-    /// 事件被 NSTextField 接管，`mouseUp` 根本走不到这里 —— 真机上「��边点不动」
-    /// 就是这个原因（悬停能亮 ⌄，点下去没反应）。热区本身就是一整条命中面，
-    /// 让它自己吃掉所有命中，标签彻底退化成纯装饰。
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0.01 else { return nil }
         let local = superview.map { convert(point, from: $0) } ?? point
@@ -179,56 +185,12 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
 
     var chevronText: String { chevron.stringValue }
     var isHovering: Bool { hovering }
+    private(set) var isPressed = false
 
     private func setupUI() {
         wantsLayer = true
-        // 真缺陷（D03）：热区的 position/size 完全由 layoutPeekHits() 手写 frame 决定，
-        // 这里若关掉 autoresizing，Auto Layout 会在真机首次布局时把 frame 解成退化的
-        // 尺寸 —— 单测里没有布局 pass，所以测不出来，真机上表现为「露边看得见、点不动」。
         translatesAutoresizingMaskIntoConstraints = true
-        // T00d（Plan 07）：露边切换钮重做。
-        //
-        // 旧实现是一枚 14×24 的紫边窄椭圆塞 Unicode ›，没有材质、没有投影、贴着窗缘被切半，
-        // 视觉生硬廉价。现在改为 28×28 正圆悬浮玻璃钮：玻璃底座 + 11pt 居中 SF 箭头 + 柔和投影，
-        // 默认透明不干扰画面，悬停时淡入并轻微放大。
-        orb.wantsLayer = true
-        orb.translatesAutoresizingMaskIntoConstraints = true
-        orb.alphaValue = 0
-        orb.layer?.masksToBounds = false
-        addSubview(orb)
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            // NSGlassEffectView 只有 cornerRadius、没有 cornerCurve（SDK 头 NSGlassEffectView.h），
-            // 故以局部常量名 `glassView` 走 check-corner-curve.py 的 GLASS_RECEIVERS 白名单。
-            let glassView = glass
-            glassView.cornerRadius = FFDeckPeekMetrics.orbSide / 2
-            glass.translatesAutoresizingMaskIntoConstraints = true
-            glass.frame = NSRect(x: 0, y: 0,
-                                 width: FFDeckPeekMetrics.orbSide,
-                                 height: FFDeckPeekMetrics.orbSide)
-            orb.addSubview(glass)
-            orbGlass = glass
-        }
-        // 降透明回退：不是所有外观都能拿到 NSGlassEffectView，底座自己承担半透亮白 / 暗灰。
-        // B02：按外观解析，不再写死白色（深色下白点刺眼且读不出「这是按钮」）。
-        orb.layer?.backgroundColor = ffLayerColor(Self.orbSurfaceColor(for: effectiveAppearance),
-                                                 in: effectiveAppearance)
-        orb.layer?.ff_applyContinuousCorner(FFDeckPeekMetrics.orbSide / 2)
-        orb.layer?.shadowColor = ffLayerColor(NSColor.black, in: effectiveAppearance)
-        // 12 点钟顶光向下：非翻转 CALayer 里 shadowOffset.height < 0 才是向下。
-        orb.layer?.shadowOpacity = 0.10
-        orb.layer?.shadowRadius = 6
-        orb.layer?.shadowOffset = CGSize(width: 0, height: -2)
-        iconView.image = FFIcon.template(side == .left ? .chevronLeft : .chevronRight,
-                                       size: FFDeckPeekMetrics.iconSide)
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.translatesAutoresizingMaskIntoConstraints = true
-        iconView.frame = NSRect(x: 0, y: 0,
-                                width: FFDeckPeekMetrics.orbSide,
-                                height: FFDeckPeekMetrics.orbSide)
-        orb.addSubview(iconView)
-        // chevron 只作为文字钩子保留（chevronText 供既有断言读取），不再参与任何绘制。
+        // chevron 只作为文字钩子保留（chevronText 供既有断言读取），不参与任何绘制。
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.stringValue = side == .left ? "\u{2039}" : "\u{203A}"
         chevron.font = FFDesign.Font.system(11, weight: .bold)
@@ -238,63 +200,15 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
         NSLayoutConstraint.activate([
             chevron.centerXAnchor.constraint(equalTo: centerXAnchor),
             chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: FFDeckPeekMetrics.orbSide),
-            chevron.heightAnchor.constraint(equalToConstant: FFDeckPeekMetrics.orbSide)
+            chevron.widthAnchor.constraint(equalToConstant: 24),
+            chevron.heightAnchor.constraint(equalToConstant: 24)
         ])
         updateChevron()
     }
 
     private func updateChevron() {
-        // 隐形文字钩子永远不显示，只在悬停时更新（chevronText 的语义与旧实现保持一致）。
         chevron.alphaValue = hovering ? 0.95 : 0
         chevron.textColor = hovering ? FFAccent.current : .secondaryLabelColor
-        // 图 A（2026-12-18 用户裁定）：叠边悬停只做**柔和微亮/微抬**，不再跳出一枚
-        // 高对比玻璃圆钮抢注意力。命中面仍是整条露边，圆钮退化为低透明度提示。
-        let targetAlpha: CGFloat = hovering ? FFDeckPeekMetrics.hoverAlpha : 0
-        let targetScale: CGFloat = hovering ? FFDeckPeekMetrics.hoverScale : 0.88
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = FFDeckPeekMetrics.fadeDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            context.allowsImplicitAnimation = true
-            orb.animator().alphaValue = targetAlpha
-            orb.layer?.transform = CATransform3DMakeScale(targetScale, targetScale, 1)
-        }
-        if !hovering {
-            // 离开时立即收回（不做延时，避免「悬停走后圆钮还挂着」）。
-            orb.layer?.transform = CATransform3DMakeScale(0.88, 0.88, 1)
-        }
-        iconView.contentTintColor = hovering ? FFAccent.current : NSColor.secondaryLabelColor
-    }
-
-    /// T00d：正圆永远居中于热区 —— 热区宽度由 layoutPeekHits 保证 ≥ 32pt，
-    /// 所以 28pt 圆钮左右各留 ≥2pt，无论如何都不会被窗口边缘切半。
-    override func layout() {
-        super.layout()
-        let side = FFDeckPeekMetrics.orbSide
-        orb.frame = NSRect(x: (bounds.width - side) / 2,
-                           y: (bounds.height - side) / 2,
-                           width: side, height: side)
-        orbGlass?.frame = NSRect(x: 0, y: 0, width: side, height: side)
-        iconView.frame = NSRect(x: 0, y: 0, width: side, height: side)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        // T00d：底座与投影按当前外观重解（深色下不能还是那块亮白底）。
-        orb.layer?.backgroundColor = ffLayerColor(Self.orbSurfaceColor(for: effectiveAppearance),
-                                                 in: effectiveAppearance)
-        orb.layer?.shadowColor = ffLayerColor(NSColor.black, in: effectiveAppearance)
-    }
-
-    /// B02（Plan 08 · M4）：露边圆钮底座色 —— 深色 `srgb(34,40,54,0.78)`，浅色 `srgb(1,1,1,0.84)`。
-    ///
-    /// 旧实现两处都写死 `white.withAlphaComponent(0.72)`：深色卡片旁边挂一枚**纯白**圆点，
-    /// 既刺眼又读不出「这是一枚按钮」。按外观解析后与 `FFGlassOrbButton` 同一个口径。
-    static func orbSurfaceColor(for appearance: NSAppearance?) -> NSColor {
-        let isDark = appearance?.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return isDark
-            ? FFDesign.Color.srgb(34.0 / 255.0, 40.0 / 255.0, 54.0 / 255.0, alpha: 0.78)
-            : FFDesign.Color.srgb(1, 1, 1, alpha: 0.84)
     }
 
     override func updateTrackingAreas() {
@@ -310,14 +224,7 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
-    /// 真缺陷（D03 第四个，真机才暴露）：只重写 `mouseUp` 不够 —— NSView 默认的
-    /// `mouseDown` 会把事件沿响应链上抛，本视图因此不是鼠标的 tracking view，
-    /// 松手时的 `mouseUp` 根本不会回到这里（单测里直接调 `mouseUp` 才显得正常）。
-    /// 把 `mouseDown` 吃掉，露边才真正「点得动」。
-    /// F03：同时补 macOS 原生按钮手感 —— 悬停手型、按下即给底层卡按压反馈、
-    /// 拖出热区松手取消（不再出现「按住拖到别处松手也翻一页」）。
     private var pressed = false
-    /// 本次鼠标会话是否由本视图的 mouseDown 开始（区分「合成事件」与「拖出后取消」）。
     private var sawMouseDown = false
 
     override func resetCursorRects() {
@@ -328,19 +235,20 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
 
     override func mouseDown(with event: NSEvent) {
         pressed = true
+        isPressed = true
         sawMouseDown = true
         onHoverChanged?(true)
-        // T00d：按下给一层轻微回落（1.0 → 0.94），松手/取消立即还原。
-        orb.layer?.transform = CATransform3DMakeScale(0.94, 0.94, 1)
+        onPressedChanged?(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let inside = bounds.contains(point)
-        // 拖出热区：撤销按压反馈（松手即取消，不再翻页）。
         if pressed != inside {
             pressed = inside
+            isPressed = inside
             onHoverChanged?(inside)
+            onPressedChanged?(inside)
         }
     }
 
@@ -348,97 +256,27 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
         let wasDown = sawMouseDown
         sawMouseDown = false
         pressed = false
-        // T00d：松手还原按下时的那一格缩放。
-        orb.layer?.transform = CATransform3DMakeScale(1, 1, 1)
-        // 无窗口（装配期 / 合成事件）没有真实几何：直接步进。
+        isPressed = false
+        onPressedChanged?(false)
         guard let window else {
             onStep?(side == .left ? -1 : 1)
             return
         }
         let inside = bounds.contains(convert(event.locationInWindow, from: window.contentView))
-        // 自己按下、却在热区外松手 = 取消。
         if wasDown && !inside { return }
         onStep?(side == .left ? -1 : 1)
     }
 }
 
-/// N02（2026-12-02）：双卡中缝调宽把手。
-///
-/// 设计口径：悬停中缝时淡入 3pt × 32pt 圆角主色微把手（FFAccent 0.55），
-/// 拖动时提到 0.90。命中区比视觉宽得多（14pt），否则 3pt 的条几乎抓不住。
-///
-/// 为什么把它做成独立 NSView 而不是画在卡片里：中缝属于舞台的几何（两卡 frame 之间的
-/// handleWidth 空隙），卡片自己被 clipContainer 裁掉，画不出跨卡的东西。
-final class FFDeckSeamHandle: NSView, FFRegionAware {
+/// 中缝与侧栏共用透明热区、居中竖条及拖动状态。仅在调宽时显示数值。
+final class FFDeckSeamHandle: FFResizeHandle {
+    private let widthBubble = NSTextField(labelWithString: "")
 
-    /// 中缝归「面板」区：它自己处理 mouseDown，不能被决策表判成拖窗口。
-    var ffRegion: FFRegion { .panel }
-
-    var onDragBegan: (() -> Void)?
-    var onDrag: ((CGFloat) -> Void)?
-    var onDragEnded: (() -> Void)?
-
-    private let bar = NSView()
-    private var hovering = false { didSet { updateAlpha() } }
-    private var dragging = false { didSet { updateAlpha() } }
-    private var tracking: NSTrackingArea?
-    private var dragOriginX: CGFloat = 0
-    /// Plan 10B · T5：视觉拉杆当前的**中心 Y**（相对本视图）。
-    ///
-    /// 旧实现把拉杆钉死在把手正中，用户鼠标从卡片顶部往下滑时拉杆毫无反应，
-    /// 视觉上读作「这条缝只有中间一小段能动」。现在拉杆跟着指针走，
-    /// 但钳制在安全范围内（离上下边各留半个拉杆高），指针离开时回到居中。
-    private var barCenterY: CGFloat = -1
-    /// Plan 10B · T5：双击中缝复位 50/50。
-    var onDoubleClick: (() -> Void)?
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        translatesAutoresizingMaskIntoConstraints = true
-        bar.wantsLayer = true
-        bar.translatesAutoresizingMaskIntoConstraints = true
-        // Plan 10C-R2 · T7：端头圆角随加宽一起变大（`barCornerRadius(engaged:)` 是唯一真源）。
-        bar.layer?.ff_applyContinuousCorner(FFDeckSeamMetrics.barCornerRadius(engaged: false))
-        bar.layer?.backgroundColor = NSColor.clear.cgColor
-        // 容器恒为 1：浓度由**填充色 alpha** 表达（见 `barColor(engaged:dragging:isDark:accent:)`），
-        // 不再用容器 alphaValue 冒充浓度 —— 旧值 `idleAlpha` 曾让静息态完全隐形。
-        bar.alphaValue = 1
-        // **W9B-2.1**：旧实心 `bar` 退役 —— 它压在 beam/halo 之上，把流光整个盖住。
-        // 属性与 `barFrameForTesting` 全部保留（既有单测仍读它们），只退出绘制。
-        bar.isHidden = true
-        addSubview(bar)
-        // **W9-3.2**：1208 流光发光拉手的双层结构（在旧 `bar` 之上叠加）。
-        //
-        // 旧 `bar` 是一根 2.5–4pt 的实心胶囊，静息态像一根硬木棍；1208 设计稿要求
-        // 「一条会被指针点亮的光束 + 一圈柔和外散光晕」，静息完全隐形。
-        installBeamLayers()
-    }
-
-    // MARK: - **W9-3.2** 流光发光层
-
-    /// **W9B-2.1**：拖拽实时宽度气泡（深色半透胶囊 + 11pt 等宽白字）。
-    private let widthBubble = NSTextField(labelWithString: "")
-    /// 高亮流光核心（3pt `CAGradientLayer`）。
-    let beamLayer = CAGradientLayer()
-    /// 柔和外散光晕（14pt `CAGradientLayer`）。
-    let haloLayer = CAGradientLayer()
-
-    private func installBeamLayers() {
-        for (layer, width) in [(haloLayer, FFDeckSeamMetrics.haloWidth),
-                               (beamLayer, FFDeckSeamMetrics.beamWidth)] {
-            layer.colors = [NSColor.clear.cgColor, NSColor.clear.cgColor, NSColor.clear.cgColor]
-            layer.locations = [0, 0.5, 1]
-            layer.startPoint = CGPoint(x: 0.5, y: 0)
-            layer.endPoint = CGPoint(x: 0.5, y: 1)
-            layer.ff_applyContinuousCorner(width / 2)
-            layer.masksToBounds = false
-            // 静息态完全隐形 —— 中缝必须干净，不放静态硬木棍。
-            layer.opacity = 0
-            self.layer?.addSublayer(layer)
-        }
-        haloLayer.shadowOpacity = 0
-        // **W9B-2.1**：宽度气泡（默认隐藏，拖拽时显示）。
         widthBubble.isHidden = true
         widthBubble.isBordered = false
         widthBubble.drawsBackground = true
@@ -461,7 +299,7 @@ final class FFDeckSeamHandle: NSView, FFRegionAware {
         widthBubble.sizeToFit()
         let w = widthBubble.frame.width + 16
         let h = widthBubble.frame.height + 8
-        let cy = resolvedCenterY
+        let cy = bounds.midY
         widthBubble.frame = NSRect(x: (bounds.width - w) / 2,
                                    y: max(12, min(bounds.height - h - 12, cy - h / 2)),
                                    width: w, height: h)
@@ -470,238 +308,6 @@ final class FFDeckSeamHandle: NSView, FFRegionAware {
     var widthBubbleTextForTesting: String { widthBubble.stringValue }
     var isWidthBubbleVisibleForTesting: Bool { !widthBubble.isHidden }
 
-    /// 按指针归一化位置 `p` 重算两层的渐变 stops。
-    ///
-    /// `stops = [max(0, p-0.24): clear, p: accent, min(1, p+0.24): clear]` ——
-    /// 光斑以指针为中心、上下各延伸 24% 后渐隐至透明。
-    ///
-    /// - Parameter normalizedY: 指针在把手内的归一化 Y（0 = 顶，1 = 底）。
-    func updateBeamGradient(normalizedY: CGFloat, accent: NSColor, isDark: Bool) {
-        let p = max(0.08, min(0.92, normalizedY))
-        let half = FFDeckSeamMetrics.beamHalfSpanFraction
-        let lower = max(0, p - half)
-        let upper = min(1, p + half)
-        let clear = NSColor.clear.cgColor
-        let core = accent.withAlphaComponent(isDark ? 1.0 : 0.92).cgColor
-        for layer in [haloLayer, beamLayer] {
-            layer.colors = [clear, core, clear]
-            layer.locations = [NSNumber(value: Double(lower)),
-                               NSNumber(value: Double(p)),
-                               NSNumber(value: Double(upper))]
-        }
-    }
-
-    /// 流光层显隐：静息 `opacity = 0`，悬停/拖拽按 1208 的 0.16s 淡入。
-    private func applyBeamVisibility(engaged: Bool, accent: NSColor, isDark: Bool) {
-        let targetBeam = engaged
-            ? (dragging ? FFDeckSeamMetrics.beamDragAlpha : FFDeckSeamMetrics.beamHoverAlpha)
-            : 0
-        let targetHalo = engaged
-            ? (dragging ? FFDeckSeamMetrics.haloDragAlpha : FFDeckSeamMetrics.haloHoverAlpha)
-            : 0
-        // 光斑中心：未悬停时居中；悬停/拖拽时跟随指针（`barCenterY` 归一化）。
-        let normalized = barCenterY >= 0 && bounds.height > 1
-            ? barCenterY / bounds.height
-            : 0.5
-        updateBeamGradient(normalizedY: normalized, accent: accent, isDark: isDark)
-
-        let duration = FFAccessibilityDisplay.reduceMotion ? 0 : FFDeckSeamMetrics.beamFadeDuration
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layoutBeamLayers()
-        CATransaction.commit()
-        guard duration > 0 else {
-            beamLayer.opacity = Float(targetBeam)
-            haloLayer.opacity = Float(targetHalo)
-            return
-        }
-        let animate = {
-            let beam = CABasicAnimation(keyPath: "opacity")
-            beam.fromValue = self.beamLayer.presentation()?.opacity ?? self.beamLayer.opacity
-            beam.toValue = targetBeam
-            beam.duration = duration
-            beam.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            self.beamLayer.opacity = Float(targetBeam)
-            self.beamLayer.add(beam, forKey: "ff.beamFade")
-
-            let halo = CABasicAnimation(keyPath: "opacity")
-            halo.fromValue = self.haloLayer.presentation()?.opacity ?? self.haloLayer.opacity
-            halo.toValue = targetHalo
-            halo.duration = duration
-            halo.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            self.haloLayer.opacity = Float(targetHalo)
-            self.haloLayer.add(halo, forKey: "ff.haloFade")
-        }
-        animate()
-    }
-
-    /// 两层几何（水平居中于 16pt 命中区，纵向贯穿整条卡缝）。
-    private func layoutBeamLayers() {
-        let centerX = bounds.midX
-        let inset = FFDeckSeamMetrics.verticalInset
-        let height = max(0, bounds.height - inset * 2)
-        haloLayer.frame = CGRect(x: centerX - FFDeckSeamMetrics.haloWidth / 2,
-                                 y: inset,
-                                 width: FFDeckSeamMetrics.haloWidth,
-                                 height: height)
-        beamLayer.frame = CGRect(x: centerX - FFDeckSeamMetrics.beamWidth / 2,
-                                 y: inset,
-                                 width: FFDeckSeamMetrics.beamWidth,
-                                 height: height)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override var isOpaque: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// B04（Plan 08 · M4）：视觉条只有 4pt，命中面横向 14pt —— 手要能随手按住。
-    ///
-    /// 关键取舍：**frame 宽度仍等于 `FFDeckLayoutMath.handleWidth`（10pt）**，
-    /// 既有断言「把手宽 === 中缝宽」原样保留；额外 4pt 只能靠 `hitTest` 向外扩，
-    /// 这样布局几何与命中几何分开，两边都不用为对方让步。
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, alphaValue > 0.01 else { return nil }
-        let local = superview.map { convert(point, from: $0) } ?? point
-        let expand = max(0, (FFDeckSeamMetrics.hitWidth - bounds.width) / 2)
-        return bounds.insetBy(dx: -expand, dy: 0).contains(local) ? self : nil
-    }
-
-    override func layout() {
-        super.layout()
-        bar.frame = barFrame(forCenterY: resolvedCenterY)
-        // **W9-3.2**：流光层跟随把手几何。
-        layoutBeamLayers()
-    }
-
-    /// Plan 10B · T5：拉杆的 Y 中心。未悬停/未拖动时回到居中；否则用钳制后的指针 Y。
-    private var resolvedCenterY: CGFloat {
-        guard hovering || dragging, barCenterY >= 0 else { return bounds.height / 2 }
-        return barCenterY
-    }
-
-    /// 把中心 Y 钳制在「上下各留半个拉杆高」的安全范围内，再把矩形算出来。
-    /// 纯函数，便于单测钉死「拉杆永远不会被自己的把手切掉一半」。
-    ///
-    /// Plan 10C-R2 · T7：改为委托 `FFDeckSeamMetrics.barFrame(in:centerY:engaged:)` ——
-    /// 静息 2.5×36 / 悬停·拖拽 4×52 两档的唯一几何真源。保留本方法签名（无 engaged
-    /// 形参）是为了让既有 3 条断言零改动：它们只验「跟随指针 + 钳制在把手内」，
-    /// 与档位无关，而 `engaged` 由内部 `hovering || dragging` 决定。
-    func barFrame(forCenterY centerY: CGFloat) -> NSRect {
-        FFDeckSeamMetrics.barFrame(in: bounds,
-                                   centerY: centerY,
-                                   engaged: hovering || dragging)
-    }
-
-    /// 测试钩子：当前拉杆矩形（供单测断言 Y 跟随与钳制）。
-    var barFrameForTesting: NSRect { bar.frame }
-    /// 测试钩子：把指针 Y 喂进来（不依赖真实鼠标事件）。
-    func setPointerYForTesting(_ y: CGFloat, hovering: Bool) {
-        self.hovering = hovering
-        barCenterY = y
-        needsLayout = true
-        self.needsLayout = true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds,
-                                  options: [.mouseEnteredAndExited, .mouseMoved,
-                                            .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-    override func mouseEntered(with event: NSEvent) {
-        hovering = true
-        updateBarCenter(from: event)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        guard !dragging else { return }
-        hovering = false
-        // 指针离开后拉杆回到居中 —— 否则它会停在用户最后划过的位置，
-        // 看起来像「这条缝被拖歪了」（实际宽度没变）。
-        barCenterY = -1
-        needsLayout = true
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        guard hovering, !dragging else { return }
-        updateBarCenter(from: event)
-    }
-
-    /// Plan 10B · T5：把指针的视图内 Y 写进 `barCenterY` 并重排拉杆。
-    private func updateBarCenter(from event: NSEvent) {
-        let y = convert(event.locationInWindow, from: nil).y
-        // 已经是同一个位置就不重排（`mouseMoved` 是高频事件）。
-        guard abs(y - barCenterY) > 0.5 else { return }
-        barCenterY = y
-        // **W9B-2.1**：光斑 Y 中心必须实时跟随指针。
-        //
-        // 旧实现只改 `barCenterY` + `needsLayout = true`，而 `layout()` 只摆几何、
-        // 不重算渐变 stops —— 于是光斑**永远钉在中间**，指针上下滑动只有光晕框跟着动，
-        // 用户读作「光不会跟着我的手」。
-        if hovering || dragging, bounds.height > 1 {
-            let normalized = barCenterY / bounds.height
-            let isDark = FFCardSurface.isDark(effectiveAppearance)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            updateBeamGradient(normalizedY: normalized, accent: FFAccent.current, isDark: isDark)
-            CATransaction.commit()
-        }
-        needsLayout = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        // Plan 10B · T5：双击中缝 → 相邻两卡复位 50/50（`seamWidthAdjust == 0`）。
-        if event.clickCount == 2 {
-            onDoubleClick?()
-            return
-        }
-        dragging = true
-        updateBarCenter(from: event)
-        dragOriginX = convert(event.locationInWindow, from: nil).x
-        onDragBegan?()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard dragging else { return }
-        updateBarCenter(from: event)
-        let x = convert(event.locationInWindow, from: nil).x
-        onDrag?(x - dragOriginX)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard dragging else { return }
-        dragging = false
-        onDragEnded?()
-        hovering = bounds.contains(convert(event.locationInWindow, from: nil))
-    }
-
-    /// 拖动中即使指针滑出把手也要保持高亮：用户还在调宽，不能半路「熄灭」。
-    ///
-    /// Plan 10C-R2 · T7：三档配色（静息中性磨砂 / 悬停强调色柔光 / 拖拽实心）
-    /// 与辉光全部改由 `FFDeckSeamMetrics` 的纯函数给出 —— 视图只负责贴值。
-    /// 同时把「加宽 / 收窄」也纳入同一个事务，避免宽度跳变与颜色跳变不同步。
-    private func updateAlpha() {
-        let engaged = hovering || dragging
-        let accent = FFAccent.current
-        let isDark = FFCardSurface.isDark(effectiveAppearance)
-        // **W9B-2.1**：`updateAlpha` 只负责**流光**（192B-2 起旧实心 bar 已退役）。
-        //
-        // 旧实现在这里还设 `bar.layer.backgroundColor` / `shadow*` —— 那是一条 2.5–4pt 的实心
-        // 胶囊加投影，压在 3pt beam 与 14pt halo 之上，把设计稿要求的「一道轻薄光束」
-        // 盖成了「一根带影的硬棍」。现在视觉唯一来源是两层渐变。
-        applyBeamVisibility(engaged: engaged, accent: accent, isDark: isDark)
-    }
-
-    var barAlphaForTesting: CGFloat { bar.alphaValue }
-    var isDraggingForTesting: Bool { dragging }
-    var isHoveringForTesting: Bool { hovering }
 }
 
 /// 舞台控制器：持有卡片数据 + 布局 + 严格单步切换。
@@ -733,6 +339,14 @@ final class FFCardDeckStageController {
     let rightPeekHit = FFDeckPeekHitView(side: .right)
 
     private(set) var cards: [FFWorkspaceCardModel] = []
+
+    // 布局会重新 apply(model:)，活会话的项数必须同步保存在舞台模型中。
+    func syncFolderHeader(id: UUID, title: String, subtitle: String) {
+        guard let index = cards.firstIndex(where: { $0.id == id }),
+              case .folder = cards[index].kind else { return }
+        cards[index].title = title
+        cards[index].subtitle = subtitle
+    }
     private(set) var activeTrackIndex: Int = 0
     private(set) var focusedSlot: Int = 0
     private(set) var metrics = FFDeckLayoutMetrics(visibleCount: 0,
@@ -751,6 +365,47 @@ final class FFCardDeckStageController {
     /// `focusTrackIndex` 用 `FFDeckTrackMath.slidTrackStart` 算出「保槽位」的起点写在这里，
     /// 下一次 `layout` 优先按它摆窗；布局完成后清空，之后的尺寸变化回到常规规划。
     private var trackStartOverride: Int?
+    // 用身份保存每个自由栏，不能用连续范围或排序后的轨道下标代替。
+    private var columnIDs: [UUID] = []
+    private var lastFreeColumn = 0
+
+    private func independentSlots(capacity: Int, locked: Int, allowed: [Int]) -> [Int]? {
+        guard !isSinglePaneMode, trackStartOverride == nil, !columnIDs.isEmpty else { return nil }
+        let available = allowed.filter { $0 >= locked && cards.indices.contains($0) }
+        let byID = Dictionary(available.map { (cards[$0].id, $0) }, uniquingKeysWith: { a, _ in a })
+        var slots = columnIDs.map { byID[$0] }
+        guard slots.contains(where: { $0 != nil }) else { return nil }
+        if locked > metrics.lockedCount { slots.removeAll { $0 == nil } }
+        if locked < metrics.lockedCount {
+            let released = (locked..<metrics.lockedCount).filter { available.contains($0) && !slots.contains($0) }
+            slots.insert(contentsOf: released.map { Optional($0) }, at: 0)
+        }
+        let count = min(capacity, available.count)
+        guard count > 0 else { return nil }
+        if slots.count > count {
+            if let focus = slots.firstIndex(of: activeTrackIndex), focus >= count {
+                slots[count - 1] = activeTrackIndex
+            }
+            slots.removeLast(slots.count - count)
+        }
+        if available.contains(activeTrackIndex), !slots.contains(activeTrackIndex) {
+            let destination = slots.firstIndex(of: nil) ?? min(lastFreeColumn, slots.count - 1)
+            slots[destination] = activeTrackIndex
+        }
+        var result = slots.compactMap { $0 }
+        for index in available {
+            if result.count >= count { break }
+            if result.contains(index) { continue }
+            if let hole = slots.firstIndex(of: nil) {
+                slots[hole] = index
+                result = slots.compactMap { $0 }
+            } else {
+                result.append(index)
+            }
+        }
+        return result
+    }
+
 
     /// 只允许占可见槽位的卡片下标（nil = 不限制）。
     ///
@@ -926,6 +581,14 @@ final class FFCardDeckStageController {
             guard let self else { return }
             for (offset, view) in self.rightUnderCards.enumerated() { view.setHovering(on && offset == 0) }
         }
+        leftPeekHit.onPressedChanged = { [weak self] on in
+            guard let self else { return }
+            self.leftUnderCards.first?.setPressed(on)
+        }
+        rightPeekHit.onPressedChanged = { [weak self] on in
+            guard let self else { return }
+            self.rightUnderCards.first?.setPressed(on)
+        }
         stageView.onBoundsSizeChanged = { [weak self] size in self?.layout(in: size) }
         stageView.onHorizontalSwipeStep = { [weak self] step in self?.step(step) }
         linkedCardGhostView.isHidden = true
@@ -958,6 +621,7 @@ final class FFCardDeckStageController {
         self.activeTrackIndex = clampedFocus
         self.focusedSlot = clampedFocus
         guard preserveWindow else {
+            columnIDs.removeAll()
             self.trackStartOverride = nil
             return
         }
@@ -1017,6 +681,7 @@ final class FFCardDeckStageController {
             stageView.frame = NSRect(origin: stageView.frame.origin, size: size)
         }
         guard !cards.isEmpty, size.width > 1 else {
+            columnIDs.removeAll()
             trackWindow = FFDeckTrackWindow(trackStart: 0, trackEnd: -1, leftCount: 0, rightCount: 0)
             metrics = FFDeckLayoutMetrics(visibleCount: 0, lockedCount: 0, cardWidth: 0,
                                            stackCount: 0, leftWingWidth: 0, rightWingWidth: 0)
@@ -1051,8 +716,19 @@ final class FFCardDeckStageController {
                 && overrideSlots.allSatisfy { allowed.contains($0) }
                 && overrideSlots.contains(activeTrackIndex)
             var slots: [Int]
-            if overrideAllowed {
+            let independent = independentSlots(capacity: capacity, locked: base.lockedCount, allowed: allowed)
+            if let independent {
+                slots = independent
+            } else if overrideAllowed {
                 slots = overrideSlots
+            } else if trackStartOverride == nil,
+                      trackWindow.slots.count == capacity,
+                      trackWindow.trackStart >= base.lockedCount,
+                      trackWindow.slots.contains(activeTrackIndex),
+                      trackWindow.slots.allSatisfy({ allowed.contains($0) }),
+                      prioritizedRequired.allSatisfy({ $0 < base.lockedCount || trackWindow.slots.contains($0) }) {
+                // 同一视口的后续布局沿用已有槽位，避免异步刷新把可见卡推回另一侧。
+                slots = trackWindow.slots
             } else {
                 slots = FFDeckTrackMath.planSlots(capacity: capacity,
                                                   required: prioritizedRequired,
@@ -1065,7 +741,11 @@ final class FFCardDeckStageController {
                 slots = Array(base.lockedCount..<min(cards.count, base.lockedCount + capacity))
             }
             trackStartOverride = nil
-            trackWindow = FFDeckTrackWindow.from(slots: slots, totalCards: cards.count)
+            // 切换内容不改变两侧叠边宽度，其他栏的坐标保持不动。
+            let stable = independent != nil && slots.count == columnIDs.count
+                && base.lockedCount == metrics.lockedCount && slots.count + base.lockedCount > 1
+            trackWindow = FFDeckTrackWindow.from(slots: slots, totalCards: cards.count,
+                lockedCount: base.lockedCount, leftStackSize: stable ? trackWindow.leftCount : nil)
         } else {
             // 直接 configure 的调用方（单测 / 拆窗预览）没有可渲染白名单，退回连续区间。
             let startHint = trackStartOverride ?? activeTrackIndex
@@ -1081,6 +761,8 @@ final class FFCardDeckStageController {
             let focused = max(0, min(cards.count - 1, activeTrackIndex))
             trackWindow = FFDeckTrackWindow.from(slots: [focused], totalCards: cards.count)
         }
+        columnIDs = trackWindow.slots.map { cards[$0].id }
+        if let offset = trackWindow.slots.firstIndex(of: focusedSlot) { lastFreeColumn = offset }
         metrics = resolveMetrics(base: base, stageWidth: size.width)
         let actions = ScopedCAActionDisabler()
         rebuildCardViews()
@@ -1120,7 +802,7 @@ final class FFCardDeckStageController {
             x = CGFloat(index) * (width + gap)
         } else if let slotOffset = trackWindow.slots.firstIndex(of: index) {
             let pinSpan = pinned > 0 ? CGFloat(pinned) * (width + gap) : 0
-            x = pinSpan + CGFloat(slotOffset) * (width + gap)
+            x = metrics.leftWingWidth + pinSpan + CGFloat(slotOffset) * (width + gap)
         } else {
             let pinSpan = pinned > 0 ? CGFloat(pinned) * (width + gap) : 0
             x = pinSpan + CGFloat(max(0, trackWindow.slots.count)) * (width + gap)
@@ -1168,6 +850,9 @@ final class FFCardDeckStageController {
         if isSinglePaneMode { return 1 }
         let locked = max(0, base.lockedCount)
         var cap = max(1, base.visibleCount - locked)
+        if let target = targetColumns {
+            cap = min(cap, max(1, target - locked))
+        }
         guard stageWidth > 1 else { return cap }
         while cap > 1 {
             let slotCount = cap + locked
@@ -1665,7 +1350,7 @@ final class FFCardDeckStageController {
     /// frame 高度保持既有 `min(height, stage - 24)` 口径，避免改动既有断言。
     private func layoutSeamHandle() {
         let gap = FFDeckLayoutMath.handleWidth
-        let h = max(FFDeckSeamMetrics.height, stageSize.height - 32)
+        let h = stageSize.height
         // 缝数 = 可见卡数 - 1；单卡没有可调的相邻对，把手全部隐藏。
         let needed = max(0, visibleCards.count - 1)
         let handles = ensureSeamHandleCount(needed)
@@ -1676,9 +1361,10 @@ final class FFCardDeckStageController {
             }
             handle.isHidden = false
             let right = visibleCards[index + 1]
-            handle.frame = NSRect(x: right.frame.minX - gap,
+            let hit = FFResizeHandle.Metrics.effectiveHitWidth
+            handle.frame = NSRect(x: right.frame.minX - (gap + hit) / 2,
                                   y: (stageSize.height - h) / 2,
-                                  width: gap,
+                                  width: hit,
                                   height: h)
             // 卡片不断用 positioned: .below 插进来，把手必须重新提到最顶才点得到。
             stageView.addSubview(handle, positioned: .above, relativeTo: nil)
@@ -1961,9 +1647,18 @@ final class FFCardDeckStageController {
     ///
     /// 关键规则（图 A）：目标卡**已经在视口里时窗口一动不动**；只有它在视口外才
     /// 按「保槽位」或最小滑动把窗口挪过去。否则点视口内第 2 张卡会整体平移一格。
-    func focusTrackIndex(_ target: Int, slotOffset: Int? = nil, notify: Bool = true) {
+    func focusTrackIndex(_ target: Int, slotOffset: Int? = nil, notify: Bool = true,
+                         previousStart: Int? = nil) {
         guard !cards.isEmpty else { return }
         let clamped = max(0, min(cards.count - 1, target))
+        if renderableTrackIndices != nil, !isSinglePaneMode, !columnIDs.isEmpty {
+            activeTrackIndex = clamped
+            focusedSlot = clamped
+            trackStartOverride = nil
+            layout(in: stageSize)
+            if notify { onFocusCard?(cards[clamped].id) }
+            return
+        }
         let nextStart: Int
         if let slotOffset {
             let locked = max(0, min(metrics.lockedCount, cards.count - 1))
@@ -1979,7 +1674,7 @@ final class FFCardDeckStageController {
             // W9-4.1 规格：无槽位意图时走**最小滑动距离** —— 视口 [A,B] 点紧邻的 C
             // 只滑一格到 [B,C]，绝不整段跳到 [C,D]。
             nextStart = FFDeckTrackMath.minimalTrackStart(target: clamped,
-                                                          trackStart: trackWindow.trackStart,
+                                                          trackStart: previousStart ?? trackWindow.trackStart,
                                                           visibleCount: metrics.visibleCount,
                                                           lockedCount: metrics.lockedCount,
                                                           totalCards: cards.count)
@@ -2022,10 +1717,7 @@ final class FFCardDeckStageController {
     /// 当前焦点在视口里的横向偏移（焦点不在视口内时按 0 计）。
     /// H02：切焦点前先记下它，切完再按同一偏移摆窗 —— 这就是「保槽位」。
     var currentFocusSlotOffset: Int {
-        let start = trackWindow.trackStart
-        let end = trackWindow.trackEnd
-        guard end >= start, focusedSlot >= start, focusedSlot <= end else { return 0 }
-        return focusedSlot - start
+        trackWindow.slots.firstIndex(of: focusedSlot) ?? lastFreeColumn
     }
 
     // MARK: - 卡片头拖拽（直接进入阶段 B）与离轨底卡调度
@@ -2061,12 +1753,8 @@ final class FFCardDeckStageController {
                     sourceController: stageView.window?.windowController as? MainWindowController,
                     sourceWindow: stageView.window)
             }
+            // begin 已提交首帧，后续事件由协调器的事件监听器接管。
             headerDragLinkedStarted = true
-        }
-        if headerDragLinkedStarted {
-            MainActor.assumeIsolated {
-                FFLinkedCardDragCoordinator.shared.update(screenPoint: screenPoint)
-            }
         }
     }
 
@@ -2161,12 +1849,32 @@ final class FFCardDeckStageController {
         return cards.indices.contains(index) ? index : nil
     }
 
-    /// 窗内换位：数组内搬移 + 重排 + 通知外部同步标签顺序。
+    /// 屏幕栏位按手势移动，未显示的轨道项不参与排序。
+    func moveVisibleColumn(id: UUID, to destination: Int) -> Bool {
+        guard let origin = columnIDs.firstIndex(of: id), columnIDs.indices.contains(destination),
+              origin != destination, columnIDs.count == trackWindow.slots.count else { return false }
+        let indices = trackWindow.slots.sorted()
+        let models = columnIDs.compactMap { key in cards.first { $0.id == key } }
+        guard models.count == indices.count, indices.allSatisfy({ cards.indices.contains($0) && $0 >= metrics.lockedCount }) else { return false }
+        columnIDs.remove(at: origin)
+        columnIDs.insert(id, at: destination)
+        var ordered = models
+        ordered.insert(ordered.remove(at: origin), at: destination)
+        var next = cards
+        for (index, model) in zip(indices, ordered) { next[index] = model }
+        applyCardOrder(next, focusedID: id)
+        return true
+    }
+
     @discardableResult
     func moveCard(from source: Int, to target: Int) -> Bool {
         guard cards.indices.contains(source), cards.indices.contains(target), source != target else { return false }
         let card = cards.remove(at: source)
         cards.insert(card, at: target)
+        if columnIDs.contains(card.id) {
+            let visible = Set(columnIDs)
+            columnIDs = cards.map(\.id).filter { visible.contains($0) }
+        }
         if focusedSlot == source {
             focusedSlot = target
         } else if source < focusedSlot, target >= focusedSlot {
@@ -2174,7 +1882,7 @@ final class FFCardDeckStageController {
         } else if source > focusedSlot, target <= focusedSlot {
             focusedSlot += 1
         }
-        activeTrackIndex = min(activeTrackIndex, max(0, cards.count - 1))
+        activeTrackIndex = focusedSlot
         layout(in: stageSize)
         onReorderCard?(card.id, target)
         return true
@@ -2272,6 +1980,7 @@ final class FFCardDeckStageController {
     }
 
     func setLinkedCardGhostIndex(_ index: Int?) {
+        guard linkedCardGhostIndex != index else { return }
         linkedCardGhostIndex = index
         updateLinkedCardGhostLayout()
     }

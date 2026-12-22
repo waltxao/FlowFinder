@@ -5,6 +5,32 @@ import Defaults
 
 /// v0.8.1 Phase 1 · Task 1.2 验收（卡片栈：平面阴影分层堆叠 / 严格单步 / 不遮挡侧边栏）。
 final class FFCardDeckV081Tests: XCTestCase {
+    func testLiveCountSurvivesReapplyingDeckModel() {
+        let deck = FFCardDeckStageController()
+        let folder = FFWorkspaceCardModel(kind: .folder(url: URL(fileURLWithPath: "/tmp")), title: "tmp", subtitle: "空")
+        var other = FFWorkspaceCardModel(kind: folder.kind, title: "tmp")
+        other.subtitle = "2 项"
+        deck.configure(cards: [folder, other])
+        deck.syncFolderHeader(id: folder.id, title: "tmp", subtitle: "11 项")
+        let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 520, height: 400))
+        card.apply(model: deck.cards[0])
+        XCTAssertEqual(card.subtitleText, "11 项")
+        XCTAssertEqual(deck.cards[1], other)
+    }
+
+    func testPaperContactAndAmbientFalloff() {
+        for dark in [false, true] {
+            let traits = FFCardOptics.Traits(isDark: dark, isFocused: true)
+            let edge = FFCardOptics.contact(traits)
+            let ambient = FFCardOptics.ambient(traits)
+            XCTAssertLessThan(edge.radius, ambient.radius)
+            XCTAssertGreaterThan(edge.offset.height, ambient.offset.height)
+            XCTAssertLessThan(edge.offset.height, 0)
+            XCTAssertGreaterThan(edge.opacity, FFCardOptics.contact(.panel, isDark: dark).opacity)
+            XCTAssertLessThan(ambient.radius, FFCardOptics.ambient(.floating, isDark: dark).radius)
+        }
+    }
+
 
     override func setUp() {
         super.setUp()
@@ -858,14 +884,15 @@ final class FFCardDeckV081Tests: XCTestCase {
         XCTAssertEqual(deck.focusedSlot, 4, "焦点必须落在 E")
     }
 
-    /// 任何一次焦点迁移之后，视口都必须是「长度 ≤ 槽位数」的连续区间，且必须真的包含目标卡。
-    /// 隔空槽位（如 [0,3]）会让顶栏外框把中间的隐藏药丸一并框进去 —— 这正是「外框吞 3+ 枚药丸」的根。
-    func testTrackWindowNeverSkipsCardsOrProducesNonContiguousPair() {
+    /// 真实窗口使用独立栏，目标必须进窗，非焦点栏保持原位。
+    func testTrackWindowReplacesOnlyFocusedColumn() {
         let controller = makeController()
         defer { controller.close() }
         let deck = controller.cardDeck
         for total in 1...7 {
             for target in 0..<total {
+                deck.renderableTrackIndices = Array(0..<total)
+                deck.requiredTrackIndices = [0]
                 deck.configure(cards: makeCards(total), focusedSlot: 0)
                 deck.layout(in: NSSize(width: 1000, height: 640))
                 deck.focusTrackIndex(target)
@@ -873,8 +900,8 @@ final class FFCardDeckV081Tests: XCTestCase {
                 XCTAssertFalse(slots.isEmpty, "total=\(total) target=\(target)：视口不得为空")
                 XCTAssertTrue(slots.contains(target),
                               "total=\(total) target=\(target)：视口 \(slots) 必须含目标卡")
-                XCTAssertEqual(slots, Array(slots.first!..<(slots.first! + slots.count)),
-                               "total=\(total) target=\(target)：视口 \(slots) 必须连续，严禁隔空槽位")
+                let expected = total == 1 ? [0] : (target <= 1 ? [0, 1] : [target, 1])
+                XCTAssertEqual(slots, expected, "total=\(total) target=\(target)")
                 XCTAssertLessThanOrEqual(slots.count, max(1, deck.metrics.visibleCount - deck.metrics.lockedCount) + deck.metrics.lockedCount,
                                          "total=\(total) target=\(target)：视口 \(slots) 不得超过槽位数")
                 XCTAssertEqual(deck.visibleCardViews.map(\.cardIDForTesting),
@@ -962,14 +989,18 @@ final class FFCardDeckV081Tests: XCTestCase {
                 XCTAssertTrue(dockVisible,
                               "卡 \(card.title)：目录卡聚焦时唯一底坞必须在屏")
             }
-            // ⑥ 键盘焦点
-            let isGrid = controller.viewModel(for: side).state.viewMode == .grid
-            let target = isGrid
-                ? (side == .left ? controller.leftFileGridView : controller.rightFileGridView)?.keyFocusTarget
-                : (side == .left ? controller.leftFileListView : controller.rightFileListView)?.keyFocusTarget
-            if let target {
-                XCTAssertTrue(window.firstResponder === target,
-                              "卡 \(card.title)：键盘焦点必须落在该栏文件视图上，实际 \(String(describing: window.firstResponder))")
+            // ⑥ 键盘必须落在显示此目录的物理容器。起始页没有文件视图。
+            if case .folder = card.kind {
+                let visible = Array(0..<controller.cardDeck.metrics.lockedCount) + controller.cardDeck.visibleTrackIndices
+                let folders = visible.filter { if case .folder = controller.cardDeck.cards[$0].kind { return true }; return false }
+                guard let slot = folders.firstIndex(of: track) else { return XCTFail("焦点目录不在可见栏内") }
+                let isGrid = controller.viewModel(slot: slot).state.viewMode == .grid
+                let target = isGrid ? controller.fileGridView(slot: slot)?.keyFocusTarget
+                                    : controller.fileListView(slot: slot)?.keyFocusTarget
+                XCTAssertNotNil(target)
+                XCTAssertTrue(window.firstResponder === target, "键盘焦点应落在实际显示栏 \(slot)")
+            } else {
+                XCTAssertNil(controller.focusedFolderNavigationSlot())
             }
         }
     }
@@ -1091,22 +1122,20 @@ final class FFCardDeckV081Tests: XCTestCase {
         // Plan 10C-R2：双栏下右侧面板也会贡献一张卡，所以这里只要求「至少 3 张」，
         // 并按路径找出左侧那两张（下面的滑窗断言只关心它们相邻）。
         XCTAssertGreaterThanOrEqual(cards.count, 3, "夹具前提：至少 3 张卡（实测 \(cards.count)）")
-        let m = controller.cardDeck.metrics
-        XCTAssertEqual(controller.cardDeck.trackWindow.slots, [0, 1], "夹具前提：[A,B] vis=\(m.visibleCount) locked=\(m.lockedCount) cards=\(controller.cardDeck.cards.count) stage=\(controller.cardDeck.stageView.bounds) win=\(controller.cardDeck.trackWindow)")
-        guard controller.cardDeck.trackWindow.slots.count >= 2 else { return }
-
-        // 点第 3 张（视口外）→ 窗口滑成 [1,2]，两张同侧文件卡同时进视口。
-        //
-        // Plan 10C-R2：双栏下卡片总数变 4（右侧面板也有一张），`slidTrackStart` 会按
-        // 「保槽位偏移」把相邻两张带进视口 —— 具体落点是 [1,2] 还是 [2,3] 取决于焦点
-        // 在旧视口里的槽位，因此这里只断言**相邻且含目标**，不再钉死绝对下标。
+        // 显式选中右栏并载入同一标签库的 B，切回 A 后只在左栏换入 C。
+        guard let right = controller.cardDeck.trackWindow.slots.last, cards.count >= 3 else {
+            return XCTFail("双栏夹具未就绪")
+        }
+        controller.selectPillForTesting(cards[right].id.uuidString)
+        controller.selectPillForTesting(cards[1].id.uuidString)
+        controller.selectPillForTesting(cards[0].id.uuidString)
+        XCTAssertEqual(controller.cardDeck.trackWindow.slots, [0, 1])
         let target = 2
         controller.focusCard(cards[target].id)
         window.contentView?.layoutSubtreeIfNeeded()
         let slots = controller.cardDeck.trackWindow.slots
         XCTAssertEqual(slots.count, 2, "必须仍是双槽（实测 \(slots)）")
-        XCTAssertEqual(slots, Array(slots.first!..<(slots.first! + slots.count)),
-                       "视口必须连续（实测 \(slots)）")
+        XCTAssertEqual(slots, [2, 1], "左栏切换，右栏原位保留")
         XCTAssertTrue(slots.contains(target), "目标卡必须进视口（实测 \(slots)）")
         XCTAssertEqual(controller.cardDeck.visibleCardViews.count, slots.count,
                        "可见卡视图数必须等于槽位数")

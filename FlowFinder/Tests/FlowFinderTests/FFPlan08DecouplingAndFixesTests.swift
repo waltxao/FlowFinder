@@ -340,14 +340,21 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
         XCTAssertEqual(FFDeckPeekHitView(side: .right).ffRegion, .panel)
     }
 
-    /// B02：露边圆钮的降透明底必须按外观解析，深色不得再写死白 0.72。
+    /// B02（02 专项同步）：露边悬浮圆钮已移除，改守底层纸片深/浅边框提亮按外观动态解析。
     func testPeekOrbSurfaceColorIsNotHardcodedWhite() throws {
         let dark = try XCTUnwrap(NSAppearance(named: .darkAqua))
         let light = try XCTUnwrap(NSAppearance(named: .aqua))
-        XCTAssertLessThan(FFDeckPeekHitView.orbSurfaceColor(for: dark).redComponent,
-                          0.35, "深色露边圆钮不能是白底")
-        XCTAssertGreaterThan(FFDeckPeekHitView.orbSurfaceColor(for: light).redComponent,
-                             0.9, "浅色露边圆钮是白底")
+        let darkCard = FFUnderCardView(depth: 1)
+        darkCard.appearance = dark
+        darkCard.setHovering(true)
+        let lightCard = FFUnderCardView(depth: 1)
+        lightCard.appearance = light
+        lightCard.setHovering(true)
+
+        let darkBorder = try XCTUnwrap(darkCard.layer?.borderColor.flatMap { NSColor(cgColor: $0) })
+        let lightBorder = try XCTUnwrap(lightCard.layer?.borderColor.flatMap { NSColor(cgColor: $0) })
+        XCTAssertLessThan(darkBorder.alphaComponent, 0.35, "深色悬停边框应克制提亮（0.24 档）")
+        XCTAssertGreaterThan(lightBorder.alphaComponent, 0.6, "浅色悬停边框应清晰提亮（0.72 档）")
     }
 
     // MARK: - B03 · 侧栏独立调宽把手
@@ -470,7 +477,11 @@ final class FFPlan08DecouplingAndFixesTests: XCTestCase {
 
         XCTAssertEqual(host.focusedCardContent()?.isFiles, true,
                        "点侧栏后焦点必须回到目录卡，实测 \(String(describing: host.focusedCardContent()))")
-        XCTAssertEqual(host.viewModel(for: host.activePane).state.path, target)
+        let focused = try XCTUnwrap(host.cardDeck.focusedCardIDForQA)
+        let slot = try XCTUnwrap(host.focusedFolderNavigationSlot())
+        XCTAssertEqual(host.boundTabID(slot: slot), focused)
+        XCTAssertEqual(host.tabSession(for: focused)?.state.path, target)
+        XCTAssertEqual(host.viewModel(slot: slot).state.path, target)
     }
 
     /// B05：焦点是工具卡时侧栏不得继续高亮上一张目录卡的路径（真机 a8798f4a 的紫高亮残留）。

@@ -247,9 +247,7 @@ extension MainWindowController: PaneTabStripDelegate {
         }
         // v0.8.1 Task 3.2 · C-04 场景：滑至此卡片 / 锁定 / 拷贝路径。
         bar.onSlideToPill = { [weak self] id in
-            guard let self, let uuid = UUID(uuidString: id) else { return }
-            self.selectPill(id)
-            self.focusCard(uuid)
+            self?.selectPill(id)
         }
         bar.onToggleLockPill = { [weak self] id in
             guard let self, let uuid = UUID(uuidString: id) else { return }
@@ -273,9 +271,7 @@ extension MainWindowController: PaneTabStripDelegate {
         bar.onReorderPill = { [weak self] id, target in self?.reorderPill(id, to: target) }
         // T10-C：拖文件悬停 350ms 切卡。
         bar.onHoverActivatePill = { [weak self] id in
-            guard let self, let uuid = UUID(uuidString: id) else { return }
-            self.selectPill(id)
-            self.focusCard(uuid)
+            self?.selectPill(id)
         }
         // N04：拖文件悬停 —— 轨道内部已按 dropHoverPillID 画光环，这里只留转发口，
         // 供后续把「松手放入哪个目录」做进顶栏提示（当前不额外加视觉噪音）。
@@ -385,6 +381,12 @@ extension MainWindowController: PaneTabStripDelegate {
     /// - Parameters:
     ///   - id: 被拖药丸的标签 id
     ///   - target: 移出后的目标下标（与 `FFCardDeckStageController.moveCard` 一致）
+    func reorderVisibleColumn(_ id: UUID, to destination: Int) {
+        guard cardDeck.moveVisibleColumn(id: id, to: destination) else { return }
+        deckOrderOverride = cardDeck.cards.map(\.id)
+        applyCardFocus(cardID: id)
+    }
+
     func reorderPill(_ id: String, to target: Int) {
         guard let uuid = UUID(uuidString: id), let from = cardTrackIndex(uuid) else { return }
         guard target != from else { return }
@@ -438,7 +440,7 @@ extension MainWindowController: PaneTabStripDelegate {
     ///
     /// 之前的缺陷：`selectPill` / `focusCard` 各自只做前 3 处，底坞与键盘焦点靠别处
     /// 的事件补，切卡时会出现「左卡亮蓝框却配 28pt 小药丸」「焦点卡选中行灰底」。
-    func applyCardFocus(cardID: UUID) {
+    func applyCardFocus(cardID: UUID, minimalSlide: Bool = false) {
         // **W9-4.2（P0）**：重入护栏。
         //
         // `applyCardFocus` 内部会经 `selectTab` → `loadActiveTab` → `refreshTabStrip`
@@ -448,17 +450,7 @@ extension MainWindowController: PaneTabStripDelegate {
         guard !isApplyingCardFocus else { return }
         isApplyingCardFocus = true
         defer { isApplyingCardFocus = false }
-        // **W5-0B.2**：这里**严禁**再对卡片物理顺序做任何改写。
-        //
-        // 旧实现在这里调 `rotateUnlockedTailIfNeeded(cardID:)`：存在锁定卡时它把未锁卡
-        // 做「循环左旋」，于是点一枚视口外药丸会让**整排药丸顺序乱跳** ——
-        // 用户点的明明是第 4 枚，跳完它跑到了第 2 位。
-        //
-        // 设计真源（`v0.8.1-topbar-pillrail-and-taskring-1209.html`）的规则是：
-        //   · 锁定卡永远稳居最左 `0..<lockedCount`；
-        //   · 未锁卡保持固定轨道序列；
-        //   · 切换视口**只滑动 `trackStart` 窗口**，不动任何一张卡的物理位置。
-        // 因此顺序改写整段删除，改由下面的双态规则决定 trackStart。
+        // 轨道顺序不变。多栏由舞台按卡片 ID 仅替换最后聚焦的自由栏。
         for slot in [0, 1, 2] {
             guard let store = tabsStore(slot: slot) else { continue }
             guard let index = store.tabs.firstIndex(where: { $0.id == cardID }) else { continue }
@@ -468,24 +460,24 @@ extension MainWindowController: PaneTabStripDelegate {
                 Defaults[.singlePaneMode] = false
                 applyPaneMode()
             }
-            // 切焦点前记下焦点在视口里的横向偏移，切完按同一偏移摆窗（H02 保槽位）。
-            let slotOffset = cardDeck.currentFocusSlotOffset
+            // 标签点击以按下前的视口为准，避免 selectTab 的中间布局改写起点。
+            let previousStart = minimalSlide ? cardDeck.trackWindow.trackStart : nil
+            let slotOffset = minimalSlide ? nil : cardDeck.currentFocusSlotOffset
             activePaneSlot = slot
-            // 内容侧仍走 selectTab 这一条唯一收口路径（loadActiveTab → applyActiveTabContent），
-            // 只做 store.select + refreshTabStrip 会让面板内容停在旧标签上。
-            selectTab(slot: slot, index: index)
-            // M01A（2026-12-02 轨道逻辑治本第三步）：这里严禁再调 relayoutCardDeck()。
-            // 旧时序是「先 focusTrackIndex(slotOffset:) 摆好窗口 → 再 relayoutCardDeck()」，
-            // 而 relayout 内部 syncDeckCards → configure 会把 trackStartOverride 抹成
-            // 「按焦点重算」，点药丸刚算出的槽位偏移当场丢失（顶栏指示器轨迹错位的时序缺陷）。
-            // 现在改成：先 syncDeckCards 让模型跟上（configure 保窗口，仅越界夹紧），
-            // 再 focusTrackIndex(slotOffset:) 摆窗，最后直接 handOffPaneContainers() 把
-            // 左右操作区容器搬进新的可见槽位，绕开整条 relayout 链。
+            // 标签所属库和渲染栏位可以不同。接管时由 handOffPaneContainers 按实际
+            // 栏位恢复会话，避免先把右栏的目录加载进左栏，再切回来。
+            if deckTakeoverApplied && !isSinglePaneMode {
+                _ = store.select(index)
+            } else {
+                selectTab(slot: slot, index: index)
+            }
             syncDeckCards()
             if let track = cardTrackIndex(cardID) {
-                cardDeck.focusTrackIndex(track, slotOffset: slotOffset, notify: false)
+                cardDeck.focusTrackIndex(track, slotOffset: slotOffset, notify: false,
+                                         previousStart: previousStart)
             }
             handOffPaneContainers()
+            syncWindowStateCards()
             refreshPillRail()
             refreshFocusChromeAfterBatch(cardID: cardID, side: side)
             return
@@ -504,7 +496,7 @@ extension MainWindowController: PaneTabStripDelegate {
                 && $0.bounds.width > 1 && $0.bounds.height > 1
         }
         if activeID != cardID || !visibleReady {
-            applyCardFocus(cardID: cardID)
+            applyCardFocus(cardID: cardID, minimalSlide: true)
         }
         window?.contentView?.layoutSubtreeIfNeeded()
         if let view = cardDeck.cardView(for: cardID) {
@@ -611,7 +603,7 @@ extension MainWindowController: PaneTabStripDelegate {
                 continue
             }
             // P1：药丸点击必须走 applyCardFocus 这一条唯一收口路径。
-            applyCardFocus(cardID: store.tabs[index].id)
+            applyCardFocus(cardID: store.tabs[index].id, minimalSlide: true)
             return
         }
     }
@@ -662,6 +654,13 @@ extension MainWindowController: PaneTabStripDelegate {
         var cards: [FFWorkspaceCardModel] = []
         var focused = 0
         let focusSlot = activePaneSlot
+        var liveHeaders: [UUID: PaneState] = [:]
+        for slot in slots where deckTakeoverApplied {
+            if let id = boundTabID(slot: slot) {
+                let state = viewModel(slot: slot).state
+                if !state.isLoading { liveHeaders[id] = state }
+            }
+        }
         for slot in slots {
             guard let store = tabsStore(slot: slot) else { continue }
             for (index, tab) in store.tabs.enumerated() where !tab.isPlaceholder {
@@ -681,6 +680,11 @@ extension MainWindowController: PaneTabStripDelegate {
                                                   kind: Self.cardKind(for: tab, path: path),
                                                   title: tab.title,
                                                   subtitle: Self.cardSubtitle(for: tab)))
+                if let state = liveHeaders[tab.id], state.path == path,
+                   state.smartFolder?.url == tab.state.smartFolder?.url,
+                   case .folder = cards[cards.count - 1].kind {
+                    cards[cards.count - 1].subtitle = Self.liveCardSubtitle(for: state)
+                }
             }
         }
         // T10-A：按用户拖出来的顺序重排卡片（未记录过的卡按原相对次序排在后面）。
@@ -695,7 +699,7 @@ extension MainWindowController: PaneTabStripDelegate {
         // M01A（2026-12-02 用户裁定·轨道逻辑治本第三步）：这里原本调用
         // `FFDeckTrackMath.compactedOrder` 把两张活动卡「自动收敛成相邻」。
         // 那段自动重排已彻底删除：卡片顺序只由新建位置与 deckOrderOverride 决定，
-        // 点药丸 / 点露边 / 切焦点绝不改顺序；可见槽位由舞台按连续窗口自行滑动，
+        // 点药丸 / 点露边 / 切焦点绝不改顺序；可见槽位按独立栏位绑定，
         // 两侧活动卡靠 requiredIndices 保证同窗，不再靠改写物理顺序去凑相邻。
         // 双侧活动卡都必须留在可见窗口里：舞台据此解轨道窗口（见 FFDeckTrackMath.window
         // 的 requiredIndices 注释）。单栏时只有一侧在轨道上，另一侧不算约束。
@@ -716,7 +720,7 @@ extension MainWindowController: PaneTabStripDelegate {
         // 不可渲染、退回露边堆叠 —— 视口里就只剩一张卡，用户点了药丸却看不到第二张。
         // 现在两个物理容器按「可见槽位顺序」动态复用（第 1 张文件卡给左、第 2 张给右，
         // 与卡片属于哪一侧无关，见 handOffPaneContainers），任一可见槽位都拿得到真实内容，
-        // 空壳卡不再可能出现，因此这里放行全部卡片，槽位只由连续窗口决定。
+        // 空壳卡不再可能出现，因此这里放行全部卡片，槽位由舞台按可见卡身份决定。
         cardDeck.renderableTrackIndices = Array(cards.indices)
         let cardDump = cards.enumerated().map { "\($0.offset):\($0.element.title)" }.joined(separator: ",")
         FFDebug.log("[CARDLIST] \(cardDump) req=\(required) focused=\(focused) single=\(isSinglePaneMode)")
@@ -858,6 +862,7 @@ extension MainWindowController: PaneTabStripDelegate {
               case .folder = model.kind else { return }
         card.applyLiveTitle(Self.liveCardTitle(for: state))
         card.applyLiveSubtitle(Self.liveCardSubtitle(for: state))
+        cardDeck.syncFolderHeader(id: boundID, title: card.titleText, subtitle: card.subtitleText)
     }
 
     // MARK: - Task 1.3 卡片拖拽接线
@@ -963,6 +968,7 @@ extension MainWindowController: PaneTabStripDelegate {
         // 这里补一次幂等同步 —— 否则「改过 isSinglePaneMode 却漏调 applyPaneMode」的
         // 路径会让舞台继续按多栏排，单卡又缩回半宽。
         cardDeck.isSinglePaneMode = isSinglePaneMode
+        cardDeck.targetColumns = isSinglePaneMode ? 1 : min(3, max(1, targetColumns))
         syncDeckCards()
         applyWindowLayoutGeometry()
         let size = currentWindowLayoutOutput().stageFrame.size
@@ -1005,7 +1011,8 @@ extension MainWindowController: PaneTabStripDelegate {
         cardDeck.onTrackWindowChanged = { [weak self] in
             guard let self else { return }
             // 合批提交期由 .deckTakeover 统一做唯一一次换绑；这里再换会变成两轮级联。
-            guard !self.isStageCommitBatching, !self.isPerformingStageCommit else { return }
+            guard !self.isStageCommitBatching, !self.isPerformingStageCommit, !self.isApplyingCardFocus else { return }
+            self.syncWindowStateCards()
             self.handOffPaneContainers()
             self.refreshPillRail()
         }
@@ -1197,6 +1204,7 @@ extension MainWindowController: PaneTabStripDelegate {
         }
         cardDeck.layout(in: size)
         applyDeckTakeover()
+        globalTopBar?.refreshColumnSwitcherState()
     }
 
 
@@ -1712,6 +1720,7 @@ extension MainWindowController: PaneTabStripDelegate {
                    $0.contentView === hostSuper || $0.overlayContentViewForTesting === hostSuper
                }) {
                 let restored = handoff.restore()
+                liveContainer.isHidden = true
                 FFDebug.log("[HANDOFF] slot=\(slot) 宿主卡已被销毁 → 强制搬回包裹视图 restored=\(restored)")
             }
             // M01A（2026-12-02 轨道逻辑治本第三步）：动态槽位绑定，破除双物理面板死绑。
@@ -1735,6 +1744,7 @@ extension MainWindowController: PaneTabStripDelegate {
                 // 复用跑到别的标签卡片里，卡头与内容会错位）。
                 FFDebug.log("[HANDOFF] slot=\(slot) 无可用文件卡槽位（可见文件卡=\(visibleFolderTracks) 绑定上限=\(boundContainerCount)）→ restore")
                 handoff.restore()
+                container.isHidden = true
                 setBoundTabID(nil, slot: slot)
                 deferredHandoffSlots.remove(slot)
                 continue
@@ -1811,6 +1821,7 @@ extension MainWindowController: PaneTabStripDelegate {
             if case .folder = cardDeck.cards[trackIndex].kind {
                 card.applyLiveSubtitle(Self.liveCardSubtitle(for: viewModel(slot: slot).state))
                 card.applyLiveTitle(Self.liveCardTitle(for: viewModel(slot: slot).state))
+                cardDeck.syncFolderHeader(id: boundCardID, title: card.titleText, subtitle: card.subtitleText)
             }
             // P01（2026-12-03）：文件容器此前可能挂载过旧工具页（showTool()），
             // 换绑给 .folder 卡片时必须强制切回 showFiles()，杜绝「文件卡头 + 工具正文」缝合怪。
@@ -1827,6 +1838,7 @@ extension MainWindowController: PaneTabStripDelegate {
                 contentHost(slot: slot)?.showTool()
             }
             let moved: Bool
+            container.isHidden = false
             if handoff.isHandedOff, container.superview === card.contentView {
                 // W2-2：固定内容槽位复用——同一宿主卡不 remove/add，只做 frame 对齐。
                 let actions = ScopedCAActionDisabler()
@@ -1897,6 +1909,7 @@ extension MainWindowController: PaneTabStripDelegate {
         if let fourth = fourthPaneContainer { endPool.append(fourth) }
         let containerSlots = Array(0..<max(1, endPool.compactMap { $0 }.count))
         for slot in containerSlots { deckHandoff(slot: slot).restore() }
+        for container in endPool.compactMap({ $0 }) { container.isHidden = false }
         deckTakeoverApplied = false
         // Step 5：恢复旧分栏骨架（与 applyDeckTakeover 的隐藏动作对称）。
         paneSplitView?.isHidden = false
@@ -2050,7 +2063,7 @@ extension MainWindowController: PaneTabStripDelegate {
         let matches: (PaneTabSession) -> Bool = {
             $0.state.path == state.path && $0.state.smartFolder?.url == state.smartFolder?.url
         }
-        if matches(active) {
+        if boundID == active.id || matches(active) {
             store.updateActiveState(state)
         } else if let boundID,
                   let boundIndex = store.tabs.firstIndex(where: { $0.id == boundID }),
@@ -2151,17 +2164,24 @@ extension MainWindowController: PaneTabStripDelegate {
         newTab(slot: slot(for: side), path: path)
     }
 
+    private func sessionForNewTab(slot: Int, store: PaneTabsStore) -> PaneState {
+        // 同一标签库可能同时显示 A 与 C。只从当前卡实际绑定的容器保存会话。
+        var state = store.active.state
+        if store.active.isFileTab {
+            let source = deckTakeoverApplied ? containerSlot(forCardID: store.active.id) : slot
+            if let source, !deckTakeoverApplied || boundTabID(slot: source) == store.active.id {
+                state = viewModel(slot: source).captureSession()
+                store.updateActiveState(state)
+            }
+        }
+        return state
+    }
+
     /// N03：槽位版新建标签（第三栏也走同一条收口路径）。
     @discardableResult
     func newTab(slot: Int, path: String? = nil) -> Bool {
         guard let store = tabsStore(slot: slot) else { return false }
-        let vm = viewModel(slot: slot)
-        // review I3：工具标签激活时不能把文件面板状态写进工具标签。
-        if store.active.isFileTab {
-            store.updateActiveState(vm.captureSession())
-        }
-
-        var state = vm.captureSession()
+        var state = sessionForNewTab(slot: slot, store: store)
         if let path = path, !path.isEmpty {
             // B3 SF-4：从智能文件夹结果页「在新标签页中打开」真实目录时，
             // 新标签必须离开虚拟源，否则标题/加载仍指向智能文件夹。
@@ -2175,7 +2195,11 @@ extension MainWindowController: PaneTabStripDelegate {
             state.tagFilter = nil
         }
         store.add(PaneTabSession(state: state))
-        loadActiveTab(slot: slot)
+        if deckTakeoverApplied && slot == activePaneSlot && !isStageCommitBatching {
+            applyCardFocus(cardID: store.active.id)
+        } else {
+            loadActiveTab(slot: slot)
+        }
         return true
     }
 
@@ -2356,10 +2380,7 @@ extension MainWindowController: PaneTabStripDelegate {
     func openOrFocusNewCard() -> Bool {
         let slot = activePaneSlot
         guard let store = tabsStore(slot: slot) else { return false }
-        if store.active.isFileTab {
-            store.updateActiveState(viewModel(slot: slot).captureSession())
-        }
-        var state = viewModel(slot: slot).captureSession()
+        var state = sessionForNewTab(slot: slot, store: store)
         state.smartFolder = nil
         state.searchQuery = ""
         state.tagFilter = nil
@@ -2367,7 +2388,7 @@ extension MainWindowController: PaneTabStripDelegate {
         session.content = .newCard
         stageCommitBatchingDepth += 1
         store.add(session)
-        loadActiveTab(slot: slot)
+        if !deckTakeoverApplied { loadActiveTab(slot: slot) }
         stageCommitBatchingDepth -= 1
         pendingNewCardFocusIDs.append(session.id)
         // 02 终局：不再在 loadActiveTab 之后再手写一轮同步级联；
@@ -2410,7 +2431,7 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 起始页选定了目录 → 整张卡就地变成目录卡（不新增卡片）。
     func replaceNewCard(cardID: UUID, withFolderURL url: URL) {
         guard let located = locateCardSlot(cardID) else { return }
-        var state = viewModel(slot: located.slot).captureSession()
+        var state = tabsStore(slot: located.slot)?.tabs[located.index].state ?? PaneState(path: url.path)
         state.smartFolder = nil
         state.path = url.path
         state.history = [url.path]
@@ -2449,7 +2470,8 @@ extension MainWindowController: PaneTabStripDelegate {
         }
         activePaneSlot = located.slot
         stageCommitBatchingDepth += 1
-        loadActiveTab(slot: located.slot)
+        // 接管时由舞台按新卡的实际位置恢复目录，不能向标签库所在的左栏写入。
+        if !deckTakeoverApplied { loadActiveTab(slot: located.slot) }
         stageCommitBatchingDepth -= 1
         snapshotCaptureGate.markDirty(cardID)
         scheduleStageCommit([.deckCards, .deckTakeover, .pillRail])

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FlowFinder（流方达）· 原生 macOS 卡片式文件工作台</title>
-  <meta name="description" content="FlowFinder（流方达）是一款原生 macOS 文件管理器，采用 Swift / AppKit 与 Rust Core 构建。当前为 V0.8.1-Alpha2 技术预览，GPL-3.0 开源，插件系统 SDK v1 已公开。" />
+  <meta name="description" content="FlowFinder（流方达）是一款原生 macOS 文件管理器，采用 Swift / AppKit 与 Rust Core 构建。当前为 V0.8.1-Alpha3 技术预览，GPL-3.0 开源，插件系统 SDK v1 已公开。" />
   <link rel="icon" type="image/png" href="images/app-icon.png" />
   <style>
     :root {
@@ -894,7 +894,7 @@
           <span id="theme-icon">◐</span>
           <span id="theme-label">深浅色</span>
         </button>
-        <a class="nav-cta" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha2" target="_blank" rel="noreferrer">V0.8.1-Alpha2</a>
+        <a class="nav-cta" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">V0.8.1-Alpha3</a>
       </div>
     </header>
   </div>
@@ -902,7 +902,7 @@
   <main class="container">
     <div class="alpha-banner" role="alert">
       <div class="alpha-left">
-        <span class="alpha-pill">V0.8.1-Alpha2 技术预览</span>
+        <span class="alpha-pill">V0.8.1-Alpha3 技术预览</span>
         <div>
           <strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件操作。</strong>
           测试前请做好备份；本版本已切换为 GPL-3.0 开源协议，并率先公开插件系统 SDK v1。
@@ -918,13 +918,14 @@
       </div>
       <h1>克制、快速的<br /><span class="gradient-text">卡片式文件工作台</span></h1>
       <p class="hero-sub">
-        告别厚重的 WebView 与凌乱的窗口堆叠。以液态玻璃质感与「侧边薄纸叠边」卡片轨道重塑目录浏览，由 Rust Core 驱动毫秒级扫描与 APFS 零拷贝，并开放插件系统按需扩展。
+        在同一窗口并排打开不同位置的卡片，锁住左栏，右栏继续浏览。Alpha3 支持从卡头或顶部标签拖动排序、拖出新窗口，也可以在更多菜单里调整强调色。
       </p>
+      <figure style="max-width:760px;margin:20px auto"><img src="assets/alpha3/rail.png" alt="Alpha3 导航轨从展开到紧凑的三种宽度实拍" style="width:100%;border-radius:16px"></figure>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha2" target="_blank" rel="noreferrer">
-          下载 V0.8.1-Alpha2 预览版
+        <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">
+          下载 V0.8.1-Alpha3 预览版
         </a>
-        <a class="btn btn-secondary" href="PLUGIN-GUIDE.md">
+        <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">
           插件适配指南 (SDK v1) →
         </a>
         <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">
@@ -932,7 +933,7 @@
         </a>
       </div>
       <div class="hero-meta">
-        <span>Apple Silicon 原生构建</span>
+        <span>macOS 26.0+ · Apple Silicon</span>
         <span>·</span>
         <span>开源协议 GPL-3.0</span>
         <span>·</span>
@@ -1113,7 +1114,7 @@
           </div>
 
           <p style="margin:18px 0 0;font-size:13.5px">
-            <a href="PLUGIN-GUIDE.md" style="color:var(--accent);font-weight:650">阅读完整插件适配指南（docs/PLUGIN-GUIDE.md）→</a>
+            <a href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md" style="color:var(--accent);font-weight:650">阅读完整插件适配指南（docs/PLUGIN-GUIDE.md）→</a>
           </p>
         </div>
 
@@ -1151,21 +1152,21 @@
     <section id="download">
       <div class="download-shell">
         <div>
-          <div class="section-kicker" style="margin-bottom:6px">Pre-release · V0.8.1-Alpha2</div>
-          <h3>下载 V0.8.1-Alpha2 技术预览</h3>
+          <div class="section-kicker" style="margin-bottom:6px">Pre-release · V0.8.1-Alpha3</div>
+          <h3>下载 V0.8.1-Alpha3 技术预览</h3>
           <p>
-            提供 Apple Silicon 原生 <code>.dmg</code> 镜像、<code>.zip</code> 压缩包与 <code>.sha256</code> 校验文件。
+            适用于 macOS 26.0 及以上版本，提供 Apple Silicon 原生 <code>.dmg</code> 镜像、<code>.zip</code> 压缩包与 <code>.sha256</code> 校验文件。
           </p>
           <div class="download-warn">
             <strong>⚠ 重要提示：</strong>当前为早期技术预览版，<strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件</strong>。本版本尚未进行苹果官方 Developer ID 公证，首次打开如提示「无法验证开发者」，请执行右侧终端命令解除隔离属性。
           </div>
           <div class="artifact-pills">
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha2.dmg</span>
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha2.zip</span>
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha2.sha256</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha3.dmg</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha3.zip</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha3.sha256</span>
           </div>
           <div class="hero-actions" style="justify-content:flex-start;margin-top:0">
-            <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha2" target="_blank" rel="noreferrer">
+            <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">
               前往 GitHub Releases 下载
             </a>
             <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/issues" target="_blank" rel="noreferrer">
@@ -1192,10 +1193,10 @@ xattr -cr /Applications/FlowFinder.app</pre>
 
   <footer>
     <div class="container footer-inner">
-      <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha2 技术预览（可能存在大量 bug）</div>
+      <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha3 技术预览（可能存在大量 bug）</div>
       <div class="footer-links">
-        <a href="PLUGIN-GUIDE.md">插件适配指南</a>
-        <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha2" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">插件适配指南</a>
+        <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">Releases</a>
         <a href="https://github.com/waltxao/FlowFinder/blob/main/LICENSE" target="_blank" rel="noreferrer">GPL-3.0</a>
         <a href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">GitHub</a>
       </div>

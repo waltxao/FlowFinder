@@ -117,18 +117,16 @@ final class FF02AndWave2ClosureLegacyBTests: XCTestCase {
                                         icon: .folder, screenPoint: start,
                                         sourceController: controller, sourceWindow: window))
         let currentPills = rail.pillViews
-        let targetPill = currentPills[min(1, max(0, currentPills.count - 1))]
+        let targetPill = try XCTUnwrap(currentPills.last)
         let targetScreen = window.convertToScreen(rail.convert(targetPill.frame, to: nil))
         let targetPoint = NSPoint(x: targetScreen.maxX - 2, y: targetScreen.midY)
         coordinator.update(screenPoint: targetPoint)
         rail.layoutSubtreeIfNeeded()
-        let expectedIndex = rail.pillViews.filter { pill in
-            let screen = window.convertToScreen(rail.convert(pill.frame, to: nil))
-            return targetPoint.x > screen.midX
-        }.count
+        // 源卡抽出后末尾插入位为总数减一，不能按已经避让的视图再求一次。
+        let expectedIndex = pills.count - 1
         XCTAssertEqual(coordinator.pillGhostIndexForTesting, expectedIndex,
                        "targetIndex 必须按全量药丸几何计算，不能只看 visibleCardViews")
-        XCTAssertGreaterThanOrEqual(coordinator.pillGhostIndexForTesting ?? 0, rail.pillViews.count - 1)
+        XCTAssertEqual(coordinator.cardGhostIndexForTesting, expectedIndex)
         var siblingShiftFound = false
         let beforeByID = Dictionary(uniqueKeysWithValues: zip(pills.map(\.spec.id), beforeFrames))
         for pill in rail.pillViews {

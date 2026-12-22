@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Defaults
 
 /// 1126 计划 T06 · 顶栏玻璃簇的 AppKit 挂载壳。
 ///
@@ -47,7 +48,7 @@ class FFGlassHostingView<Content: View>: NSView, FFRegionAware {
     /// 唯一的可变内容真源（见 `FFHostingContentBox` 的类型注释）。
     private let box: FFHostingContentBox<Content>
     /// 最近一次写入的内容副本：供离屏测量台向 SwiftUI 同步问自然尺寸。
-    private var currentContent: Content
+    private(set) var currentContent: Content
     /// P1：当前内容的量宽结果缓存。仅内容真实改变 / 重置时失效，禁止在 layout 高频读取路径上重建离屏探测视图。
     private var cachedMeasuredSize: CGSize?
     /// 只构造一次的宿主：类型固定为「读盒子的视图」，因此永远不需要换 rootView。
@@ -264,3 +265,274 @@ class FFGlassHostingView<Content: View>: NSView, FFRegionAware {
 
 /// 顶栏左右玻璃簇的宿主（沿用旧名，避免打断既有调用点与测试）。
 typealias FFTopBarClustersHostingView<Content: View> = FFGlassHostingView<Content>
+
+// MARK: - 02 专项：顶栏 / 「更多」共用的栏数切换与侧边栏选中态子视图
+
+/// 顶栏右侧 1/2/3 栏手动切换分段胶囊（窗宽不足 2 栏隐藏整枚胶囊，不足 3 栏隐藏第 3 栏）。
+struct FFTopBarColumnSwitcherCapsule: View {
+    let effectiveColumns: Int
+    let maxAllowedColumns: Int
+    let isEditingTopBar: Bool
+    let onSelectColumns: (Int) -> Void
+
+    static func options(for capacity: Int) -> [Int] {
+        capacity >= 3 ? [1, 2, 3] : (capacity == 2 ? [1, 2] : [])
+    }
+
+    private var visibleCounts: [Int] { Self.options(for: maxAllowedColumns) }
+
+    var body: some View {
+        if !visibleCounts.isEmpty {
+            HStack(spacing: 2) {
+                ForEach(visibleCounts, id: \.self) { count in
+                    let isSelected = count == effectiveColumns
+                    let symbol = count == 1 ? "rectangle" : (count == 2 ? "rectangle.split.2x1" : "rectangle.split.3x1")
+                    Button(action: {
+                        guard !isEditingTopBar else { return }
+                        onSelectColumns(count)
+                    }) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .frame(width: 24, height: 22)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? Color.primary.opacity(0.14) : Color.clear)
+                            )
+                            .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(count) 栏视图")
+                    .accessibilityIdentifier("topBar.columns.\(count)")
+                }
+            }
+            .padding(.horizontal, 3)
+            .frame(height: FFGlassMetrics.toolbarControlHeight)
+            .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+        }
+    }
+}
+
+/// 「更多 (⋯)」面板中的视图栏数行（手动收纳或窄窗自动折叠时显示，支持直接切换与拖回顶栏）。
+struct FFMoreColumnSwitcherRow: View {
+    let isAutoFolded: Bool
+    let effectiveColumns: Int
+    let maxAllowedColumns: Int
+    let onSelectColumns: (Int) -> Void
+    let onRestoreToTopBar: () -> Void
+
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    @State private var hoveredOption: Int?
+
+    private var visibleCounts: [Int] { FFTopBarColumnSwitcherCapsule.options(for: maxAllowedColumns) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.split.3x1")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(FFSettingsQuickPopover.readableIconColor(isDark: colorScheme == .dark))
+                .frame(width: 16)
+            HStack(spacing: 8) {
+                Text("视图栏数").font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                if visibleCounts.isEmpty {
+                    Text("窗宽仅容 1 栏")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    columnButtons
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !isAutoFolded {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(FFSettingsQuickPopover.readableIconColor(isDark: colorScheme == .dark).opacity(isHovered ? 0.95 : 0.55))
+                    .frame(width: 18, height: 18)
+                    .help("拖到顶栏恢复为独立按钮，或右键放回顶栏")
+                    .accessibilityLabel("拖动 视图栏数")
+                    .animation(.easeOut(duration: 0.14), value: isHovered)
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
+        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .draggable(FFTopBarRightClusterView.columnSwitcherDragToken)
+        .contextMenu {
+            if !isAutoFolded {
+                Button("放回顶栏", action: onRestoreToTopBar)
+            }
+        }
+    }
+
+    private var columnButtons: some View {
+        HStack(spacing: 2) {
+            ForEach(visibleCounts, id: \.self) { count in
+                let isActive = count == effectiveColumns
+                let isOptionHovered = hoveredOption == count
+                let symbol = count == 1 ? "rectangle" : (count == 2 ? "rectangle.split.2x1" : "rectangle.split.3x1")
+                Button {
+                    onSelectColumns(count)
+                } label: {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .background(
+                            isActive
+                                ? Circle().fill(Color(nsColor: accentStore.color).opacity(0.92))
+                                : Circle().fill(isOptionHovered ? Color.primary.opacity(0.08) : Color.clear)
+                        )
+                        .foregroundStyle(isActive
+                                         ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
+                                         : Color.primary)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hoveredOption = count } else if hoveredOption == count { hoveredOption = nil }
+                }
+                .animation(.easeOut(duration: 0.14), value: hoveredOption)
+                .help("\(count) 栏视图")
+            }
+        }
+        .padding(2)
+        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: effectiveColumns)
+        .accessibilityLabel("视图栏数")
+    }
+}
+
+/// 「更多 (⋯)」面板中的侧边栏选中态风格行（柔和灰 / 主题色）。
+struct FFMoreSidebarHighlightRow: View {
+    @Default(.sidebarHighlightStyle) private var sidebarHighlightStyle
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(FFSettingsQuickPopover.readableIconColor(isDark: colorScheme == .dark))
+                .frame(width: 16)
+            Text("侧边栏选中").font(.system(size: 12)).lineLimit(1)
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                chip(title: "柔和灰", value: "neutral", tooltip: "现代 Finder 中性灰选中态")
+                chip(title: "主题色", value: "accent", tooltip: "系统强调色实底选中态")
+            }
+            .padding(2)
+            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            .animation(.spring(response: 0.28, dampingFraction: 0.78), value: sidebarHighlightStyle)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
+        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .onHover { isHovered = $0 }
+    }
+
+    private func chip(title: String, value: String, tooltip: String) -> some View {
+        let isActive = (sidebarHighlightStyle == "accent") == (value == "accent")
+        return Button { sidebarHighlightStyle = value } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 7).frame(height: 20)
+                .background(
+                    isActive
+                        ? Capsule(style: .continuous).fill(Color(nsColor: accentStore.color).opacity(0.92))
+                        : Capsule(style: .continuous).fill(Color.clear)
+                )
+                .foregroundStyle(isActive
+                                 ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
+                                 : Color.primary)
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(tooltip)
+    }
+}
+
+/// 现代 macOS 访达样式的侧边栏展开/收起图标钮（侧边栏展开时右对齐嵌在侧边栏顶部，无白底玻璃圆环）。
+struct FFFinderSidebarToggleButton: View {
+    let tooltip: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 28, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .frame(width: 28, height: FFGlassMetrics.toolbarControlHeight)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+    }
+}
+
+/// 01-R3：真实 iOS 主屏图标抖动物理（TimelineView 纯正弦波 + 自然错相 + 零亚像素垂直颤动）。
+struct FFIOSJiggleModifier: ViewModifier {
+    let isActive: Bool
+    let index: Int
+    let isWideCapsule: Bool
+
+    private var angleAmplitude: Double { isWideCapsule ? 0.85 : 2.1 }
+    private var period: Double { 0.36 + Double(index % 3) * 0.045 }
+    private var phaseOffset: Double { Double(index) * 1.47 }
+
+    func body(content: Content) -> some View {
+        if isActive {
+            TimelineView(.animation) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let omega = (2.0 * Double.pi) / period
+                let angle = sin(t * omega + phaseOffset) * angleAmplitude
+                content.rotationEffect(.degrees(angle))
+            }
+        } else {
+            content.rotationEffect(.degrees(0))
+        }
+    }
+}
+
+/// 01-R3：编辑态的 `−` 收纳角标。中性克制圆底，悬停才转为警示红并轻微放大。
+struct FFTopBarStashBadgeButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "minus")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 14, height: 14)
+                .background(
+                    Circle().fill(isHovered ? Color.red.opacity(0.86) : Color.secondary.opacity(0.88))
+                )
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 0.75))
+                .contentShape(Circle())
+                .scaleEffect(isHovered ? 1.14 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in isHovered = inside }
+        .help("将「\(title)」收进更多")
+        .accessibilityLabel("收进更多：\(title)")
+    }
+}

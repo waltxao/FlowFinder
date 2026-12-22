@@ -3,6 +3,57 @@ import XCTest
 @testable import FlowFinder
 
 final class FF02SpecialFixRegressionTests: XCTestCase {
+    @MainActor
+    func testOffsetRailHitAndLongTitle() throws {
+        let window = NSWindow(contentRect: NSRect(x: 30,y: 50,width: 500,height: 450), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let tip = FFTooltipWidget.shared
+        defer { tip.hideImmediately(); window.close() }
+        let rail = FFPillRailView(frame: NSRect(x: 110,y: 350,width: 250,height: 36))
+        window.contentView?.addSubview(rail)
+        let title = String(repeating: "项目完整标题", count: 18)
+        let specs = [FFPillSpec(id: "a",title: "A"), FFPillSpec(id: "b",title: title)]
+        rail.update(pills: specs, compact: false)
+        rail.layoutSubtreeIfNeeded()
+        let frames = rail.pillFramesForTesting
+        let center = NSPoint(x: frames[1].midX, y: frames[1].midY)
+        XCTAssertTrue(rail.containsPointer(center, inPill: "b"))
+        XCTAssertFalse(rail.containsPointer(center, inPill: "a"))
+        XCTAssertGreaterThan(frames[1].width, frames[0].width)
+        rail.setHoveredPillForTesting("b", immediate: true)
+        XCTAssertEqual(tip.tipText, title)
+        XCTAssertLessThanOrEqual(tip.frame.width, window.frame.width)
+        XCTAssertGreaterThan(tip.titleFieldFrameForTesting.height, tip.titleTextSize.height)
+        XCTAssertEqual(rail.pillFramesForTesting, frames)
+    }
+
+    @MainActor
+    func testHeaderReordersNonAdjacentColumnsWithoutMovingBackgroundTabs() throws {
+        let c = makeController(width: 2000)
+        let old = c.targetColumns
+        let drag = FFLinkedCardDragCoordinator.shared
+        defer { drag.cancel(); c.targetColumns = old; c.endDeckTakeover(); c.close() }
+        let tabs = ["/tmp","/Users","/Library","/System","/Applications"].map { PaneTabSession(state: PaneState(path: $0)) }
+        let ids = tabs.map(\.id)
+        configure(c, tabs: tabs, columns: 3)
+        let w = try XCTUnwrap(c.window)
+        for i in [2,4,1,2,4] { c.selectPillForTesting(ids[i].uuidString) }
+        let deck = c.cardDeck
+        XCTAssertEqual(deck.visibleTrackIndices, [0,2,4])
+        let first = try XCTUnwrap(deck.visibleCardViews.first)
+        let last = try XCTUnwrap(deck.visibleCardViews.last)
+        let start = screenPoint(of: last, local: NSPoint(x: last.bounds.midX,y: last.bounds.maxY - 18), in: w)
+        let end = screenPoint(of: first, local: NSPoint(x: 60,y: first.bounds.midY), in: w)
+        XCTAssertTrue(drag.begin(fromCard: ids[4], title: "E", screenPoint: start, sourceController: c, sourceWindow: w))
+        drag.update(screenPoint: end)
+        XCTAssertEqual(drag.cardGhostIndexForTesting, 0)
+        drag.finish(screenPoint: end)
+        c.relayoutCardDeck()
+        XCTAssertEqual(deck.cards.map(\.id), [ids[4],ids[1],ids[0],ids[3],ids[2]])
+        XCTAssertEqual(deck.visibleCardViews.compactMap(\.cardIDForTesting), [ids[4],ids[0],ids[2]])
+        XCTAssertEqual(c.globalTopBar.pillRail.pills.map(\.id), deck.cards.map { $0.id.uuidString })
+    }
+
     private func makeController(width: CGFloat = 1200, height: CGFloat = 800,
                                 frame: NSRect? = nil) -> MainWindowController {
         FFDeckPresentationPolicy.setEnabled(true)
@@ -191,8 +242,8 @@ final class FF02SpecialFixRegressionTests: XCTestCase {
                                 in: window)
         XCTAssertTrue(coordinator.begin(fromCard: originalID, title: "拖动原卡", screenPoint: start,
                                         sourceController: controller, sourceWindow: window))
-        let offTrack = screenPoint(of: controller.cardDeck.stageView,
-                                   local: NSPoint(x: 320, y: 260), in: window)
+        // 多栏窗口内保留排序目标，真正离窗才预览后备卡。
+        let offTrack = NSPoint(x: window.frame.maxX + 2000, y: window.frame.midY)
         coordinator.update(screenPoint: offTrack)
         let fallbackID = try XCTUnwrap(controller.linkedDetachPreviewFallbackCardIDForTesting)
         XCTAssertNotEqual(fallbackID, originalID)
@@ -453,8 +504,8 @@ final class FF02SpecialFixRegressionTests: XCTestCase {
                    visibleFrame: NSRect(x: 0, y: 0, width: 1200, height: 800), title: "竖卡")
 
         let preview = panel.previewFrameForTesting
-        XCTAssertEqual(preview.width, 264, accuracy: 1.0, "横向卡片画布宽应为 264pt")
-        XCTAssertEqual(preview.height, 172, accuracy: 1.0, "横向卡片画布高应为 172pt")
+        XCTAssertEqual(preview.width, 396, accuracy: 1.0, "横向卡片画布宽应为 396pt")
+        XCTAssertEqual(preview.height, 258, accuracy: 1.0, "横向卡片画布高应为 258pt")
         XCTAssertEqual(preview.width / preview.height, 264.0 / 172.0, accuracy: 0.01,
                        "浮层外框必须严格贴合横向卡片比例，不得被 max(160,…) 撑成竖窄图+宽空框")
         XCTAssertEqual(panel.panelSize.width, preview.width, accuracy: 1.0, "面板宽与外框一致")

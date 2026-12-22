@@ -350,15 +350,14 @@ final class FFTopBarV081Tests: XCTestCase {
         rail.layoutSubtreeIfNeeded()
         XCTAssertEqual(rail.pillViews.count, 3)
         XCTAssertEqual(rail.pillTitles, ["下载", "文档", "桌面"])
-        XCTAssertTrue(rail.viewportFrameVisible, "可见卡片必须被共享视口外框包住")
-
-        let frame = rail.viewportFrame.frame
-        let first = rail.pillViews[0].frame
-        let second = rail.pillViews[1].frame
-        let third = rail.pillViews[2].frame
-        XCTAssertTrue(frame.contains(first), "外框必须包住第 1 枚可见药丸")
-        XCTAssertTrue(frame.contains(second), "外框必须包住第 2 枚可见药丸")
-        XCTAssertFalse(frame.contains(third), "堆叠卡片药丸不得进外框")
+        XCTAssertTrue(rail.viewportFrameVisible)
+        let frames = rail.viewportFramesForTesting
+        XCTAssertEqual(frames.count, 2)
+        guard frames.count == 2 else { return }
+        XCTAssertTrue(frames[0].contains(rail.pillViews[0].frame))
+        XCTAssertTrue(frames[1].contains(rail.pillViews[1].frame))
+        XCTAssertFalse(frames[0].intersects(frames[1]))
+        XCTAssertFalse(frames.contains { $0.intersects(rail.pillViews[2].frame) })
     }
 
     func testNoVisibleCardHidesViewportFrame() {

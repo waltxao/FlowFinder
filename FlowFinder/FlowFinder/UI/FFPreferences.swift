@@ -38,6 +38,9 @@ extension Defaults.Keys {
         FFTopBarCustomItem.defaultMoreOrder
     }
 
+    /// 02 专项：顶栏右侧 1/2/3 栏切换胶囊是否被用户手动收进「更多 (⋯)」面板（默认 false = 常驻顶栏）。
+    static let topBarColumnSwitcherStashed = Key<Bool>("topbar_column_switcher_stashed") { false }
+
     // MARK: - 侧栏分区（Wave 5 · W5-2）
 
     /// 已折叠的侧栏分区（`favorites` / `places` / `tags` / `smartFolders`）。
@@ -52,6 +55,8 @@ extension Defaults.Keys {
     /// **W8-2**：取代旧的 `singlePaneMode` 布尔 —— 布尔只能表达「1 栏 / 2 栏」，
     /// 而 W8-1 的 4 槽容器池要求 1/2/3/4 都能表达且可持久化。
     static let deckTargetColumns = Key<Int>("deckTargetColumns") { 1 }
+    /// 侧边栏选中态风格："neutral"（默认，现代 Finder 中性灰）或 "accent"（系统强调色）。
+    static let sidebarHighlightStyle = Key<String>("sidebarHighlightStyle") { "neutral" }
 
     // MARK: - 文件显示
 
@@ -257,15 +262,14 @@ enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 方案 1 出厂默认顶栏常驻项（搜索 / 任务环 / 更多为固定锚点，不在此表）。
+    /// 方案 1 出厂默认顶栏常驻项（任务环 / 更多为固定锚点，不在此表）。
     static let defaultTopBarOrder: [String] = [
+        Self.search.rawValue,
         Self.overview.rawValue,
         Self.plugins.rawValue,
     ]
 
     /// 方案 1 + 选项 A 出厂默认「更多」面板项。
-    /// P2-3：`search`（全局搜索）未列在顶栏常驻默认里，由 normalized 归入「更多」面板，
-    /// 用户可在设置页/「更多」浮层里把它拖到顶栏右侧成为独立圆钮。
     static let defaultMoreOrder: [String] = [
         Self.appearance.rawValue,
         Self.uiSizeLevel.rawValue,

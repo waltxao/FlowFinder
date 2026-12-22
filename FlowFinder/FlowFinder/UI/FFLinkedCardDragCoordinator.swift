@@ -6,6 +6,18 @@ final class FFLinkedCardDragCoordinator {
     static let shared = FFLinkedCardDragCoordinator()
     static let liftThreshold: CGFloat = 8
     static let railExitThreshold: CGFloat = 36
+    static let railReturnThreshold: CGFloat = 22
+
+    static func remainsOnRail(distance: CGFloat, detached: Bool) -> Bool {
+        distance <= (detached ? railReturnThreshold : railExitThreshold)
+    }
+
+    // 使用未做避让的布局坐标。原标签先移除，再用剩余标签的中点决定插入序号。
+    static func dropIndex(x: CGFloat, frames: [CGRect], excluding origin: Int?) -> Int {
+        frames.indices.reduce(0) { total, i in
+            total + (i != origin && x > frames[i].midX ? 1 : 0)
+        }
+    }
     static let verticalIntentThreshold: CGFloat = 64
     private enum EntryKind { case pill, card }
     private var entryKind: EntryKind = .pill
@@ -30,6 +42,7 @@ final class FFLinkedCardDragCoordinator {
     private weak var lastTargetRail: FFPillRailView?
     private weak var lastTargetDeck: FFCardDeckStageController?
     private var dragStartScreenPoint: NSPoint = .zero
+    private var destinationColumn: Int?
     private var snapshotImage: NSImage?
     private(set) var snapshotCaptured = false
     private(set) var lastDeferredCloseCompletedForTesting = false
@@ -171,7 +184,6 @@ final class FFLinkedCardDragCoordinator {
         cardGhostIndex = nil
         FFTooltipWidget.shared.hideImmediately()
         sourceRail?.setLinkedLiftedOriginPill(pillID)
-        sourceDeck?.setLinkedLiftedOriginCard(cardID)
         installSingleCardHiddenShellIfNeeded()
         update(screenPoint: screenPoint)
     }
@@ -188,31 +200,39 @@ final class FFLinkedCardDragCoordinator {
         let railDistance = distanceFromSourceRail(screenPoint)
         // 图 A（2026-12-18 用户裁定）：只保留「窗内排序 / 跨窗合并 / 拖出独立成窗」三态，
         // 64pt 左右边缘分屏已彻底下线，不再打断阶段 A 的水平重排判定。
-        let stageA = entryKind == .pill && sameSource && insideTargetWindow
-            && sourceRail != nil && railDistance <= Self.railExitThreshold
+        let stageA = sameSource && insideTargetWindow && sourceRail != nil
+            && (entryKind == .pill ? Self.remainsOnRail(distance: railDistance, detached: isOffTrack) : railDistance == 0)
+        destinationColumn = nil
 
         if targetController !== target {
             clearTargetGhosts()
             targetController = target
         }
 
+        if !sameSource { sourceRail?.setLinkedInsertionIndex(nil); sourceDeck?.setLinkedCardGhostIndex(nil) }
         if stageA, let target {
             // 阶段 A：窗内水平重排——无浮层、无假虚线，主舞台保持稳定真卡。
             isOffTrack = false
             dropStatus = .reorder
-            overlayPanel.hide()
+            if overlayPanel.isShown { overlayPanel.hide() }
             overlayPanel.hideEdgeHint()
             if let controller = sourceController, let id = draggedCardID {
                 controller.restoreLinkedDetachPreview(for: id)
             }
             sourceDeck?.restoreLinkedDetachOriginCard()
+            sourceRail?.setLinkedInsertionIndex(nil)
             lastTargetRail?.setLinkedInsertionIndex(nil)
             let index = insertionIndex(for: screenPoint, in: target)
             let ghostCardIndex = min(index, max(0, target.cardDeck.cards.count - 1))
             cardGhostIndex = ghostCardIndex
             pillGhostIndex = ghostCardIndex
+            var startX = dragStartScreenPoint.x
+            if entryKind == .card, let rail = sourceRail, let window = rail.window,
+               let i = rail.pills.firstIndex(where: { $0.id == sourcePillID }), rail.layoutModel.pillFrames.indices.contains(i) {
+                startX = window.convertToScreen(rail.convert(rail.layoutModel.pillFrames[i], to: nil)).midX
+            }
             sourceRail?.setLinkedDragStage(pillID: sourcePillID,
-                                           offsetX: screenPoint.x - dragStartScreenPoint.x,
+                                           offsetX: screenPoint.x - startX,
                                            targetIndex: index)
             sourceRail?.setLinkedPillGhostIndex(index)
             sourceDeck?.setLinkedCardGhostIndex(ghostCardIndex)
@@ -221,16 +241,32 @@ final class FFLinkedCardDragCoordinator {
 
         // 阶段 B：离轨 / 64pt 边缘拆分 / 跨窗合并 / 窗外撕离。
         isOffTrack = true
-        if entryKind == .pill {
-            sourceRail?.setLinkedDragStage(pillID: nil, offsetX: 0, targetIndex: nil)
-            sourceRail?.setLinkedInsertionIndex(nil)
-        }
-        sourceRail?.setLinkedPillGhostIndex(nil)
+        sourceRail?.setLinkedDragStage(pillID: nil, offsetX: 0, targetIndex: nil)
+        if !sameSource { sourceRail?.setLinkedPillGhostIndex(nil) }
         if let target, insideTargetWindow {
-            let index = insertionIndex(for: screenPoint, in: target)
-            let ghostCardIndex = min(index, max(0, target.cardDeck.cards.count - 1))
+            if sameSource, let id = draggedCardID { target.restoreLinkedDetachPreview(for: id) }
+            var index = insertionIndex(for: screenPoint, in: target)
+            if sameSource, let id = draggedCardID, let original = target.cardTrackIndex(id) {
+                index = original
+            }
+            var ghostCardIndex = min(index, target.cardDeck.cards.count)
+            // 舞台按物理栏中心判序。轨道可以有未显示的标签，不能拿药丸的 x 坐标代替。
+            if sameSource, let window = target.window, let id = draggedCardID {
+                let deck = target.cardDeck
+                let views = deck.visibleCardViews
+                let point = deck.stageView.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+                if views.count > 1, deck.stageView.bounds.contains(point),
+                   let origin = views.firstIndex(where: { $0.cardIDForTesting == id }) {
+                    let slot = Self.dropIndex(x: point.x, frames: views.map(\.frame), excluding: origin)
+                    if deck.visibleTrackIndices.indices.contains(slot) {
+                        destinationColumn = slot
+                        ghostCardIndex = deck.visibleTrackIndices[slot]
+                        index = deck.visibleTrackIndices.sorted()[slot]
+                    }
+                }
+            }
             cardGhostIndex = ghostCardIndex
-            pillGhostIndex = ghostCardIndex
+            pillGhostIndex = index
             if target !== sourceController {
                 dropStatus = .mergeWindow
                 let targetRail = target.globalTopBar?.pillRail
@@ -243,7 +279,9 @@ final class FFLinkedCardDragCoordinator {
                 // 长廊模型：源窗内只按插入槽位落位，不再做 64pt 左右边缘分屏。
                 dropStatus = .reorder
                 sourceRail?.setLinkedDragStage(pillID: nil, offsetX: 0, targetIndex: nil)
-                sourceRail?.setLinkedInsertionIndex(index)
+                // 窗内源标签仍占原位，不再额外挤出一枚药丸宽度。
+                sourceRail?.setLinkedInsertionIndex(nil)
+                sourceRail?.setLinkedPillGhostIndex(index)
                 sourceDeck?.setLinkedCardGhostIndex(ghostCardIndex)
                 lastTargetRail?.setLinkedInsertionIndex(nil)
             }
@@ -258,22 +296,18 @@ final class FFLinkedCardDragCoordinator {
         if let cardID = draggedCardID {
             sourceDeck?.setLinkedLiftedOriginCard(cardID)
             if let controller = sourceController {
-                controller.beginLinkedDetachPreview(for: cardID)
+                if !sameSource { controller.beginLinkedDetachPreview(for: cardID) }
             } else {
                 sourceDeck?.beginLinkedDetachOriginCard(cardID)
             }
         }
-        if entryKind == .card {
-            sourceRail?.setLinkedPillGhostIndex(indexForGhost(sourcePoint: screenPoint))
+        if overlayPanel.isShown && (snapshotImage == nil || overlayPanel.hasSnapshot) {
+            overlayPanel.updateStatus(dropStatus)
+            overlayPanel.move(to: screenPoint)
+            return
         }
         overlayPanel.show(snapshot: snapshotImage, screenPoint: screenPoint,
                           title: draggedTitle, icon: draggedIcon, status: dropStatus)
-    }
-
-    private func indexForGhost(sourcePoint: NSPoint) -> Int? {
-        if dropStatus == .reorder { return cardGhostIndex ?? pillGhostIndex }
-        if dropStatus == .mergeWindow { return cardGhostIndex ?? pillGhostIndex }
-        return nil
     }
 
     private func distanceFromSourceRail(_ screenPoint: NSPoint) -> CGFloat {
@@ -286,7 +320,9 @@ final class FFLinkedCardDragCoordinator {
 
     private func captureSnapshotIfNeeded() {
         guard !snapshotCaptured, let id = draggedCardID, let controller = sourceController else { return }
-        controller.prepareCardForLinkedDrag(id)
+        if controller.cardDeck.cardView(for: id) == nil {
+            controller.prepareCardForLinkedDrag(id)
+        }
         let deck = controller.cardDeck
         guard let view = deck.cardView(for: id),
               view.bounds.width > 1, view.bounds.height > 1 else { return }
@@ -303,8 +339,10 @@ final class FFLinkedCardDragCoordinator {
            sw !== hiddenShellWindow, sw.frame.contains(screenPoint) {
             return source
         }
-        for window in NSApp.windows {
-            if window === hiddenShellWindow { continue }
+        // 离屏窗口之间的布局演练没有前后顺序。屏上拖动只命中可见窗口。
+        let candidates = sourceWindow?.isVisible == false ? NSApp.windows : NSApp.orderedWindows
+        for window in candidates {
+            if window === hiddenShellWindow || window.isMiniaturized { continue }
             guard let controller = window.windowController as? MainWindowController else { continue }
             if window.frame.contains(screenPoint) { return controller }
         }
@@ -314,13 +352,14 @@ final class FFLinkedCardDragCoordinator {
     /// 目标插入下标：优先全量 pillRail.pillViews（覆盖所有非首屏药丸），再回退舞台可见卡。
     private func insertionIndex(for screenPoint: NSPoint, in controller: MainWindowController) -> Int {
         guard let window = controller.window else { return 0 }
-        if let rail = controller.globalTopBar?.pillRail, !rail.pillViews.isEmpty {
-            var index = 0
-            for pill in rail.pillViews {
-                let screen = window.convertToScreen(rail.convert(pill.frame, to: nil))
-                if screenPoint.x > screen.midX { index += 1 }
-            }
-            return min(max(index, 0), rail.pillViews.count)
+        if let rail = controller.globalTopBar?.pillRail, !rail.pills.isEmpty {
+            let x = rail.convert(window.convertPoint(fromScreen: screenPoint), from: nil).x
+            let origin = controller === sourceController
+                ? rail.pills.firstIndex(where: { $0.id == sourcePillID }) : nil
+            let frames = rail.layoutModel.pillFrames
+            let index = Self.dropIndex(x: x, frames: frames.count == rail.pills.count
+                                       ? frames : rail.pillViews.map(\.frame), excluding: origin)
+            return max(index, rail.pills.prefix(while: { $0.isLocked }).count)
         }
         let cards = controller.cardDeck.visibleCardViews
         var index = 0
@@ -365,16 +404,14 @@ final class FFLinkedCardDragCoordinator {
         let targetIndex = cardGhostIndex
         if status == .mergeWindow, let target, let source, target !== source {
             source.finishLinkedDetachPreview()
-            var remaining = 0
-            if let cardID, let detached = source.detachSession(withID: cardID) {
-                target.adoptDetachedSession(detached.session, at: targetIndex)
-                remaining = detached.remaining
-            } else {
-                if let fallback = source.leftTabsStore?.tabs.first(where: { !$0.isPlaceholder }) {
-                    target.adoptDetachedSession(fallback, at: targetIndex)
-                }
-                remaining = source.cardDeck.cards.count > 1 ? 1 : 0
+            guard let cardID, let detached = source.detachSession(withID: cardID) else {
+                source.relayoutCardDeck()
+                source.refreshPillRail()
+                cancel()
+                return
             }
+            target.adoptDetachedSession(detached.session, at: targetIndex)
+            let remaining = detached.remaining
             let sourceWindow = source.window
             restoreHiddenShell()
             cleanup(restoreSourceLayout: false)
@@ -396,7 +433,11 @@ final class FFLinkedCardDragCoordinator {
                 source.restoreLinkedDetachPreview(for: originalCardID)
             }
             sourceDeck?.restoreLinkedDetachOriginCard()
-            source.reorderPill(pillID, to: targetIndex ?? 0)
+            if let destinationColumn, let cardID {
+                source.reorderVisibleColumn(cardID, to: destinationColumn)
+            } else {
+                source.reorderPill(pillID, to: targetIndex ?? 0)
+            }
             cleanup(restoreSourceLayout: false)
             return
         }
@@ -445,6 +486,7 @@ final class FFLinkedCardDragCoordinator {
         }
         clearTargetGhosts()
         overlayPanel.hide()
+        destinationColumn = nil
         isDragging = false
         isOffTrack = false
         draggedCardID = nil

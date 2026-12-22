@@ -96,17 +96,20 @@ final class FFFinderCoreParityV081Tests: XCTestCase {
                        0.10, accuracy: 0.001)
     }
 
-    // MARK: - T00d 露边切换钮改为 28×28 正圆玻璃
+    // MARK: - T00d 露边切换热区（02 专项：移除 28pt 悬浮圆钮，保留纯 2D 薄纸反馈与测试钩子）
 
     func testDeckPeekHitViewUsesCenteredCircularGlassIndicator() {
-        XCTAssertEqual(FFDeckPeekMetrics.orbSide, 28, "正圆直径 28pt")
         XCTAssertEqual(FFDeckPeekMetrics.minHitWidth, 32,
-                       "热区最小宽必须 ≥ orbSide + 4，否则圆钮会被窗口边缘切半")
-        XCTAssertGreaterThan(FFDeckPeekMetrics.minHitWidth, FFDeckPeekMetrics.orbSide)
+                       "热区最小宽必须保持 32pt，确保薄纸露边易于点击")
+        XCTAssertEqual(FFDeckPeekMetrics.hoverPeekOffset, 2.5, accuracy: 0.001,
+                       "悬停微探位移为 2.5pt")
+        XCTAssertEqual(FFDeckPeekMetrics.pressInsetOffset, 1.5, accuracy: 0.001,
+                       "按下内收位移为 1.5pt")
 
         let peek = FFDeckPeekHitView(side: .right)
         XCTAssertEqual(peek.chevronText, "\u{203A}", "chevronText 测试钩子必须保留（既有断言依赖）")
         XCTAssertFalse(peek.isHovering)
+        XCTAssertEqual(peek.ffRegion, .panel)
     }
 
     // MARK: - T00e 底坞不再外露 (i)，展开卡提供「显示更多…」

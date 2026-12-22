@@ -393,4 +393,228 @@ final class FF02AndWave2ClosureTests: XCTestCase {
         XCTAssertEqual(some.rowIconSlot, 16)
         XCTAssertEqual(some.rowTitleFontSize, 12)
     }
+
+    @MainActor
+    func testSidebarGripResetsAfterReleaseOutsideAndResigningKey() throws {
+        let c = makeController()
+        defer { c.endDeckTakeover(); c.close() }
+        let handle = try XCTUnwrap(c.sidebarResizeHandle)
+        let window = try XCTUnwrap(c.window)
+        func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type,
+                location: handle.convert(NSPoint(x: x, y: 50), to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let down = try event(.leftMouseDown, 6)
+        handle.mouseEntered(with: down)
+        handle.mouseDown(with: down)
+        handle.mouseUp(with: try event(.leftMouseUp, 100))
+        XCTAssertFalse(handle.isHoveringForTesting)
+        XCTAssertFalse(handle.isDraggingForTesting)
+        XCTAssertEqual(handle.barAlphaForTesting, 0)
+        handle.mouseEntered(with: down)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        XCTAssertFalse(handle.isHoveringForTesting)
+        XCTAssertEqual(handle.barAlphaForTesting, 0)
+    }
+
+    @MainActor
+    func testReorderUsesOriginalCentersAndSeparateReentryThreshold() {
+        let frames = (0..<4).map { CGRect(x: $0 * 85, y: 0, width: 80, height: 24) }
+        for x in [88, 150, 206] {
+            XCTAssertEqual(FFLinkedCardDragCoordinator.dropIndex(x: CGFloat(x), frames: frames, excluding: 1), 1)
+        }
+        XCTAssertEqual(FFLinkedCardDragCoordinator.dropIndex(x: 211, frames: frames, excluding: 1), 2)
+        XCTAssertEqual(FFLinkedCardDragCoordinator.dropIndex(x: 330, frames: frames, excluding: nil), 4)
+        XCTAssertTrue(FFLinkedCardDragCoordinator.remainsOnRail(distance: 32, detached: false))
+        XCTAssertFalse(FFLinkedCardDragCoordinator.remainsOnRail(distance: 32, detached: true))
+        XCTAssertTrue(FFLinkedCardDragCoordinator.remainsOnRail(distance: 20, detached: true))
+    }
+
+    @MainActor
+    func testFocusFollowsOverflowAndReturnsToFirst() {
+        let rail = FFPillRailView(frame: NSRect(x: 0, y: 0, width: 210, height: 42))
+        for focus in [0, 39, 3, 0] {
+            let specs = (0..<40).map { FFPillSpec(id: String($0), title: "目录", isFocused: $0 == focus) }
+            rail.update(pills: specs, compact: true, dotDiameter: 14, dotGap: 1, showsAddButton: false)
+            rail.layoutSubtreeIfNeeded()
+            XCTAssertTrue(rail.bounds.contains(rail.pillViews[focus].frame))
+        }
+        XCTAssertEqual(rail.scrollOffset, 0)
+    }
+
+    @MainActor
+    func testColumnsFoldBeforeSearchAndCustomButtonsStayBudgeted() {
+        let plan = FFPillRailResponsivePlan.solve(windowWidth: 600, pillCount: 10,
+            chromeBaseWidth: 80, leftFullWidth: 200, leftBackOnlyWidth: 40,
+            rightItems: [("search",38),("columns",90),("plugins",38),("overview",38),("appearance",38)],
+            moreWidth: 30, hasLockedGroup: false)
+        XCTAssertEqual(plan.foldedRightIDs, ["plugins","overview","columns","search"])
+        XCTAssertLessThanOrEqual(plan.capsuleWidth * 10 + 45 + 40, 600 - 80 - 40 - 30 - 38)
+    }
+
+    @MainActor
+    func testIndependentColumnsKeepRailOrderAndOnlyReplaceFocus() throws {
+        let c = makeController()
+        let oldColumns = c.targetColumns
+        defer { c.targetColumns = oldColumns; c.endDeckTakeover(); c.close() }
+        configureTabs(c, paths: ["/tmp", "/Users", "/Applications", "/System", "/Library"], singlePane: false, columns: 2)
+        let ids = c.cardDeck.cards.map(\.id)
+        XCTAssertEqual(ids.count, 5)
+        guard ids.count == 5 else { return }
+        func click(_ i: Int, _ expected: [Int], line: UInt = #line) {
+            c.selectPillForTesting(ids[i].uuidString)
+            c.relayoutCardDeck()
+            XCTAssertEqual(c.cardDeck.visibleTrackIndices, expected, line: line)
+            XCTAssertEqual(c.cardDeck.visibleCardViews.map { $0.cardIDForTesting }, expected.map { ids[$0] }, line: line)
+            XCTAssertEqual(c.cardDeck.cards.map(\.id), ids, line: line)
+            XCTAssertEqual(c.windowState.visibleCards.map(\.id), expected.map { ids[$0] }, line: line)
+            XCTAssertEqual(c.cardDeck.focusedCardIDForQA, ids[i], line: line)
+        }
+        click(1, [0,1])
+        let first = c.cardDeck.visibleCardViews.first?.frame
+        click(3, [0,3])
+        XCTAssertEqual(c.cardDeck.visibleCardViews.first?.frame, first)
+        click(0, [0,3])
+        click(4, [4,3])
+        click(3, [4,3])
+        click(1, [4,1])
+        let w = c.cardDeck.trackWindow
+        XCTAssertEqual((w.leftHiddenIndices + w.rightHiddenIndices).sorted(), [0,2,3])
+    }
+
+    @MainActor
+    func testVisibleNeighborsHaveSeparateIndicators() {
+        let rail = FFPillRailView(frame: NSRect(x: 0, y: 0, width: 500, height: 42))
+        rail.update(pills: ["A", "B"].map { FFPillSpec(id: $0, title: $0, isVisibleCard: true) }, compact: false)
+        rail.layoutSubtreeIfNeeded()
+        let frames = rail.viewportFramesForTesting
+        XCTAssertEqual(frames.count, 2)
+        if frames.count == 2 { XCTAssertLessThan(frames[0].maxX, frames[1].minX) }
+    }
+
+    @MainActor
+    func testPinnedLeftIsNeverReplacedByRailSelection() {
+        let c = makeController()
+        let old = c.targetColumns
+        defer { c.targetColumns = old; c.endDeckTakeover(); c.close() }
+        configureTabs(c, paths: ["/tmp", "/Users", "/Applications", "/System"], singlePane: false, columns: 2)
+        let ids = c.cardDeck.cards.map(\.id)
+        guard ids.count == 4 else { return XCTFail("four cards required") }
+        c.toggleCardLock(ids[0])
+        for index in [3, 1, 2] {
+            c.selectPillForTesting(ids[0].uuidString)
+            c.selectPillForTesting(ids[index].uuidString)
+            XCTAssertEqual(c.cardDeck.lockedCardViews.first?.cardIDForTesting, ids[0])
+            XCTAssertEqual(c.cardDeck.visibleTrackIndices, [index])
+            XCTAssertFalse(c.cardDeck.trackWindow.leftHiddenIndices.contains(0))
+        }
+    }
+
+    @MainActor
+    func testThreeColumnsReplaceMiddleOnly() {
+        let c = makeController(width: 2050)
+        let old = c.targetColumns
+        defer { c.targetColumns = old; c.endDeckTakeover(); c.close() }
+        configureTabs(c, paths: ["/tmp", "/Users", "/Applications", "/System", "/Library"], singlePane: false, columns: 3)
+        let deck = c.cardDeck
+        deck.targetColumns = 3
+        let size = NSSize(width: 1800, height: 760)
+        deck.layout(in: size)
+        XCTAssertEqual(deck.visibleTrackIndices, [0,1,2])
+        deck.focusTrackIndex(1, notify: false)
+        deck.focusTrackIndex(4, notify: false)
+        deck.layout(in: size)
+        XCTAssertEqual(deck.visibleTrackIndices, [0,4,2])
+        XCTAssertEqual(deck.currentFocusSlotOffset, 1)
+    }
+
+    @MainActor
+    func testSameStoreSwitchKeepsOtherPaneDirectory() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = try ["A", "B", "C", "D"].map { name in
+            let url = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url.path
+        }
+        let c = makeController()
+        let old = c.targetColumns
+        defer { c.targetColumns = old; c.endDeckTakeover(); c.close() }
+        configureTabs(c, paths: paths, singlePane: false, columns: 2)
+        c.applyDeckTakeover()
+        XCTAssertTrue(c.deckTakeoverApplied)
+        let ids = c.cardDeck.cards.map(\.id)
+        guard ids.count == 4 else { return XCTFail("four cards required") }
+        for (target, expected) in [(1,[0,1]), (3,[0,3]), (0,[0,3]), (2,[2,3])] {
+            c.selectPillForTesting(ids[target].uuidString)
+            for _ in 0..<100 {
+                if expected.enumerated().allSatisfy({ slot, i in
+                    c.boundTabID(slot: slot) == ids[i] && !c.viewModel(slot: slot).state.isLoading
+                }) { break }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            for (slot, i) in expected.enumerated() {
+                XCTAssertEqual(c.boundTabID(slot: slot), ids[i])
+                XCTAssertEqual(c.viewModel(slot: slot).state.path, paths[i])
+            }
+        }
+    }
+
+    @MainActor
+    func testSidebarAndNewTabNavigateFocusedCWithoutChangingA() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = try ["A","B","C","Sidebar","Start"].map { name in
+            let url = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url.path
+        }
+        let c = makeController()
+        let old = c.targetColumns
+        defer { c.targetColumns = old; c.endDeckTakeover(); c.close() }
+        configureTabs(c, paths: Array(paths.prefix(3)), singlePane: false, columns: 2)
+        c.applyDeckTakeover()
+        let ids = c.cardDeck.cards.map(\.id)
+        guard ids.count == 3 else { return XCTFail("expected A B C") }
+        func settle() async throws {
+            for _ in 0..<60 {
+                try await Task.sleep(nanoseconds: 20_000_000)
+                if (0...1).allSatisfy({ !c.viewModel(slot: $0).state.isLoading }) { break }
+            }
+        }
+        func verify(_ id: UUID, _ path: String, line: UInt = #line) {
+            XCTAssertEqual(c.cardDeck.focusedCardIDForQA, id, line: line)
+            XCTAssertEqual(c.boundTabID(slot: 0), ids[0], line: line)
+            XCTAssertEqual(c.boundTabID(slot: 1), id, line: line)
+            XCTAssertEqual(c.viewModel(slot: 0).state.path, paths[0], line: line)
+            XCTAssertEqual(c.viewModel(slot: 1).state.path, path, line: line)
+            XCTAssertEqual(c.tabSession(for: ids[0])?.state.path, paths[0], line: line)
+            XCTAssertEqual(c.tabSession(for: id)?.state.path, path, line: line)
+        }
+        c.selectPillForTesting(ids[1].uuidString)
+        c.selectPillForTesting(ids[2].uuidString)
+        try await settle()
+        verify(ids[2], paths[2])
+        let entry = FileEntry(path: paths[3], name: "Sidebar", isDirectory: true, isFile: false)
+        c.handleSidebarDirectorySelected(Notification(name: .init("test"), object: c.sidebarView, userInfo: ["entry": entry]))
+        try await settle()
+        verify(ids[2], paths[3])
+        XCTAssertTrue(c.openOrFocusNewCard())
+        c.flushStageCommitsIfNeeded()
+        let newID = try XCTUnwrap(c.cardDeck.focusedCardIDForQA)
+        XCTAssertTrue(c.tabSession(for: newID)?.content.isNewCard == true)
+        c.openNewCardTarget(folderURL: URL(fileURLWithPath: paths[4]), cardID: newID)
+        c.flushStageCommitsIfNeeded()
+        try await settle()
+        verify(newID, paths[4])
+        XCTAssertEqual(c.tabSession(for: ids[2])?.state.path, paths[3])
+        c.handleSidebarOpenInNewTab(Notification(name: .init("test"), object: c.sidebarView, userInfo: ["path": paths[1]]))
+        try await settle()
+        let opened = try XCTUnwrap(c.cardDeck.focusedCardIDForQA)
+        XCTAssertNotEqual(opened, ids[1])
+        verify(opened, paths[1])
+        XCTAssertEqual(c.tabSession(for: newID)?.state.path, paths[4])
+    }
 }

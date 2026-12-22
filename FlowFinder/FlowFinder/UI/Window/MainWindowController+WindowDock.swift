@@ -89,7 +89,11 @@ extension MainWindowController {
     // MARK: - 展开 / 收起
 
     func dockExpandInspector() {
-        let payload = windowDockCoordinator.model.payload
+        var payload = windowDockCoordinator.model.payload
+        if !payload.hasSelection && payload.directoryPath.isEmpty {
+            windowDockCoordinator.refresh()
+            payload = windowDockCoordinator.model.payload
+        }
         guard payload.hasSelection || !payload.directoryPath.isEmpty else { return }
         refreshDockInspectorContent()
         windowDockCoordinator.model.setState(.expanded)

@@ -14,7 +14,7 @@ enum FFLinkedDropStatus: Equatable {
 final class FFLiftedCardOverlayPanel: NSPanel {
     static let shared = FFLiftedCardOverlayPanel()
     static let cursorOffset: CGFloat = 18
-    static let maxSnapshotSize = NSSize(width: 340, height: 210)
+    static let maxSnapshotSize = NSSize(width: 396, height: 258)
     static let snapshotCornerRadius: CGFloat = 10
     static let pillHeight: CGFloat = 32
     static let badgeHeight: CGFloat = 26
@@ -32,7 +32,7 @@ final class FFLiftedCardOverlayPanel: NSPanel {
     private(set) var isShown = false
     private(set) var currentStatus: FFLinkedDropStatus = .reorder
     private(set) var currentScreenPoint: NSPoint = .zero
-    private(set) var panelSize = NSSize(width: 264, height: 172)
+    private(set) var panelSize = NSSize(width: 396, height: 258)
     private(set) var snapshotImageSize: NSSize = .zero
     private(set) var edgeHintShown = false
     private(set) var edgeHintWarning = false
@@ -58,7 +58,7 @@ final class FFLiftedCardOverlayPanel: NSPanel {
         snapshotHost.wantsLayer = true
         snapshotHost.layer?.masksToBounds = true
         root.addSubview(snapshotHost)
-        // 图 A 卡片浮层：干净饱满的横向卡片裁剪（264×172 比例画布），顶锚定裁切，不做信箱式留边。
+        // 图 A 卡片浮层：干净饱满的横向卡片裁剪（396×258 比例画布），顶锚定裁切，不做信箱式留边。
         snapshotLayer.contentsGravity = .resizeAspectFill
         snapshotLayer.masksToBounds = true
         snapshotLayer.borderWidth = 0.5
@@ -120,7 +120,7 @@ final class FFLiftedCardOverlayPanel: NSPanel {
     }
 
     private static func snapshotCanvasSize(for fallbackSize: NSSize) -> NSSize {
-        // 默认调用 fallbackSize 为 264×172；限制在既有 maxSnapshotSize 内，字号/布局不漂。
+        // 默认调用 fallbackSize 为 396×258；限制在既有 maxSnapshotSize 内，字号/布局不漂。
         let width = min(maxSnapshotSize.width, max(1, fallbackSize.width))
         let height = min(maxSnapshotSize.height, max(1, fallbackSize.height))
         return NSSize(width: width.rounded(), height: height.rounded())
@@ -128,7 +128,7 @@ final class FFLiftedCardOverlayPanel: NSPanel {
 
     /// 兼容旧签名：仅展示三段式占位（无真实截图时中段为空白玻璃区）。
     func show(snapshot: NSImage?, screenPoint: NSPoint, visibleFrame: NSRect? = nil,
-              fallbackSize: NSSize = NSSize(width: 264, height: 172),
+              fallbackSize: NSSize = NSSize(width: 396, height: 258),
               title: String? = nil, icon: FFIconName = .folder,
               status: FFLinkedDropStatus? = nil) {
         currentScreenPoint = screenPoint
@@ -162,13 +162,18 @@ final class FFLiftedCardOverlayPanel: NSPanel {
         snapshotLayer.masksToBounds = true
         snapshotLayer.ff_applyContinuousCorner(Self.snapshotCornerRadius)
         snapshotLayer.contentsGravity = .resizeAspectFill
-        pillView.frame = NSRect(x: 8, y: panelSize.height - Self.pillHeight - 4,
-                                width: panelSize.width - 16, height: Self.pillHeight)
+        let pillWidth = min(panelSize.width - 16, max(112, min(220, FFPillRailMath.pillWidth(title: resolvedTitle, compact: false) + 14)))
+        pillView.frame = NSRect(x: (panelSize.width - pillWidth) / 2, y: panelSize.height - Self.pillHeight,
+                                width: pillWidth, height: Self.pillHeight)
+        let accent = FFAccent.current
+        pillView.layer?.backgroundColor = accent.cgColor
+        pillTitleLabel.textColor = FFAccent.onAccentForeground(for: accent)
+        pillIconView.contentTintColor = pillTitleLabel.textColor
         pillIconView.frame = NSRect(x: 10, y: 6, width: 20, height: 20)
         pillIconView.image = FFIcon.image(icon, size: 16, color: .white)
         pillTitleLabel.stringValue = resolvedTitle
         pillTitleLabel.frame = NSRect(x: 36, y: 7, width: pillView.bounds.width - 46, height: 18)
-        badgeView.frame = NSRect(x: 8, y: 2, width: panelSize.width - 16, height: 22)
+        badgeView.frame = NSRect(x: (panelSize.width - 152) / 2, y: 2, width: 152, height: 22)
         statusLabel.stringValue = statusText
         statusLabel.frame = NSRect(x: 6, y: 3, width: badgeView.bounds.width - 12, height: 16)
         move(to: screenPoint, visibleFrame: visibleFrame)
@@ -185,14 +190,18 @@ final class FFLiftedCardOverlayPanel: NSPanel {
 
     func move(to screenPoint: NSPoint, visibleFrame: NSRect? = nil) {
         currentScreenPoint = screenPoint
-        let visible = visibleFrame ?? NSScreen.main?.visibleFrame
+        let visible = visibleFrame ?? NSScreen.screens.first(where: { $0.frame.contains(screenPoint) })?.visibleFrame ?? NSScreen.main?.visibleFrame
         var x = screenPoint.x - panelSize.width / 2
         var y = screenPoint.y - panelSize.height + 16
         if let visible {
             x = min(max(x, visible.minX + 4), visible.maxX - 4 - panelSize.width)
             y = min(max(y, visible.minY + 4), visible.maxY - 4 - panelSize.height)
         }
-        setFrame(NSRect(x: x, y: y, width: panelSize.width, height: panelSize.height), display: true)
+        if isShown && frame.size == panelSize {
+            setFrameOrigin(NSPoint(x: x, y: y))
+        } else {
+            setFrame(NSRect(x: x, y: y, width: panelSize.width, height: panelSize.height), display: true)
+        }
     }
 
     func updateStatus(_ status: FFLinkedDropStatus) {
@@ -233,7 +242,8 @@ final class FFLiftedCardOverlayPanel: NSPanel {
     // MARK: - 测试钩子
     var frameForTesting: NSRect { frame }
     var screenPointForTesting: NSPoint { currentScreenPoint }
-    var hasRealSnapshotForTesting: Bool { snapshotLayer.contents != nil }
+    var hasSnapshot: Bool { snapshotLayer.contents != nil }
+    var hasRealSnapshotForTesting: Bool { hasSnapshot }
     var snapshotImageSizeForTesting: NSSize { snapshotImageSize }
     var snapshotLayerForTesting: CALayer { snapshotLayer }
     var containsTextForTesting: Bool { !titleText.isEmpty || !statusText.isEmpty }

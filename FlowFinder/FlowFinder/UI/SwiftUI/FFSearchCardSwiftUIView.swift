@@ -613,8 +613,8 @@ struct FFSearchCardSwiftUIView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(item.parentDirectory)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
