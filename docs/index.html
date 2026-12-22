@@ -918,7 +918,7 @@
       </div>
       <h1>克制、快速的<br /><span class="gradient-text">卡片式文件工作台</span></h1>
       <p class="hero-sub">
-        在同一窗口自由并排不同位置的目录卡片，锁住左栏、右栏继续浏览。V0.8.1-Alpha3 带来卡头/药丸拖拽排序与拖出成窗、自适应顶栏栏数切换、访达风通高磨砂侧栏与右侧 99% 不透明工作区。
+        锁住左边的参考目录，在右边切换文件夹。拖动卡头或顶部标签，就能调整顺序，也能把一张卡拖到新窗口。
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">
@@ -1036,14 +1036,14 @@
           </div>
         </div>
         <div class="thumb-card" data-open-lightbox="preview">
-          <img class="sync-shot" data-scene-img="preview" src="images/preview-card-light.png?v=26122207" alt="内联预览与文本编辑" loading="lazy" />
+          <img class="sync-shot" data-scene-img="preview" src="images/preview-card-dark.png?v=26122207" alt="内联预览与文本编辑" loading="lazy" />
           <div class="thumb-meta">
             <h4>内联预览与编辑卡</h4>
             <p>来源卡右侧无缝展开，支持文本实时编辑与保存</p>
           </div>
         </div>
         <div class="thumb-card" data-open-lightbox="plugin">
-          <img class="sync-shot" data-scene-img="plugin" src="images/plugin-center-light.png?v=26122207" alt="插件中心与扩展管理" loading="lazy" />
+          <img class="sync-shot" data-scene-img="plugin" src="images/plugin-center-dark.png?v=26122207" alt="插件中心与扩展管理" loading="lazy" />
           <div class="thumb-meta">
             <h4>插件中心与沙盒扫描</h4>
             <p>内置插件零重启开关 + 第三方扩展目录管理</p>
@@ -1227,14 +1227,12 @@ xattr -cr /Applications/FlowFinder.app</pre>
           title: '内联预览与文本编辑卡',
           desc: ' — 双击文件在来源卡右侧平滑展开独立预览/编辑卡，支持代码与文本实时修改保存。',
           badge: '实机运行截图 · 沙盒测试目录',
-          light: 'images/preview-card-light.png?v=26122207',
           dark: 'images/preview-card-dark.png?v=26122207'
         },
         plugin: {
           title: '插件中心 · Plugin SDK v1',
           desc: ' — 5 个官方内置插件零重启启停，并支持扫描本地第三方扩展目录与隔离坏插件。',
           badge: '实机运行截图 · 插件中心',
-          light: 'images/plugin-center-light.png?v=26122207',
           dark: 'images/plugin-center-dark.png?v=26122207'
         }
       };
@@ -1261,10 +1259,12 @@ xattr -cr /Applications/FlowFinder.app</pre>
 
       function renderStage() {
         var s = scenes[currentScene];
-        var nextSrc = s[shotMode];
+        var mode = s.light ? shotMode : 'dark';
+        var nextSrc = s[mode];
+        document.querySelector('[data-shot-mode]').parentElement.style.display = s.light ? '' : 'none';
         stageImg.style.opacity = '0.65';
         stageImg.src = nextSrc;
-        stageImg.alt = s.title + '（' + (shotMode === 'dark' ? '深色' : '浅色') + '）';
+        stageImg.alt = s.title + '（' + (mode === 'dark' ? '深色' : '浅色') + '）';
         stageTitle.textContent = s.title;
         stageDesc.textContent = s.desc;
         stageBadge.textContent = s.badge;
@@ -1280,7 +1280,7 @@ xattr -cr /Applications/FlowFinder.app</pre>
         });
         document.querySelectorAll('.sync-shot').forEach(function (img) {
           var sc = img.getAttribute('data-scene-img');
-          if (scenes[sc]) img.src = scenes[sc][shotMode];
+          if (scenes[sc]) img.src = scenes[sc][shotMode] || scenes[sc].dark;
         });
       }
 
@@ -1312,9 +1312,10 @@ xattr -cr /Applications/FlowFinder.app</pre>
 
       function openLightbox(sceneKey) {
         var s = scenes[sceneKey || currentScene];
-        lightboxImg.src = s[shotMode];
+        var mode = s.light ? shotMode : 'dark';
+        lightboxImg.src = s[mode];
         lightboxImg.alt = s.title;
-        lightboxCaption.textContent = s.title + ' · ' + (shotMode === 'dark' ? '深色外观' : '浅色外观');
+        lightboxCaption.textContent = s.title + ' · ' + (mode === 'dark' ? '深色外观' : '浅色外观');
         lightbox.classList.add('open');
       }
       function closeLightbox() {
