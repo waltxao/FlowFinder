@@ -551,11 +551,10 @@ final class FFTopBarV081Tests: XCTestCase {
         XCTAssertTrue(viewports.contains { $0.contains(frames[3]) }, "第 4 枚可见药丸必须有框包住")
     }
 
-    /// 轨道连续性（用户裁定的治本项）：双栏 4 标签下切换标签，
-    /// 顶栏 `isVisibleCard == true` 的药丸必须 **≤ 2 枚且下标严格连续**。
-    ///
-    /// 修前行为：两侧活动卡在轨道上跨 2 格以上时（如轨道 0 与轨道 2），
-    /// `planSlots` 会给出隔空槽位 `[0, 2]`；外框随之把中间的隐藏药丸框进去。
+    /// 轨道与视口外框一致性：双栏 4 标签下切换标签，
+    /// 顶栏 `isVisibleCard == true` 的药丸必须 **1…3 枚**；
+    /// 在独立栏位模型（`independentSlots` 允许非相邻槽位如 `[1, 3]`）下，
+    /// 视口外框必须按连续段切分：不得吞入任何隐藏药丸，且每枚可见药丸都被外框完整包住。
     func testDualPaneVisiblePillsAreContiguousAndAtMostThree() throws {
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
@@ -570,7 +569,7 @@ final class FFTopBarV081Tests: XCTestCase {
             window.setFrame(frame, display: false)
         }
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        // 左右各补到 2 个标签 —— 合计 4 张卡，可见槽位只有 2 个。
+        // 左右各补到 2 个标签 —— 合计 4 张卡，可见槽位不超过 3 个。
         for side in [PaneSide.left, .right] {
             controller.activatePane(side)
             controller.newTab(in: side, path: NSHomeDirectory())
@@ -594,14 +593,25 @@ final class FFTopBarV081Tests: XCTestCase {
 
             let rail = try XCTUnwrap(controller.globalTopBar?.pillRail)
             let visibility = rail.pillVisibilityForTesting
+            let frames = rail.pillFramesForTesting
+            let viewports = rail.viewportFramesForTesting
             let visibleIndices = visibility.enumerated().compactMap { $1 ? $0 : nil }
+            XCTAssertFalse(visibleIndices.isEmpty,
+                           "\(side) 第 \(index + 1) 个标签：至少要有 1 枚可见药丸")
             XCTAssertLessThanOrEqual(visibleIndices.count, 3,
                                      "\(side) 第 \(index + 1) 个标签：可见药丸不得多于 3 枚（实测 \(visibleIndices)）")
-            guard let first = visibleIndices.first, let last = visibleIndices.last else {
-                return XCTFail("\(side) 第 \(index + 1) 个标签：至少要有 1 枚可见药丸")
+            for (offset, visible) in visibility.enumerated() where frames.indices.contains(offset) {
+                let pillFrame = frames[offset]
+                if visible {
+                    XCTAssertTrue(viewports.contains { $0.contains(pillFrame) },
+                                  "\(side) 第 \(index + 1) 个标签：可见药丸 #\(offset) 必须被视口外框包住")
+                } else {
+                    for viewport in viewports {
+                        XCTAssertFalse(viewport.intersects(pillFrame),
+                                       "\(side) 第 \(index + 1) 个标签：视口外框不得吞入隐藏药丸 #\(offset)（实测可见 \(visibleIndices)）")
+                    }
+                }
             }
-            XCTAssertEqual(last - first + 1, visibleIndices.count,
-                           "\(side) 第 \(index + 1) 个标签：可见药丸下标必须严格连续（实测 \(visibleIndices)）")
         }
     }
 
@@ -955,5 +965,79 @@ final class FFTopBarV081Tests: XCTestCase {
         let parkedIndex = vm.state.historyIndex
         controller.menuGoBack(nil)
         XCTAssertEqual(vm.state.historyIndex, parkedIndex, "起始页聚焦时 ⌘[ 不得动背后面板")
+    }
+
+    // MARK: - 侧边栏上方空白处拖动窗口回归
+
+    /// 回归测试：侧边栏展开时，红绿灯右侧至 `◧` 按钮之间的侧栏顶部空白区，
+    /// 以及 `◧` 与 `< | >` 之间的间隔区必须穿透 `leftClusterHost`，
+    /// 命中 `FFGlobalTopBar(.title)` 并解析为 `.dragWindow`；
+    /// 同时 `◧` 按钮本体仍保留 `.panel` 命中，不被拖窗抢走点击。
+    func testSidebarTopEmptySpacePassesThroughForWindowDrag() throws {
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                             showImmediately: false,
+                                             runsSelfTests: false)
+        defer { controller.close() }
+        guard let window = controller.window,
+              let contentView = window.contentView,
+              let bar = controller.globalTopBar else {
+            return XCTFail("主窗口或顶栏未安装")
+        }
+        var frame = window.frame
+        frame.size = NSSize(width: 1200, height: 800)
+        window.setFrame(frame, display: false)
+        // 测试展开态的命中区域，不依赖上次关闭窗口时的侧栏状态。
+        let wasVisible = controller.isSidebarVisible
+        defer { controller.setSidebarVisible(wasVisible, animated: false) }
+        controller.setSidebarVisible(true, animated: false)
+        settleTopBar(controller, bar)
+
+        let leftHost = try XCTUnwrap(bar.leftClusterHostForTesting, "左簇玻璃宿主必须存在")
+        let sidebarWidth = controller.layoutSidebarWidth
+        XCTAssertGreaterThanOrEqual(sidebarWidth, 180,
+                                    "默认展开态侧边栏宽度应 ≥ 180pt（实测 \(sidebarWidth)）")
+
+        let metrics = FFTopBarLeftClusterView.SidebarExpandedLayoutMetrics(
+            sidebarWidth: sidebarWidth,
+            contentStartX: leftHost.frame.minX
+        )
+        XCTAssertGreaterThan(metrics.leadingSpacer, 10,
+                             "红绿灯与 ◧ 之间应存在可拖动的侧栏顶部空白区")
+
+        let state = FFInteractionState(sidebarVisible: true,
+                                       singlePane: false,
+                                       pointerInsideTabBuffer: false,
+                                       onResizeHandle: false)
+
+        // ① 红绿灯右侧与 `◧` 之间的侧栏顶部空白 → 穿透回顶栏 (.title) 并触发拖窗。
+        let leadingGapInHost = NSPoint(x: metrics.leadingSpacer / 2, y: leftHost.bounds.midY)
+        let leadingGapInContent = contentView.convert(leadingGapInHost, from: leftHost)
+        let leadingHit = contentView.hitTest(leadingGapInContent)
+        XCTAssertEqual(FFAreaResolver.region(of: leadingHit), .title,
+                       "侧栏上方空白区必须穿透 leftClusterHost 落到顶栏 .title")
+        XCTAssertEqual(FFAreaResolver.intent(for: leadingHit, state: state), .dragWindow,
+                       "侧栏上方空白区必须解析为 .dragWindow")
+
+        // ② `◧` 按钮本体 → 仍命中 leftClusterHost (.panel)，保证点击折叠侧边栏正常。
+        let toggleInHost = NSPoint(x: metrics.toggleMinX + FFTopBarLeftClusterView.SidebarExpandedLayoutMetrics.toggleWidth / 2,
+                                   y: leftHost.bounds.midY)
+        let toggleInContent = contentView.convert(toggleInHost, from: leftHost)
+        let toggleHit = contentView.hitTest(toggleInContent)
+        XCTAssertTrue(toggleHit === leftHost || (toggleHit?.isDescendant(of: leftHost) ?? false),
+                      "◧ 按钮本体必须命中 leftClusterHost 或其子视图")
+        XCTAssertEqual(FFAreaResolver.region(of: toggleHit), .panel,
+                       "◧ 按钮区域必须保持 .panel，不能被当成拖窗区")
+        XCTAssertNotEqual(FFAreaResolver.intent(for: toggleHit, state: state), .dragWindow,
+                          "点击 ◧ 按钮不得被拦截为拖窗")
+
+        // ③ `◧` 与 `< | >` 之间的间隔区 → 同样穿透触发拖窗。
+        let middleGapInHost = NSPoint(x: metrics.toggleMaxX + metrics.gapToNav / 2,
+                                      y: leftHost.bounds.midY)
+        let middleGapInContent = contentView.convert(middleGapInHost, from: leftHost)
+        let middleHit = contentView.hitTest(middleGapInContent)
+        XCTAssertEqual(FFAreaResolver.region(of: middleHit), .title,
+                       "◧ 与导航簇之间的空白间隔必须穿透落到顶栏 .title")
+        XCTAssertEqual(FFAreaResolver.intent(for: middleHit, state: state), .dragWindow,
+                       "◧ 与导航簇之间的空白间隔必须解析为 .dragWindow")
     }
 }

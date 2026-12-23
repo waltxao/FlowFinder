@@ -442,10 +442,17 @@ final class FFLinkedCardDragCoordinator {
             return
         }
         if status == .tearOff, let source, let cardID {
-            restoreHiddenShell()
+            let wasSingleCard = source.totalLiveCardCount <= 1 || hiddenShellWindow != nil
             source.finishLinkedDetachPreview()
             sourceDeck?.restoreLinkedDetachOriginCard()
             source.handleCardTearOff(cardID, at: screenPoint)
+            if wasSingleCard || source.totalLiveCardCount <= 0 {
+                hiddenShellWindow = nil
+                source.window?.orderOut(nil)
+                source.window?.close()
+            } else {
+                restoreHiddenShell()
+            }
             cleanup(restoreSourceLayout: false)
             return
         }

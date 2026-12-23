@@ -19,6 +19,26 @@ struct FFSavedCardSet: Codable, Equatable, Identifiable {
         var path: String
         /// 工具卡的 `FFToolTabID.rawValue`；目录卡为 nil。
         var toolID: String?
+        var column: Int?
+        var focused: Bool?
+        var sort: String?
+        var ascending: Bool?
+        var mode: String?
+        var query: String?
+        var anchor: String?
+        var anchorOffset: CGFloat?
+        var thumbnailJPEG: Data?
+
+        var label: String {
+            if kind == "search" { return "搜索 " + (query ?? "") }
+            if kind == "newCard" { return "新卡片" }
+            if !path.isEmpty { return (path as NSString).lastPathComponent }
+            return FFToolTabID(rawValue: toolID ?? kind)?.title ?? kind
+        }
+
+        func matches(_ other: Self) -> Bool {
+            kind == other.kind && path == other.path && toolID == other.toolID && query == other.query
+        }
 
         init(kind: String, path: String = "", toolID: String? = nil) {
             self.kind = kind
@@ -99,11 +119,26 @@ final class FFSavedCardSetStore {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
+            if self === Self.shared {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: Self.changed, object: nil)
+                }
+            }
             return true
         } catch {
             FFDebug.log("[CARDSETS] 写入失败：\(error.localizedDescription)")
             return false
         }
+    }
+
+    static let changed = Notification.Name("FlowFinder.cardSetsChanged")
+
+    func move(_ source: UUID, before target: UUID) {
+        guard source != target, let i = sets.firstIndex(where: { $0.id == source }),
+              let j = sets.firstIndex(where: { $0.id == target }) else { return }
+        let item = sets.remove(at: i)
+        sets.insert(item, at: j)
+        if !save() { reload() }
     }
 
     // MARK: - 增删改
@@ -116,7 +151,7 @@ final class FFSavedCardSetStore {
         if let existing = sets.firstIndex(where: { $0.name == trimmed }) {
             sets[existing].cards = cards
             sets[existing].lockedCount = lockedCount
-            save()
+            guard save() else { reload(); return nil }
             return sets[existing]
         }
         let set = FFSavedCardSet(name: trimmed, cards: cards, lockedCount: lockedCount)
@@ -125,7 +160,7 @@ final class FFSavedCardSetStore {
             sets.sort { $0.createdAt < $1.createdAt }
             sets.removeFirst(sets.count - Self.maxSets)
         }
-        save()
+        guard save() else { reload(); return nil }
         return set
     }
 
@@ -134,7 +169,8 @@ final class FFSavedCardSetStore {
         let trimmed = Self.normalizedName(name)
         guard !trimmed.isEmpty, let index = sets.firstIndex(where: { $0.id == id }) else { return false }
         sets[index].name = trimmed
-        return save()
+        guard save() else { reload(); return false }
+        return true
     }
 
     /// 用当前卡片覆盖更新某一组的卡片列表。
@@ -143,14 +179,16 @@ final class FFSavedCardSetStore {
         guard !cards.isEmpty, let index = sets.firstIndex(where: { $0.id == id }) else { return false }
         sets[index].cards = cards
         sets[index].lockedCount = lockedCount
-        return save()
+        guard save() else { reload(); return false }
+        return true
     }
 
     @discardableResult
     func remove(_ id: UUID) -> Bool {
         guard let index = sets.firstIndex(where: { $0.id == id }) else { return false }
         sets.remove(at: index)
-        return save()
+        guard save() else { reload(); return false }
+        return true
     }
 
     func set(_ id: UUID) -> FFSavedCardSet? { sets.first { $0.id == id } }

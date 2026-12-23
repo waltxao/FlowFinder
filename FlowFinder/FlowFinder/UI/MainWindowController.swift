@@ -458,6 +458,28 @@ final class FFWindowRightOpaqueBackingView: NSView {
     }
 }
 
+/// 窗口根视图控制器：承载 `FFWindowRootView` 并持有子控制器 `FFMainSplitViewController`，
+/// 让 AppKit 沿 `window.contentViewController` 控制器树识别官方侧栏项并启用 macOS 26/27 原生液态玻璃。
+final class FFWindowRootViewController: NSViewController {
+    override func loadView() {
+        let root = FFWindowRootView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
+        root.autoresizingMask = [.width, .height]
+        self.view = root
+    }
+}
+
+/// 遵循 WWDC25 Session 310（Build an AppKit app with the new design）的主分栏控制器：
+/// 保持 `NSSplitViewController` 为 `splitView.delegate`（绝不外部覆盖），
+/// 仅在 `splitViewDidResizeSubviews` 中把尺寸变化转发给 `MainWindowController`。
+final class FFMainSplitViewController: NSSplitViewController {
+    var onDidResizeSubviews: (() -> Void)?
+
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        onDidResizeSubviews?()
+    }
+}
+
 public class MainWindowController: NSWindowController {
 
     /// 撤销/重做文件操作串行队列：保证 undo 与 redo 的文件操作按序执行，
@@ -506,7 +528,8 @@ public class MainWindowController: NSWindowController {
      func enforceWindowResizeLayout() {
         guard !isAdjustingPaneMode, !isAnimatingPaneMode,
               let window, let main = mainSplitView else { return }
-        if isSidebarVisible, let preferred = sidebarWidthPreference, !main.isDragging {
+        let isMainDragging = (main as? FFSplitView)?.isDragging ?? false
+        if isSidebarVisible, let preferred = sidebarWidthPreference, !isMainDragging {
             // R2：移除每像素两次整窗同步 layout；仅在侧栏实际宽度偏离偏好时更新分隔条一次。
             let currentSidebarWidth = main.arrangedSubviews.first?.frame.width ?? 0
             if abs(currentSidebarWidth - preferred) > 0.5 {
@@ -514,6 +537,17 @@ public class MainWindowController: NSWindowController {
             }
         }
         applyProportionalPaneWidths()
+    }
+
+    /// 主分栏（`FFMainSplitViewController`）子视图尺寸变更回调。
+    func handleMainSplitDidResizeSubviews() {
+        if !isAdjustingPaneMode, !isRelayoutingDeck {
+            window?.layoutIfNeeded()
+        } else {
+            window?.contentView?.needsLayout = true
+        }
+        syncRightOpaqueBackingFrame()
+        updateTabStripFrames()
     }
 
     /// 窗口缩放时两栏按记忆比例伸缩；侧栏宽度由偏好值保持。
@@ -816,6 +850,9 @@ public class MainWindowController: NSWindowController {
     /// SwiftUI 的 `.adaptive` 网格天然等宽、深浅色自适应。旧的 AppKit 总览视图
     /// 保留不删（单测仍直接构造它做几何回归）。
     var cardOverview: FFCardOverviewSwiftUIHostingView?
+    let overviewSession = FFOverviewSession()
+
+
 
     // MARK: - Q03 顶栏原地搜索
 
@@ -826,6 +863,8 @@ public class MainWindowController: NSWindowController {
     /// B11（Plan 08 · M4）：顶栏搜索「点外部收起」的本地事件监听令牌。
     /// 展开时装、收起时拆 —— 不能常驻，否则每个窗口都长期吞一份鼠标事件。
     var topBarSearchOutsideMonitor: Any?
+    /// 顶栏外观三态胶囊「点外部收起」的本地事件监听令牌。
+    var topBarAppearanceOutsideMonitor: Any?
     var topBarSearchHosting: NSHostingView<FFTopBarSearchDropdownSwiftUIView>?
     /// 全盘检索防抖（0.25s），连打时只跑最后一次。
     var topBarSearchDebounce: DispatchWorkItem?
@@ -869,9 +908,13 @@ public class MainWindowController: NSWindowController {
     /// **W9-3.3**：降到 1 栏时被挂起的锁卡（恢复栏数时归还）。
     var suspendedPinnedCardIDs: [UUID] = []
     /// 用户意图栏数（读写 `Defaults[.deckTargetColumns]`）。
+    private var windowColumnCount = max(1, min(4, Defaults[.deckTargetColumns]))
     var targetColumns: Int {
-        get { max(1, min(4, Defaults[.deckTargetColumns])) }
-        set { Defaults[.deckTargetColumns] = max(1, min(4, newValue)) }
+        get { windowColumnCount }
+        set {
+            windowColumnCount = max(1, min(4, newValue))
+            Defaults[.deckTargetColumns] = windowColumnCount
+        }
     }
     /// **W6-0A.1**：预览卡打开前的状态快照（按 previewCardID 索引，支持多预览卡）。
     var previewOriginSnapshots: [UUID: FFPreviewOriginSnapshot] = [:]
@@ -982,9 +1025,11 @@ public class MainWindowController: NSWindowController {
     /// P9：卡片栈重排 / 接管的双重重入闸（防 refreshTabStrip ↔ relayoutCardDeck 无限递归）。
     var isRelayoutingDeck = false
     var isApplyingDeckTakeover = false
-    /// P0：舞台左沿的两条互斥约束（侧栏可见 → 跟侧栏右沿 +10；侧栏折叠 → 距容器 +12）。
+    /// P0：舞台左沿的两条互斥约束（侧栏可见 → 侧栏宽 +10；侧栏折叠 → 距容器 +12）。
     var deckLeadingToSidebar: NSLayoutConstraint?
     var deckLeadingToContainer: NSLayoutConstraint?
+    /// 侧栏调宽把手中心 X 约束（锚定到 `mainContainer.leadingAnchor`，避免跨 `NSSplitViewItem(.sidebar)` 产生无公共祖先崩溃）。
+    var sidebarResizeHandleCenterX: NSLayoutConstraint?
     /// 02 终局：侧栏宽度显式约束（由 FFWindowLayoutEngine 统一驱动）。
     var sidebarWidthConstraint: NSLayoutConstraint?
     /// 顶栏高度两个真源：FFInteractionPolicy.titleBandHeight（标签布局）/ FFTopBarMetrics.height（顶栏约束）。
@@ -1058,13 +1103,19 @@ public class MainWindowController: NSWindowController {
     var taskProgressBar: TaskProgressBar!
     /// 任务 F11-9：底部进度栏高度约束（0=收起 / 28=展开，复制/移动/粘贴时动态切换）
     var taskProgressBarHeightConstraint: NSLayoutConstraint!
-    var mainSplitView: FFSplitView!
+    /// 窗口根视图控制器（托管 `FFWindowRootView` 与 `mainSplitViewController`）。
+    var windowRootViewController: FFWindowRootViewController?
+    /// macOS 26/27 官方侧栏分栏控制器（`NSSplitViewController` + `NSSplitViewItem(sidebarWithViewController:)`）。
+    var mainSplitViewController: FFMainSplitViewController!
+    /// 官方侧栏分栏项（原生提供 Liquid Glass + Desktop Tinting 与折叠/展开行为）。
+    var sidebarSplitViewItem: NSSplitViewItem!
+    var mainSplitView: NSSplitView!
     internal var paneSplitView: FFSplitView!
     /// 主内容容器引用（ThemeManager 需设置 appearance 以确保选中高亮可见）
      var mainContainerView: NSView!
-    /// Plan 10A · T2：全窗 .behindWindow 磨砂背板（material = .sidebar）。
-    /// 它是窗口里唯一一层「吃壁纸」的材质；上方所有卡片/胶囊/圆钮只管自己那层玻璃。
-    var windowBackdropView: NSVisualEffectView!
+    /// 已退役的旧版全窗 `NSVisualEffectView(.sidebar)`（保留可选属性供兼容读取，恒为 nil；
+    /// WWDC25 Session 310 明确要求移除旧 `NSVisualEffectView(.sidebar)`，改由 `NSSplitViewItem(sidebarWithViewController:)` 原生渲染液态玻璃）。
+    var windowBackdropView: NSVisualEffectView?
     /// 侧栏右侧 99% 不透明背板（侧栏展开时从侧栏右缘铺到窗口右缘；侧栏收起时铺满全窗）。
     var rightOpaqueBackingView: FFWindowRightOpaqueBackingView!
     /// 拖动分栏时显示的宽度浮标（挂在 mainContainer，不能放进 NSSplitView）
@@ -1454,27 +1505,65 @@ public class MainWindowController: NSWindowController {
         paneSplitView.addArrangedSubview(rightPaneWrapper)
 
         // Main Split View（侧边栏 + 操作区）
-        // 2026-10-17：改用 FFSplitView，使侧栏宽度可拖（DESIGN-SPEC B-01 160–280）。
-        // 原先用无分割线私有子类，dividerThickness=0 时系统不接管拖拽，侧栏宽度被
-        // 硬编码 220 固定，用户无法调整——规格里写了「可拖」但实现没有。
-        // FFSplitView 自带热区命中 + 渐变亮线 + 绝对跟随拖拽，正好复用。
-        let mainSplit = FFSplitView()
-        mainSplit.leadingMinWidth = MainWindowController.sidebarMinWidth
-        mainSplit.trailingMinWidth = FFDividerGlowMath.minPaneWidth
-        mainSplitView = mainSplit
-        mainSplitView.isVertical = true
-        mainSplitView.dividerStyle = .thin
-        mainSplitView.translatesAutoresizingMaskIntoConstraints = false
-        mainSplitView.delegate = self
-        mainSplitView.wantsLayer = true
-        mainSplitView.layer?.backgroundColor = NSColor.clear.cgColor
-        mainSplitView.addArrangedSubview(sidebarView)
-        mainSplitView.addArrangedSubview(paneSplitView)
+        // 遵循 WWDC25 Session 310（Build an AppKit app with the new design）：
+        // 使用官方 `NSSplitViewController` + `NSSplitViewItem(sidebarWithViewController:)`，
+        // 由 AppKit 原生渲染 macOS 26/27 Liquid Glass 侧边栏与桌面环境着色（Desktop Tinting）。
+        let sidebarVC = NSViewController()
+        let sidebarHost = NSView(frame: NSRect(x: 0, y: 0, width: MainWindowController.sidebarDefaultWidth, height: 900))
+        sidebarHost.wantsLayer = true
+        sidebarHost.layer?.backgroundColor = NSColor.clear.cgColor
+        sidebarHost.addSubview(sidebarView)
+        NSLayoutConstraint.activate([
+            sidebarView.topAnchor.constraint(equalTo: sidebarHost.topAnchor),
+            sidebarView.leadingAnchor.constraint(equalTo: sidebarHost.leadingAnchor),
+            sidebarView.trailingAnchor.constraint(equalTo: sidebarHost.trailingAnchor),
+            sidebarView.bottomAnchor.constraint(equalTo: sidebarHost.bottomAnchor),
+        ])
+        sidebarVC.view = sidebarHost
 
-        // 2026-10-20 #8：把手贴在「面板卡片的外沿」，不再瞄准缝隙正中那条隐形线。
-        //   - 双操作区：左卡片右沿 + 右卡片左沿（两处都调同一条分界：左宽右窄）
-        //   - 侧栏缝  ：操作区左卡片的左沿（往左拖 = 侧栏变窄）
-        // 上下边缘不设把手——面板高度由窗口高度接管。
+        let workspaceVC = NSViewController()
+        let workspaceHost = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 900))
+        workspaceHost.wantsLayer = true
+        workspaceHost.layer?.backgroundColor = NSColor.clear.cgColor
+        workspaceHost.addSubview(paneSplitView)
+        NSLayoutConstraint.activate([
+            paneSplitView.topAnchor.constraint(equalTo: workspaceHost.topAnchor),
+            paneSplitView.leadingAnchor.constraint(equalTo: workspaceHost.leadingAnchor),
+            paneSplitView.trailingAnchor.constraint(equalTo: workspaceHost.trailingAnchor),
+            paneSplitView.bottomAnchor.constraint(equalTo: workspaceHost.bottomAnchor),
+        ])
+        workspaceVC.view = workspaceHost
+
+        let mainSplitVC = FFMainSplitViewController()
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarVC)
+        sidebarItem.allowsFullHeightLayout = true
+        sidebarItem.titlebarSeparatorStyle = .none
+        sidebarItem.canCollapse = true
+        sidebarItem.minimumThickness = MainWindowController.sidebarMinWidth
+        sidebarItem.maximumThickness = MainWindowController.sidebarMaxWidth
+        sidebarItem.holdingPriority = .defaultHigh
+
+        let workspaceItem = NSSplitViewItem(viewController: workspaceVC)
+        workspaceItem.canCollapse = false
+        workspaceItem.holdingPriority = .defaultLow
+
+        mainSplitVC.addSplitViewItem(sidebarItem)
+        mainSplitVC.addSplitViewItem(workspaceItem)
+        mainSplitVC.loadViewIfNeeded()
+        mainSplitVC.splitView.isVertical = true
+        mainSplitVC.splitView.dividerStyle = .thin
+        mainSplitVC.splitView.translatesAutoresizingMaskIntoConstraints = false
+        mainSplitVC.splitView.wantsLayer = true
+        mainSplitVC.splitView.layer?.backgroundColor = NSColor.clear.cgColor
+        mainSplitVC.onDidResizeSubviews = { [weak self] in
+            self?.handleMainSplitDidResizeSubviews()
+        }
+
+        mainSplitViewController = mainSplitVC
+        sidebarSplitViewItem = sidebarItem
+        mainSplitView = mainSplitVC.splitView
+
+        // 双操作区把手贴在面板卡片的外沿（左卡片右沿 + 右卡片左沿）。
         paneSplitView.handlePositionsProvider = { [weak self] in
             guard let self,
                   let left = self.leftPaneWrapper,
@@ -1482,12 +1571,6 @@ public class MainWindowController: NSWindowController {
             let out = FFActivePaneBorderView.edgeOutset
             return [left.frame.maxX - out, right.frame.minX + out]
         }
-        mainSplitView.handlePositionsProvider = { [weak self] in
-            guard let self, let paneSplit = self.paneSplitView else { return [] }
-            return [paneSplit.frame.minX + FFActivePaneBorderView.edgeOutset]
-        }
-        // 侧栏宽度上限 280（DESIGN-SPEC B-01）
-        mainSplit.leadingMaxWidth = MainWindowController.sidebarMaxWidth
 
         // Task Progress Bar
         taskProgressBar = TaskProgressBar()
@@ -1600,14 +1683,20 @@ public class MainWindowController: NSWindowController {
         topBar.onTopBarSearchCancel = { [weak self] in
             self?.collapseTopBarSearch()
         }
+        topBar.onAppearanceToggle = { [weak self] in
+            self?.toggleTopBarAppearance()
+        }
+        topBar.onAppearanceSelect = { [weak self] mode in
+            self?.selectTopBarAppearance(mode)
+        }
         topBar.onOverview = { [weak self] in
             self?.toggleCardOverviewFromTopBar()
         }
         topBar.onMaxAllowedColumns = { [weak self] in
-            min(3, max(1, self?.maxAllowedColumnsNow ?? 3))
+            min(4, max(1, self?.maxAllowedColumnsNow ?? 3))
         }
         topBar.onEffectiveColumns = { [weak self] in
-            min(3, max(1, self?.effectiveColumnsNow ?? 1))
+            min(4, max(1, self?.effectiveColumnsNow ?? 1))
         }
         topBar.onSelectColumnCount = { [weak self] count in
             self?.selectManualColumnCount(count)
@@ -1666,8 +1755,12 @@ public class MainWindowController: NSWindowController {
         //   卡 ↔ 卡             10（= FFDeckLayoutMath.handleWidth）
         //   末卡 ↔ 窗口右沿     12（= FFSidebarMetrics.windowEdgeInset）
         // 全部从常量取，不再写字面量 —— 否则「改侧栏归零」这类改动会在别处悄悄漂 4pt。
-        deckLeadingToSidebar = deck.leadingAnchor.constraint(equalTo: sidebarView.trailingAnchor,
-                                                             constant: FFSidebarMetrics.cardGap)
+        // macOS 26/27 的 `NSSplitViewItem(sidebarWithViewController:)` 会把侧栏挂入系统私有液态玻璃容器，
+        // 舞台与侧栏调宽把手不得跨侧栏项直接锚到 `sidebarView.trailingAnchor`（否则激活时无公共祖先崩溃），
+        // 统一锚定 `mainContainer.leadingAnchor` 并由 `syncRightOpaqueBackingFrame()` 同步侧栏实时宽度。
+        let initialSidebarWidth = MainWindowController.restoredSidebarWidth()
+        deckLeadingToSidebar = deck.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor,
+                                                             constant: initialSidebarWidth + FFSidebarMetrics.cardGap)
         deckLeadingToContainer = deck.leadingAnchor.constraint(equalTo: mainContainer.leadingAnchor,
                                                                constant: FFSidebarMetrics.windowEdgeInset)
         NSLayoutConstraint.activate([
@@ -1690,10 +1783,6 @@ public class MainWindowController: NSWindowController {
         deck.layer?.zPosition = 0
 
         // B03（Plan 08 · M4）真实缺陷修复：侧栏独立调宽把手。
-        //
-        // 缺陷现场：卡片流接管时 `paneSplitView.isHidden = true`，mainSplitView 的
-        // visibleSubviewCount 降到 1，`FFSplitView.mouseDown` 早退；而 deck（ffRegion = .window）
-        // 正压在 mainSplitView 上方 —— 在侧栏右沿拖动直接命中 .window，**整个窗口被拖走**。
         // 把手贴在「侧栏右沿 → 舞台左沿」那 10pt 缝隙正中，层级高于 deck，
         // 自身 ffRegion = .panel 从根上阻断 dragWindow。
         let handle = FFSidebarResizeHandle(frame: .zero)
@@ -1701,13 +1790,11 @@ public class MainWindowController: NSWindowController {
         handle.wantsLayer = true
         handle.layer?.zPosition = 20
         mainContainer.addSubview(handle)
+        let handleCenterX = handle.centerXAnchor.constraint(equalTo: mainContainer.leadingAnchor,
+                                                            constant: initialSidebarWidth + FFSidebarResizeHandle.Metrics.seamCenterOffset)
+        sidebarResizeHandleCenterX = handleCenterX
         NSLayoutConstraint.activate([
-            // Plan 10C-R2 · T1.2：热区中心必须落在「侧栏玻璃 ↔ 首卡」那条缝的**正中**。
-            // 缝宽 = FFSidebarMetrics.cardGap（10pt），所以中心偏移就是 gap/2（5pt）。
-            // 侧栏 outerInset 归零后玻璃右沿正好等于 sidebarView.trailingAnchor，
-            // 这条约束因此不需要任何额外补偿 —— 旧值 5 是巧合对齐，现在写成推导式。
-            handle.centerXAnchor.constraint(equalTo: sidebarView.trailingAnchor,
-                                            constant: FFSidebarResizeHandle.Metrics.seamCenterOffset),
+            handleCenterX,
             handle.topAnchor.constraint(equalTo: deck.topAnchor),
             handle.bottomAnchor.constraint(equalTo: deck.bottomAnchor),
             handle.widthAnchor.constraint(equalToConstant: FFSidebarResizeHandle.Metrics.effectiveHitWidth),
@@ -1761,23 +1848,9 @@ public class MainWindowController: NSWindowController {
         // 改用普通容器 NSView 包裹磨砂背景 + mainContainer 作为并列子视图。
         let containerView = NSView()
         containerView.translatesAutoresizingMaskIntoConstraints = false
-
-        let windowBackdrop = NSVisualEffectView()
-        // Plan 10B-Fix · T1：`.sidebar` 的闷灰底把壁纸柔光全压死了（实拍是一块死白/死黑）。
-        // `.hudWindow` 是高透档，behind-window 折射更强、底色更薄，桌面色彩能真正透上来。
-        windowBackdrop.material = .hudWindow
-        windowBackdrop.blendingMode = .behindWindow
-        windowBackdrop.state = .active
-        windowBackdrop.appearance = NSApp.appearance
-        windowBackdrop.translatesAutoresizingMaskIntoConstraints = false
-        containerView.addSubview(windowBackdrop)
-        NSLayoutConstraint.activate([
-            windowBackdrop.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            windowBackdrop.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            windowBackdrop.topAnchor.constraint(equalTo: containerView.topAnchor),
-            windowBackdrop.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
-        ])
-        windowBackdropView = windowBackdrop
+        // 遵循 WWDC25 Session 310：移除旧版全窗 `NSVisualEffectView(.sidebar)`（macOS 27 下会渲染为 84% 死灰并阻断原生玻璃），
+        // 左侧侧栏材质完全交给 `NSSplitViewItem(sidebarWithViewController:)` 原生呈现 Liquid Glass + Desktop Tinting。
+        windowBackdropView = nil
 
         // 确认稿 ff-glass-scope：侧栏/顶栏透明，需要一层带色渐变作玻璃底；
         // 列表卡片仍为不透明白底。
@@ -1862,7 +1935,15 @@ public class MainWindowController: NSWindowController {
         noteTokens.append(ffObserveSelector(FFDiskSpaceProvider.didUpdateNotification,
                                             selector: #selector(handleDiskSpaceSnapshotUpdated(_:))))
 
-        window.contentView = containerView
+        let rootVC = FFWindowRootViewController()
+        rootVC.loadViewIfNeeded()
+        containerView.translatesAutoresizingMaskIntoConstraints = true
+        containerView.frame = rootVC.view.bounds
+        containerView.autoresizingMask = [.width, .height]
+        rootVC.view.addSubview(containerView)
+        rootVC.addChild(mainSplitVC)
+        window.contentViewController = rootVC
+        windowRootViewController = rootVC
         // W2-1：窗口内容视图就位后把合批器挂到舞台宿主；测试宿主/未入窗自动回退 RunLoop。
         stageCommitCoalescer.attach(to: cardDeck.stageView)
         // 2026-10-20 #5：窗口圆角改超椭圆 12（与面板同一套曲线；系统圆角是圆形弧，无 API 可改）
@@ -1896,19 +1977,14 @@ public class MainWindowController: NSWindowController {
         // 窗口顶部 28pt 是系统标题栏的拖动区，会先于内容视图吃掉 mouseDown；
         // 这里在事件分发之前接管工具栏/标签条空白，把「拖面板」和「拖窗口」彻底分开。
         // 2026-10-21 Phase 3：侧栏宽度只由侧栏缝写；面板宽度只由中缝写。
-        mainSplitView.onResizeDragEnded = { [weak self] in
-            self?.saveSidebarWidthOnly()
-        }
         paneSplitView.onResizeDragEnded = { [weak self] in
             self?.savePaneWidthAndRatio()
         }
         paneSplitView.onDoubleClickDivider = { [weak self] in
             self?.savePaneWidthAndRatio()
         }
-        for split in [mainSplitView, paneSplitView] {
-            split?.onWidthBadgeChanged = { [weak self, weak split] text, rect in
-                self?.updateDividerWidthBadge(text: text, rect: rect, in: split)
-            }
+        paneSplitView?.onWidthBadgeChanged = { [weak self, weak paneSplit = paneSplitView] text, rect in
+            self?.updateDividerWidthBadge(text: text, rect: rect, in: paneSplit)
         }
 
         FFPaneDragController.shared.register(owner: self, window: window)
@@ -1984,12 +2060,20 @@ public class MainWindowController: NSWindowController {
         // 于是「我在 B 卡里滚了半天，快捷键却作用在 A 卡上」——用户完全无法理解。
         // 注意：**不吞事件、不动视口**，滚动照常生效，只是先把焦点切过来。
         mouseEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .magnify]) { [weak self] event in
             guard let self = self,
                   let win = event.window, win === self.window,
                   let content = win.contentView,
                   let hit = content.hitTest(event.locationInWindow) else { return event }
 
+            if event.type == .magnify { return self.routeOverviewMagnification(event) }
+            guard self.cardOverview == nil else { return event }
+            if event.type == .leftMouseDown, event.clickCount == 2,
+               let rail = self.globalTopBar?.pillRail,
+               rail.isEmptyOverviewArea(event.locationInWindow) {
+                self.showCardOverview()
+                return nil
+            }
             // **W5-0B.1**：优先沿命中树上溯 `FFWorkspaceCardView`，按 `card.model.id` 切焦点。
             //
             // 旧实现走 `paneSlotForHitView`，而它只认 `[paneToolbar, fileListView, fileGridView]`
@@ -2028,6 +2112,12 @@ public class MainWindowController: NSWindowController {
         // 且焦点在文件面板且非文本编辑中时拦截。
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self, let window = self.window, window.isKeyWindow else { return event }
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
+               event.keyCode == 14, window.attachedSheet == nil {
+                self.toggleCardOverviewFromTopBar()
+                return nil
+            }
+            if self.cardOverview != nil { return event }
             // 文本编辑中不拦截（搜索框输入空格/重命名框 Del 删字符/Enter 提交等）：
             // 关键：NSTextField 编辑时 firstResponder 是其内部 field editor（NSTextView），
             // 只判断 NSTextField 会漏掉编辑中的情况 → Del 被误拦成删除文件（用户反馈的 bug）。
@@ -2103,9 +2193,8 @@ public class MainWindowController: NSWindowController {
         // 先把侧栏压到最小 160 再动操作区，而 splitViewDidResizeSubviews 又会把 160
         // 写进 sidebar_width —— 单窗切一次，侧栏宽度就被永久压窄。
 
-        // R2：删除完全重复的四行 holding priority 配置。
-        mainSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
-        mainSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
+        // `mainSplitView` 由 `FFMainSplitViewController` 托管，holdingPriority 已通过
+        // `sidebarItem.holdingPriority` / `workspaceItem.holdingPriority` 设置（AppKit 禁止直接调 splitView.setHoldingPriority）。
         paneSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
         paneSplitView.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
         updateActivePaneVisual()
@@ -2493,6 +2582,14 @@ public class MainWindowController: NSWindowController {
         if let keyEventMonitor {
             NSEvent.removeMonitor(keyEventMonitor)
             self.keyEventMonitor = nil
+        }
+        if let topBarSearchOutsideMonitor {
+            NSEvent.removeMonitor(topBarSearchOutsideMonitor)
+            self.topBarSearchOutsideMonitor = nil
+        }
+        if let topBarAppearanceOutsideMonitor {
+            NSEvent.removeMonitor(topBarAppearanceOutsideMonitor)
+            self.topBarAppearanceOutsideMonitor = nil
         }
         FFPaneDragController.shared.unregister(owner: self)
         // Bug 6 修复：移除所有 NotificationCenter observer，防止悬空回调

@@ -57,9 +57,7 @@ struct FFSettingsQuickPopover: View {
 
     @Default(.topBarCustomOrder) private var topBarCustomOrder
     @Default(.topBarMoreOrder) private var topBarMoreOrder
-    @Default(.topBarColumnSwitcherStashed) private var isColumnSwitcherStashed
     @Default(.uiSizeLevel) private var uiSizeLevel
-    @Default(.deleteConfirmDisabled) private var deleteConfirmDisabled
 
     @ObservedObject private var accentStore = FFAccentStore.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -74,6 +72,7 @@ struct FFSettingsQuickPopover: View {
     /// 01-R3：图形圆钮的悬停态（严格正方形 22×22pt）。
     @State private var hoveredAppearance: AppearanceMode?
     @State private var hoveredSizeLevel: String?
+    @State private var hoveredColumnOption: Int?
     @State private var hoveredFoldedRowID: String?
 
     init(isEditingTopBar: Bool = false,
@@ -115,7 +114,7 @@ struct FFSettingsQuickPopover: View {
     private var foldedCustomItems: [FFTopBarCustomItem] {
         let pair = FFTopBarCustomItem.normalized(topBar: topBarCustomOrder, more: topBarMoreOrder)
         return pair.topBar.compactMap { FFTopBarCustomItem(rawValue: $0) }
-            .filter { autoFoldedRightIDs.contains($0.rawValue) }
+            .filter { $0 != .columns && $0 != .search && autoFoldedRightIDs.contains($0.rawValue) }
     }
 
     var body: some View {
@@ -130,27 +129,13 @@ struct FFSettingsQuickPopover: View {
                 Divider()
             }
 
-            if moreItems.isEmpty && (!isColumnSwitcherStashed || maxAllowedColumns < 2) {
+            if moreItems.isEmpty {
                 Text(FFMoreMenuAutoFoldedPolicy.presentation(autoFoldedCount: autoFoldedRightIDs.count).emptyText)
                     .font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    if isColumnSwitcherStashed && maxAllowedColumns >= 2 {
-                        FFMoreColumnSwitcherRow(
-                            isAutoFolded: false,
-                            effectiveColumns: effectiveColumns,
-                            maxAllowedColumns: maxAllowedColumns,
-                            onSelectColumns: onSelectColumns,
-                            onRestoreToTopBar: {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                                    isColumnSwitcherStashed = false
-                                }
-                            }
-                        )
-                        if !moreItems.isEmpty { Divider() }
-                    }
                     ForEach(Array(moreItems.enumerated()), id: \.element.rawValue) { index, item in
                         if index > 0 { Divider() }
                         VStack(alignment: .leading, spacing: 0) {
@@ -188,12 +173,6 @@ struct FFSettingsQuickPopover: View {
 
             Divider()
 
-            FFQuickAccentPalette()
-            Divider()
-            FFMoreSidebarHighlightRow()
-
-            Divider()
-
             Button {
                 if isEditingTopBar { onFinishEditMode() } else { onEnterEditMode() }
             } label: {
@@ -222,7 +201,7 @@ struct FFSettingsQuickPopover: View {
                 onOpenFullSettings()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "slider.horizontal.3")
+                    Image(systemName: "gearshape")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
                         .frame(width: 16)
@@ -268,7 +247,7 @@ struct FFSettingsQuickPopover: View {
     @ViewBuilder
     private var autoFoldedSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if autoFoldedRightIDs.contains("columns") && !isColumnSwitcherStashed && maxAllowedColumns >= 2 {
+            if autoFoldedRightIDs.contains("columns") && maxAllowedColumns >= 2 {
                 FFMoreColumnSwitcherRow(
                     isAutoFolded: true,
                     effectiveColumns: effectiveColumns,
@@ -278,14 +257,14 @@ struct FFSettingsQuickPopover: View {
                 )
             }
             if autoFoldedRightIDs.contains("search") {
-                autoFoldedRow(key: "search", symbol: "magnifyingglass", title: "全局搜索", trailing: "⌘⇧F") {
+                autoFoldedRow(key: "search", item: .search, symbol: "magnifyingglass", title: "全局搜索", trailing: "⌘⇧F") {
                     onDismissPopover?()
                     onSearch()
                 }
                 .accessibilityIdentifier("autoFolded.search")
             }
             ForEach(foldedCustomItems, id: \.rawValue) { item in
-                autoFoldedRow(key: item.rawValue, symbol: item.symbol, title: item.title,
+                autoFoldedRow(key: item.rawValue, item: item, symbol: item.symbol, title: item.title,
                               trailing: autoFoldedTrailing(for: item)) {
                     activateAutoFoldedItem(item)
                 }
@@ -294,14 +273,11 @@ struct FFSettingsQuickPopover: View {
         .animation(.easeOut(duration: 0.14), value: hoveredFoldedRowID)
     }
 
-    private func autoFoldedRow(key: String, symbol: String, title: String,
+    private func autoFoldedRow(key: String, item: FFTopBarCustomItem, symbol: String, title: String,
                                trailing: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
-                    .frame(width: 16)
+                rowIcon(for: item)
                 Text(title).font(.system(size: 12)).lineLimit(1)
                 Spacer(minLength: 4)
                 if let trailing {
@@ -320,6 +296,7 @@ struct FFSettingsQuickPopover: View {
 
     private func autoFoldedTrailing(for item: FFTopBarCustomItem) -> String? {
         switch item {
+        case .columns: return "\(effectiveColumns) 栏"
         case .overview: return "⌘⇧E"
         case .plugins: return nil
         case .search: return "⌘⇧F"
@@ -330,12 +307,12 @@ struct FFSettingsQuickPopover: View {
             case .system: return "跟随系统"
             }
         case .uiSizeLevel: return FFSizeLevel(rawValue: uiSizeLevel)?.title
-        case .confirmDelete: return confirmDeleteBinding.wrappedValue ? "开" : "关"
         }
     }
 
     private func activateAutoFoldedItem(_ item: FFTopBarCustomItem) {
         switch item {
+        case .columns: break
         case .overview: onOverview()
         case .plugins: onPlugins()
         case .search: onSearch()
@@ -344,9 +321,9 @@ struct FFSettingsQuickPopover: View {
             let all = FFSizeLevel.allCases
             if let current = FFSizeLevel(rawValue: uiSizeLevel),
                let idx = all.firstIndex(of: current) { FFSizePreference.current = all[(idx + 1) % all.count] }
-        case .confirmDelete: confirmDeleteBinding.wrappedValue.toggle()
         }
     }
+
     // MARK: - 编辑横幅
 
     private var editBanner: some View {
@@ -375,13 +352,18 @@ struct FFSettingsQuickPopover: View {
 
     // MARK: - 行（带悬停柔角 + 拉手图标）
 
+    @ViewBuilder
+    private func rowIcon(for item: FFTopBarCustomItem) -> some View {
+        Image(systemName: item.symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
+            .frame(width: 16)
+    }
+
     private func moreRow(for item: FFTopBarCustomItem) -> some View {
         let hovered = hoveredRowID == item.rawValue
         return HStack(spacing: 8) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
-                .frame(width: 16)
+            rowIcon(for: item)
 
             rowControl(for: item)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -412,6 +394,20 @@ struct FFSettingsQuickPopover: View {
     @ViewBuilder
     private func rowControl(for item: FFTopBarCustomItem) -> some View {
         switch item {
+        case .columns:
+            HStack(spacing: 8) {
+                Text(item.title).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                let visibleCounts = FFTopBarColumnSwitcherCapsule.options(for: maxAllowedColumns)
+                if visibleCounts.isEmpty {
+                    Text("窗宽仅容 1 栏")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    columnGraphicButtons(visibleCounts: visibleCounts)
+                }
+            }
+
         case .overview:
             Button { onOverview() } label: {
                 HStack(spacing: 6) {
@@ -453,25 +449,62 @@ struct FFSettingsQuickPopover: View {
                 Spacer(minLength: 4)
                 sizeLevelGraphicButtons
             }
-
-        case .confirmDelete:
-            HStack(spacing: 8) {
-                Text(item.title).font(.system(size: 12)).lineLimit(1)
-                Spacer(minLength: 4)
-                Toggle("", isOn: confirmDeleteBinding)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
-            }
-            .help("移动或删除文件前弹出确认提示")
         }
     }
 
-    // MARK: - 图形圆钮组（外观 / 字号）
+    // MARK: - 图形圆钮组（栏数 / 外观 / 字号）
+
+    private func columnGraphicButtons(visibleCounts: [Int]) -> some View {
+        HStack(spacing: 2) {
+            ForEach(visibleCounts, id: \.self) { count in
+                let isActive = count == effectiveColumns
+                let isOptionHovered = hoveredColumnOption == count
+                let symbol = count == 1 ? "rectangle" : (count == 2 ? "rectangle.split.2x1" : "rectangle.split.3x1")
+                Button {
+                    onSelectColumns(count)
+                } label: {
+                    Group {
+                        if count == 4 {
+                            HStack(spacing: 1) {
+                                ForEach(0..<4, id: \.self) { _ in
+                                    RoundedRectangle(cornerRadius: 0.8).stroke(lineWidth: 0.9).frame(width: 3, height: 10)
+                                }
+                            }
+                        } else { Image(systemName: symbol) }
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 22, height: 22)
+                    .background(
+                        isActive
+                            ? Circle().fill(Color(nsColor: accentStore.color).opacity(0.92))
+                            : Circle().fill(isOptionHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+                    .foregroundStyle(isActive
+                                     ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
+                                     : Color.primary)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hoveredColumnOption = count }
+                    else if hoveredColumnOption == count { hoveredColumnOption = nil }
+                }
+                .animation(.easeOut(duration: 0.14), value: hoveredColumnOption)
+                .help("\(count) 栏视图")
+            }
+        }
+        .padding(2)
+        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: effectiveColumns)
+        .accessibilityLabel("视图栏数")
+    }
 
     private var appearanceGraphicButtons: some View {
         HStack(spacing: 2) {
-            appearanceModeButton(systemName: "sun.max.fill", mode: .light, tooltip: "浅色模式")
-            appearanceModeButton(systemName: "moon.fill", mode: .dark, tooltip: "深色模式")
-            appearanceModeButton(systemName: "circle.lefthalf.filled", mode: .system, tooltip: "跟随系统外观")
+            appearanceModeButton(mode: .light, tooltip: "浅色模式")
+            appearanceModeButton(mode: .dark, tooltip: "深色模式")
+            appearanceModeButton(mode: .system, tooltip: "跟随系统外观")
         }
         .padding(2)
         .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
@@ -486,7 +519,6 @@ struct FFSettingsQuickPopover: View {
     }
 
     private func appearanceModeButton(
-        systemName: String,
         mode: AppearanceMode,
         tooltip: String
     ) -> some View {
@@ -496,18 +528,17 @@ struct FFSettingsQuickPopover: View {
             appearanceMode = mode
             ThemeManager.shared.applyMode(mode)
         } label: {
-            Image(systemName: systemName)
-                .font(.system(size: 11, weight: .semibold))
+            FFAppearanceModeGlyph(mode: mode, size: 11.5, isSelected: isActive)
                 .frame(width: 22, height: 22)
-                .background(
-                    isActive
-                        ? Circle().fill(Color(nsColor: accentStore.color).opacity(0.92))
-                        : Circle().fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
-                )
-                .foregroundStyle(isActive
-                                 ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
-                                 : Color.primary)
-                .contentShape(Circle())
+            .background(
+                isActive
+                    ? Circle().fill(Color(nsColor: accentStore.color).opacity(0.92))
+                    : Circle().fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .foregroundStyle(isActive
+                             ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
+                             : Color.primary)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -521,7 +552,6 @@ struct FFSettingsQuickPopover: View {
     private func sizeLevelButton(_ level: FFSizeLevel) -> some View {
         let isActive = uiSizeLevel == level.rawValue
         let isHovered = hoveredSizeLevel == level.rawValue
-        // 按钮内 "A" 字形字号：紧凑档 10pt，舒适档 11.5pt，大号档 13pt —— 视觉三档阶梯。
         let fontSize: CGFloat
         switch level {
         case .compact: fontSize = 10
@@ -571,12 +601,6 @@ struct FFSettingsQuickPopover: View {
     // MARK: - 动作
 
     private func moveTokenToMore(_ token: String, before target: String?) -> Bool {
-        if token == FFTopBarRightClusterView.columnSwitcherDragToken {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                isColumnSwitcherStashed = true
-            }
-            return true
-        }
         guard let item = FFTopBarCustomItem.fromDragToken(token) else { return false }
         let next = FFTopBarCustomItem.moveToMore(
             item.rawValue, before: target,
@@ -591,36 +615,5 @@ struct FFSettingsQuickPopover: View {
 
     static func readableIconColor(isDark: Bool) -> Color {
         isDark ? Color.white.opacity(0.65) : Color.primary.opacity(0.65)
-    }
-
-    private var confirmDeleteBinding: Binding<Bool> {
-        Binding(get: { !deleteConfirmDisabled }, set: { deleteConfirmDisabled = !$0 })
-    }
-}
-
-private struct FFQuickAccentPalette: View {
-    @Default(.accentHex) private var storedHex
-    private typealias Settings = FFSettingsCardSwiftUIView
-
-    var body: some View {
-        let selected = FFAccent.resolvedHex(forStoredHex: storedHex).lowercased()
-        VStack(alignment: .leading, spacing: 7) {
-            Text("强调色").font(.system(size: 12, weight: .medium))
-            HStack(spacing: 3) {
-                ForEach(Settings.accentSwatchIDs, id: \.self) { id in
-                    let hex = Settings.resolvedHex(forSwatchID: id)
-                    Button { FFAccent.set(hex: hex) } label: {
-                        Settings.swatchCircle(id: id, isSelected: hex.lowercased() == selected)
-                    }
-                    .buttonStyle(.plain)
-                    .help(Settings.swatchHelp(forSwatchID: id))
-                    .accessibilityLabel(Settings.swatchHelp(forSwatchID: id))
-                }
-                FFCircularColorPickerButton(selectedHex: selected,
-                    isCustomSelected: !Settings.accentSwatches.contains { $0.lowercased() == selected },
-                    diameter: 22, helpText: "自定义颜色…", onPickHex: { FFAccent.set(hex: $0) })
-            }
-        }
-        .padding(.horizontal, 4)
     }
 }

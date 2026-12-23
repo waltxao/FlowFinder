@@ -214,21 +214,20 @@ enum FFTopBarCoreItem: String, CaseIterable, Identifiable {
 
 // MARK: - 01 顶栏右侧与「更多 (⋯)」统一互斥自定义模型
 
-/// 顶栏右侧与「更多 (⋯)」面板共享的唯一可自定义项集合（与锚点 搜索 / 任务环 / 更多 分离）。
+/// 顶栏右侧与「更多 (⋯)」面板共享的唯一可自定义项集合（与锚点 任务环 / 更多 分离）。
 ///
 /// 硬规则：
 /// 1. 互斥单处存在：一项要么在 `topBarCustomOrder`，要么在 `topBarMoreOrder`，绝不两处重复；
 /// 2. 彻底解耦（选项 A）：仅收录全局工具与全局设置，不包含目录专属视图设置；
-/// 3. 方案 1 默认：顶栏常驻 `[overview, plugins]`，「更多」内 `[appearance, uiSizeLevel, confirmDelete]`
-///    （P2-3 起 `search` 亦归入「更多」候选项；旧 `columns` 默认项已随 B4-1 清理）。
+/// 3. 默认：顶栏常驻 `[columns, search, overview, plugins]`，「更多」内 `[appearance, uiSizeLevel]`。
 enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
+    case columns
     case overview
     case plugins
     /// P2-3：全局搜索（⌘⇧F）补入顶栏 / 「更多」可自定义列表与设置页清单。
     case search
     case appearance
     case uiSizeLevel
-    case confirmDelete
 
     var id: String { rawValue }
 
@@ -242,38 +241,38 @@ enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .columns: return "视图栏数"
         case .overview: return "全部卡片总览"
         case .plugins: return "插件中心"
         case .search: return "全局搜索"
         case .appearance: return "外观"
         case .uiSizeLevel: return "字号"
-        case .confirmDelete: return "删除前确认"
         }
     }
 
     var symbol: String {
         switch self {
+        case .columns: return "rectangle.split.2x1"
         case .overview: return "macwindow.on.rectangle"
         case .plugins: return "square.3.layers.3d"
         case .search: return "magnifyingglass"
         case .appearance: return "circle.lefthalf.filled"
         case .uiSizeLevel: return "textformat.size"
-        case .confirmDelete: return "shield.lefthalf.filled"
         }
     }
 
-    /// 方案 1 出厂默认顶栏常驻项（任务环 / 更多为固定锚点，不在此表）。
+    /// 出厂默认顶栏常驻项（任务环 / 更多为固定锚点，不在此表）。
     static let defaultTopBarOrder: [String] = [
+        Self.columns.rawValue,
         Self.search.rawValue,
         Self.overview.rawValue,
         Self.plugins.rawValue,
     ]
 
-    /// 方案 1 + 选项 A 出厂默认「更多」面板项。
+    /// 出厂默认「更多」面板项。
     static let defaultMoreOrder: [String] = [
         Self.appearance.rawValue,
         Self.uiSizeLevel.rawValue,
-        Self.confirmDelete.rawValue,
     ]
 
     /// 规范化两个列表：去重、过滤非法值、保证严格互斥且全集无遗漏。

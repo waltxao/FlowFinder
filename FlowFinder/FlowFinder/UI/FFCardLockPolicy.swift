@@ -30,11 +30,17 @@ enum FFCardLockAction: Equatable {
 }
 
 enum FFCardLockPolicy {
-    /// 单图钉语义：无论窗口/长廊有多少张卡，最多只有 1 个固定钉位。
-    static let maxPinnedCount: Int = 1
+    static let maxPinnedCount = 3
+    static let holdDuration: TimeInterval = 0.85
+    static let releaseDistance: CGFloat = 96
 
-    /// 兼容旧调用：固定返回单钉上限。
-    static func maxLocks(visibleCount: Int) -> Int { maxPinnedCount }
+    static func canRelease(held: TimeInterval, distance: CGFloat) -> Bool {
+        held >= holdDuration && distance >= releaseDistance
+    }
+
+    static func maxLocks(visibleCount: Int) -> Int {
+        min(maxPinnedCount, max(0, visibleCount - 1))
+    }
 
     /// 判定某张卡此刻该给出哪个锁定动作。
     ///
@@ -43,11 +49,10 @@ enum FFCardLockPolicy {
     ///   - lockedCount: 当前锁卡数。
     ///   - visibleCount: 当前可见栏数。
     static func action(index: Int, lockedCount: Int, visibleCount: Int) -> FFCardLockAction {
-        _ = visibleCount
-        guard index >= 0 else { return .none }
+        guard index >= 0, visibleCount > 1 else { return .none }
         if index < lockedCount { return .unlock }
-        if lockedCount < maxPinnedCount { return .lockToLeft }
-        return .toggleReplace
+        if lockedCount < maxLocks(visibleCount: visibleCount) { return .lockToLeft }
+        return lockedCount == 1 ? .toggleReplace : .replaceLockedSlot
     }
 
     /// 视口外未锁卡的循环左旋（计划 §N03 第 3 条）。
@@ -68,12 +73,11 @@ enum FFCardLockPolicy {
 
     /// 锁定：把目标卡移到锁区末尾并让锁卡数 +1。返回新的锁卡数。
     static func applyLock<T>(_ cards: inout [T], index: Int, lockedCount: Int, visibleCount: Int) -> Int {
-        _ = visibleCount
-        guard lockedCount < maxPinnedCount, cards.indices.contains(index), index >= lockedCount else {
+        guard lockedCount < maxLocks(visibleCount: visibleCount), cards.indices.contains(index), index >= lockedCount else {
             return lockedCount
         }
         let card = cards.remove(at: index)
-        cards.insert(card, at: lockedCount)
+        cards.insert(card, at: 0)
         return lockedCount + 1
     }
 
@@ -88,12 +92,14 @@ enum FFCardLockPolicy {
 
     /// 替换某个锁位（双栏满锁替换 1 号、三栏双锁替换 1/2 号）。
     ///
-    /// 用「与目标锁位交换」实现：被换下来的锁卡落到原来那张未锁卡的位置，
-    /// 卡片总数与锁卡数都不变，也不会把别的锁卡挤走。
+    /// 新锁卡置首，原锁卡回到自由区首位，其他锁卡相对顺序不变。
     static func applyReplace<T>(_ cards: inout [T], slot: Int, index: Int, lockedCount: Int) {
-        _ = slot
-        guard lockedCount >= 1, cards.indices.contains(index), index != 0 else { return }
-        cards.swapAt(0, index)
+        guard (0..<lockedCount).contains(slot), index >= lockedCount,
+              cards.indices.contains(index) else { return }
+        let incoming = cards.remove(at: index)
+        let outgoing = cards.remove(at: slot)
+        cards.insert(incoming, at: 0)
+        cards.insert(outgoing, at: lockedCount)
     }
 
     /// N04 Stage 5：⌥⇧←/→ 键盘重排的落点判定。
@@ -114,7 +120,6 @@ enum FFCardLockPolicy {
     /// 数组不需要动：锁区长度缩短后，原本第 2 号锁位的卡自然落在「未锁区首部」，
     /// 正是计划要求的语义（三栏双锁降双栏 → 保留 1 号锁，2 号回未锁区首部）。
     static func clampLockedCount(_ lockedCount: Int, visibleCount: Int) -> Int {
-        _ = visibleCount
-        return max(0, min(lockedCount, maxPinnedCount))
+        return max(0, min(lockedCount, maxLocks(visibleCount: visibleCount)))
     }
 }

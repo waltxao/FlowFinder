@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FlowFinder（流方达）· 原生 macOS 卡片式文件工作台</title>
-  <meta name="description" content="FlowFinder（流方达）是一款原生 macOS 文件管理器，采用 Swift / AppKit 与 Rust Core 构建。当前为 V0.8.1-Alpha3 技术预览，GPL-3.0 开源，插件系统 SDK v1 已公开。" />
+  <meta name="description" content="FlowFinder（流方达）是一款原生 macOS 文件管理器，采用 Swift / AppKit 与 Rust Core 构建。当前为 V0.8.1-Alpha4 技术预览，GPL-3.0 开源，插件系统 SDK v1 已公开。" />
   <link rel="icon" type="image/png" href="images/app-icon.png" />
   <style>
     :root {
@@ -883,7 +883,7 @@
         <span>FlowFinder<span class="brand-sub">流方达</span></span>
       </a>
       <nav class="nav-links" aria-label="主导航">
-        <a href="#showcase">真机预览</a>
+        <a href="#showcase">操作预览</a>
         <a href="#features">核心设计</a>
         <a href="#plugins">插件 SDK v1</a>
         <a href="#download">下载与安装</a>
@@ -894,7 +894,7 @@
           <span id="theme-icon">◐</span>
           <span id="theme-label">深浅色</span>
         </button>
-        <a class="nav-cta" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">V0.8.1-Alpha3</a>
+        <a class="nav-cta" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha4" target="_blank" rel="noreferrer">V0.8.1-Alpha4</a>
       </div>
     </header>
   </div>
@@ -902,13 +902,13 @@
   <main class="container">
     <div class="alpha-banner" role="alert">
       <div class="alpha-left">
-        <span class="alpha-pill">V0.8.1-Alpha3 技术预览</span>
+        <span class="alpha-pill">V0.8.1-Alpha4 技术预览</span>
         <div>
           <strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件操作。</strong>
           测试前请做好备份；本版本已切换为 GPL-3.0 开源协议，并率先公开插件系统 SDK v1。
         </div>
       </div>
-      <a class="alpha-link" href="#download">首次打开提示处理 →</a>
+      <a class="alpha-link" href="#download">下载与校验 →</a>
     </div>
 
     <section class="hero" id="showcase">
@@ -918,11 +918,11 @@
       </div>
       <h1>克制、快速的<br /><span class="gradient-text">卡片式文件工作台</span></h1>
       <p class="hero-sub">
-        锁住左边的参考目录，在右边切换文件夹。拖动卡头或顶部标签，就能调整顺序，也能把一张卡拖到新窗口。
+        按 ⌘ ⇧ E 打开总览，把常用目录和工具存成一组。下次可以整组打开，也可以只拖出一张，接着上次的工作。
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">
-          下载 V0.8.1-Alpha3 预览版
+        <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha4" target="_blank" rel="noreferrer">
+          下载 V0.8.1-Alpha4 预览版
         </a>
         <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">
           插件适配指南 (SDK v1) →
@@ -942,30 +942,43 @@
       <!-- Interactive Real-Device Screenshot Showcase -->
       <div class="showcase-wrap">
         <div class="showcase-controls">
-          <div class="segmented" role="tablist" aria-label="切换真机功能视图">
-            <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-scene="hero">双栏卡片工作台</button>
-            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-scene="preview">内联预览与编辑</button>
-            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-scene="plugin">插件中心 · SDK v1</button>
+          <div class="segmented" role="tablist" aria-label="切换操作功能视图">
+            <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-scene="hero">常用卡组</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-scene="preview">取出单张卡片</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-scene="plugin">锁定参考卡</button>
           </div>
-          <div class="segmented" role="group" aria-label="切换截图深浅色外观">
+          <div class="segmented" role="group" aria-label="切换示意图深浅色外观">
             <button class="seg-btn active" type="button" data-shot-mode="light">☀ 浅色外观</button>
             <button class="seg-btn" type="button" data-shot-mode="dark">☾ 深色外观</button>
           </div>
         </div>
 
         <div class="stage-frame">
-          <div class="stage-viewport" id="stage-viewport" title="点击放大查看高清真机截图">
-            <img id="stage-img" src="images/hero-light.png?v=26122207" alt="FlowFinder V0.8.1-Alpha3 双栏卡片工作台真机截图" loading="eager" />
+          <div class="stage-viewport" id="stage-viewport" title="点击放大查看高清操作示意图">
+            <img id="stage-img" src="images/alpha4-group-light.png?v=26122329" alt="FlowFinder 常用卡组操作示意" loading="eager" />
             <span class="zoom-hint">⤢ 点击放大查看高清原图</span>
           </div>
           <div class="stage-caption">
             <div>
-              <strong id="stage-title">双栏卡片工作台 · 液态玻璃舞台</strong>
-              <span id="stage-desc"> — 完整前景卡并排呈现，顶部药丸轨联动切换，底部悬浮底坞随时展示状态与快捷入口。</span>
+              <strong id="stage-title">保存一组常用卡片</strong>
+              <span id="stage-desc"> — 在总览中选好常用目录和工具，点「保存为卡组」。</span>
             </div>
-            <span class="stage-tag" id="stage-badge">实机运行截图 · 沙盒测试目录</span>
+            <span class="stage-tag" id="stage-badge">Alpha4 操作示意 · 示例数据</span>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section id="overview">
+      <div class="section-head">
+        <div class="section-kicker">Alpha4 · 26122329</div>
+        <h2>一组卡片，两种打开方式</h2>
+        <p>点开常用卡组，整组在新窗口打开、追加或替换当前工作区。只需要其中一张时，向上拖出即可，收藏仍在原位。</p>
+      </div>
+      <img src="images/alpha4-overview.png" width="1244" height="252" style="display:block;width:100%;height:auto;border-radius:18px" alt="常用卡组中目录和工具卡共用统一的缩略图布局，使用示例数据渲染" />
+      <div class="section-head" style="margin-top:24px">
+        <p>从卡组向下拖出只移除收藏。工作区卡片则在总览中上拖锁定、下拖关闭。窗口够宽可开四栏，单栏不锁定。</p>
+        <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/blob/V0.8.1-Alpha4/CHANGELOG.md">查看完整更新日志 →</a>
       </div>
     </section>
 
@@ -982,7 +995,7 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="16" rx="2.5"/><path d="M18 6h1.5A1.5 1.5 0 0 1 21 7.5v9A1.5 1.5 0 0 1 19.5 18H18"/></svg>
           </div>
           <h3>侧边薄纸叠边轨道</h3>
-          <p>按窗宽自动呈现 1 / 2 / 3 张完整前景卡，多余卡片退至左右两侧化为磨砂薄纸叠边，绝不露残卡、不抢视线。</p>
+          <p>按窗宽自动呈现 1 至 4 张完整前景卡，多余卡片退至左右两侧化为磨砂薄纸叠边，绝不露残卡、不抢视线。</p>
         </article>
 
         <article class="bento-card">
@@ -1029,24 +1042,24 @@
       <!-- Quick visual comparison thumbnails -->
       <div class="gallery-strip">
         <div class="thumb-card" data-open-lightbox="hero">
-          <img class="sync-shot" data-scene-img="hero" src="images/hero-light.png?v=26122207" alt="双栏卡片工作台" loading="lazy" />
+          <img class="sync-shot" data-scene-img="hero" src="images/alpha4-group-light.png?v=26122329" alt="常用卡组" loading="lazy" />
           <div class="thumb-meta">
-            <h4>双栏卡片工作台</h4>
-            <p>非相邻并排、通高磨砂侧栏与顶部药丸轨道</p>
+            <h4>常用卡组</h4>
+            <p>选中常用目录和工具，一起保存</p>
           </div>
         </div>
         <div class="thumb-card" data-open-lightbox="preview">
-          <img class="sync-shot" data-scene-img="preview" src="images/preview-card-dark.png?v=26122207" alt="内联预览与文本编辑" loading="lazy" />
+          <img class="sync-shot" data-scene-img="preview" src="images/alpha4-add-dark.png?v=26122329" alt="取出单张卡片" loading="lazy" />
           <div class="thumb-meta">
-            <h4>内联预览与编辑卡</h4>
-            <p>来源卡右侧无缝展开，支持文本实时编辑与保存</p>
+            <h4>取出单张卡片</h4>
+            <p>上拖加入工作区，保留收藏</p>
           </div>
         </div>
         <div class="thumb-card" data-open-lightbox="plugin">
-          <img class="sync-shot" data-scene-img="plugin" src="images/plugin-center-dark.png?v=26122207" alt="插件中心与扩展管理" loading="lazy" />
+          <img class="sync-shot" data-scene-img="plugin" src="images/alpha4-lock-dark.png?v=26122329" alt="锁定参考卡" loading="lazy" />
           <div class="thumb-meta">
-            <h4>插件中心与沙盒扫描</h4>
-            <p>内置插件零重启开关 + 第三方扩展目录管理</p>
+            <h4>锁定参考卡</h4>
+            <p>多栏时上拖至边缘锁定</p>
           </div>
         </div>
       </div>
@@ -1151,21 +1164,21 @@
     <section id="download">
       <div class="download-shell">
         <div>
-          <div class="section-kicker" style="margin-bottom:6px">Pre-release · V0.8.1-Alpha3</div>
-          <h3>下载 V0.8.1-Alpha3 技术预览</h3>
+          <div class="section-kicker" style="margin-bottom:6px">Pre-release · V0.8.1-Alpha4</div>
+          <h3>下载 V0.8.1-Alpha4 技术预览</h3>
           <p>
             适用于 macOS 26.0 及以上版本，提供 Apple Silicon 原生 <code>.dmg</code> 镜像、<code>.zip</code> 压缩包与 <code>.sha256</code> 校验文件。
           </p>
           <div class="download-warn">
-            <strong>⚠ 重要提示：</strong>当前为早期技术预览版，<strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件</strong>。本版本尚未进行苹果官方 Developer ID 公证，首次打开如提示「无法验证开发者」，请执行右侧终端命令解除隔离属性。
+            <strong>⚠ 重要提示：</strong>当前为早期技术预览版，<strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件</strong>。本版本尚未进行苹果官方 Developer ID 公证，请先校验安装包。如遇系统警告，请阅读 <a href="https://support.apple.com/zh-cn/102445">Apple 安全打开说明</a>。
           </div>
           <div class="artifact-pills">
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha3.dmg</span>
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha3.zip</span>
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha3.sha256</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha4.dmg</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha4.zip</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha4.sha256</span>
           </div>
           <div class="hero-actions" style="justify-content:flex-start;margin-top:0">
-            <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">
+            <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha4" target="_blank" rel="noreferrer">
               前往 GitHub Releases 下载
             </a>
             <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/issues" target="_blank" rel="noreferrer">
@@ -1177,13 +1190,16 @@
         <div class="code-window">
           <div class="code-bar">
             <div class="code-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-            <span class="code-filename">macOS 首次打开解除隔离</span>
-            <button class="copy-btn" type="button" data-copy="unblock-cmd">复制</button>
+            <span class="code-filename">校验安装包 · SHA-256</span>
+            <button class="copy-btn" type="button" data-copy="checksum-cmd">复制</button>
           </div>
           <div class="code-body">
-            <pre id="unblock-cmd"><span class="tok-c"># 1. 将 FlowFinder.app 拖入「应用程序」</span>
-<span class="tok-c"># 2. 如提示「无法验证开发者」，执行以下命令：</span>
-xattr -cr /Applications/FlowFinder.app</pre>
+            <pre id="checksum-cmd"><span class="tok-c"># 在下载目录执行，核对结果与 .sha256 文件</span>
+for ext in dmg zip; do
+  if [ -f "FlowFinder-0.8.1-Alpha4.$ext" ]; then
+    grep -F ".$ext" FlowFinder-0.8.1-Alpha4.sha256 | shasum -a 256 -c -
+  fi
+done</pre>
           </div>
         </div>
       </div>
@@ -1192,10 +1208,10 @@ xattr -cr /Applications/FlowFinder.app</pre>
 
   <footer>
     <div class="container footer-inner">
-      <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha3 技术预览（可能存在大量 bug）</div>
+      <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha4 技术预览（可能存在大量 bug）</div>
       <div class="footer-links">
         <a href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">插件适配指南</a>
-        <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha3" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha4" target="_blank" rel="noreferrer">Releases</a>
         <a href="https://github.com/waltxao/FlowFinder/blob/main/LICENSE" target="_blank" rel="noreferrer">GPL-3.0</a>
         <a href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">GitHub</a>
       </div>
@@ -1203,7 +1219,7 @@ xattr -cr /Applications/FlowFinder.app</pre>
   </footer>
 
   <!-- Fullscreen Lightbox -->
-  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="真机截图高清预览">
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="操作示意图高清预览">
     <div class="lightbox-inner">
       <img id="lightbox-img" src="" alt="" />
       <div class="lightbox-bar">
@@ -1217,23 +1233,25 @@ xattr -cr /Applications/FlowFinder.app</pre>
     (function () {
       var scenes = {
         hero: {
-          title: '双栏卡片工作台 · 液态玻璃舞台',
-          desc: ' — 完整前景卡并排呈现，顶部药丸轨联动切换，底部悬浮底坞随时展示状态与快捷入口。',
-          badge: '实机运行截图 · 沙盒测试目录',
-          light: 'images/hero-light.png?v=26122207',
-          dark: 'images/hero-dark.png?v=26122207'
+          title: '保存一组常用卡片',
+          desc: ' — 在总览中选好常用目录和工具，点「保存为卡组」。',
+          badge: 'Alpha4 操作示意 · 示例数据',
+          light: 'images/alpha4-group-light.png?v=26122329',
+          dark: 'images/alpha4-group-dark.png?v=26122329'
         },
         preview: {
-          title: '内联预览与文本编辑卡',
-          desc: ' — 双击文件在来源卡右侧平滑展开独立预览/编辑卡，支持代码与文本实时修改保存。',
-          badge: '实机运行截图 · 沙盒测试目录',
-          dark: 'images/preview-card-dark.png?v=26122207'
+          title: '取出单张卡片',
+          desc: ' — 从卡组向上拖出一张，加入当前工作区并保留收藏。',
+          badge: 'Alpha4 操作示意 · 示例数据',
+          light: 'images/alpha4-add-light.png?v=26122329',
+          dark: 'images/alpha4-add-dark.png?v=26122329'
         },
         plugin: {
-          title: '插件中心 · Plugin SDK v1',
-          desc: ' — 5 个官方内置插件零重启启停，并支持扫描本地第三方扩展目录与隔离坏插件。',
-          badge: '实机运行截图 · 插件中心',
-          dark: 'images/plugin-center-dark.png?v=26122207'
+          title: '锁定参考卡',
+          desc: ' — 在总览中将参考卡拖到上沿，锁在最左，右边自由切换。',
+          badge: 'Alpha4 操作示意 · 示例数据',
+          light: 'images/alpha4-lock-light.png?v=26122329',
+          dark: 'images/alpha4-lock-dark.png?v=26122329'
         }
       };
 

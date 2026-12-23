@@ -200,11 +200,11 @@ extension MainWindowController: PaneTabStripDelegate {
                                         isVisibleCard: isPillVisibleCard(tab: tab, slot: slot, index: index),
                                         canClose: canClose,
                                         icon: Self.pillIcon(for: tab),
-                                        lockedSlotCount: cardDeck.userPinnedCount,
+                                        lockedSlotCount: activeLockCount,
                                         // N04：只有真目录卡能接收文件；工具卡拖入显示禁入光标。
                                         acceptsFileDrop: tab.content.isFiles && !tab.state.path.isEmpty,
                                         // 02-A：全轨仅剩一张卡可弹退出确认，允许悬停关闭/解锁。
-                                        canLock: totalLiveCardCount > 1,
+                                        canLock: lockableColumnCount > 1,
                                         subtitle: Self.pillSubtitle(for: tab)))
             }
         } else {
@@ -223,9 +223,9 @@ extension MainWindowController: PaneTabStripDelegate {
                                             isVisibleCard: isPillVisibleCard(tab: tab, slot: slot, index: index),
                                             canClose: canClose,
                                             icon: Self.pillIcon(for: tab),
-                                            lockedSlotCount: cardDeck.userPinnedCount,
+                                            lockedSlotCount: activeLockCount,
                                             acceptsFileDrop: tab.content.isFiles && !tab.state.path.isEmpty,
-                                            canLock: totalLiveCardCount > 1,
+                                            canLock: lockableColumnCount > 1,
                                             subtitle: Self.pillSubtitle(for: tab)))
                 }
             }
@@ -309,12 +309,20 @@ extension MainWindowController: PaneTabStripDelegate {
 
     // MARK: - v0.8.1 Task 3.2 · 药丸右键三项
 
+    var lockableColumnCount: Int {
+        isSinglePaneMode ? 1 : min(4, cardDeck.cards.count, cardDeck.metrics.visibleCount + cardDeck.metrics.lockedCount)
+    }
+
+    var activeLockCount: Int {
+        FFCardLockPolicy.clampLockedCount(cardDeck.userPinnedCount, visibleCount: lockableColumnCount)
+    }
+
     func toggleCardLock(_ cardID: UUID) {
         guard let index = cardTrackIndex(cardID) else { return }
         // 图 A：锁位上限由**真实可见栏数**决定，绝不写死。写死 1 会让「双卡窗口里
         // 锁第二张」永远走成替换，用户点锁定看起来没反应。
-        let visibleCount = max(1, cardDeck.metrics.visibleCount)
-        let lockedCount = min(FFCardLockPolicy.maxPinnedCount, cardDeck.userPinnedCount)
+        let visibleCount = lockableColumnCount
+        let lockedCount = activeLockCount
         let action = FFCardLockPolicy.action(index: index, lockedCount: lockedCount, visibleCount: visibleCount)
         // N03：锁位从「只能锁 0 号位」泛化为「左侧连续锁区」，四态由纯逻辑
         // FFCardLockPolicy 裁定，这里只负责把裁定结果落到卡片数组与 pinnedCount 上。
@@ -367,10 +375,10 @@ extension MainWindowController: PaneTabStripDelegate {
     /// N03：三栏双锁时「替换 N 号锁位」二级菜单的落点（slot 从 0 起）。
     func replaceLockedSlot(_ slot: Int, with cardID: UUID) {
         guard let index = cardTrackIndex(cardID) else { return }
-        let lockedCount = min(FFCardLockPolicy.maxPinnedCount, cardDeck.userPinnedCount)
-        guard lockedCount == 1, index >= lockedCount else { return }
+        let lockedCount = activeLockCount
+        guard (0..<lockedCount).contains(slot), index >= lockedCount else { return }
         var order = cardDeck.cards
-        FFCardLockPolicy.applyReplace(&order, slot: 0, index: index, lockedCount: lockedCount)
+        FFCardLockPolicy.applyReplace(&order, slot: slot, index: index, lockedCount: lockedCount)
         applyDeckCardOrder(order, focusedID: cardID)
         relayoutCardDeck()
         refreshPillRail()
@@ -389,7 +397,7 @@ extension MainWindowController: PaneTabStripDelegate {
 
     func reorderPill(_ id: String, to target: Int) {
         guard let uuid = UUID(uuidString: id), let from = cardTrackIndex(uuid) else { return }
-        guard target != from else { return }
+        guard target != from, from >= activeLockCount, target >= activeLockCount else { return }
         let clamped = min(max(target, 0), max(0, cardDeck.cards.count - 1))
         cardDeck.moveCard(from: from, to: clamped)
         // 把舞台的新顺序固化成 override，否则下一次 syncDeckCards 会按标签序抹回去。
@@ -427,7 +435,7 @@ extension MainWindowController: PaneTabStripDelegate {
         // N03：锁区从「仅 0 号位」泛化为「前 userPinnedCount 张连续锁卡」。
         guard cardDeck.userPinnedCount > 0,
               let track = cardTrackIndex(cardID) else { return false }
-        return track < cardDeck.userPinnedCount
+        return track < activeLockCount
     }
 
     /// 单一焦点真源（H02 / 2026-12-01）：卡内容、卡头、顶栏药丸、态1 小药丸、Tab 切换
@@ -903,6 +911,7 @@ extension MainWindowController: PaneTabStripDelegate {
     }
 
     /// 拖出窗缘 >36pt：把该卡拆成独立单栏窗口，继承当前窗口的侧栏可见性与尺寸。
+    /// 若拖出的是原窗口最后一张卡片，新窗口展示后立刻关闭原窗口。
     func handleCardTearOff(_ id: UUID, at screenPoint: NSPoint) {
         guard let located = locateCardSlot(id), tabsStore(slot: located.slot) != nil else { return }
         guard let session = takeTabOut(slot: located.slot, index: located.index) else { return }
@@ -911,8 +920,35 @@ extension MainWindowController: PaneTabStripDelegate {
                                                             settings: settings,
                                                             at: screenPoint)
         controller.showWindow(nil)
+        if totalLiveCardCount <= 0 {
+            window?.orderOut(nil)
+            window?.close()
+            FFDebug.log("[CARDDECK] 末卡拆窗后立刻关闭原窗口 title=\(session.title)")
+        } else {
+            relayoutCardDeck()
+            FFDebug.log("[CARDDECK] 卡片拆窗 title=\(session.title)")
+        }
+    }
+
+    /// 单卡窗口拖出松手时整体移位（夹紧在可见屏幕范围内），不新建第二个窗口。
+    func repositionSingleCardWindow(to screenPoint: NSPoint) {
+        guard let window else { return }
+        var frame = window.frame
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(screenPoint) })
+            ?? window.screen
+            ?? NSScreen.main
+        var origin = NSPoint(x: screenPoint.x - frame.width * 0.5,
+                             y: screenPoint.y - frame.height + 24)
+        if let visible = screen?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - frame.width))
+            origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - frame.height))
+        }
+        frame.origin = origin
+        window.setFrame(frame, display: true)
+        window.makeKeyAndOrderFront(nil)
         relayoutCardDeck()
-        FFDebug.log("[CARDDECK] 卡片拆窗 title=\(session.title)")
+        refreshPillRail()
+        FFDebug.log("[CARDDECK] 单卡窗口整体移位 origin=\(origin)")
     }
 
     /// N04 Stage 5：⌥⇧←/→ 键盘重排（受锁区约束）。
@@ -968,7 +1004,8 @@ extension MainWindowController: PaneTabStripDelegate {
         // 这里补一次幂等同步 —— 否则「改过 isSinglePaneMode 却漏调 applyPaneMode」的
         // 路径会让舞台继续按多栏排，单卡又缩回半宽。
         cardDeck.isSinglePaneMode = isSinglePaneMode
-        cardDeck.targetColumns = isSinglePaneMode ? 1 : min(3, max(1, targetColumns))
+        if targetColumns == 4 && !isSinglePaneMode { ensureFourthPaneContainer() }
+        cardDeck.targetColumns = isSinglePaneMode ? 1 : min(4, max(1, targetColumns))
         syncDeckCards()
         applyWindowLayoutGeometry()
         let size = currentWindowLayoutOutput().stageFrame.size

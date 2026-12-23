@@ -367,6 +367,11 @@ final class FFCardDeckStageController {
     private var trackStartOverride: Int?
     // 用身份保存每个自由栏，不能用连续范围或排序后的轨道下标代替。
     private var columnIDs: [UUID] = []
+
+    func restoreOverviewColumns(_ ids: [UUID]) {
+        columnIDs = ids.filter { id in cards.contains { $0.id == id } }
+        trackStartOverride = nil
+    }
     private var lastFreeColumn = 0
 
     private func independentSlots(capacity: Int, locked: Int, allowed: [Int]) -> [Int]? {
@@ -501,6 +506,7 @@ final class FFCardDeckStageController {
     private weak var headerDragCardView: FFWorkspaceCardView?
     private var headerDragStartWindowPoint: NSPoint = .zero
     private var headerDragLinkedStarted = false
+    private var headerPressedAt: TimeInterval = 0
     /// 卡片被拖出窗缘 >36pt：回传（卡片 id, 屏幕坐标）。
     var onTearOffCard: ((UUID, NSPoint) -> Void)?
     /// 卡片窗内换位完成：回传（卡片 id, 新索引）。
@@ -696,7 +702,11 @@ final class FFCardDeckStageController {
                                             sidebarVisible: sidebarVisible,
                                             preferredCardW: preferredCardWidth,
                                             totalCards: cards.count,
-                                            userPinnedCount: userPinnedCount,
+                                            userPinnedCount: FFCardLockPolicy.clampLockedCount(userPinnedCount,
+                                                visibleCount: min(targetColumns ?? 4,
+                                                    FFDeckLayoutMath.clampedForegroundCapacity(
+                                                        FFDeckLayoutMath.foregroundCapacity(stageWidth: size.width, totalCards: cards.count),
+                                                        stageWidth: size.width))),
                                             singlePane: isSinglePaneMode)
         if let allowed = renderableTrackIndices {
             let capacity = fittedCapacity(for: base, stageWidth: size.width)
@@ -866,7 +876,7 @@ final class FFCardDeckStageController {
         }
         // 三卡门槛：每卡至少吃满卡头中档（450）+ 两条 10pt 中缝 = 1370pt。
         // 低于它宁可只给两栏 —— 三张卡同时落进窄档卡头比少一张更难用。
-        if cap >= 3, stageWidth < FFDeckLayoutMath.threeColumnMinAvailableWidth { cap = 2 }
+        if cap + locked >= 3, stageWidth < FFDeckLayoutMath.threeColumnMinAvailableWidth { cap = max(1, 2 - locked) }
         return cap
     }
 
@@ -1723,7 +1733,17 @@ final class FFCardDeckStageController {
     // MARK: - 卡片头拖拽（直接进入阶段 B）与离轨底卡调度
 
     private func beginHeaderDrag(cardView: FFWorkspaceCardView, windowPoint: NSPoint) {
-        guard let index = slotTrackIndex(for: cardView), cards.indices.contains(index) else { return }
+        guard let index = lockedCards.firstIndex(where: { $0 === cardView }) ?? slotTrackIndex(for: cardView),
+              cards.indices.contains(index) else { return }
+        headerPressedAt = ProcessInfo.processInfo.systemUptime
+        if index < metrics.lockedCount {
+            let token = headerPressedAt
+            DispatchQueue.main.asyncAfter(deadline: .now() + FFCardLockPolicy.holdDuration) { [weak self] in
+                guard let self, self.headerPressedAt == token, NSEvent.pressedMouseButtons & 1 != 0,
+                      let window = self.stageView.window else { return }
+                self.updateHeaderDrag(windowPoint: window.convertPoint(fromScreen: NSEvent.mouseLocation))
+            }
+        }
         headerDragCardID = cards[index].id
         headerDragCardView = cardView
         headerDragStartWindowPoint = windowPoint
@@ -1737,11 +1757,15 @@ final class FFCardDeckStageController {
         let screenPoint = stageView.window?.convertPoint(toScreen: windowPoint) ?? windowPoint
         if !headerDragLinkedStarted {
             guard (dx * dx + dy * dy).squareRoot() >= FFMotionTokens.dragLiftThresholdPt else { return }
-            guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
+            guard var index = cards.firstIndex(where: { $0.id == id }) else { return }
             if index < metrics.lockedCount {
+                guard FFCardLockPolicy.canRelease(held: ProcessInfo.processInfo.systemUptime - headerPressedAt,
+                                                  distance: hypot(dx, dy)),
+                      let host = stageView.window?.windowController as? MainWindowController else { return }
+                host.toggleCardLock(id)
+                guard let updated = cards.firstIndex(where: { $0.id == id }), updated >= metrics.lockedCount else { return }
+                index = updated
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                headerDragCardID = nil; headerDragCardView = nil
-                return
             }
             MainActor.assumeIsolated {
                 _ = FFLinkedCardDragCoordinator.shared.begin(

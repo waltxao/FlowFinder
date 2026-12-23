@@ -94,17 +94,21 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
     private var labelColor: Color { Color(nsColor: .labelColor) }
     private var secondaryColor: Color { Color(nsColor: .secondaryLabelColor) }
 
+    /// 实测 ScrollView 内部内容自然高度（避免 ScrollView 在 NSPanel 中塌缩而不随结果撑开）。
+    @State private var scrollContentHeight: CGFloat = 44
+    /// 底部升格区 + 分隔线 + 卡片上下内边距的固定高度。
+    private static let chromeFooterHeight: CGFloat = 54
+
+    private var resolvedScrollHeight: CGFloat {
+        min(Self.maxCardHeight - Self.chromeFooterHeight, max(36, scrollContentHeight))
+    }
+
     var body: some View {
         // P0-4（Plan 09 · M1）：三层结构 —— 透明阴影画布 → 玻璃圆角卡 → 可滚动内容。
-        //
-        // 旧实现把 `.shadow(radius: 18)` 直接挂在「铺满 NSPanel 的卡片」上：panel 是
-        // 等宽 360pt 且不透明，投影一溢出就被窗口边界裁成四条黑边（真机读作「黑色方框」）。
-        // 现在外层 `.padding(shadowCanvas)` 留出纯透明画布，阴影落在画布上、不被窗口切；
-        // 卡片本体仍是清透液态玻璃 16pt 圆角。
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if model.query.isEmpty {
+                    if model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         hintRow
                     } else if !model.hasHits {
                         emptyRow
@@ -120,11 +124,17 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { updateMeasuredContentHeight(proxy.size.height) }
+                            .onChange(of: proxy.size.height) { _, newValue in
+                                updateMeasuredContentHeight(newValue)
+                            }
+                    }
+                )
             }
-            // 内容超过 maxCardHeight 时走上面的 ScrollView，绝不被窗口高度切掉
-            // （旧实现 panel 高度停在 120pt，第二组结果整块看不见）。
-            .frame(maxHeight: Self.maxCardHeight)
-            // 滚动条交给系统 overlay 样式，不额外画粗条。
+            .frame(height: resolvedScrollHeight)
             .scrollIndicators(.never)
             Divider().opacity(0.5)
             promoteRow
@@ -136,23 +146,18 @@ struct FFTopBarSearchDropdownSwiftUIView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
         )
-        // Plan 10B-Fix · T2：L3 悬浮浮层（与底坞、气泡菜单同一档海拔）。
-        // 旧值 radius 18 / y 8 是全仓最大的一层手写影，浅色下读作「一圈灰雾压在白卡上」。
         .ffElevationShadow(.floating, isDark: colorScheme == .dark)
-        // P0-4：把卡片内容高度回传给控制器（异步，只报不含画布的内容高度）。
-        // 用 GeometryReader 的后置 overlay 形式而不是改布局：卡片量出来多高就报多高，
-        // 不参与尺寸求解，避免「报告高度 → 改窗口高度 → 再布局」的自激循环。
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { onContentHeightChange(proxy.size.height) }
-                    .onChange(of: proxy.size.height) { _, newValue in
-                        onContentHeightChange(newValue)
-                    }
-            }
-        )
         // 透明画布：卡片四周各留 shadowCanvas，投影有地方落，NSPanel 边缘不再是硬方框。
         .padding(Self.shadowCanvas)
+    }
+
+    private func updateMeasuredContentHeight(_ innerHeight: CGFloat) {
+        let clampedInner = max(36, ceil(innerHeight))
+        if abs(scrollContentHeight - clampedInner) > 0.5 {
+            scrollContentHeight = clampedInner
+        }
+        let totalHeight = min(Self.maxCardHeight, clampedInner + Self.chromeFooterHeight)
+        onContentHeightChange(totalHeight)
     }
 
     private var hintRow: some View {

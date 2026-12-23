@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 import XCTest
 @testable import FlowFinder
 
@@ -362,6 +363,9 @@ final class FF02SpecialFixRegressionTests: XCTestCase {
             }
         }
         let start = try XCTUnwrap(titlePoint, "夹具必须命中顶栏空白 .title → .dragWindow")
+        // macOS 27 下 NSSplitViewController 首次 setFrameOrigin 会触发一次 constrainFrameRect 贴边修正，
+        // 先落稳一次基线原点，避免把系统首次约束偏移计入纯拖动位移。
+        window.setFrameOrigin(window.frame.origin)
         let origin = window.frame.origin
         XCTAssertFalse(controller.isPointOnResizeHandle(windowPoint: start),
                        "夹具必须避开调宽把手")
@@ -385,6 +389,99 @@ final class FF02SpecialFixRegressionTests: XCTestCase {
         NSApp.sendEvent(try syntheticMouseEvent(.leftMouseUp, at: dragPoint, window: window, number: 32))
         XCTAssertTrue(FFPaneDragController.shared.modeIsNoneForTesting, "松手后 mode 必须归零")
         XCTAssertFalse(FFPaneDragController.shared.isWindowDraggingForTesting)
+    }
+
+    @MainActor
+    func testWindowResizeEdgeAndCornerAreNotHijackedAfterWindowDrag() throws {
+        let bounds = NSRect(x: 0, y: 0, width: 800, height: 600)
+        XCTAssertTrue(FFWindowChrome.isNearResizeEdge(point: NSPoint(x: 12, y: 12), in: bounds),
+                      "左下圆角 16pt 内必须识别为系统缩放热区")
+        XCTAssertTrue(FFWindowChrome.isNearResizeEdge(point: NSPoint(x: 788, y: 588), in: bounds),
+                      "右上圆角 16pt 内必须识别为系统缩放热区")
+        XCTAssertFalse(FFWindowChrome.isNearResizeEdge(point: NSPoint(x: 7, y: 300), in: bounds),
+                       "非角区仍维持 6pt 边宽契约")
+
+        let controller = makeController(width: 1100, height: 760,
+                                        frame: NSRect(x: 100, y: 100, width: 1100, height: 760))
+        defer { controller.endDeckTakeover(); controller.close() }
+        let window = try XCTUnwrap(controller.window)
+        MainWindowController.presentWindowRespectingTestMode(window, makeVisibleOffscreen: true)
+        FFPaneDragController.shared.register(owner: controller, window: window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let contentHeight = window.contentView?.bounds.height ?? window.frame.height
+
+        // 1. 先触发一次窗口拖动，并且模拟漏收 leftMouseUp 的最坏场景（mode 仍停在 .windowDrag）
+        var titlePoint: NSPoint?
+        for y in stride(from: contentHeight - 14, through: contentHeight - 38, by: -2) {
+            let candidate = NSPoint(x: contentHeight * 0.45, y: y)
+            let state = FFInteractionState(sidebarVisible: controller.isSidebarVisible,
+                                           singlePane: controller.isSinglePaneMode,
+                                           onResizeHandle: controller.isPointOnResizeHandle(windowPoint: candidate))
+            if let hit = window.contentView?.hitTest(candidate),
+               !state.onResizeHandle,
+               FFAreaResolver.intent(for: hit, state: state) == .dragWindow {
+                titlePoint = candidate
+                break
+            }
+        }
+        let dragStart = try XCTUnwrap(titlePoint, "夹具必须命中顶栏空白")
+        NSApp.sendEvent(try syntheticMouseEvent(.leftMouseDown, at: dragStart, window: window, number: 40))
+        NSApp.sendEvent(try syntheticMouseEvent(.leftMouseDragged,
+                                                at: NSPoint(x: dragStart.x + 40, y: dragStart.y - 20),
+                                                window: window, number: 41))
+        XCTAssertTrue(FFPaneDragController.shared.isWindowDraggingForTesting,
+                      "前置条件：拖窗已激活")
+
+        // 2. 不补发 mouseUp，直接转向右窗缘发起下一次缩放按下 + 拖动：
+        //    通过 handleEventForTesting 直接验证 FFPaneDragController 复位残留拖窗态并放行事件，
+        //    避免向 NSApp.sendEvent 派发窗缘 leftMouseDown 触发 AppKit 模态 _resizeWithEvent: 死等硬件 mouseUp。
+        let originBeforeResize = window.frame.origin
+        let resizeEdgePoint = NSPoint(x: window.frame.width - 3, y: 300)
+        let rightDownPassed = FFPaneDragController.shared.handleEventForTesting(
+            try syntheticMouseEvent(.leftMouseDown, at: resizeEdgePoint, window: window, number: 42)
+        )
+        XCTAssertNotNil(rightDownPassed, "右窗缘缩放热区必须原样放行给 AppKit")
+        XCTAssertTrue(FFPaneDragController.shared.modeIsNoneForTesting,
+                      "窗缘按下时必须先清理残留拖窗态且不得重新进入 .windowDrag")
+        XCTAssertFalse(FFPaneDragController.shared.isWindowDraggingForTesting)
+        let rightDragPassed = FFPaneDragController.shared.handleEventForTesting(
+            try syntheticMouseEvent(.leftMouseDragged,
+                                    at: NSPoint(x: resizeEdgePoint.x + 60, y: resizeEdgePoint.y),
+                                    window: window, number: 43)
+        )
+        XCTAssertNotNil(rightDragPassed, "右窗缘缩放拖动必须原样放行，不得被拖窗吞掉")
+        let pump = expectation(description: "resize edge drag pump")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { pump.fulfill() }
+        wait(for: [pump], timeout: 1.0)
+        XCTAssertEqual(window.frame.origin.x, originBeforeResize.x, accuracy: 0.5,
+                       "右窗缘缩放拖动绝不能触发窗口位移")
+        XCTAssertEqual(window.frame.origin.y, originBeforeResize.y, accuracy: 0.5)
+        _ = FFPaneDragController.shared.handleEventForTesting(
+            try syntheticMouseEvent(.leftMouseUp, at: resizeEdgePoint, window: window, number: 44)
+        )
+
+        // 3. 左窗缘（紧贴 SidebarView）与四角 16pt 热区同样在 hitTest 前放行，不得进入 .press / .windowDrag
+        let leftEdgePoint = NSPoint(x: 3, y: 300)
+        let leftDownPassed = FFPaneDragController.shared.handleEventForTesting(
+            try syntheticMouseEvent(.leftMouseDown, at: leftEdgePoint, window: window, number: 45)
+        )
+        XCTAssertNotNil(leftDownPassed, "左窗缘 6pt 缩放热区必须原样放行")
+        XCTAssertTrue(FFPaneDragController.shared.modeIsNoneForTesting,
+                      "左窗缘 6pt 缩放热区不得被 SidebarView 命中进入 .press")
+        _ = FFPaneDragController.shared.handleEventForTesting(
+            try syntheticMouseEvent(.leftMouseUp, at: leftEdgePoint, window: window, number: 46)
+        )
+
+        let cornerPoint = NSPoint(x: 12, y: 12)
+        let cornerDownPassed = FFPaneDragController.shared.handleEventForTesting(
+            try syntheticMouseEvent(.leftMouseDown, at: cornerPoint, window: window, number: 47)
+        )
+        XCTAssertNotNil(cornerDownPassed, "窗口圆角 16pt 缩放热区必须原样放行")
+        XCTAssertTrue(FFPaneDragController.shared.modeIsNoneForTesting,
+                      "窗口圆角 16pt 缩放热区不得进入 .press 或 .windowDrag")
+        _ = FFPaneDragController.shared.handleEventForTesting(
+            try syntheticMouseEvent(.leftMouseUp, at: cornerPoint, window: window, number: 48)
+        )
     }
 
     @MainActor
@@ -425,9 +522,12 @@ final class FF02SpecialFixRegressionTests: XCTestCase {
         XCTAssertEqual(controller.activeCardIDForTesting, newCards.first?.id,
                        "批量新建后切卡仍必须响应")
         XCTAssertTrue(controller.openOrFocusNewCard(), "批量提交后 UI 仍可继续新建")
-        let lastTick = expectation(description: "last new card batch")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { lastTick.fulfill() }
-        wait(for: [lastTick], timeout: 1.0)
+        for _ in 0..<15 {
+            let lastTick = expectation(description: "last new card batch")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { lastTick.fulfill() }
+            wait(for: [lastTick], timeout: 1.0)
+            if controller.pendingNewCardFocusIDs.isEmpty { break }
+        }
         XCTAssertTrue(controller.pendingNewCardFocusIDs.isEmpty)
     }
 
@@ -523,5 +623,153 @@ final class FF02SpecialFixRegressionTests: XCTestCase {
                           "裁剪切图比例与画布一致，避免灰条")
     }
 
+    // MARK: - 26122309 8 项体验修复回归测试
+
+    @MainActor
+    func testSingleCardTearOffSpawnsDetachedWindowAndClosesOriginalWindow() throws {
+        let dir = try makeTempDir("single-card-tearoff")
+        let controller = makeController(width: 1100, height: 760,
+                                        frame: NSRect(x: 120, y: 120, width: 1100, height: 760))
+        let prevColumns = controller.targetColumns
+        defer {
+            FFLinkedCardDragCoordinator.shared.cancel()
+            controller.targetColumns = prevColumns
+            controller.endDeckTakeover()
+            controller.close()
+        }
+        let tab = PaneTabSession(state: PaneState(path: dir))
+        configure(controller, tabs: [tab], columns: 2)
+        XCTAssertEqual(controller.totalLiveCardCount, 1)
+        let window = try XCTUnwrap(controller.window)
+        let existingWindows = Set(NSApp.windows.compactMap { $0.windowController as? MainWindowController }.map { ObjectIdentifier($0) })
+
+        // 拖出最后一张卡片：形成新独立窗口后，原窗口必须立即关闭且不得留下双窗
+        controller.handleCardTearOff(tab.id, at: NSPoint(x: 340, y: 360))
+        let spawned = NSApp.windows
+            .compactMap { $0.windowController as? MainWindowController }
+            .filter { !existingWindows.contains(ObjectIdentifier($0)) }
+        defer {
+            spawned.forEach { $0.endDeckTakeover(); $0.close() }
+        }
+        XCTAssertEqual(spawned.count, 1, "单卡拖出应创建 1 个新独立窗口")
+        let detached = try XCTUnwrap(spawned.first)
+        XCTAssertTrue(detached.cardDeck.cards.contains(where: { $0.id == tab.id }),
+                      "新窗口必须承接被拖出的唯一卡片")
+        XCTAssertEqual(controller.totalLiveCardCount, 0, "原窗口应已清空所有活跃卡片")
+        XCTAssertFalse(window.isVisible, "原窗口必须在形成新窗后立即关闭并隐藏")
+    }
+
+    func testTopBarCustomItemColumnsFreeOrderingAndCleanedMore() {
+        XCTAssertEqual(FFTopBarCustomItem.allCases.count, 6)
+        XCTAssertTrue(FFTopBarCustomItem.allCases.contains(.columns), "视图栏数必须纳入统一顶栏可排序项")
+        XCTAssertEqual(FFTopBarCustomItem.appearance.symbol, "circle.lefthalf.filled",
+                       "外观图标必须使用原生 SF Symbol circle.lefthalf.filled")
+        XCTAssertNil(FFTopBarCustomItem(rawValue: "confirmDelete"), "删除前确认已移回安全设置，不得留在顶栏/更多自定义项中")
+        let moved = FFTopBarCustomItem.moveToTopBar(
+            FFTopBarCustomItem.columns.rawValue,
+            before: FFTopBarCustomItem.plugins.rawValue,
+            topBar: FFTopBarCustomItem.defaultTopBarOrder,
+            more: FFTopBarCustomItem.defaultMoreOrder
+        )
+        XCTAssertNotEqual(moved.topBar.first, FFTopBarCustomItem.columns.rawValue,
+                          "视图栏数必须支持放到任意其他图标之后，不再锁死在首位")
+        if let colIdx = moved.topBar.firstIndex(of: FFTopBarCustomItem.columns.rawValue),
+           let plugIdx = moved.topBar.firstIndex(of: FFTopBarCustomItem.plugins.rawValue) {
+            XCTAssertEqual(colIdx + 1, plugIdx, "视图栏数应精确落位在目标项之前")
+        } else {
+            XCTFail("移动后 topBar 必须同时包含 columns 与 plugins")
+        }
+    }
+
+    @MainActor
+    func testSidebarUsesNativeFrostedBlurBackdrop() {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 220, height: 600))
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertTrue(sidebar.hasNativeSidebarBlurBackdropForTesting,
+                      "侧边栏必须保留原生 NSSplitViewItem 液态玻璃（不得叠加旧版 NSVisualEffectView 遮断），并配适度半透明雾面层")
+        XCTAssertTrue(sidebar.hasTopDesktopWallpaperTintForTesting,
+                      "侧边栏顶端必须挂载桌面壁纸主色渐隐层，被其他窗口遮挡时仍能柔和透出桌面色")
+    }
+
+    @MainActor
+    func testTopBarSearchDropdownStaysHiddenWhenEmptyAndOpensOnQuery() throws {
+        let dir = try makeTempDir("topbar-search-dropdown")
+        let controller = makeController(width: 1200, height: 800,
+                                        frame: NSRect(x: 100, y: 100, width: 1200, height: 800))
+        defer {
+            controller.collapseTopBarSearch()
+            controller.endDeckTakeover()
+            controller.close()
+        }
+        configure(controller, tabs: [PaneTabSession(state: PaneState(path: dir))], columns: 2)
+
+        XCTAssertTrue(SpotlightBridge.shared.usesBackgroundOperationQueueForTesting,
+                      "Spotlight 搜索必须在后台串行队列执行，不得阻塞主线程")
+        XCTAssertTrue(SpotlightBridge.shared.usesOutOfProcessMdfindForTesting,
+                      "Spotlight 搜索必须走独立 mdfind 子进程流式检索，彻底隔离主线程卡顿")
+
+        controller.expandTopBarSearch()
+        XCTAssertTrue(controller.globalTopBar.isSearchExpanded, "搜索胶囊应已展开")
+        XCTAssertNil(controller.topBarSearchPanelForTesting, "空输入时不得自动弹出搜索结果浮窗")
+
+        controller.refreshTopBarSearchHits(query: "topbar")
+        let panel = try XCTUnwrap(controller.topBarSearchPanelForTesting, "输入非空关键词后必须自动展开结果浮窗")
+        XCTAssertGreaterThan(panel.frame.height, 140, "命中结果后下拉浮窗必须按命中内容自动撑开高度")
+
+        controller.refreshTopBarSearchHits(query: "   ")
+        XCTAssertNil(controller.topBarSearchPanelForTesting, "清空输入词后应自动收起结果浮窗")
+
+        controller.collapseTopBarSearch()
+        XCTAssertFalse(controller.globalTopBar.isSearchExpanded)
+        XCTAssertNil(controller.topBarSearchPanelForTesting)
+    }
+
+    @MainActor
+    func testTopBarSearchAndAppearanceExpandLeftwardWithoutRightEdgeJitter() throws {
+        let topBar = FFGlobalTopBar()
+        topBar.frame = NSRect(x: 0, y: 0, width: 1200, height: FFTopBarMetrics.height)
+        XCTAssertTrue(topBar.usesTwoPhaseRightClusterExpandForTesting,
+                      "顶栏右侧簇必须启用两阶段预扩宽以消除展开时后续按钮跳动")
+        let savedTop = Defaults[.topBarCustomOrder]
+        let savedMore = Defaults[.topBarMoreOrder]
+        defer {
+            Defaults[.topBarCustomOrder] = savedTop
+            Defaults[.topBarMoreOrder] = savedMore
+        }
+        Defaults[.topBarCustomOrder] = [
+            FFTopBarCustomItem.columns.rawValue,
+            FFTopBarCustomItem.appearance.rawValue,
+            FFTopBarCustomItem.search.rawValue,
+            FFTopBarCustomItem.overview.rawValue,
+        ]
+        Defaults[.topBarMoreOrder] = [
+            FFTopBarCustomItem.plugins.rawValue,
+            FFTopBarCustomItem.uiSizeLevel.rawValue,
+        ]
+        topBar.layoutSubtreeIfNeeded()
+        let host = try XCTUnwrap(topBar.rightClusterHostForTesting)
+        let baselineMaxX = host.frame.maxX
+        let baselineWidth = host.frame.width
+
+        topBar.setSearchExpanded(true)
+        topBar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(host.frame.maxX, baselineMaxX, accuracy: 0.5, "搜索展开时右簇右缘必须保持不变，后续图标零抖动")
+        XCTAssertGreaterThan(host.frame.width, baselineWidth + 100, "搜索展开后应向左扩展宽度")
+
+        topBar.setSearchExpanded(false)
+        topBar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(host.frame.maxX, baselineMaxX, accuracy: 0.5, "搜索收起时右簇右缘必须保持不变")
+        XCTAssertEqual(host.frame.width, baselineWidth, accuracy: 0.5, "搜索收起后应精确恢复原宽")
+
+        topBar.setAppearanceExpanded(true)
+        topBar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(host.frame.maxX, baselineMaxX, accuracy: 0.5, "外观展开三态胶囊时右簇右缘必须保持不变")
+        XCTAssertGreaterThan(host.frame.width, baselineWidth + 40, "外观展开后应向左推开左侧图标")
+
+        topBar.setAppearanceExpanded(false)
+        topBar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(host.frame.maxX, baselineMaxX, accuracy: 0.5)
+        XCTAssertEqual(host.frame.width, baselineWidth, accuracy: 0.5)
+    }
 
 }

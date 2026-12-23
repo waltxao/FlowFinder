@@ -184,6 +184,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             SmartFolderService.shared.startWatching()
 
             let controller = MainWindowController()
+            self.restoreOverviewWindows(main: controller)
             controller.showWindow(nil)
             self.mainWindowController = controller
             AppCoordinator.shared.register(controller)
@@ -472,7 +473,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private static let overviewKey = "FlowFinder.Overview.Windows.v1"
+
+    private func restoreOverviewWindows(main: MainWindowController) {
+        guard let data = UserDefaults.standard.data(forKey: Self.overviewKey),
+              let windows = try? JSONDecoder().decode([FFOverviewWindowRecord].self, from: data) else { return }
+        for record in windows {
+            let host = record.main ? main : MainWindowController(showImmediately: false, runsSelfTests: false)
+            host.resumeOverviewWindow(record)
+            if !record.main {
+                registerWindowController(host)
+                host.showWindow(nil)
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        if !Self.isRunningTestHost {
+            let hosts = [mainWindowController].compactMap { $0 } + extraWindowControllers
+            var seen = Set<ObjectIdentifier>()
+            let records = hosts.compactMap { host -> FFOverviewWindowRecord? in
+                guard seen.insert(ObjectIdentifier(host)).inserted,
+                      host.window?.isVisible == true || host.window?.isMiniaturized == true else { return nil }
+                return host.overviewWindowRecord(main: host === mainWindowController)
+            }
+            if records.isEmpty { UserDefaults.standard.removeObject(forKey: Self.overviewKey) }
+            else if let data = try? JSONEncoder().encode(records) {
+                UserDefaults.standard.set(data, forKey: Self.overviewKey)
+            }
+        }
         FFMainThreadHitchWatchdog.shared.stop()
     }
 

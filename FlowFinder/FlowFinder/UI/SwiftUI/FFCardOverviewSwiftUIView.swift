@@ -27,6 +27,7 @@ import AppKit
 /// SwiftUI 跑完缩小 + 淡出 → 回调里再摘视图树。
 final class FFCardOverviewTransition: ObservableObject {
     /// true = 已就位（1.0 / 不透明）；false = 收拢态（0.86 / 透明）。
+    @Published var pinch: CGFloat?
     @Published var shown: Bool = true
 
     /// 过渡参数（唯一真源，测试按它断言）。
@@ -44,6 +45,7 @@ final class FFCardOverviewTransition: ObservableObject {
 /// （静态扫描第 14 项全仓硬阻断）。宿主持有它、视图 `@ObservedObject` 订阅它，
 /// 改数据只触发 SwiftUI 自己的 diff。
 final class FFCardOverviewModel: ObservableObject {
+    @Published var ratio: CGFloat?
     @Published var tiles: [FFCardOverviewSwiftUIView.Tile]
     @Published var savedSets: [FFSavedCardSet]
 
@@ -72,18 +74,8 @@ enum FFCardOverviewSwipe {
         case exit
     }
 
-    /// Wave 3 · W3-3.2（SSOT Exposé 终稿）：**卡片级纵向手势**的两条阈值。
-    ///
-    /// 与上面「进出总览」那套是两回事：那套判的是浮层本身的进出；
-    /// 这套判的是用户在**某一张卡片上**上下拖，语义为：
-    ///   · 上滑超阈值 → 关闭这张卡（入最近关闭栈，供 ⌘⇧T 恢复）；
-    ///   · 下滑超阈值 → 切换这张卡的锁定（单栏禁止）。
-    ///
-    /// 阈值 48pt 与「已锁定卡拖过 48pt 自动解锁」共用同一个常量 ——
-    /// 它们本来就是同一个手势家族的同一个手感刻度，分两处写必然漂移。
     static let cardSwipeDistance: CGFloat = 48
-    /// 已锁定卡片拖拽位移超过它 → 自动解锁并允许继续拖排 / 关闭。
-    static var autoUnlockDistance: CGFloat { cardSwipeDistance }
+    static var autoUnlockDistance: CGFloat { FFCardLockPolicy.releaseDistance }
 
     /// 由累积垂直位移求方向与是否越过阈值。
     static func resolve(accumulatedDeltaY: CGFloat) -> (direction: Direction, triggered: Bool) {
@@ -132,6 +124,9 @@ struct FFCardOverviewSwiftUIView: View {
 
     /// 一格的数据。Plan 10A · T6 起这是总览磁贴的**唯一**定义（AppKit 版已物理删除）。
     struct Tile: Identifiable {
+        var visible = false
+        var origin: CGRect?
+        var entry: FFSavedCardSet.Entry?
         let id: UUID
         let title: String
         let subtitle: String
@@ -227,27 +222,6 @@ struct FFCardOverviewSwiftUIView: View {
     var onUpdateSet: ((UUID) -> Void)?
     var onDeleteSet: ((UUID) -> Void)?
 
-    @State private var query: String = ""
-    @State private var hoveredID: UUID?
-    @State private var draggingID: UUID?
-    @State private var dropTargetID: UUID?
-    // N05：收藏卡组勾选模式与命名条。
-    @State private var isPickingSet = false
-    @State private var pickedIDs: Set<UUID> = []
-    @State private var setDraftName = ""
-    @State private var renamingSetID: UUID?
-    @State private var renamingDraft = ""
-    @State private var isCleaningMode = false
-    @State private var cleanedIDs: Set<UUID> = []
-    @State private var isAddCardHovered = false
-    @State private var hoveredControlKey: String?
-    @State private var availableGridWidth: CGFloat = 0
-    /// P02-1（2026-12-03）：命名输入框曾用 `.plain` 无底无描边，在 `.ultraThinMaterial`
-    /// 浮层上完全隐身（用户看不出这里能打字）。这里用显式聚焦状态 + 可见输入框外壳。
-    @FocusState private var namingFieldFocused: Bool
-
-    /// 过滤语义的唯一实现（Plan 10A · T6：AppKit 总览退役后，搜索过滤必须仍可被断言）。
-    /// 标题命中或副标题命中即保留；大小写不敏感。
     static func filteredTiles(_ tiles: [Tile], query: String) -> [Tile] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return tiles }
@@ -263,659 +237,1171 @@ struct FFCardOverviewSwiftUIView: View {
         GridItem(.adaptive(minimum: minTileWidth, maximum: 340), spacing: gridGap)
     ]
 
+    @Environment(\.colorScheme) private var scheme
+    weak var controller: MainWindowController?
+    @State private var query = ""
+    private var compactHeight: Bool { overviewSize.height > 0 && overviewSize.height < 510 }
+    private var headerHeight: CGFloat { compactHeight ? 64 : 76 }
+    @State private var hovered: UUID?
+    @State private var cursor: UUID?
+    @State private var zoom: UUID?
+    @State private var selected = Set<UUID>()
+    @State private var selectionStart: UUID?
+    @State private var picking = false
+    @State private var draft = ""
+    @State private var rename: UUID?
+    @State private var duplicate: FFSavedCardSet?
+    @State private var unfold: CGFloat = 0
+    @State private var folding = false
+    @State private var motionID = UUID()
+    @State private var nextGroup: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var groupMoving = false
+    @State private var memberIndex: Int?
+    @State private var memberPoint = CGPoint.zero
+    @State private var trayRect = CGRect.zero
+    @State private var overviewSize = CGSize.zero
+    @State private var memberCancelled = false
+    @State private var tray: UUID?
+    @State private var library = false
+    @State private var libraryQuery = ""
+    @State private var sorted = false
+    @State private var editing: FFSavedCardSet?
+    @State private var confirm: FFSavedCardSet?
+    @State private var deleting = false
+    @State private var frames: [UUID: CGRect] = [:]
+    @State private var targets: [UUID: CGRect] = [:]
+    @State private var plus = UUID()
+    @State private var drag: UUID?
+    @State private var start: Date?
+    @State private var origin = CGPoint.zero
+    @State private var moved = false
+    @State private var point = CGPoint.zero
+    @State private var offset = CGSize.zero
+    @State private var lifted = false
+    @State private var over: UUID?
+    @State private var box: CGRect?
+    @State private var columns = 1
+    @FocusState private var focus: Field?
+    private enum Field { case query, name, grid, library }
+    private var tint: Color { Color(nsColor: accentStore.color) }
     private var filtered: [Tile] { Self.filteredTiles(tiles, query: query) }
+    private var previous: FFSavedCardSet? { controller?.overviewSession.previous }
+    private var currentSet: FFSavedCardSet? { savedSets.first { $0.id == tray } }
+    private var chosen: [UUID] { tiles.map(\.id).filter(selected.contains) }
+    private var progress: CGFloat { transition.pinch ?? (transition.shown ? 1 : 0) }
+    private var naming: Bool { picking || rename != nil || duplicate != nil }
 
-    /// 等比缩略卡高度：按当前网格实际可用宽度算真实列宽，再依卡片宽高比反推。
-    private var tileHeight: CGFloat {
-        let clampedAspect = max(Self.minAspect, min(Self.maxAspect, aspectRatio))
-        guard availableGridWidth > Self.minTileWidth else {
-            return (Self.minTileWidth / clampedAspect).rounded()
-        }
-        let usable = max(Self.minTileWidth, availableGridWidth - 8)
-        let cols = max(1, Int((usable + Self.gridGap) / (Self.minTileWidth + Self.gridGap)))
-        let colW = min(340, max(Self.minTileWidth,
-                                (usable - CGFloat(cols - 1) * Self.gridGap) / CGFloat(cols)))
-        return (colW / clampedAspect).rounded()
+    private func cancel() {
+        if memberIndex != nil { memberIndex = nil; memberCancelled = true }
+        else if drag != nil { drag = nil; lifted = false; over = nil; offset = .zero; moved = true }
+        else if zoom != nil { zoom = nil }
+        else if editing != nil { editing = nil }
+        else if library { library = false; libraryQuery = "" }
+        else if tray != nil { changeGroup(nil) }
+        else if naming || !selected.isEmpty { clearSelection() }
+        else if !query.isEmpty { query = ""; cursor = nil }
+        else { onDismiss?() }
+        focus = .grid
     }
 
-    private var closableTiles: [Tile] { tiles.filter(\.canClose) }
+    private func clearSelection() {
+        picking = false
+        rename = nil
+        duplicate = nil
+        selected.removeAll()
+        draft = ""
+        selectionStart = nil
+        focus = .grid
+    }
+
+    private func navigate(_ delta: Int) {
+        let list = filtered
+        guard !list.isEmpty else { return }
+        let i = list.firstIndex { $0.id == cursor } ?? list.firstIndex { $0.isFocused } ?? 0
+        cursor = list[max(0, min(list.count - 1, i + delta))].id
+        focus = .grid
+    }
+
+    private func key(_ press: KeyPress) -> KeyPress.Result {
+        if press.key == .escape { cancel(); return .handled }
+        if press.modifiers.contains(.command) && press.modifiers.contains(.shift) && press.characters.lowercased() == "t" {
+            _ = controller?.reopenLastClosedCard()
+            controller?.refreshCardOverviewIfVisible()
+            return .handled
+        }
+        guard focus != .name && focus != .library && editing == nil else { return .ignored }
+        switch press.key {
+        case .upArrow: navigate(-columns)
+        case .downArrow: navigate(columns)
+        case .leftArrow, .rightArrow:
+            guard focus != .query else { return .ignored }
+            navigate(press.key == .leftArrow ? -1 : 1)
+        case .return:
+            if let id = cursor ?? filtered.first?.id { onSelect?(id) }
+        default:
+            guard focus == .grid, !press.modifiers.contains(.command), !press.modifiers.contains(.control),
+                  !press.characters.isEmpty, press.characters.unicodeScalars.allSatisfy({ !$0.properties.isWhitespace && $0.value < 0xf700 }) else { return .ignored }
+            query += press.characters
+            focus = .query
+        }
+        return .handled
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            if !savedSets.isEmpty { savedSetBar }
-            if isPickingSet || renamingSetID != nil { namingBar }
-            if isCleaningMode { cleaningBar }
-            GeometryReader { proxy in
-                ScrollView {
-                    LazyVGrid(columns: Self.gridColumns, spacing: Self.gridGap) {
-                        ForEach(filtered) { tile in
-                            tileView(tile)
-                                .transition(.asymmetric(
-                                    insertion: .scale(scale: 0.94).combined(with: .opacity),
-                                    removal: .opacity))
-                        }
-                        // Wave 3 · W3-3.2（SSOT Exposé 终稿）：网格尾部固定一枚
-                        // **虚线描边的「+ 新建卡片」占位卡**。
-                        //
-                        // 为什么必须有：总览是用户「看全部卡片」的地方，也是唯一能一眼
-                        // 看清「还剩多少空间」的地方。没有这枚占位，想新建还得退出去点顶栏
-                        // `+`；有它在，新建动作就落在用户此刻正在看的位置上。
-                        // 它不参与拖排（`filtered` 之外的独立元素），也不会被批量清理选中。
-                        addCardPlaceholder
-                            .transition(.opacity)
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 8)
-                    // 2.3：卡片弹簧拖拽重排的落位节奏。
-                    // 旧实现松手后磁贴是「瞬移」到新格子，读不出「它被挪到了哪儿」；
-                    // 这里让所有磁贴共享同一条 spring，任一磁贴换位时整排一起弹到位。
-                    .animation(Self.reorderSpring, value: tiles.map(\.id))
+        GeometryReader { geo in
+            ZStack {
+                Rectangle().fill(.ultraThickMaterial)
+                (scheme == .dark ? Color(red: 0.115, green: 0.128, blue: 0.15) :
+                    Color(red: 0.90, green: 0.915, blue: 0.94)).opacity(0.96)
+                LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.04 : 0.34), .clear],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.29 : 0.19), .clear],
+                               center: UnitPoint(x: 0.22, y: -0.08), startRadius: 0, endRadius: geo.size.width * 0.61)
+                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.22 : 0.13), .clear],
+                               center: UnitPoint(x: 0.94, y: 0.97), startRadius: 0, endRadius: geo.size.width * 0.49)
+                grid(geo.size).padding(.top, headerHeight).padding(.bottom, 166)
+                if tray != nil || library || editing != nil {
+                    Color.black.opacity(tray == nil ? 0.055 : 0.055 * unfold).contentShape(Rectangle()).onTapGesture { cancel() }
                 }
-                .onAppear { availableGridWidth = proxy.size.width }
-                .onChange(of: proxy.size.width) { _, newWidth in
-                    availableGridWidth = newWidth
+                VStack(spacing: 0) {
+                    header
+                    Spacer(minLength: 0)
+                    if let set = editing { editor(set) }
+                    else if library { allSets }
+                    else if let set = currentSet { expanded(set, available: geo.size.width) }
+                    footer
+                }
+                if let set = currentSet, let i = memberIndex, set.cards.indices.contains(i) {
+                    memberFeedback(set.cards[i], size: geo.size).allowsHitTesting(false)
+                }
+                if let id = zoom, let tile = tiles.first(where: { $0.id == id }) {
+                    Color.black.opacity(0.22)
+                    paper(tile).frame(width: min(geo.size.width * 0.82, geo.size.height * 0.81 * aspectRatio),
+                                      height: min(geo.size.height * 0.81, geo.size.width * 0.82 / aspectRatio))
+                        .shadow(radius: 26, y: 16).transition(.scale.combined(with: .opacity))
+                }
+                if lifted, let id = drag, let tile = tiles.first(where: { $0.id == id }) {
+                    let closing = closeTarget(tile, at: point, travel: offset, size: geo.size)
+                    paper(tile).frame(width: frames[id]?.width, height: frames[id]?.height)
+                        .rotationEffect(.degrees(closing ? 0 : -2))
+                        .scaleEffect(closing ? 0.78 : 1).opacity(closing ? 0.62 : 1)
+                        .shadow(radius: 16, y: 10)
+                        .animation(.easeOut(duration: 0.16), value: closing)
+                        .position(x: origin.x + offset.width, y: origin.y + offset.height)
+                        .allowsHitTesting(false)
+                    edgeFeedback(tile, size: geo.size)
+                        .allowsHitTesting(false)
                 }
             }
+            .overlayPreferenceValue(FlightFrames.self) { anchors in
+                if let set = currentSet, groupMoving, !reduceMotion {
+                    GeometryReader { proxy in
+                        flights(set, anchors: anchors, in: proxy)
+                    }.allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .coordinateSpace(name: "overview")
+            .onChange(of: geo.size, initial: true) { overviewSize = geo.size }
+            .onChange(of: currentSet?.id) { memberIndex = nil; memberCancelled = false }
+            .opacity(transition.pinch == nil ? (transition.shown ? 1 : 0) : min(1, progress * 2))
+            .animation(transition.pinch == nil ? FFCardOverviewTransition.spring : nil, value: progress)
+            .animation(Self.reorderSpring, value: zoom)
+            .onChange(of: tray) {
+                if tray == nil { groupMoving = false; unfold = 0; folding = false; nextGroup = nil }
+            }
+            .focusable().focusEffectDisabled().focused($focus, equals: .grid)
+            .onAppear { focus = .grid }
+            .onKeyPress(.space, phases: [.down, .up]) { press in
+                guard focus == .grid else { return .ignored }
+                zoom = press.phase == .up ? nil : hovered ?? cursor ?? tiles.first(where: \.isFocused)?.id
+                return .handled
+            }
+            .onKeyPress(action: key)
+            .onExitCommand { cancel() }
+            .onChange(of: query) { cursor = filtered.first?.id }
+            .onReceive(NotificationCenter.default.publisher(for: FFSavedCardSetStore.changed)) { _ in
+                controller?.refreshCardOverviewIfVisible()
+            }
+            .alert(deleting ? "删除卡组？" : "更新为当前工作区？", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { set in
+                Button("取消", role: .cancel) {}
+                Button(deleting ? "删除" : "更新", role: .destructive) {
+                    if deleting {
+                        guard FFSavedCardSetStore.shared.set(set.id) == set else { return }
+                        onDeleteSet?(set.id)
+                        tray = nil
+                    } else { onUpdateSet?(set.id) }
+                }
+            } message: { set in
+                Text(deleting ? (set.cards.count == 1 ? "这是「\(set.name)」的最后一张收藏。删除卡组会保留工作区卡片和磁盘文件。" : set.name) : differences(set))
+            }
         }
-        .padding(16)
-        .background(.ultraThinMaterial)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.28), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        // 2.1：出现 / 消失的缩放 + 淡入淡出（0.86 → 1.0，spring 0.34/0.82）。
-        .scaleEffect(transition.shown ? FFCardOverviewTransition.settleScale
-                                     : FFCardOverviewTransition.enterScale)
-        .opacity(transition.shown ? 1 : 0)
-        .animation(FFCardOverviewTransition.spring, value: transition.shown)
+        .ignoresSafeArea()
+        .buttonStyle(.plain)
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("全部卡片（\(tiles.count)）")
-                .font(.system(size: 13, weight: .semibold))
+        ZStack {
             HStack(spacing: 6) {
-                // Plan 10B-Fix · T4：12pt 属 ≤13pt 小图标档 → .semibold。
-                Image(systemName: "magnifyingglass")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.secondary)
-                TextField("筛选卡片", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-            .frame(width: 200)
-            Spacer(minLength: 8)
-            Button {
-                toggleCleaningMode()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: isCleaningMode ? "checkmark.circle.fill" : "trash")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(isCleaningMode ? "完成清理" : "批量清理")
-                        .font(.system(size: 11, weight: .medium))
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索标题、目录或工具", text: $query)
+                    .textFieldStyle(.plain).focused($focus, equals: .query)
+                    .onSubmit { if let id = cursor ?? filtered.first?.id { onSelect?(id) } }
+                if !query.isEmpty {
+                    Button { query = ""; cursor = nil; focus = .query } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }.help("清空搜索")
                 }
-                .foregroundStyle(isCleaningMode ? Color.red : Color.primary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(isCleaningMode ? Color.red.opacity(0.14) : Color.primary.opacity(0.06))
-                )
             }
-            .buttonStyle(.plain)
-            .disabled(closableTiles.isEmpty && !isCleaningMode)
-            .opacity(closableTiles.isEmpty && !isCleaningMode ? 0.4 : 1)
-            .help("多选未锁定的卡片一次关闭")
-            .accessibilityLabel("批量清理")
-            Button {
-                togglePickingMode()
-            } label: {
-                HStack(spacing: 4) {
-                    // Plan 10B-Fix · T4：≤13pt 图标走 .semibold（与全仓图标线宽契约一致）；
-                    // 文字仍是 .medium —— 只加粗图标，不把整行正文一起加重。
-                    Image(systemName: isPickingSet ? "star.fill" : "star")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(isPickingSet ? "取消收藏" : "收藏卡组")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(isPickingSet ? 0.12 : 0.06))
-                )
+            .padding(.horizontal, 15).frame(maxWidth: 348).frame(height: 36)
+            .background(.thinMaterial, in: Capsule())
+            .background(Capsule().fill(.white.opacity(scheme == .dark ? 0.05 : 0.45)))
+            .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.12)],
+                                                            startPoint: .top, endPoint: .bottom)))
+            .overlay(Capsule().strokeBorder(tint.opacity(focus == .query ? 0.66 : 0.11), lineWidth: 1.2))
+            .shadow(color: .black.opacity(0.07), radius: 2, y: 1)
+            .shadow(color: tint.opacity(focus == .query ? 0.23 : 0.09), radius: 12, y: 4)
+            .animation(.easeOut(duration: 0.18), value: focus == .query)
+            .padding(.horizontal, 88)
+            HStack {
+                Spacer()
+                Menu {
+                    Button("存为常用卡组") { beginSave(Set(tiles.filter(\.visible).map(\.id))) }
+                    Button("关闭其他未锁定卡片") { close(tiles.filter { !$0.isFocused }) }
+                    Button("关闭全部未锁定卡片") { close(tiles) }
+                    Button("恢复最近关闭") { _ = controller?.reopenLastClosedCard(); controller?.refreshCardOverviewIfVisible() }
+                } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+                        .frame(width: 32, height: 30).contentShape(Rectangle())
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("更多").accessibilityLabel("更多")
+                Button { onDismiss?() } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
+                        .frame(width: 30, height: 30).background(.regularMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.4)))
+                        .contentShape(Circle())
+                }.help("退出总览").accessibilityLabel("退出总览")
             }
-            .buttonStyle(.plain)
-            .help("把当前选中的卡片存成常用卡组")
-            .accessibilityLabel("收藏卡组")
-            Button {
-                onDismiss?()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .buttonStyle(.plain)
-            .help("关闭总览（Esc）")
-            .accessibilityLabel("关闭总览")
         }
-        .padding(.bottom, 10)
+        .padding(.leading, 20).padding(.trailing, 18).frame(height: headerHeight)
+        .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
 
-    /// N05：常驻「常用卡组」条 —— 点一下就把整组卡片恢复出来。
-    ///
-    /// Plan 10A · T6：**不横向滚**（全仓铁笼第 11 项）。旧实现用
-    /// `ScrollView(.horizontal)` 铺一排胶囊，卡组一多右侧就被裁、滚动条又被藏起来，
-    /// 用户看不到第 4 组之后的任何卡组。现在按可用宽度自动折行：全都在场、都在可点范围内。
-    ///
-    /// 10C-R2 · 2.4：每组从「一枚胶囊」升级为**层叠卡片组**——三层错位叠卡
-    /// （每层 ±4pt / 缩放 / 淡出），一眼读得出「这是一摞可整组恢复的卡」，
-    /// 而不是又一个筛选标签。层数、错位与缩放在 `FFSavedSetStackVisual` 统一持有。
-    private var savedSetBar: some View {
-        FFWrapLayout(spacing: 10) {
-            HStack(spacing: 6) {
-                Text("常用卡组")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, FFSavedSetStackVisual.layerOffsetY * 2)
+    private func close(_ list: [Tile]) {
+        var ids = list.filter { $0.canClose && !$0.isLocked }.map(\.id)
+        if ids.count == tiles.count { ids.removeAll { $0 == (tiles.first(where: \.isFocused) ?? tiles.first)?.id } }
+        onBatchClose?(ids)
+        clearSelection()
+    }
+
+    private struct GridFit {
+        let width: CGFloat, height: CGFloat, total: CGFloat
+        let count: Int
+        init(_ size: CGSize, _ n: Int, _ ratio: CGFloat) {
+            let w = max(64, size.width - 44), h = max(100, size.height - 32)
+            var best: CGFloat = 0, cols = 1
+            let limit = min(n, max(1, Int((w + 22) / 177)))
+            for c in 1...limit {
+                let rows = CGFloat((n + c - 1) / c)
+                let fit = min(410, (w + 22) / CGFloat(c) - 22, (h / rows - 40) * ratio)
+                if fit >= best { best = fit; cols = c }
             }
-            ForEach(savedSets) { set in
-                    Button {
-                        onApplySet?(set.id)
-                    } label: {
-                        stackedSetLabel(set)
-                    }
-                    .buttonStyle(.plain)
-                    .help("恢复「\(set.name)」这一组卡片")
-                    .accessibilityIdentifier("overview-savedset-\(set.name)")
-                    .accessibilityLabel("恢复常用卡组 \(set.name)")
-                    // 叠卡视觉会把真实按钮顶起来，容器高度要多留出叠层的那一段，
-                    // 否则下一行磁贴会压在最上面那层卡的边上。
-                    .padding(.top, FFSavedSetStackVisual.layerOffsetY * CGFloat(FFSavedSetStackVisual.layerCount - 1))
-                    .contextMenu {
-                        Button("重命名…") {
-                            renamingSetID = set.id
-                            renamingDraft = set.name
+            if best < 155 { cols = limit; best = min((w + 22) / CGFloat(cols) - 22, h * ratio) }
+            count = cols
+            width = max(1, min(410, best, 440 * ratio))
+            height = width / ratio
+            total = CGFloat((n + cols - 1) / cols) * (height + 40)
+        }
+    }
+
+    private func grid(_ size: CGSize) -> some View {
+        GeometryReader { geo in
+            let list = filtered
+            let n = list.count + (query.isEmpty ? 1 : 0)
+            let fit = GridFit(geo.size, max(1, n), aspectRatio)
+            ScrollViewReader { reader in
+                ScrollView {
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { cancel() }
+                            .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("overview"))
+                                .onChanged { v in
+                                    let r = CGRect(origin: v.startLocation, size: v.translation).standardized
+                                    box = r.offsetBy(dx: 0, dy: -headerHeight)
+                                    selected = Set(list.filter { frames[$0.id]?.intersects(r) == true }.map(\.id))
+                                }.onEnded { _ in box = nil })
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, tile in
+                            let spot = location(i, n, fit, geo.size)
+                            let place = location(adjusted(i, list), n, fit, geo.size)
+                            let source = tile.origin ?? CGRect(x: geo.size.width / 2, y: geo.size.height / 2, width: 0, height: 0)
+                            cell(tile, size: size)
+                                .frame(width: fit.width, height: fit.height)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overview")) } action: { frames[tile.id] = $0 }
+                                .offset(x: place.x - spot.x, y: place.y - spot.y)
+                                .animation(Self.reorderSpring, value: over)
+                                .scaleEffect(1 + (max(0.58, source.width / fit.width) - 1) * (1 - progress))
+                                .position(x: spot.x * progress + source.midX * (1 - progress),
+                                          y: spot.y * progress + (source.midY - headerHeight) * (1 - progress))
+                                .id(tile.id)
                         }
-                        Button("用当前卡片覆盖更新") { onUpdateSet?(set.id) }
-                        Divider()
-                        Button("删除") { onDeleteSet?(set.id) }
+                        if query.isEmpty {
+                            Button { onAddCard?() } label: {
+                                Image(systemName: "plus").font(.title).foregroundStyle(.secondary)
+                                    .frame(width: fit.width, height: fit.height)
+                                    .background(RoundedRectangle(cornerRadius: 14).stroke(.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [6, 5])))
+                                    .contentShape(Rectangle())
+                            }.position(location(list.count, n, fit, geo.size)).help("新卡片")
+                        } else if list.isEmpty {
+                            Text("没有匹配的卡片").foregroundStyle(.secondary).position(x: geo.size.width / 2, y: geo.size.height / 2)
+                        }
                     }
-            }
-        }
-        .padding(.bottom, 10)
-    }
-
-    /// 2.4：一摞层叠卡（顶层承载真实内容，底层通过 `.background` 自动匹配真实尺寸）。
-    private func stackedSetLabel(_ set: FFSavedCardSet) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return HStack(spacing: 4) {
-            Image(systemName: "square.stack.3d.up")
-                .font(.system(size: 10, weight: .semibold))
-            Text(set.name)
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-            Text(set.summary)
-                .font(.system(size: 10))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(
-            shape.fill(Color(nsColor: FFDesign.settingsSurface))
-        )
-        .overlay(
-            shape.strokeBorder(Color.secondary.opacity(0.30), lineWidth: 1)
-        )
-        .background(
-            ZStack {
-                ForEach(Array((0..<max(0, FFSavedSetStackVisual.layerCount - 1)).reversed()), id: \.self) { index in
-                    let depth = CGFloat((FFSavedSetStackVisual.layerCount - 1) - index)
-                    shape
-                        .fill(Color(nsColor: FFDesign.settingsSurface).opacity(0.55))
-                        .overlay(
-                            shape.strokeBorder(Color.secondary.opacity(0.16), lineWidth: 1)
-                        )
-                        .scaleEffect(1 - FFSavedSetStackVisual.layerScaleStep * depth,
-                                     anchor: UnitPoint(x: 0, y: 0.5))
-                        .opacity(1 - FFSavedSetStackVisual.layerOpacityStep * depth)
-                        .offset(x: FFSavedSetStackVisual.layerOffsetX * depth,
-                                y: FFSavedSetStackVisual.layerOffsetY * depth)
+                    .frame(width: geo.size.width, height: max(geo.size.height, fit.total))
+                    .animation(Self.reorderSpring, value: list.map(\.id))
+                }
+                .onChange(of: cursor) { if let cursor { reader.scrollTo(cursor) } }
+                .onChange(of: fit.count, initial: true) { columns = fit.count }
+                .overlay(alignment: .topLeading) {
+                    if let box { Rectangle().fill(tint.opacity(0.1)).border(tint).frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY).allowsHitTesting(false) }
                 }
             }
-        )
-    }
-
-    /// N05：收藏勾选 + 命名条（进入勾选模式或正在重命名时展开）。
-    /// P02-1（2026-12-03）：原来输入框是 `.plain` 无底无描边 —— 在 `.ultraThinMaterial`
-    /// 浮层上跟背景同色，用户根本看不出「这里能打字」，命名这一步等于隐身。
-    /// 现在给输入框实底 + 强调色描边、保存按钮改强调色胶囊主按钮，整条外包一层轻底条。
-    private var namingBar: some View {
-        HStack(spacing: 8) {
-            if let renamingID = renamingSetID {
-                Text("重命名")
-                    .font(.system(size: 11, weight: .medium))
-                namingField(text: $renamingDraft, placeholder: "卡组名称", width: 180)
-                    .onSubmit { commitRename(renamingID) }
-                primaryCapsuleButton("确定") { commitRename(renamingID) }
-                Button("取消") {
-                    renamingSetID = nil
-                    renamingDraft = ""
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            } else {
-                Text("已选 \(pickedIDs.count)/\(tiles.count) 张")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                namingField(text: $setDraftName, placeholder: "输入常用卡组名称（回车保存）", width: 240)
-                    .onSubmit { commitSaveSet() }
-                primaryCapsuleButton("保存卡组") { commitSaveSet() }
-                    .opacity(canSaveSet ? 1 : 0.45)
-                    .disabled(!canSaveSet)
-                Button("全选") { pickedIDs = Set(tiles.map(\.id)) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-        )
-        .padding(.bottom, 8)
-        .onAppear { namingFieldFocused = true }
-    }
-
-    /// P02-1：可见输入框外壳（实底 + 强调色描边），保证在玻璃浮层上「一眼能看见」。
-    private func namingField(text: Binding<String>, placeholder: String, width: CGFloat) -> some View {
-        TextField(placeholder, text: text)
-            .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .focused($namingFieldFocused)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(width: width)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color(nsColor: .textBackgroundColor).opacity(0.92))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color(nsColor: accentStore.color).opacity(0.65), lineWidth: 1.2)
-            )
-    }
-
-    /// 批量清理操作条：展示已选可关闭卡片数，支持全选 / 清空 / 一次关闭所选。
-    private var cleaningBar: some View {
-        HStack(spacing: 8) {
-            Text("已选 \(cleanedIDs.count)/\(closableTiles.count) 张可关闭")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            Button("全选可关闭") {
-                cleanedIDs = Set(closableTiles.map(\.id))
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            if !cleanedIDs.isEmpty {
-                Button("清空") { cleanedIDs = [] }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Button {
-                commitBatchClose()
-            } label: {
-                Text("关闭所选（\(cleanedIDs.count)）")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(Color.red)
-                    )
-            }
-            .buttonStyle(.plain)
-            .opacity(cleanedIDs.isEmpty ? 0.45 : 1)
-            .disabled(cleanedIDs.isEmpty)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.red.opacity(0.08))
-        )
-        .padding(.bottom, 8)
-    }
-
-    /// P02-1：强调色胶囊主按钮（按亮暗对比度自动匹配前景字色，明黄主题下不出现白字糊底）。
-    private func primaryCapsuleButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color)))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color(nsColor: accentStore.color))
-                )
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// P02-1：命名/勾选都就绪才允许保存（按钮同步降透明度）。
-    private var canSaveSet: Bool {
-        !pickedIDs.isEmpty && !setDraftName.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    private func togglePickingMode() {
-        if isPickingSet {
-            isPickingSet = false
-            pickedIDs = []
-            setDraftName = ""
-        } else {
-            isCleaningMode = false
-            cleanedIDs = []
-            isPickingSet = true
-            pickedIDs = Set(tiles.map(\.id))
-            setDraftName = ""
         }
     }
 
-    private func toggleCleaningMode() {
-        if isCleaningMode {
-            isCleaningMode = false
-            cleanedIDs = []
-        } else {
-            isPickingSet = false
-            pickedIDs = []
-            setDraftName = ""
-            renamingSetID = nil
-            isCleaningMode = true
-            cleanedIDs = []
-        }
+    private func location(_ i: Int, _ n: Int, _ fit: GridFit, _ size: CGSize) -> CGPoint {
+        let row = i / fit.count
+        let cols = min(fit.count, n - row * fit.count)
+        return CGPoint(x: size.width / 2 + (CGFloat(i % fit.count) - CGFloat(cols - 1) / 2) * (fit.width + 22),
+                       y: max(0, (size.height - fit.total) / 2) + 13 + fit.height / 2 + CGFloat(row) * (fit.height + 40))
     }
 
-    private func commitBatchClose() {
-        let ordered = tiles.filter { $0.canClose && cleanedIDs.contains($0.id) }.map(\.id)
-        guard !ordered.isEmpty else { return }
-        if let onBatchClose {
-            onBatchClose(ordered)
-        } else {
-            for id in ordered { onClose?(id) }
-        }
-        isCleaningMode = false
-        cleanedIDs = []
+    private func adjusted(_ i: Int, _ list: [Tile]) -> Int {
+        guard let a = list.firstIndex(where: { $0.id == drag }), let b = list.firstIndex(where: { $0.id == over }) else { return i }
+        if i > a && i <= b { return i - 1 }
+        if i < a && i >= b { return i + 1 }
+        return i
     }
-
-    private func commitSaveSet() {
-        let name = setDraftName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !pickedIDs.isEmpty else { return }
-        // 按网格顺序输出，恢复时卡片顺序与保存时一致。
-        let ordered = tiles.map(\.id).filter { pickedIDs.contains($0) }
-        onSaveSet?(name, ordered)
-        isPickingSet = false
-        pickedIDs = []
-        setDraftName = ""
-    }
-
-    private func commitRename(_ id: UUID) {
-        let name = renamingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        onRenameSet?(id, name)
-        renamingSetID = nil
-        renamingDraft = ""
-    }
-
-    private func tileView(_ tile: Tile) -> some View {
-        let isHovered = hoveredID == tile.id && draggingID == nil
-        let isCleaned = cleanedIDs.contains(tile.id)
-        return ZStack(alignment: .topTrailing) {
-            Button {
-                if isCleaningMode {
-                    guard tile.canClose else { return }
-                    if isCleaned { cleanedIDs.remove(tile.id) } else { cleanedIDs.insert(tile.id) }
-                } else if isPickingSet {
-                    if pickedIDs.contains(tile.id) { pickedIDs.remove(tile.id) } else { pickedIDs.insert(tile.id) }
-                } else {
-                    onSelect?(tile.id)
-                }
-            } label: {
-                tileBody(tile, isHovered: isHovered, isCleaned: isCleaned)
-            }
-            .buttonStyle(.plain)
-            .opacity(isCleaningMode && !tile.canClose ? 0.55 : 1)
-            .accessibilityIdentifier("overview-tile-\(tile.title)")
-            if isCleaningMode {
-                if tile.canClose {
-                    Image(systemName: isCleaned ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(isCleaned ? Color.red : .secondary)
-                        .padding(6)
-                        .allowsHitTesting(false)
-                } else {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(6)
-                        .allowsHitTesting(false)
-                }
-            } else if isPickingSet {
-                Image(systemName: pickedIDs.contains(tile.id) ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(pickedIDs.contains(tile.id) ? Color(nsColor: accentStore.color) : .secondary)
-                    .padding(6)
-                    .allowsHitTesting(false)
-            } else if hoveredID == tile.id {
-                tileControls(tile)
-                    .padding(6)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .scaleEffect(isHovered ? 1.012 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: hoveredID)
-        .onHover { inside in
-            if inside { hoveredID = tile.id } else if hoveredID == tile.id { hoveredID = nil }
-        }
-        .overlay(
-            // Wave 3 · W3-3.2（SSOT Exposé 终稿）：落位处显示**虚线占位框**。
-            //
-            // 旧实现只把实线描边从 0 变 2pt —— 用户看到的是「这张卡被加了粗边」，
-            // 读不出「它现在会插到这个位置」。虚线框是系统级「空槽位」语言，
-            // 与 Finder / 桌面拖图标一致，不需要解释。
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color(nsColor: accentStore.color),
-                              style: StrokeStyle(lineWidth: dropTargetID == tile.id ? 1.5 : 0,
-                                                 dash: dropTargetID == tile.id ? [5, 3] : []))
-        )
-        .onDrag {
-            guard tile.isReorderable else { return NSItemProvider() }
-            draggingID = tile.id
-            return NSItemProvider(object: tile.id.uuidString as NSString)
-        }
-        .onDrop(of: [.plainText], delegate: OverviewDropDelegate(
-            target: tile,
-            draggingID: $draggingID,
-            dropTargetID: $dropTargetID,
-            onReorder: { source, dest in onReorder?(source, dest) }
-        ))
-        // Wave 3 · W3-3.2（SSOT Exposé 终稿）：卡片级纵向手势。
-        //
-        // 上滑超阈 → 关闭这张卡（入最近关闭栈，⌘⇧T 可恢复）；
-        // 下滑超阈 → 切换锁定（单栏禁止，由 `canToggleLock` 把关）。
-        // 已锁定卡先滑过 48pt → 自动解锁（与 `FFCardOverviewSwipe.autoUnlockDistance` 同一个刻度）。
-        .gesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .local)
-                .onEnded { value in
-                    let dy = value.translation.height
-                    guard abs(dy) >= FFCardOverviewSwipe.cardSwipeDistance else { return }
-                    if dy < 0 {
-                        // 上滑：先解锁（若锁着），再关闭 —— 锁定卡不该被一次误滑直接删掉。
-                        if tile.isLocked { onToggleLock?(tile.id) }
-                        onClose?(tile.id)
-                    } else {
-                        // 下滑：切换锁定；不允许加锁的卡（单栏）直接忽略。
-                        guard tile.canToggleLock else { return }
-                        onToggleLock?(tile.id)
-                    }
-                }
-        )
-    }
-
-    /// Wave 3 · W3-3.2：网格尾部的「+ 新建卡片」虚线占位卡。
-    ///
-    /// 虚线边框（`StrokeStyle(dash:)`）+ 与真卡等高的尺寸，读起来是「这里还能放一张」，
-    /// 而不是一个悬浮按钮。点击直接新建，不切界面。
-    private var addCardPlaceholder: some View {
-        Button(action: { onAddCard?() }) {
-            VStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(isAddCardHovered ? Color(nsColor: accentStore.color) : .secondary)
-                Text("新建卡片")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isAddCardHovered ? .primary : .secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .frame(height: tileHeight)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isAddCardHovered ? Color(nsColor: accentStore.color).opacity(0.06) : Color.primary.opacity(0.02))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(isAddCardHovered ? Color(nsColor: accentStore.color).opacity(0.7) : Color.secondary.opacity(0.35),
-                                  style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .scaleEffect(isAddCardHovered ? 1.012 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: isAddCardHovered)
-        .onHover { isAddCardHovered = $0 }
-        .help("新建一张卡片")
-        .accessibilityLabel("新建卡片")
-    }
-
-    private func tileBody(_ tile: Tile, isHovered: Bool, isCleaned: Bool) -> some View {
-        let borderColor: Color = {
-            if isCleaningMode && isCleaned { return Color.red }
-            if tile.isFocused { return Color(nsColor: accentStore.color) }
-            if isHovered { return Color.primary.opacity(0.28) }
-            return Color.secondary.opacity(0.26)
-        }()
-        let borderWidth: CGFloat = (tile.isFocused || (isCleaningMode && isCleaned)) ? 2 : 1
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: tile.isLocked ? "lock.fill" : tile.kindIcon)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(tile.isFocused ? Color(nsColor: accentStore.color) : .secondary)
-                Text(tile.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if !tile.itemCountText.isEmpty {
-                    Text(tile.itemCountText)
-                        .font(.system(size: 10, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            if !tile.subtitle.isEmpty {
-                Text(tile.subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+    private func paper(_ tile: Tile) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return GeometryReader { proxy in
+            let scale = tile.snapshot == nil ? min(1, max(0.38, proxy.size.width / 540)) : 1
+            VStack(alignment: .leading, spacing: 9) {
+            if tile.snapshot == nil {
+                Label(tile.title, systemImage: tile.kindIcon).font(.headline).lineLimit(1)
             }
             previewBody(tile)
-            Spacer(minLength: 0)
         }
-        .padding(10)
-        .frame(height: tileHeight, alignment: .topLeading)
-        // P02-1（2026-12-03）：底板原来是 `.textBackgroundColor` 8%/16% 透出杂色底，
-        // 与工作区卡片的纸面材质完全两套画风。统一改成 `FFDesign.settingsSurface`
-        // （与设置卡 / 工作区卡同源的不透明纸面），整排缩略卡才像「同一套产品」。
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: FFDesign.settingsSurface))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: borderWidth)
-        )
+            .padding(tile.snapshot == nil ? 12 : 0)
+            .frame(width: proxy.size.width / scale, height: proxy.size.height / scale, alignment: .topLeading)
+            .scaleEffect(scale, anchor: .topLeading)
+        }
+        .background(Color(nsColor: .controlBackgroundColor)).clipShape(shape)
+        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.58), .primary.opacity(0.09)], startPoint: .top, endPoint: .bottom)))
+        .background(shape.fill(.secondary.opacity(0.28)).offset(y: 2))
+        .shadow(color: .black.opacity(0.09), radius: 2, y: 2)
+        .shadow(color: Color.black.opacity(tile.visible ? 0.13 : 0.09), radius: 13, y: 8)
     }
 
-    /// 悬停浮出的原生玻璃圆钮（锁定 / 切换锁位 / 关闭）。
-    private func tileControls(_ tile: Tile) -> some View {
-        HStack(spacing: 4) {
-            circleButton(hoverKey: "\(tile.id)-lock",
-                         symbol: tile.isLocked ? "lock.fill" : "lock.open",
-                         help: tile.isLocked ? "取消左侧锁定" : "锁定到左侧固定位") {
+    private func cell(_ tile: Tile, size: CGSize) -> some View {
+        let active = (cursor ?? tiles.first(where: \.isFocused)?.id) == tile.id
+        let marked = selected.contains(tile.id)
+        let hot = hovered == tile.id && drag == nil
+        let pulling = drag == tile.id && !lifted
+        let force = min(1, hypot(offset.width, offset.height) / FFCardLockPolicy.releaseDistance)
+        return paper(tile)
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(active || marked ? tint : .primary.opacity(tile.visible ? 0.32 : 0.07), lineWidth: active || marked ? 1.5 : 1))
+            .shadow(color: tint.opacity(active || marked ? 0.18 : (hot ? 0.1 : 0)), radius: hot ? 14 : 10, y: 2)
+            .overlay(alignment: .bottom) {
+                if tile.snapshot != nil || (frames[tile.id]?.width ?? 0) < 227 {
+                    Text(tile.title).font(.caption).lineLimit(1).truncationMode(.middle).offset(y: 19)
+                }
+            }
+            .offset(x: pulling ? min(5, max(-5, offset.width / 18)) : 0,
+                    y: pulling ? min(6, max(-6, offset.height / 18)) : (hot ? -4 : 0))
+            .animation(.easeOut(duration: 0.15), value: hot)
+            .contentShape(Rectangle())
+            .gesture(cardDrag(tile, size))
+            .overlay(alignment: .top) {
+                if tile.isLocked {
+                    Button { onToggleLock?(tile.id) } label: {
+                        Image(systemName: "lock").font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))).frame(width: 38, height: 28)
+                            .background(tint.gradient, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.4)))
+                            .shadow(color: tint.opacity(pulling ? 0.35 + force * 0.45 : 0.28), radius: 6, y: 2)
+                    }.accessibilityLabel("解锁卡片")
+                    .overlay {
+                        if pulling, let start {
+                            TimelineView(.animation(minimumInterval: 1.0 / 30)) { clock in
+                                let held = max(0, clock.date.timeIntervalSince(start)) / FFCardLockPolicy.holdDuration
+                                Capsule().inset(by: -2).trim(from: 0, to: min(force, CGFloat(held)))
+                                    .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            }.allowsHitTesting(false)
+                        }
+                    }
+                    .offset(y: -9).help("解锁，或按住至少 0.85 秒并拉开 96 点")
+                        .transition(.move(edge: .top).combined(with: .scale).combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if hot || marked || picking {
+                    HStack(spacing: 6) {
+                        if picking || marked {
+                            Image(systemName: marked ? "checkmark.circle.fill" : "circle").foregroundStyle(tint)
+                        } else {
+                            if tile.canToggleLock && !tile.isLocked {
+                                Button { onToggleLock?(tile.id) } label: { Image(systemName: "lock.open") }.help("锁定到最左侧")
+                            }
+                            if tile.canClose { Button { onClose?(tile.id) } label: { Image(systemName: "xmark") }.help("关闭卡片") }
+                        }
+                    }.padding(7).background(.regularMaterial, in: Capsule()).padding(6)
+                }
+            }
+            .animation(Self.reorderSpring, value: tile.isLocked)
+            .opacity(drag == tile.id && lifted ? 0.06 : 1)
+            .onHover { if $0 { hovered = tile.id } else if hovered == tile.id { hovered = nil } }
+            .help(tile.subtitle)
+    }
+
+    private func click(_ tile: Tile) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift), let a = filtered.firstIndex(where: { $0.id == selectionStart || (selectionStart == nil && $0.isFocused) }),
+           let b = filtered.firstIndex(where: { $0.id == tile.id }) {
+            selected.formUnion(filtered[min(a,b)...max(a,b)].map(\.id))
+        } else if picking || flags.contains(.command) || !selected.isEmpty {
+            if !selected.insert(tile.id).inserted { selected.remove(tile.id) }
+            selectionStart = tile.id
+        } else { onSelect?(tile.id) }
+    }
+
+    private func cardDrag(_ tile: Tile, _ size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("overview"))
+            .onChanged { v in
+                if start == nil {
+                    moved = false
+                    let frame = frames[tile.id] ?? .zero
+                    origin = CGPoint(x: frame.midX, y: frame.midY)
+                    start = v.time
+                    drag = tile.id
+                    if tile.isLocked {
+                        let token = v.time
+                        DispatchQueue.main.asyncAfter(deadline: .now() + FFCardLockPolicy.holdDuration) {
+                            if start == token && NSEvent.pressedMouseButtons & 1 != 0 { lift(tile, now: Date()) }
+                        }
+                    }
+                }
+                point = v.location
+                offset = v.translation
+                if hypot(offset.width, offset.height) >= 5 { moved = true }
+                lift(tile, now: v.time)
+                if lifted && (closeTarget(tile, at: point, travel: offset, size: size) || lockTarget(tile, at: point, travel: offset, size: size)) { over = nil }
+            }.onEnded { v in
+                defer { start = nil; drag = nil; lifted = false; offset = .zero; over = nil }
+                guard lifted else {
+                    if !moved && hypot(v.translation.width, v.translation.height) < 5 { click(tile) }
+                    return
+                }
+                guard v.location.x >= 0, v.location.x <= size.width,
+                      v.location.y >= 0, v.location.y <= size.height else { return }
+                let current = tiles.first { $0.id == tile.id } ?? tile
+                if closeTarget(current, at: v.location, travel: v.translation, size: size) {
+                    onClose?(current.id)
+                } else if lockTarget(current, at: v.location, travel: v.translation, size: size) {
+                    onToggleLock?(tile.id)
+                } else if let destination = dropGroup(v.location) {
+                    if destination == plus { beginSave([tile.id]) }
+                    else if let set = savedSets.first(where: { $0.id == destination }),
+                            let entry = controller?.cardSetEntries(ids: [tile.id], includeThumbnails: true).first {
+                        var copy = entry
+                        copy.column = nil
+                        copy.focused = false
+                        FFSavedCardSetStore.shared.update(set.id, cards: set.cards + [copy], lockedCount: set.lockedCount)
+                    }
+                } else if let over, frames[over]?.contains(v.location) == true {
+                    onReorder?(tile.id, over)
+                }
+            }
+    }
+
+    private func lift(_ tile: Tile, now: Date) {
+        let distance = hypot(offset.width, offset.height)
+        guard drag == tile.id else { return }
+        if !lifted {
+            guard let start, distance >= 5,
+                  !tile.isLocked || FFCardLockPolicy.canRelease(held: now.timeIntervalSince(start), distance: distance) else { return }
+            lifted = true
+            if tile.isLocked {
                 onToggleLock?(tile.id)
-            }
-            if tile.canToggleLockSlot {
-                circleButton(hoverKey: "\(tile.id)-slot",
-                             symbol: "arrow.left.arrow.right",
-                             help: "替换已锁定的卡位") {
-                    onToggleLockSlot?(tile.id)
-                }
-            }
-            if tile.canClose {
-                circleButton(hoverKey: "\(tile.id)-close",
-                             symbol: "xmark",
-                             help: "关闭此卡片") {
-                    onClose?(tile.id)
-                }
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
         }
-        .padding(4)
-        .background(
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
+        over = filtered.first { $0.id != tile.id && !$0.isLocked && frames[$0.id]?.contains(point) == true }?.id
     }
 
-    private func circleButton(hoverKey: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        let hovered = hoveredControlKey == hoverKey
-        return Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
-                .frame(width: 20, height: 20)
-                .background(
-                    Circle()
-                        .fill(Color.primary.opacity(hovered ? 0.14 : 0))
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if inside { hoveredControlKey = hoverKey } else if hoveredControlKey == hoverKey { hoveredControlKey = nil }
-        }
-        .help(help)
-        .accessibilityLabel(help)
+    private func dropGroup(_ p: CGPoint) -> UUID? {
+        ([plus] + savedSets.map(\.id)).first { targets[$0]?.contains(p) == true }
     }
 
-    /// 磁贴正文：真实快照优先，其次真实条目列表，最后是结构化工具卡微缩预览。
-    /// P02-1（2026-12-03）：原来第三档是 `tray` + 「暂无内容」假空态 —— 冷设置卡 /
-    /// 冷插件卡 / 冷同步卡 / 冷查重卡整排都是灰托盘，画风与活卡割裂。
-    /// 现在改成同构的「图标 + 标题 + 副标题 + 功能摘要胶囊」微缩预览，整排质感统一。
+    private func edgeDepth(_ size: CGSize) -> CGFloat {
+        min(112, size.height * 0.16)
+    }
+
+    private func closeTarget(_ tile: Tile, at location: CGPoint, travel: CGSize, size: CGSize) -> Bool {
+        tile.canClose && !tile.isLocked && travel.height >= 18 &&
+            (0...size.width).contains(location.x) && (size.height - edgeDepth(size)...size.height).contains(location.y)
+            && dropGroup(location) == nil
+    }
+
+    private func lockTarget(_ tile: Tile, at location: CGPoint, travel: CGSize, size: CGSize) -> Bool {
+        tile.canToggleLock && !tile.isLocked && travel.height <= -18 &&
+            (0...size.width).contains(location.x) && (0...edgeDepth(size)).contains(location.y)
+    }
+
+    @ViewBuilder private func edgeFeedback(_ tile: Tile, size: CGSize) -> some View {
+        let bottom = offset.height > 0
+        let depth = edgeDepth(size)
+        let radius = min(size.width * 0.48, depth * 1.85)
+        let x = min(size.width - radius, max(radius, point.x))
+        let distance = bottom ? size.height - point.y : point.y
+        let preview = max(depth + 72, size.height * 0.36)
+        let vertical = abs(offset.height)
+        let horizontal = abs(offset.width)
+        let directed = vertical > max(42, horizontal * 1.2)
+        let approaching = distance < preview && vertical > horizontal * 0.75
+        let color: Color = bottom ? .red : tint
+        let active = bottom ? closeTarget(tile, at: point, travel: offset, size: size)
+                            : lockTarget(tile, at: point, travel: offset, size: size)
+        let message = bottom ? (active ? "松开关闭卡片" : "下移关闭卡片") : (active ? "松开锁定卡片" : "上移锁定卡片")
+        if !tile.isLocked && (bottom ? tile.canClose : tile.canToggleLock) &&
+            abs(offset.height) >= 18 && (0...size.width).contains(point.x) &&
+            distance >= 0 && (active || approaching || directed) && dropGroup(point) == nil {
+            ZStack(alignment: .topLeading) {
+                Circle().fill(RadialGradient(colors: [color.opacity(0.85), color.opacity(0.44), .clear],
+                                             center: .center, startRadius: 0, endRadius: radius))
+                    .frame(width: radius * 2, height: radius * 2)
+                    .position(x: x, y: bottom ? size.height : 0)
+                Label(message, systemImage: bottom ? "xmark.circle.fill" : "lock")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(color, in: Capsule())
+                    .position(x: x, y: bottom ? size.height - depth * 0.46 : depth * 0.46)
+            }
+            .frame(width: size.width, height: size.height).clipped()
+            .opacity(active ? 1 : 0.56 + 0.26 * max(0, (preview - distance) / (preview - depth)))
+            .animation(.easeOut(duration: 0.12), value: active)
+        }
+    }
+
+    private func beginSave(_ ids: Set<UUID>) {
+        clearSelection()
+        tray = nil
+        library = false
+        selected = ids
+        picking = true
+        focus = .name
+    }
+
+    private var canSave: Bool {
+        let name = FFSavedCardSetStore.normalizedName(draft)
+        return !name.isEmpty && (!picking || !chosen.isEmpty) &&
+            !savedSets.contains { $0.name == name && $0.id != rename } &&
+            (rename != nil || savedSets.count < FFSavedCardSetStore.maxSets)
+    }
+
+    private func save() {
+        guard canSave else { return }
+        if let rename { onRenameSet?(rename, draft) }
+        else if let duplicate { _ = FFSavedCardSetStore.shared.add(name: draft, cards: duplicate.cards, lockedCount: duplicate.lockedCount) }
+        else { onSaveSet?(draft, chosen) }
+        clearSelection()
+    }
+
+    @ViewBuilder private var footer: some View {
+        if naming || !selected.isEmpty {
+            HStack(spacing: 13) {
+                if picking || !naming {
+                    stack(count: chosen.count)
+                    Text("\(chosen.count) 张")
+                }
+                if naming {
+                    if picking {
+                        Button(selected.count == tiles.count ? "取消全选" : "全选") {
+                            selected = selected.count == tiles.count ? [] : Set(tiles.map(\.id))
+                        }
+                    }
+                    TextField("卡组名称", text: $draft).focused($focus, equals: .name).frame(maxWidth: 165).onSubmit(save)
+                    Button("保存", action: save).foregroundStyle(tint).disabled(!canSave)
+                        .help("请输入不重复的名称，最多保存 20 组")
+                } else {
+                    Button("存组") { beginSave(selected) }
+                    Button("移至新窗口") { moveSelected() }.disabled(!movable)
+                    Button("关闭") { close(tiles.filter { selected.contains($0.id) }) }
+                }
+                Button("取消") { clearSelection() }
+            }.padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).padding(.bottom, 17)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    Text("常用卡组").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Button { beginSave(Set(tiles.filter(\.visible).map(\.id))) } label: {
+                        Label("保存为卡组", systemImage: "plus.square.on.square")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color)))
+                            .padding(.horizontal, 15).frame(height: 32)
+                            .background(tint.gradient, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.26)))
+                            .shadow(color: tint.opacity(0.24), radius: 6, y: 3)
+                    }.buttonStyle(.plain)
+                    Button("全部 \(savedSets.count)") { library.toggle(); tray = nil; libraryQuery = "" }
+                        .padding(.horizontal, 11).padding(.vertical, 7).background(.primary.opacity(0.065), in: Capsule())
+                }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 18) {
+                        if let previous {
+                            Button { controller?.openWorkspace(previous) } label: { groupLabel(previous) }
+                                .contextMenu { Button("另存为常用卡组") { duplicate = previous; focus = .name } }
+                            Divider().frame(height: 38)
+                        }
+                        ForEach(savedSets) { set in group(set) }
+                        Button { beginSave(Set(tiles.filter(\.visible).map(\.id))) } label: {
+                            Image(systemName: "plus").frame(width: 104, height: 69)
+                                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.secondary.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(dropGroup(point) == plus && lifted ? tint : .clear))
+                        }.help("保存常用卡组")
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overview")) } action: { targets[plus] = $0 }
+                    }.padding(7)
+                }.scrollDisabled(groupMoving).scrollIndicators(.hidden).frame(height: 121)
+            }.padding(.horizontal, 48).padding(.bottom, 6)
+        }
+    }
+
+    private var movable: Bool {
+        !chosen.isEmpty && chosen.count < tiles.count && tiles.filter { selected.contains($0.id) }.allSatisfy {
+            $0.canClose && $0.isReorderable && $0.entry?.kind == "folder"
+        }
+    }
+
+    private func moveSelected() {
+        guard movable, let controller else { return }
+        let set = FFSavedCardSet(name: "", cards: controller.cardSetEntries(ids: chosen))
+        guard set.cards.count == chosen.count, controller.openWorkspace(set, destination: .newWindow) != nil else { return }
+        close(tiles.filter { selected.contains($0.id) })
+    }
+
+    // 正面水平，背卡各向一侧轻偏；两种尺寸共用同一组角度和比例。
+    private struct StackLayer: ViewModifier {
+        let index: Int
+        let width: CGFloat
+
+        func body(content: Content) -> some View {
+            let side: CGFloat = index == 0 ? 0 : (index == 1 ? -1 : 1)
+            return content
+                .scaleEffect(1 - CGFloat(index) * 0.018)
+                .rotationEffect(.degrees(Double(side) * 3))
+                .offset(x: side * width * 0.026, y: -CGFloat(index) * width * 0.042)
+        }
+    }
+
+    private func stack(count: Int) -> some View {
+        ZStack {
+            ForEach((0..<min(3, count)).reversed(), id: \.self) { i in
+                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.primary.opacity(0.13)))
+                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    .frame(width: 37, height: 32)
+                    .modifier(StackLayer(index: i, width: 37))
+            }
+            Text("\(count)").font(.caption.bold()).foregroundStyle(.secondary)
+        }.frame(width: 37, height: 32).padding(.top, 8)
+    }
+
+    // 同一次总览中，重复目录及展开、回叠动画共享一份预览数据。
+    @MainActor private final class PreviewRows {
+        typealias Row = FFCardSnapshotCache.ColdEntry
+        private var jobs: [String: Task<[Row], Never>] = [:]
+
+        func load(_ path: String) async -> [Row] {
+            if let job = jobs[path] { return await job.value }
+            let job = Task.detached(priority: .utility) {
+                FFCardSnapshotCache.readEntries(atPath: path, limit: 7)
+            }
+            jobs[path] = job
+            return await job.value
+        }
+    }
+
+    @State private var previewRows = PreviewRows()
+
+    private func miniCard(_ entry: FFSavedCardSet.Entry) -> some View {
+        SavedPreview(entry: entry, source: previewRows)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.1)))
+            .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+    }
+
+    private struct SavedPreview: View {
+        let entry: FFSavedCardSet.Entry
+        let source: PreviewRows
+        @State private var rows: [FFCardSnapshotCache.ColdEntry] = []
+
+        var body: some View {
+            let folder = entry.kind == "folder"
+            let tool = FFToolTabID(rawValue: entry.toolID ?? entry.kind)
+            let symbol = folder ? "folder.fill" : (tool?.symbolName ?? (entry.kind == "search" ? "magnifyingglass" : "rectangle"))
+            PreviewFace(title: entry.label, symbol: symbol, folder: folder, rows: rows)
+                .task(id: folder ? entry.path : "") {
+                    rows = []
+                    guard folder, !entry.path.isEmpty else { return }
+                    let result = await source.load(entry.path)
+                    if !Task.isCancelled { rows = result }
+                }
+        }
+    }
+
+    // 固定逻辑画布，按目标宽度整体缩放，避免历史窗口栏数改变预览字号。
+    private struct PreviewFace: View {
+        let title: String
+        let symbol: String
+        let folder: Bool
+        let rows: [FFCardSnapshotCache.ColdEntry]
+
+        var body: some View {
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: symbol).frame(width: 19).foregroundStyle(Color.accentColor)
+                        Text(title).truncationMode(.middle)
+                        Spacer(minLength: 20)
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 12).frame(height: 36)
+                    .background(.primary.opacity(0.035))
+                    Rectangle().fill(.primary.opacity(0.10)).frame(height: 1)
+                    if folder && !rows.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(rows.prefix(7).enumerated()), id: \.offset) { _, row in
+                                HStack(spacing: 7) {
+                                    Image(systemName: row.isDirectory ? "folder.fill" : "doc")
+                                        .foregroundStyle(row.isDirectory ? Color.accentColor : Color.secondary)
+                                        .frame(width: 15)
+                                    Text(row.name).truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    if !row.isDirectory {
+                                        Text(row.sizeText).foregroundStyle(.secondary).monospacedDigit()
+                                    }
+                                }.font(.system(size: 12)).padding(.horizontal, 12).frame(height: 20)
+                            }
+                        }.padding(.top, 4)
+                        Spacer(minLength: 0)
+                    } else {
+                        Image(systemName: symbol).font(.system(size: 44, weight: .regular))
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .lineLimit(1)
+                .frame(width: 280, height: 188, alignment: .top)
+                .scaleEffect(geo.size.width / 280, anchor: .topLeading)
+            }
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipped()
+        }
+    }
+
+    private func groupLabel(_ set: FFSavedCardSet, inLibrary: Bool = false) -> some View {
+        let open = tray == set.id
+        return VStack(spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(tint, lineWidth: 1.8)
+                    .frame(width: 104, height: 69)
+                    .shadow(color: tint.opacity(0.2), radius: 5)
+                    .opacity(open ? 1 : 0)
+                    .anchorPreference(key: FlightFrames.self, value: .bounds) { open ? [-1: $0] : [:] }
+                if !open {
+                    ForEach((0..<min(3, set.cards.count)).reversed(), id: \.self) { i in
+                            miniCard(set.cards[i])
+                            .frame(width: 104, height: 69)
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.6)))
+                            .modifier(StackLayer(index: i, width: 104))
+                            .opacity(1 - Double(i) * 0.10)
+                            .transition(.identity)
+                    }
+                }
+            }.frame(width: 118, height: 69).padding(.top, 15)
+            Text(set.name).font(.system(size: 12, weight: open ? .semibold : .regular)).lineLimit(1)
+        }.frame(width: 124, height: 112)
+            .background(lifted && dropGroup(point) == set.id ? tint.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(Rectangle())
+    }
+
+    private func group(_ set: FFSavedCardSet, inLibrary: Bool = false) -> some View {
+        Button { library = false; changeGroup(set.id) } label: { groupLabel(set, inLibrary: inLibrary) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overview")) } action: { if !inLibrary { targets[set.id] = $0 } }
+            .draggable(set.id.uuidString)
+            .dropDestination(for: String.self) { strings, _ in
+                guard let token = strings.first, let id = UUID(uuidString: token) else { return false }
+                FFSavedCardSetStore.shared.move(id, before: set.id)
+                return true
+            }
+            .contextMenu {
+                Button("更新为当前工作区") { deleting = false; confirm = set }
+                Button("编辑卡组内容") { editing = set; library = false; tray = nil }
+                Button("重命名") { rename = set.id; draft = set.name; library = false; tray = nil; focus = .name }
+                Button("复制卡组") { duplicate = set; draft = set.name + " 副本"; library = false; tray = nil; focus = .name }
+                Divider()
+                Button("删除卡组", role: .destructive) { deleting = true; confirm = set }
+            }
+    }
+
+    private func differences(_ set: FFSavedCardSet) -> String {
+        var old = set.cards
+        var added = [String]()
+        for tile in tiles {
+            guard let entry = tile.entry else { continue }
+            if let i = old.firstIndex(where: { $0.matches(entry) }) { old.remove(at: i) }
+            else { added.append(tile.title) }
+        }
+        return "新增 \(added.count) 张  " + added.joined(separator: "、") + "\n移除 \(old.count) 张  " + old.map(\.label).joined(separator: "、") + "\n同时更新顺序、布局和浏览状态。"
+    }
+
+    private var allSets: some View {
+        let found = savedSets.filter { libraryQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(libraryQuery) }
+        return VStack {
+            HStack {
+                TextField("搜索卡组", text: $libraryQuery).focused($focus, equals: .library)
+                Button(sorted ? "手动顺序" : "按名称排序") { sorted.toggle() }
+                Button("收起") { cancel() }
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 126))]) {
+                    ForEach(sorted ? found.sorted { $0.name < $1.name } : found) { set in group(set, inLibrary: true) }
+                }
+            }.frame(maxHeight: 210)
+        }.padding(16).frame(maxWidth: 600).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal)
+    }
+
+    private func editor(_ set: FFSavedCardSet) -> some View {
+        VStack {
+            HStack {
+                Text(set.name).bold()
+                Spacer()
+                Button("取消") { editing = nil }
+                Button("保存") {
+                    FFSavedCardSetStore.shared.update(set.id, cards: set.cards, lockedCount: set.lockedCount)
+                    editing = nil
+                }.foregroundStyle(tint)
+            }
+            ScrollView {
+                ForEach(set.cards.indices, id: \.self) { i in
+                    HStack {
+                        Text(set.cards[i].label).lineLimit(1)
+                        Spacer()
+                        Button("上移") { editing?.cards.swapAt(i, i - 1) }.disabled(i == 0 || i == set.lockedCount)
+                        Button("移除") {
+                            if i < set.lockedCount { editing?.lockedCount -= 1 }
+                            editing?.cards.remove(at: i)
+                        }.disabled(set.cards.count == 1)
+                    }.padding(6)
+                }
+            }.frame(maxHeight: 190)
+        }.padding(16).frame(maxWidth: 480).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    // 轨迹在总览坐标系中绘制，不受底部和托盘两个滚动视图的裁剪影响。
+    private struct FlightFrames: PreferenceKey {
+        static var defaultValue: [Int: Anchor<CGRect>] { [:] }
+        static func reduce(value: inout [Int: Anchor<CGRect>], nextValue: () -> [Int: Anchor<CGRect>]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+        }
+    }
+
+    private func changeGroup(_ requested: UUID?) {
+        let wasOpen = tray != nil
+        if wasOpen && folding {
+            nextGroup = requested == tray ? nil : requested
+            if requested != tray { return }
+        }
+        let closing = wasOpen && !folding
+        if closing {
+            nextGroup = requested == tray ? nil : requested
+        } else if !wasOpen {
+            guard let requested else { return }
+            tray = requested
+            unfold = 0
+        }
+        let token = UUID()
+        motionID = token
+        folding = closing
+        groupMoving = true
+        let duration = reduceMotion ? 0.14 : (closing ? 0.36 : 0.44)
+        // 先挂载托盘并测量真实槽位，再启动同一条可逆时间线。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) {
+            guard motionID == token, tray != nil else { return }
+            withAnimation(.linear(duration: duration), completionCriteria: .logicallyComplete) {
+                unfold = closing ? 0 : 1
+            } completion: {
+                guard motionID == token, tray != nil else { return }
+                groupMoving = false
+                folding = false
+                if closing {
+                    let queued = nextGroup
+                    nextGroup = nil
+                    tray = nil
+                    if let queued {
+                        DispatchQueue.main.async {
+                            if motionID == token && tray == nil { changeGroup(queued) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func flights(_ set: FFSavedCardSet, anchors: [Int: Anchor<CGRect>], in proxy: GeometryProxy) -> some View {
+        let source = anchors[-1].map { proxy[$0] } ?? targets[set.id] ?? .zero
+        let strip = anchors[-2].map { proxy[$0] } ?? .zero
+        let visible = set.cards.indices.filter { i in
+            guard let anchor = anchors[i] else { return false }
+            let rect = proxy[anchor]
+            return rect.width > 0 && rect.height > 0 && rect.intersects(strip)
+        }
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(visible.enumerated()), id: \.element) { rank, i in
+                if let anchor = anchors[i] {
+                    miniCard(set.cards[i])
+                        .modifier(CardFlight(source: source, target: proxy[anchor], strip: strip,
+                                             rank: rank, total: visible.count, time: unfold))
+                        .zIndex(Double(visible.count - rank))
+                }
+            }
+        }.frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+    }
+
+    private struct CardFlight: AnimatableModifier {
+        let source: CGRect
+        let target: CGRect
+        let strip: CGRect
+        let rank: Int
+        let total: Int
+        var time: CGFloat
+        var animatableData: CGFloat {
+            get { time }
+            set { time = newValue }
+        }
+
+        func body(content: Content) -> some View {
+            let layer = min(rank, 2)
+            let side: CGFloat = layer == 0 ? 0 : (layer == 1 ? -1 : 1)
+            let step = min(0.065, 0.32 / CGFloat(max(1, total - 1)))
+            let duration = 1 - step * CGFloat(max(0, total - 1))
+            let t = min(1, max(0, (time - CGFloat(rank) * step) / duration))
+            let ease = t * t * (3 - 2 * t)
+            let lift = 4 * t * (1 - t)
+            let x0 = source.midX + side * source.width * 0.026
+            let y0 = source.midY - CGFloat(layer) * source.width * 0.042
+            let dx = target.midX - x0
+            let width = source.width * (1 - CGFloat(layer) * 0.018)
+            let height = source.height * (1 - CGFloat(layer) * 0.018)
+            let x = x0 + dx * ease
+            let y = y0 + (target.midY - y0) * ease - lift * min(54, 26 + abs(dx) * 0.06)
+            let tilt = Double(side) * 3 * (1 - ease) + Double(max(-3, min(3, dx / 160))) * Double(lift)
+            let trim = max(0, (ease - 0.75) * 4)
+            return content
+                .frame(width: target.width, height: target.height)
+                .mask(Rectangle().padding(.leading, max(0, strip.minX - target.minX) * trim)
+                                  .padding(.trailing, max(0, target.maxX - strip.maxX) * trim))
+                .shadow(color: .black.opacity(0.15 * lift), radius: 10 * lift, y: 7 * lift)
+                .scaleEffect(x: width / target.width * (1 - ease) + ease,
+                             y: height / target.height * (1 - ease) + ease)
+                .rotationEffect(.degrees(tilt))
+                .opacity(rank < 3 ? 1 - Double(layer) * 0.1 * (1 - ease) : min(1, t * 6))
+                .position(x: x, y: y)
+        }
+    }
+
+    private func expanded(_ set: FFSavedCardSet, available: CGFloat) -> some View {
+        let count = CGFloat(max(1, set.cards.count))
+        let maximum: CGFloat = compactHeight ? 104 : 140
+        let minimum: CGFloat = compactHeight ? 88 : 114
+        let width = max(1, min(available - 40, max(470, 42 + count * maximum + (count - 1) * 10)))
+        let cardWidth = max(minimum, min(maximum, floor((width - 42 - (count - 1) * 10) / count)))
+        let source = targets[set.id]?.midX ?? 100
+        let center = min(available - width / 2 - 16, max(width / 2 + 16, source))
+        let tip = min(width / 2 - 24, max(24 - width / 2, source - center))
+        return VStack(spacing: compactHeight ? 6 : 14) {
+            HStack(spacing: 8) {
+                Text(set.name).bold().lineLimit(1).truncationMode(.middle).help(set.name)
+                Spacer(minLength: 0)
+                Button("新窗口打开") { controller?.openWorkspace(set, destination: .newWindow) }.buttonStyle(.bordered)
+                Button("追加卡组") { controller?.openWorkspace(set, destination: .append) }.buttonStyle(.bordered)
+                Button("替换当前") { controller?.openWorkspace(set) }.buttonStyle(.borderedProminent).tint(tint)
+            }.controlSize(compactHeight ? .small : .regular).buttonBorderShape(.capsule).lineLimit(1)
+            MemberStrip(count: set.cards.count, itemWidth: cardWidth, showsScrollBar: count * (cardWidth + 10) - 2 > width - 34 + 0.5, moving: groupMoving || memberIndex != nil) {
+                ForEach(set.cards.indices, id: \.self) { i in
+                    entryButton(set.cards[i], index: i, width: cardWidth)
+                }
+            }.anchorPreference(key: FlightFrames.self, value: .bounds) { [-2: $0] }
+        }.padding(.horizontal, 17).padding(.vertical, compactHeight ? 9 : 17).frame(width: width)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.36)))
+            .overlay(alignment: .bottom) {
+                Image(systemName: "arrowtriangle.down.fill").foregroundStyle(.primary.opacity(0.36))
+                    .font(.system(size: 10)).offset(x: tip, y: 13)
+            }
+            .shadow(color: .black.opacity(0.12), radius: 14, y: 7)
+            .padding(.bottom, 9)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overview")) } action: { trayRect = $0 }
+            .offset(x: center - available / 2)
+            .id(set.id)
+            .opacity(unfold)
+            .animation(.easeOut(duration: reduceMotion ? 0.14 : (folding ? 0.22 : 0.18)), value: unfold)
+            .allowsHitTesting(!groupMoving)
+            .transition(.identity)
+    }
+
+    // macOS 的系统滚动条可被用户设置为自动隐藏，溢出时保留一条可拖动的轨道。
+    private struct MemberStrip<Content: View>: View {
+        let count: Int
+        let itemWidth: CGFloat
+        let showsScrollBar: Bool
+        let moving: Bool
+        @ViewBuilder var content: () -> Content
+        @State private var position = ScrollPosition(x: 0)
+        @State private var offset: CGFloat = 0
+        @State private var dragStart: CGFloat?
+
+        var body: some View {
+            GeometryReader { geo in
+                let width = max(1, geo.size.width)
+                let total = max(1, CGFloat(count) * (itemWidth + 10) - 2)
+                let overflow = total - width
+                VStack(spacing: 6) {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 10) { content() }.padding(4)
+                    }
+                    .scrollIndicators(.never, axes: .horizontal)
+                    .scrollDisabled(moving)
+                    .scrollPosition($position)
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in offset = x }
+                    if overflow > 0.5 {
+                        let thumb = min(width, max(32, width * width / total))
+                        let travel = max(1, width - thumb)
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.primary.opacity(0.09)).frame(height: 5)
+                            Capsule().fill(.primary.opacity(0.42)).frame(width: thumb, height: 6)
+                                .offset(x: travel * min(1, max(0, offset / overflow)))
+                        }
+                        .frame(height: 14).contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                            let left = travel * offset / overflow
+                            if dragStart == nil {
+                                dragStart = (left...left + thumb).contains(value.startLocation.x)
+                                    ? left : value.startLocation.x - thumb / 2
+                            }
+                            let x = (dragStart ?? left) + value.translation.width
+                            position.scrollTo(x: overflow * min(1, max(0, x / travel)))
+                        }.onEnded { _ in dragStart = nil })
+                        .accessibilityLabel("横向滚动卡组")
+                    }
+                }
+            }
+            .frame(height: itemWidth * 0.67 + 35 + (showsScrollBar ? 20 : 0))
+        }
+    }
+
+    private func entryButton(_ entry: FFSavedCardSet.Entry, index: Int, width: CGFloat) -> some View {
+        let existing = tiles.first { $0.entry?.matches(entry) == true }
+        return VStack(spacing: 7) {
+            miniCard(entry)
+                .frame(width: width, height: width * 0.67)
+                .anchorPreference(key: FlightFrames.self, value: .bounds) { [index: $0] }
+                .overlay(alignment: .topTrailing) {
+                    if existing != nil { Circle().fill(tint).frame(width: 7, height: 7).padding(6) }
+                }
+                .opacity(groupMoving && !reduceMotion ? 0 : 1)
+            Text(existing?.title ?? entry.label).lineLimit(1).font(.caption)
+                .opacity(unfold)
+                .animation(.easeOut(duration: 0.12).delay(folding || reduceMotion ? 0 : 0.24), value: unfold)
+        }.frame(width: width).contentShape(Rectangle())
+            .opacity(memberIndex == index && memberAction(at: memberPoint) == .remove ? 0.36 : 1)
+            .accessibilityHint("向上拖出托盘添加到工作区，向下拖出托盘从卡组移除")
+            .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("overview"))
+                .onChanged { value in
+                    guard !memberCancelled, !groupMoving else { return }
+                    if memberIndex == nil && abs(value.translation.height) < 6 { return }
+                    memberIndex = index
+                    memberPoint = value.location
+                }
+                .onEnded { value in
+                    defer { memberIndex = nil; memberCancelled = false }
+                    guard !memberCancelled, memberIndex == index, let set = currentSet,
+                          set.cards.indices.contains(index), set.cards[index] == entry else { return }
+                    switch memberAction(at: value.location) {
+                    case .add: appendMember(entry)
+                    case .remove: removeMember(index, from: set)
+                    case .none: break
+                    }
+                })
+            .contextMenu {
+                Button("添加到当前工作区") { appendMember(entry) }
+                Button("从卡组移除", role: .destructive) {
+                    if let set = currentSet { removeMember(index, from: set) }
+                }
+            }
+    }
+
+    private enum MemberAction { case add, remove, none }
+
+    private func memberAction(at p: CGPoint) -> MemberAction {
+        guard !trayRect.isEmpty, CGRect(origin: .zero, size: overviewSize).contains(p) else { return .none }
+        if p.y < trayRect.minY { return .add }
+        if p.y > trayRect.maxY { return .remove }
+        return .none
+    }
+
+    private func memberFeedback(_ entry: FFSavedCardSet.Entry, size: CGSize) -> some View {
+        let action = memberAction(at: memberPoint)
+        let label = action == .add ? "松开添加到工作区" : (action == .remove ? "松开从卡组移除" : "上拖添加 · 下拖移除")
+        let shade: Color = action == .remove ? .red : (action == .add ? tint : .secondary)
+        return VStack(spacing: 7) {
+            miniCard(entry).frame(width: 130, height: 87)
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(shade, lineWidth: 1.5))
+                .shadow(color: shade.opacity(0.3), radius: 10, y: 4)
+            Label(label, systemImage: action == .remove ? "trash" : (action == .add ? "plus" : "arrow.up.arrow.down"))
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 11).padding(.vertical, 6).background(shade, in: Capsule())
+        }
+        .position(x: min(size.width - 92, max(92, memberPoint.x)),
+                  y: min(size.height - 70, max(70, memberPoint.y)))
+    }
+
+    private func appendMember(_ entry: FFSavedCardSet.Entry) {
+        guard let id = controller?.openWorkspace(.init(name: "", cards: [entry]), destination: .append) else { return }
+        query = ""
+        cursor = id
+        focus = .grid
+        controller?.flashTransientHint("已添加到工作区，原卡保留在卡组中")
+    }
+
+    private func removeMember(_ index: Int, from set: FFSavedCardSet) {
+        let store = FFSavedCardSetStore.shared
+        guard store.set(set.id) == set, set.cards.indices.contains(index) else { return }
+        if set.cards.count == 1 {
+            deleting = true
+            confirm = set
+            return
+        }
+        var cards = set.cards
+        let removed = cards.remove(at: index)
+        if let column = removed.column {
+            for i in cards.indices where (cards[i].column ?? -1) > column { cards[i].column = (cards[i].column ?? 1) - 1 }
+        }
+        if removed.focused == true { cards[0].focused = true }
+        let locks = max(0, set.lockedCount - (index < set.lockedCount ? 1 : 0))
+        if !store.update(set.id, cards: cards, lockedCount: locks) {
+            controller?.flashTransientHint("移除失败，原卡组已保留")
+        }
+    }
+
     @ViewBuilder
     private func previewBody(_ tile: Tile) -> some View {
         if let snapshot = tile.snapshot {
@@ -1042,37 +1528,7 @@ struct FFCardOverviewRefreshHost: View {
         var view = base
         view.tiles = model.tiles
         view.savedSets = model.savedSets
-        view.aspectRatio = aspectRatio
+        view.aspectRatio = model.ratio ?? aspectRatio
         return view
-    }
-}
-/// 总览内拖排：松手即 1:1 同步顶栏药丸与工作区轨道（左锁卡由控制器拒绝）。
-private struct OverviewDropDelegate: DropDelegate {
-    let target: FFCardOverviewSwiftUIView.Tile
-    @Binding var draggingID: UUID?
-    @Binding var dropTargetID: UUID?
-    let onReorder: (UUID, UUID) -> Void
-
-    func validateDrop(info: DropInfo) -> Bool {
-        guard let dragging = draggingID else { return false }
-        return dragging != target.id && target.isReorderable
-    }
-
-    func dropEntered(info: DropInfo) {
-        dropTargetID = target.id
-    }
-
-    func dropExited(info: DropInfo) {
-        if dropTargetID == target.id { dropTargetID = nil }
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        defer {
-            draggingID = nil
-            dropTargetID = nil
-        }
-        guard let dragging = draggingID, dragging != target.id else { return false }
-        onReorder(dragging, target.id)
-        return true
     }
 }

@@ -21,7 +21,7 @@ extension MainWindowController {
     /// 旧实现只问两个 splitView 的卡片外沿热区 —— 接管期侧栏那条缝由 `FFSidebarResizeHandle`
     /// 接管、分栏被隐藏，于是同一个点会被判成「不是把手」→ 落到 `.window` → 拖走整窗。
     func isPointOnResizeHandle(windowPoint point: NSPoint) -> Bool {
-        if mainSplitView?.handleHit(windowPoint: point) == true { return true }
+        if (mainSplitView as? FFSplitView)?.handleHit(windowPoint: point) == true { return true }
         if paneSplitView?.handleHit(windowPoint: point) == true { return true }
         if let handle = sidebarResizeHandle, !handle.isHidden, handle.window != nil {
             let frameInWindow = handle.convert(handle.bounds, to: nil)
@@ -53,28 +53,8 @@ extension MainWindowController {
             split.setPosition(target, ofDividerAt: 0)
             split.adjustSubviews()
         }
-        // 单一几何真源：stage 直接落 engine 输出；sidebar 由分栏位置 + 直接 frame 兜底，热路径零整窗布局。
-        if let superview = sidebarView.superview {
-            let splitWidth = superview.bounds.width
-            let splitHeight = superview.bounds.height
-            let sidebarFrame = NSRect(x: 0, y: 0, width: target, height: splitHeight)
-            if abs(sidebarView.frame.width - sidebarFrame.width) > 0.25
-                || abs(sidebarView.frame.height - sidebarFrame.height) > 0.25 {
-                sidebarView.frame = sidebarFrame
-            }
-            if let pane = paneSplitView, pane.superview === superview {
-                let paneWidth = max(0, splitWidth - target)
-                let paneFrame = NSRect(x: target, y: 0, width: paneWidth, height: splitHeight)
-                if abs(pane.frame.minX - paneFrame.minX) > 0.5
-                    || abs(pane.frame.width - paneFrame.width) > 0.5 {
-                    pane.frame = paneFrame
-                }
-            }
-        }
-        // P2 验证暴露：舞台 frame 现由 Auto Layout 约束（deck.leading == sidebar.trailing + 10）决定，
-        // 上面手动改了 sidebarView / paneSplitView 的 frame 后若不求解一次局部布局，
-        // stageView.frame 会停在拖动前的旧宽度（实测差 24pt = 本次拖动量），卡宽与舞台不同步。
-        // 只对 mainContainerView 做一次局部求解（不整窗 layout，不写 stage.frame，不破单一几何真源）。
+        // `NSSplitViewController` 的侧栏宿主视图由分栏驱动，sidebarView 四边钉在宿主上；
+        // 局部求解 mainContainerView 即可让 sidebarView、舞台（deck.leading）与右侧背板一次同步。
         mainContainerView?.needsLayout = true
         mainContainerView?.layoutSubtreeIfNeeded()
         globalTopBar?.needsLayout = true

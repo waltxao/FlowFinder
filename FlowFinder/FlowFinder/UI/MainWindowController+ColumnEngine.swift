@@ -9,6 +9,9 @@ extension MainWindowController {
     ///
     /// 直接读 `splitView` 的真实折叠态，不再维护第二份布尔 —— 双真源必然失同步。
     var isSidebarVisibleForLayout: Bool {
+        if let sidebarItem = sidebarSplitViewItem {
+            return !sidebarItem.isCollapsed
+        }
         guard let split = mainSplitView else { return true }
         return !split.isSubviewCollapsed(split.arrangedSubviews.first ?? NSView())
     }
@@ -29,9 +32,12 @@ extension MainWindowController {
 
     static func columnCapacity(stageWidth: CGFloat, cards: Int) -> Int {
         // 手动升栏会补卡。已存在更多卡时，按舞台相同规则预留两侧叠边。
-        let raw = FFDeckLayoutMath.foregroundCapacity(stageWidth: stageWidth, totalCards: max(2, cards))
-        let fit = stageWidth >= FFDeckLayoutMath.threeColumnMinAvailableWidth ? 3 : raw
-        return min(3, FFDeckLayoutMath.clampedForegroundCapacity(fit, stageWidth: stageWidth))
+        // 只为真实的后台卡预留叠边。试算四栏失败后，双栏候选不应继续扣掉两张虚拟卡。
+        for count in (2...4).reversed() {
+            let fit = FFDeckLayoutMath.foregroundCapacity(stageWidth: stageWidth, totalCards: max(count, cards))
+            if FFDeckLayoutMath.clampedForegroundCapacity(fit, stageWidth: stageWidth) >= count { return count }
+        }
+        return 1
     }
 
     /// 实际生效的栏数（意图 ∩ 容量 ∩ 卡数）。
@@ -39,11 +45,13 @@ extension MainWindowController {
         min(maxAllowedColumnsNow, max(1, targetColumns), max(1, trackStore.cards.count))
     }
 
-    /// 02 专项：顶部栏 1/2/3 栏手动切换入口（与窗口宽度容量钳制双向联动）。
+    /// 02 专项：顶部栏 1/2/3/4 栏手动切换入口（与窗口宽度容量钳制双向联动）。
     func selectManualColumnCount(_ count: Int) {
-        let clamped = min(3, max(1, count))
+        let clamped = min(4, max(1, count))
         guard clamped <= maxAllowedColumnsNow else { return }
         cancelDemotionRecovery()
+        if clamped == 4 { ensureFourthPaneContainer() }
+        cardDeck.setPinnedCount(FFCardLockPolicy.clampLockedCount(cardDeck.userPinnedCount, visibleCount: clamped))
         targetColumns = clamped
         if clamped == 1 {
             isSinglePaneMode = true

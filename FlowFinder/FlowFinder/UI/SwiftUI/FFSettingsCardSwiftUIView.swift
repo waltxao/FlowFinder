@@ -137,7 +137,7 @@ struct FFSettingsCardSwiftUIView: View {
     /// P14+P19：顶栏常驻列表与「更多」收纳列表与 01 顶栏共用同一对 Defaults 真源。
     @Default(.topBarCustomOrder) private var topBarCustomOrder
     @Default(.topBarMoreOrder) private var topBarMoreOrder
-    @Default(.topBarColumnSwitcherStashed) private var isColumnSwitcherStashed
+    @Default(.sidebarHighlightStyle) private var sidebarHighlightStyle
     /// P02-3：设置卡出现时消费一次「目标分区」，用完清零（一次性语义）。
     @ObservedObject private var navState = FFSettingsNavigationState.shared
 
@@ -178,7 +178,7 @@ struct FFSettingsCardSwiftUIView: View {
             switch self {
             case .general: return "gearshape"
             case .ai: return "sparkles"
-            case .appearance: return "paintpalette"
+            case .appearance: return "circle.lefthalf.filled"
             // H06：分区图标去撞脸 —— 「安全与确认」不再用垃圾桶（那是删除动作的图标），
             // 改用盾牌半填充；「快捷键」不再用列表矩形（与列表视图按钮同形），改用键盘。
             case .security: return "shield.lefthalf.filled"
@@ -444,8 +444,8 @@ struct FFSettingsCardSwiftUIView: View {
                         // 图标会糊成一块亮黄；`readableForeground` 保色相压明度，
                         // 同一枚「选中」在琥珀金下依然认得出是黄色，但边界清楚了。
                         Image(systemName: section.symbol)
-                            .frame(width: 16)
                             .fontWeight(FFIcon.defaultSwiftUIWeight)
+                            .frame(width: 16)
                         Text(section.title)
                             .font(.system(size: 12))
                         Spacer(minLength: 0)
@@ -595,11 +595,6 @@ struct FFSettingsCardSwiftUIView: View {
             Text("勾选后常驻顶栏右侧，未勾选将收纳在顶栏『更多』面板中。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            Toggle("视图栏数", isOn: Binding(
-                get: { !isColumnSwitcherStashed },
-                set: { isColumnSwitcherStashed = !$0 }
-            ))
-            .accessibilityIdentifier("settings-topbar-pin-columns")
             ForEach(FFTopBarCustomItem.allCases) { item in
                 Toggle(item.title, isOn: topBarCustomBinding(item))
                     .accessibilityIdentifier("settings-topbar-pin-\(item.rawValue)")
@@ -608,7 +603,6 @@ struct FFSettingsCardSwiftUIView: View {
                 let defaults = FFTopBarCustomItem.resetToDefaults()
                 topBarCustomOrder = defaults.topBar
                 topBarMoreOrder = defaults.more
-                isColumnSwitcherStashed = false
             }
             .accessibilityIdentifier("settings-topbar-restore-defaults")
         }
@@ -783,6 +777,17 @@ struct FFSettingsCardSwiftUIView: View {
             // P02-2（2026-12-03）：删除「玻璃着色增强」这一段未确认的开关。
             // 玻璃材质统一回到 macOS 原生 `.regular` / `.regular.interactive()`，
             // 不再叠一层 0.22 强调色 tint —— 那层 tint 会把原生折射压成一层彩色磨砂。
+            settingsGroup("侧边栏选中态") {
+                Picker("侧边栏选中样式", selection: $sidebarHighlightStyle) {
+                    Text("柔和灰").tag("neutral")
+                    Text("主题色").tag("accent")
+                }
+                .pickerStyle(.segmented)
+                .tint(Color(nsColor: accentStore.color))
+                Text("控制左侧边栏当前选中项的高亮底色样式。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
             // P02-3（2026-12-03）：界面字号档位原来只在旧设置窗，收口后补回。
             settingsGroup("字号") {
                 // 走 `FFSizePreference.current` 而不是直接绑 `@Default(.uiSizeLevel)`：

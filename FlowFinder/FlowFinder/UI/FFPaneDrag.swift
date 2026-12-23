@@ -95,21 +95,38 @@ enum FFWindowChrome {
     /// 再也拉不动边了。这 6pt 必须原样交还 AppKit。
     static let resizeEdgeInset: CGFloat = 6
 
-    /// 指针是否落在窗口四边的缩放死区内（窗口坐标系）。
+    /// 四角斜向缩放热区半径（macOS 26/27 连续曲率圆角窗口的四角缩放光标可达 16pt）。
+    static let resizeCornerInset: CGFloat = 16
+
+    /// 指针是否落在窗口四边或四角的系统缩放死区内（窗口坐标系）。
     /// 纯几何、不依赖真实 NSWindow —— 单测可以直接传一个矩形。
     static func isNearResizeEdge(point: NSPoint, in bounds: NSRect,
-                                 inset: CGFloat = resizeEdgeInset) -> Bool {
+                                 inset: CGFloat = resizeEdgeInset,
+                                 cornerInset: CGFloat = resizeCornerInset) -> Bool {
         guard bounds.width > inset * 2, bounds.height > inset * 2 else { return true }
-        if point.x - bounds.minX <= inset { return true }
-        if bounds.maxX - point.x <= inset { return true }
-        if point.y - bounds.minY <= inset { return true }
-        if bounds.maxY - point.y <= inset { return true }
+        let dxLeft = point.x - bounds.minX
+        let dxRight = bounds.maxX - point.x
+        let dyBottom = point.y - bounds.minY
+        let dyTop = bounds.maxY - point.y
+        if dxLeft <= inset || dxRight <= inset || dyBottom <= inset || dyTop <= inset {
+            return true
+        }
+        let corner = max(inset, cornerInset)
+        let nearHorizontalCorner = (dxLeft <= corner || dxRight <= corner)
+        let nearVerticalCorner = (dyBottom <= corner || dyTop <= corner)
+        if nearHorizontalCorner && nearVerticalCorner {
+            return true
+        }
         return false
     }
 
     static func isNearResizeEdge(window: NSWindow, point: NSPoint,
-                                 inset: CGFloat = resizeEdgeInset) -> Bool {
-        isNearResizeEdge(point: point, in: NSRect(origin: .zero, size: window.frame.size), inset: inset)
+                                 inset: CGFloat = resizeEdgeInset,
+                                 cornerInset: CGFloat = resizeCornerInset) -> Bool {
+        isNearResizeEdge(point: point,
+                         in: NSRect(origin: .zero, size: window.frame.size),
+                         inset: inset,
+                         cornerInset: cornerInset)
     }
 }
 
@@ -216,6 +233,17 @@ final class FFPaneDragController {
     private var mode: Mode = .none
     var modeIsNoneForTesting: Bool { mode == .none }
     var isWindowDraggingForTesting: Bool { mode == .windowDrag }
+
+    /// 供单测直接驱动事件决策，避免向 NSApp.sendEvent 派发窗缘 leftMouseDown 时
+    /// 触发 AppKit 同步模态缩放循环（_resizeWithEvent:）而永久挂起。
+    func handleEventForTesting(_ event: NSEvent) -> NSEvent? {
+        switch event.type {
+        case .leftMouseDown: return handleDown(event)
+        case .leftMouseDragged: return handleDragged(event)
+        case .leftMouseUp: return handleUp(event)
+        default: return event
+        }
+    }
 
     // 窗口拖动
     private var startScreenPoint: NSPoint = .zero
@@ -360,16 +388,31 @@ final class FFPaneDragController {
 
     /// 一次 mouseDown 的判定：**全部走决策表**，不再有散落的 if。
     private func handleDown(_ event: NSEvent) -> NSEvent? {
-        guard mode == .none,
-              let window = event.window,
+        // 新的 leftMouseDown 到达时，任何残留拖拽态都已过期（例如上次拖窗在窗外松手漏收 mouseUp）。
+        // 若不先复位，后续在窗缘按住缩放会被旧的 `.windowDrag` 截胡并变成拖窗口。
+        if mode != .none {
+            resetDragState()
+        }
+        guard let window = event.window,
+              !window.inLiveResize,
               let owner = owner(for: window),
               let contentView = window.contentView else { return event }
+        // 总览宿主覆盖全窗。其拖动包括托盘成员、卡片、框选和滚动条。
+        guard owner.cardOverview == nil else { return event }
         let point = event.locationInWindow
 
         // 红绿灯在标题栏上层，但 contentView 铺满整窗；必须先放行标准窗口按钮，
         // 否则点击会命中背后的侧栏/标签条并被当成拖窗口。
         if FFWindowChrome.hitsStandardButton(window: window, point: point) {
             FFDebug.log("[WINDOWCHROME] 放行系统窗口按钮 point=\(point)")
+            return event
+        }
+
+        // 窗缘 6pt / 四角 16pt 缩放热区必须在 hitTest 之前放行：
+        // 否则贴着左边栏或底角按下会先命中 SidebarView（.pressFeedback）甚至被吞掉，
+        // 导致系统缩放热区被截胡或残留状态未清空。
+        if FFWindowChrome.isNearResizeEdge(window: window, point: point) {
+            FFDebug.log("[WINDOWCHROME] 窗缘/圆角缩放热区放行 point=\(point)")
             return event
         }
 
@@ -410,14 +453,6 @@ final class FFPaneDragController {
 
         case .dragWindow:
             guard let window = event.window else { return event }
-            // N02（2026-12-02）：窗缘 6pt 死区。
-            // 舞台与主容器都声明成 .window 区域后，贴着窗口四条边按下去也会被判成
-            // 「拖窗口」——真机上就再也拖不到系统的那 6pt 缩放热区了（窗口一旦
-            // 铺满屏幕或贴到屏角，缩放功能等于消失）。这里把窗缘 6pt 原样交还系统。
-            if FFWindowChrome.isNearResizeEdge(window: window, point: point) {
-                FFDebug.log("[WINDOWCHROME] 窗缘 6pt 死区放行 point=\(point)")
-                return event
-            }
             // 严禁在本地事件监视器回调内同步调用 window.performDrag(with:)：
             // 那会在 monitor 栈内进入 AppKit 模态拖动循环，重入本应用多个本地监视器并卡死。
             // 默认统一走非模态自管拖动（60Hz windowFrameScheduler，仅 setFrameOrigin）。
@@ -467,11 +502,24 @@ final class FFPaneDragController {
         case .none:
             return event
         case .windowDrag:
-            guard let window = dragOwner?.window else { return nil }
+            guard let window = dragOwner?.window else {
+                resetDragState()
+                return event
+            }
+            if window.inLiveResize
+                || (!MainWindowController.isRunningTests && (NSEvent.pressedMouseButtons & 1) == 0) {
+                resetDragState()
+                return event
+            }
             // 用**事件自带的位置**而不是 NSEvent.mouseLocation：
             // 后者是真实光标位置，应用内合成事件时不会变。
-            let now = event.locationInWindow
-            let nowScreen = window.convertPoint(toScreen: now)
+            // 全局监视器事件无关联窗口，其 locationInWindow 本身就是屏幕坐标，不得再次 convertPoint(toScreen:)。
+            let nowScreen: NSPoint
+            if let eventWindow = event.window {
+                nowScreen = eventWindow.convertPoint(toScreen: event.locationInWindow)
+            } else {
+                nowScreen = event.locationInWindow
+            }
             latestPointer = nowScreen
             if !didExceedThreshold {
                 let dx = nowScreen.x - startScreenPoint.x
@@ -558,6 +606,11 @@ final class FFPaneDragController {
         os_signpost(.begin, log: dragLog, name: "FFDrag.windowFrame")
         defer { os_signpost(.end, log: dragLog, name: "FFDrag.windowFrame") }
         guard mode == .windowDrag, let window = dragOwner?.window else { return }
+        if window.inLiveResize
+            || (!MainWindowController.isRunningTests && (NSEvent.pressedMouseButtons & 1) == 0) {
+            resetDragState()
+            return
+        }
         window.setFrameOrigin(NSPoint(x: startWindowOrigin.x + (screenPoint.x - startScreenPoint.x),
                                       y: startWindowOrigin.y + (screenPoint.y - startScreenPoint.y)))
     }
@@ -586,10 +639,12 @@ final class FFPaneDragController {
             return event
         case .windowDrag:
             windowFrameScheduler.stop()
+            dragOwner = nil
             os_signpost(.event, log: dragLog, name: "FFDrag.windowEnd")
-            // 没超过阈值的按下是点击，mouseUp 必须放行给下面的视图
-            // （侧栏品牌名 / 自绘药丸都靠 mouseUp 触发动作）。
-            return moved ? nil : event
+            // handleDown(.dragWindow) 已把 leftMouseDown 原样放行给 AppKit，
+            // 这里必须成对放行 leftMouseUp，避免 NSWindow/NSThemeFrame 残留未闭合的 mouseDown
+            // 导致后续窗缘缩放手势异常。
+            return event
         case .press:
             removePressFeedback()
             pressedCard = nil

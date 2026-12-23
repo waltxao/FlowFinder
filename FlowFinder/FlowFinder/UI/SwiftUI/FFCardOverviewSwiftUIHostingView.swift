@@ -57,6 +57,7 @@ final class FFCardOverviewSwiftUIHostingView: NSView {
     var accumulatedSwipeForTesting: CGFloat { accumulatedSwipe }
 
     init(tiles: [FFCardOverviewSwiftUIView.Tile],
+         controller: MainWindowController? = nil,
          aspectRatio: CGFloat = FFCardOverviewSwiftUIView.defaultAspect,
          savedSets: [FFSavedCardSet] = [],
          onSelect: ((UUID) -> Void)? = nil,
@@ -94,6 +95,7 @@ final class FFCardOverviewSwiftUIHostingView: NSView {
                                              aspectRatio: aspect,
                                              savedSets: model.savedSets,
                                              transition: transition)
+        view.controller = controller
         view.onSelect = onSelect
         view.onClose = onClose
         view.onBatchClose = onBatchClose
@@ -114,6 +116,7 @@ final class FFCardOverviewSwiftUIHostingView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        hosting.safeAreaRegions = []
         hosting.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hosting)
         NSLayoutConstraint.activate([
@@ -201,43 +204,15 @@ final class FFCardOverviewSwiftUIHostingView: NSView {
         guard let index = model.tiles.firstIndex(where: { $0.id == tile.id }) else { return }
         model.tiles[index] = tile
     }
-    // MARK: - 2.2 双指上下滑
+    // 滚轮留给网格，捏合由窗口事件监视器转发。
+    func setPinch(_ progress: CGFloat?) {
+        transition.pinch = progress
+    }
 
-    /// 双指上下滑进出总览。
-    ///
-    /// **为什么这里能安全接管垂直滚轮**：浮层内部那张 `LazyVGrid` 在自己的
-    /// SwiftUI `ScrollView` 里，滚动事件先被它消费；只有落在**浮层留白 / 标题条**
-    /// 上的滚轮才会冒泡到本视图。因此这里收到的垂直 delta 天然是「用户不是在翻网格」，
-    /// 拿它做进出判定不会和网格滚动打架。
-    ///
-    /// 阈值口径：累积 |deltaY| ≥ 40pt（见 `FFCardOverviewSwipe`）；一次手势
-    /// 结束后（`phase == .ended` / 惯性结束）一律清零，避免慢速滚动攒出误触发。
-    override func scrollWheel(with event: NSEvent) {
-        guard event.hasPreciseScrollingDeltas else {
-            super.scrollWheel(with: event)
-            return
+    func updateRatio(_ ratio: CGFloat) {
+        if ratio != aspectRatio {
+            aspectRatio = ratio
+            model.ratio = ratio
         }
-        let dy = event.scrollingDeltaY
-        if event.phase == .began || event.momentumPhase == .began {
-            accumulatedSwipe = 0
-        }
-        accumulatedSwipe += dy
-        let resolved = FFCardOverviewSwipe.resolve(accumulatedDeltaY: accumulatedSwipe)
-        if resolved.triggered {
-            accumulatedSwipe = 0
-            switch resolved.direction {
-            case .exit:
-                // 上滑 = 收起总览（与 Mission Control 的「向上一撩」同义）。
-                onDismiss?()
-            case .enter, .none:
-                // 已经在总览里，下滑不再叠一层（进场方向由窗口层负责）。
-                break
-            }
-            return
-        }
-        if event.phase == .ended || event.momentumPhase == .ended {
-            accumulatedSwipe = 0
-        }
-        super.scrollWheel(with: event)
     }
 }

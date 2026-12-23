@@ -78,11 +78,12 @@ final class FF02SidebarDeckColumnsRedesignTests: XCTestCase {
             maxAllowedColumns: 3,
             effectiveColumns: 2,
             isSearchExpanded: false,
+            isAppearanceExpanded: false,
             searchFieldWidth: 264,
             topBarCustomOrder: [],
             topBarMoreOrder: [],
             uiSizeLevel: "standard",
-            deleteConfirmDisabled: false
+            appearanceMode: 0
         )
         let b = FFGlobalTopBar.RightClusterRenderSignature(
             isOverviewActive: false,
@@ -90,11 +91,12 @@ final class FF02SidebarDeckColumnsRedesignTests: XCTestCase {
             maxAllowedColumns: 3,
             effectiveColumns: 3,
             isSearchExpanded: false,
+            isAppearanceExpanded: false,
             searchFieldWidth: 264,
             topBarCustomOrder: [],
             topBarMoreOrder: [],
             uiSizeLevel: "standard",
-            deleteConfirmDisabled: false
+            appearanceMode: 0
         )
         XCTAssertNotEqual(a, b, "effectiveColumns 变化必须触发右簇重渲染")
     }
@@ -117,6 +119,9 @@ final class FF02SidebarDeckColumnsRedesignTests: XCTestCase {
         for (width, columns) in [(1370,3),(1369,2),(1160,2),(818,2),(817,1),(500,1),(818,2),(1370,3)] {
             XCTAssertEqual(MainWindowController.columnCapacity(stageWidth: CGFloat(width), cards: 5), columns)
         }
+        XCTAssertEqual(MainWindowController.columnCapacity(stageWidth: 1550, cards: 1), 4)
+        XCTAssertEqual(MainWindowController.columnCapacity(stageWidth: 1549, cards: 4), 3)
+        XCTAssertEqual(MainWindowController.columnCapacity(stageWidth: 1598, cards: 5), 4)
         XCTAssertEqual(MainWindowController.columnCapacity(stageWidth: 770, cards: 1), 2)
         XCTAssertEqual(MainWindowController.columnCapacity(stageWidth: 769, cards: 2), 1)
         XCTAssertEqual(MainWindowController.columnCapacity(stageWidth: 1370, cards: 1), 3)
@@ -128,7 +133,7 @@ final class FF02SidebarDeckColumnsRedesignTests: XCTestCase {
         defer { c.endDeckTakeover(); c.close() }
         let window = try XCTUnwrap(c.window)
         let bar = try XCTUnwrap(c.globalTopBar)
-        for (width, options) in [(1900,[1,2,3]), (1300,[1,2]), (720,[]), (1300,[1,2]), (1900,[1,2,3])] {
+        for (width, options) in [(2200,[1,2,3,4]), (1300,[1,2]), (720,[]), (1300,[1,2]), (2200,[1,2,3,4])] {
             window.setFrame(NSRect(x: 0, y: 0, width: CGFloat(width), height: 800), display: false)
             window.contentView?.layoutSubtreeIfNeeded()
             c.relayoutCardDeck()

@@ -56,8 +56,8 @@ final class FFPlan10AFoundationTests: XCTestCase {
                        1.0, accuracy: 0.001)
     }
 
-    /// 窗口底层必须是 `NSVisualEffectView(.sidebar / .behindWindow / .active)`，
-    /// 且窗口里**不得**再有一整张 `NSGlassEffectView`（玻璃叠玻璃是 HIG 硬禁）。
+    /// 窗口侧栏必须走苹果官方 macOS 26/27 `NSSplitViewController` + `NSSplitViewItem(sidebarWithViewController:)`
+    ///（WWDC25 Session 310），移除旧版 `NSVisualEffectView(.sidebar)`，且窗口里**不得**铺满幅 `NSGlassEffectView`。
     @MainActor
     func testWindowBackdropUsesSidebarVibrancyNotGlass() throws {
         let controller = MainWindowController(startsWithSinglePane: false,
@@ -66,14 +66,22 @@ final class FFPlan10AFoundationTests: XCTestCase {
         defer { controller.close() }
         controller.window?.contentView?.layoutSubtreeIfNeeded()
 
-        let backdrop = try XCTUnwrap(controller.windowBackdropView,
-                                     "窗口必须有 .behindWindow 磨砂背板")
-        // Plan 10B-Fix · T1：材质由 `.sidebar` 升到 `.hudWindow`（高透档）。
-        // `.sidebar` 把壁纸压成一层闷灰底，实拍是一块死白/死黑；`.hudWindow` 才是
-        // Gemini 那层「能看见桌面色彩流动」的高透磨砂。
-        XCTAssertEqual(backdrop.material, .hudWindow, "磨砂材质必须是 .hudWindow（高透档）")
-        XCTAssertEqual(backdrop.blendingMode, .behindWindow, "必须是 .behindWindow 才能吃到桌面壁纸")
-        XCTAssertEqual(backdrop.state, .active, "必须 .active，失焦时也不能变成死灰")
+        XCTAssertNotNil(controller.windowRootViewController,
+                        "窗口必须通过 contentViewController 托管根控制器以启用 macOS 26/27 原生侧栏液态玻璃")
+        XCTAssertTrue(controller.window?.contentView is FFWindowRootView,
+                      "window.contentView 必须保持 FFWindowRootView 以保留连续曲率圆角与既有不变量")
+        let splitVC = try XCTUnwrap(controller.mainSplitViewController,
+                                    "主分栏必须由官方 NSSplitViewController 驱动")
+        XCTAssertTrue(splitVC.splitView.delegate === splitVC,
+                      "NSSplitViewController 必须保持为其 splitView 的 delegate")
+        let sidebarItem = try XCTUnwrap(controller.sidebarSplitViewItem,
+                                        "侧栏必须通过 NSSplitViewItem(sidebarWithViewController:) 创建")
+        XCTAssertEqual(sidebarItem.behavior, .sidebar,
+                       "侧栏分栏项 behavior 必须为 .sidebar 以由 AppKit 原生渲染 Liquid Glass + Desktop Tinting")
+        XCTAssertTrue(sidebarItem.allowsFullHeightLayout,
+                      "侧栏分栏项必须开启 allowsFullHeightLayout")
+        XCTAssertNil(controller.windowBackdropView,
+                     "遵循 WWDC25 Session 310：必须移除旧版全窗 NSVisualEffectView(.sidebar)，避免阻断原生液态玻璃")
 
         // 真正常见的玻璃是**控件级**的（底坞圆钮、卡头胶囊）—— 那些是合法用法。
         // 这里禁的是「一张铺满整窗的玻璃」：它会把全窗变成墙纸，上面每层玻璃都在叠玻璃。

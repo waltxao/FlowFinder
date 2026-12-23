@@ -1,4 +1,5 @@
 import Cocoa
+import ImageIO
 import SwiftUI
 
 // MARK: - Sidebar Notifications
@@ -600,11 +601,125 @@ class SidebarView: NSView, FFRegionAware {
     /// 为什么旧视图不删：收藏拖排、失效校验、标签 xattr 写入、卷容量读取、
     /// 右键菜单与四条测试钩子全挂在它们身上；这一轮只换「皮」，
     /// 内脏仍由 AppKit 承担（与 T10 药丸轨、T08 底坞同一策略）。
-    /// 现代 macOS 访达通栏侧边栏背景（全高贴顶/贴左/贴底 + 右侧 0.5pt 发丝分隔线，不吃点击）。
+    /// 桌面壁纸顶端主色采样器（对应 Apple 文档 Desktop Tinting 机制）：
+    /// 当窗口背后被其他不透明窗口遮挡时，背后实时折射已无桌面像素；采样当前屏幕壁纸顶部 35% 主色
+    /// （遵循 `AppleReduceDesktopTinting` 与无障碍「降低透明度」设置），在侧边栏顶端叠一层柔和衰减色罩，
+    /// 还原 Finder / Gemini 侧边栏顶端透出微弱桌面色的质感。
+    private final class FFDesktopWallpaperTintProvider {
+        static let shared = FFDesktopWallpaperTintProvider()
+
+        /// 壁纸不可读（动态 `.heic`/沙盒/无头测试）时的克制冷调兜底色。
+        static let fallbackTint = FFDesign.Color.srgb(0.45, 0.58, 0.78, alpha: 1.0)
+
+        private let queue = DispatchQueue(label: "com.flowfinder.wallpaper.tint", qos: .utility)
+        private let cacheLock = NSLock()
+        private var cache: [String: (modDate: Date?, color: NSColor)] = [:]
+
+        private init() {}
+
+        static var isDesktopTintingDisabled: Bool {
+            NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                || UserDefaults.standard.bool(forKey: "AppleReduceDesktopTinting")
+        }
+
+        func fetchTopTint(for screen: NSScreen?, completion: @escaping (NSColor?) -> Void) {
+            guard !Self.isDesktopTintingDisabled else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let targetScreen = screen ?? NSScreen.main
+            guard let targetScreen,
+                  let url = NSWorkspace.shared.desktopImageURL(for: targetScreen) else {
+                DispatchQueue.main.async { completion(Self.fallbackTint) }
+                return
+            }
+            let path = url.path
+            queue.async { [weak self] in
+                guard let self else { return }
+                let modDate = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+                self.cacheLock.lock()
+                if let cached = self.cache[path], cached.modDate == modDate {
+                    self.cacheLock.unlock()
+                    DispatchQueue.main.async { completion(cached.color) }
+                    return
+                }
+                self.cacheLock.unlock()
+
+                let sampled = Self.sampleTopAverageColor(from: url) ?? Self.fallbackTint
+                self.cacheLock.lock()
+                self.cache[path] = (modDate, sampled)
+                self.cacheLock.unlock()
+                DispatchQueue.main.async { completion(sampled) }
+            }
+        }
+
+        private static func sampleTopAverageColor(from url: URL) -> NSColor? {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 32,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                return nil
+            }
+            let width = cgImage.width
+            let height = cgImage.height
+            guard width > 0, height > 0 else { return nil }
+
+            let bytesPerRow = width * 4
+            var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+            guard let context = CGContext(
+                data: &pixels,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+            // CGContext 原点在左下角，内存行 0 对应图像顶部；取前 35% 顶部区域平均 RGB。
+            let topRows = max(1, Int(ceil(Double(height) * 0.35)))
+            var rSum: Double = 0
+            var gSum: Double = 0
+            var bSum: Double = 0
+            var count: Double = 0
+            for y in 0..<topRows {
+                let rowOffset = y * bytesPerRow
+                for x in 0..<width {
+                    let idx = rowOffset + x * 4
+                    rSum += Double(pixels[idx]) / 255.0
+                    gSum += Double(pixels[idx + 1]) / 255.0
+                    bSum += Double(pixels[idx + 2]) / 255.0
+                    count += 1
+                }
+            }
+            guard count > 0 else { return nil }
+            let raw = NSColor(srgbRed: CGFloat(rSum / count),
+                              green: CGFloat(gSum / count),
+                              blue: CGFloat(bSum / count),
+                              alpha: 1.0)
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            raw.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            let boostedS = min(0.75, s * 1.25)
+            return NSColor(hue: h, saturation: boostedS, brightness: b, alpha: 1.0)
+        }
+    }
+
+    /// 现代 macOS 访达 / Gemini 质感通栏侧边栏背景：
+    /// 保留 `NSSplitViewItem(sidebarWithViewController:)` 原生 macOS 26/27 Liquid Glass + Desktop Tinting
+    /// （绝不叠放会遮断原生液态玻璃的旧版 `NSVisualEffectView(.behindWindow)`），
+    /// 仅在其上叠一层轻柔半透明雾面层适度降低通透度，并在顶端 160pt 叠加桌面壁纸主色渐隐层，
+    /// 即使窗口被其他不透明窗口完全遮挡，侧边栏顶端仍能柔和透出桌面色调。
     private final class FFFinderSidebarBackdropView: NSView {
-        private let effectView = NSVisualEffectView()
-        private let tintView = NSView()
+        private let frostTintView = NSView()
+        private let topDesktopTintView = NSView()
+        private let topDesktopGradient = CAGradientLayer()
         private let rightDivider = NSView()
+        private var topDesktopTintHeightConstraint: NSLayoutConstraint!
+        private var sampledDesktopTint: NSColor? = FFDesktopWallpaperTintProvider.fallbackTint
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -612,69 +727,177 @@ class SidebarView: NSView, FFRegionAware {
             wantsLayer = true
             layer?.backgroundColor = NSColor.clear.cgColor
 
-            effectView.material = .sidebar
-            effectView.blendingMode = .behindWindow
-            effectView.state = .active
-            effectView.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(effectView)
+            frostTintView.translatesAutoresizingMaskIntoConstraints = false
+            frostTintView.wantsLayer = true
+            addSubview(frostTintView)
 
-            tintView.wantsLayer = true
-            tintView.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(tintView)
+            topDesktopTintView.translatesAutoresizingMaskIntoConstraints = false
+            topDesktopTintView.wantsLayer = true
+            topDesktopGradient.startPoint = CGPoint(x: 0.5, y: 1.0)
+            topDesktopGradient.endPoint = CGPoint(x: 0.5, y: 0.0)
+            topDesktopGradient.locations = [0.0, 0.45, 1.0]
+            topDesktopTintView.layer = topDesktopGradient
+            addSubview(topDesktopTintView)
 
             rightDivider.wantsLayer = true
             rightDivider.translatesAutoresizingMaskIntoConstraints = false
             addSubview(rightDivider)
 
+            topDesktopTintHeightConstraint = topDesktopTintView.heightAnchor.constraint(equalToConstant: 160)
             NSLayoutConstraint.activate([
-                effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
-                effectView.topAnchor.constraint(equalTo: topAnchor),
-                effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                frostTintView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                frostTintView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                frostTintView.topAnchor.constraint(equalTo: topAnchor),
+                frostTintView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-                tintView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                tintView.trailingAnchor.constraint(equalTo: trailingAnchor),
-                tintView.topAnchor.constraint(equalTo: topAnchor),
-                tintView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                topDesktopTintView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                topDesktopTintView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                topDesktopTintView.topAnchor.constraint(equalTo: topAnchor),
+                topDesktopTintHeightConstraint,
 
                 rightDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
                 rightDivider.topAnchor.constraint(equalTo: topAnchor),
                 rightDivider.bottomAnchor.constraint(equalTo: bottomAnchor),
                 rightDivider.widthAnchor.constraint(equalToConstant: FFGlassMetrics.hairlineWidth),
             ])
+
+            let defaultCenter = NotificationCenter.default
+            defaultCenter.addObserver(self,
+                                      selector: #selector(handleEnvironmentTintChange),
+                                      name: NSApplication.didChangeScreenParametersNotification,
+                                      object: nil)
+            let wsCenter = NSWorkspace.shared.notificationCenter
+            wsCenter.addObserver(self,
+                                 selector: #selector(handleEnvironmentTintChange),
+                                 name: NSWorkspace.activeSpaceDidChangeNotification,
+                                 object: nil)
+            wsCenter.addObserver(self,
+                                 selector: #selector(handleEnvironmentTintChange),
+                                 name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                 object: nil)
             refreshColors()
+            refreshDesktopWallpaperTint()
         }
 
         required init?(coder: NSCoder) { fatalError("FFFinderSidebarBackdropView 不支持 IB 初始化") }
 
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+            NSWorkspace.shared.notificationCenter.removeObserver(self)
+        }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let oldWindow = window {
+                NotificationCenter.default.removeObserver(self,
+                                                          name: NSWindow.didChangeScreenNotification,
+                                                          object: oldWindow)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window {
+                NotificationCenter.default.addObserver(self,
+                                                       selector: #selector(handleEnvironmentTintChange),
+                                                       name: NSWindow.didChangeScreenNotification,
+                                                       object: window)
+            }
+            refreshDesktopWallpaperTint()
+        }
 
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             refreshColors()
         }
 
-        func refreshColors() {
-            effectView.appearance = NSApp.appearance
+        @objc private func handleEnvironmentTintChange() {
+            refreshDesktopWallpaperTint()
+        }
+
+        private func refreshDesktopWallpaperTint() {
+            FFDesktopWallpaperTintProvider.shared.fetchTopTint(for: window?.screen) { [weak self] color in
+                guard let self else { return }
+                self.sampledDesktopTint = color
+                self.applyTopDesktopGradient()
+            }
+        }
+
+        private func applyTopDesktopGradient() {
             let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-            let tint: NSColor = isDark
-                ? FFDesign.Color.srgb(30.0 / 255.0, 35.0 / 255.0, 48.0 / 255.0,
-                                      alpha: reduceTransparency ? 0.96 : 0.62)
-                : FFDesign.Color.srgb(235.0 / 255.0, 238.0 / 255.0, 245.0 / 255.0,
-                                      alpha: reduceTransparency ? 0.96 : 0.56)
-            let divider: NSColor = isDark
-                ? NSColor.white.withAlphaComponent(0.08)
-                : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.08)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            tintView.layer?.backgroundColor = tint.cgColor
+            if FFDesktopWallpaperTintProvider.isDesktopTintingDisabled {
+                topDesktopGradient.colors = nil
+            } else if let base = sampledDesktopTint {
+                let topAlpha: CGFloat = isDark ? 0.24 : 0.18
+                let midAlpha: CGFloat = isDark ? 0.10 : 0.07
+                topDesktopGradient.colors = [
+                    base.withAlphaComponent(topAlpha).cgColor,
+                    base.withAlphaComponent(midAlpha).cgColor,
+                    base.withAlphaComponent(0.0).cgColor,
+                ]
+            } else {
+                topDesktopGradient.colors = nil
+            }
+            CATransaction.commit()
+        }
+
+        private(set) var currentFrostAlphaForTesting: CGFloat = 0
+
+        var hasTopDesktopWallpaperTintForTesting: Bool {
+            guard topDesktopTintView.superview === self,
+                  topDesktopTintHeightConstraint.constant >= 120 else { return false }
+            if FFDesktopWallpaperTintProvider.isDesktopTintingDisabled { return true }
+            return (topDesktopGradient.colors?.count ?? 0) == 3
+        }
+
+        func refreshColors() {
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            let frostTint: NSColor
+            if reduceTransparency {
+                frostTint = NSColor.windowBackgroundColor
+                currentFrostAlphaForTesting = 1.0
+            } else if isDark {
+                // 深色模式：在原生 Liquid Glass 之上叠 0.34 柔暗雾面，降低透度同时保留桌面色温。
+                frostTint = FFDesign.Color.srgb(28.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, alpha: 0.34)
+                currentFrostAlphaForTesting = 0.34
+            } else {
+                // 浅色模式：在原生 Liquid Glass 之上叠 0.44 柔白雾面，通透洁净不发灰、文字清晰。
+                frostTint = FFDesign.Color.srgb(248.0 / 255.0, 249.0 / 255.0, 251.0 / 255.0, alpha: 0.44)
+                currentFrostAlphaForTesting = 0.44
+            }
+            let divider: NSColor = isDark
+                ? NSColor.white.withAlphaComponent(0.10)
+                : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.09)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            frostTintView.layer?.backgroundColor = frostTint.cgColor
             rightDivider.layer?.backgroundColor = divider.cgColor
             CATransaction.commit()
+            applyTopDesktopGradient()
         }
     }
 
     private var finderBackdropView: FFFinderSidebarBackdropView?
+
+    /// 测试钩子：验证侧边栏未叠放会遮断原生 Liquid Glass 的旧版 NSVisualEffectView，
+    /// 且已挂载适度降低透明度的雾面调光层。
+    var hasNativeSidebarBlurBackdropForTesting: Bool {
+        guard let backdrop = finderBackdropView else { return false }
+        let hasLegacyEffect = backdrop.subviews.contains { $0 is NSVisualEffectView }
+        guard !hasLegacyEffect else { return false }
+        let alpha = backdrop.currentFrostAlphaForTesting
+        return alpha >= 0.25 && alpha <= 1.0
+    }
+
+    /// 测试钩子：验证侧边栏顶端已挂载桌面壁纸主色渐隐层（被遮挡时仍透出柔和桌面色）。
+    var hasTopDesktopWallpaperTintForTesting: Bool {
+        finderBackdropView?.hasTopDesktopWallpaperTintForTesting ?? false
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

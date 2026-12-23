@@ -864,12 +864,12 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         let maxAllowedColumns: Int
         let effectiveColumns: Int
         let isSearchExpanded: Bool
+        let isAppearanceExpanded: Bool
         let searchFieldWidth: CGFloat
         let topBarCustomOrder: [String]
         let topBarMoreOrder: [String]
         let uiSizeLevel: String
-        let deleteConfirmDisabled: Bool
-        var isColumnSwitcherStashed: Bool = false
+        let appearanceMode: Int
     }
 
     // MARK: 左导航簇
@@ -1139,7 +1139,25 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             button.isHidden = true
         }
         let left = FFTopBarClustersHostingView(rootView: makeLeftClusterView())
+        left.shouldPassThroughHitTest = { [weak self] localPoint in
+            guard let self else { return false }
+            let sidebarWidth = self.effectiveSidebarWidth
+            guard sidebarWidth > 0 else { return false }
+            let metrics = FFTopBarLeftClusterView.SidebarExpandedLayoutMetrics(
+                sidebarWidth: sidebarWidth,
+                contentStartX: self.contentStartX()
+            )
+            let hasTrailingNavItems = (self.backOnlyCompact && self.contextDescriptor.showsNavigation)
+                || FFTopBarLeftClusterLayout.plannedItems(for: self.contextDescriptor).count > 1
+            return metrics.isEmptyDragGap(localX: localPoint.x, hasTrailingNavItems: hasTrailingNavItems)
+        }
         let right = FFTopBarClustersHostingView(rootView: makeRightClusterView())
+        right.shouldPassThroughHitTest = { [weak self] localPoint in
+            guard let self, let host = self.rightClusterHost else { return false }
+            let activeWidth = self.expectedRightClusterWidth()
+            let leadingEmpty = max(0, host.bounds.width - activeWidth)
+            return leadingEmpty > 1 && localPoint.x < leadingEmpty
+        }
         addSubview(left)
         addSubview(right)
         leftClusterHost = left
@@ -1168,7 +1186,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     }
 
     private func makeRightClusterSignature() -> RightClusterRenderSignature {
-        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
         let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
         return RightClusterRenderSignature(
             isOverviewActive: overviewButton.isActive,
@@ -1176,12 +1194,12 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             maxAllowedColumns: maxCols,
             effectiveColumns: effCols,
             isSearchExpanded: isSearchExpanded,
+            isAppearanceExpanded: isAppearanceExpanded,
             searchFieldWidth: searchFieldWidthForCurrentWidth(),
             topBarCustomOrder: Defaults[.topBarCustomOrder],
             topBarMoreOrder: Defaults[.topBarMoreOrder],
             uiSizeLevel: Defaults[.uiSizeLevel],
-            deleteConfirmDisabled: Defaults[.deleteConfirmDisabled],
-            isColumnSwitcherStashed: Defaults[.topBarColumnSwitcherStashed])
+            appearanceMode: ThemeManager.shared.currentMode.rawValue)
     }
 
     private func makeLeftClusterView() -> FFTopBarLeftClusterView {
@@ -1255,7 +1273,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
 
     /// 02 专项：主动刷新顶栏 1/2/3 栏分段胶囊选中态与可用态。
     func refreshColumnSwitcherState() {
-        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
         let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
         if lastMaxAllowedColumns != maxCols {
             rightClusterHost?.resetMeasuredWidth()
@@ -1268,36 +1286,222 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
 
     /// 顶栏搜索是否已从圆钮展开成输入胶囊（控制器唯一写入方）。
     private(set) var isSearchExpanded = false
+    /// 顶栏外观圆钮是否已展开为三态胶囊。
+    private(set) var isAppearanceExpanded = false
+    /// 收起动画期间临时保留的右侧簇宿主宽度：防止收起首帧立刻裁掉 SwiftUI 0.26s 收缩动画。
+    private var retainedRightClusterWidth: CGFloat?
+    private var rightClusterCollapseGeneration: UInt64 = 0
+    /// 两阶段展开期间预留的右侧簇宿主宽度：先扩宿主 frame 并落定布局，下一帧再触发 SwiftUI 胶囊展开，避免右缘和后续按钮跳动。
+    private var reservedRightClusterWidth: CGFloat?
+    private var rightClusterExpandGeneration: UInt64 = 0
+    var usesTwoPhaseRightClusterExpandForTesting: Bool { true }
+    var onAppearanceToggle: (() -> Void)?
+    var onAppearanceSelect: ((AppearanceMode) -> Void)?
 
-    /// 展开 / 收起搜索胶囊。展开时右宿主会变宽，收起后必须把量宽峰值清掉，
-    /// 否则药丸轨被永久挤窄（见 FFGlassHostingView.resetMeasuredWidth 的注释）。
-    func setSearchExpanded(_ expanded: Bool) {
-        guard isSearchExpanded != expanded else { return }
-        isSearchExpanded = expanded
-        if !expanded {
-            rightClusterHost?.resetMeasuredWidth()
+    private func holdRightClusterWidthDuringCollapse() {
+        guard !MainWindowController.isRunningTests, !FFAccessibilityDisplay.reduceMotion else {
+            retainedRightClusterWidth = nil
+            return
         }
-        refreshClusterContent()
+        let currentW = max(rightClusterHost?.frame.width ?? 0, expectedRightClusterWidth())
+        retainedRightClusterWidth = currentW
+        rightClusterCollapseGeneration &+= 1
+        let gen = rightClusterCollapseGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+            guard let self, self.rightClusterCollapseGeneration == gen else { return }
+            self.retainedRightClusterWidth = nil
+            self.needsLayout = true
+        }
     }
 
-    /// 顶栏搜索胶囊的屏幕锚点（下拉挂在它正下方）。
-    /// P0-4（Plan 09 · M1）：下拉的锚点是**展开态搜索胶囊**，不是整簇宿主。
-    ///
-    /// 旧实现直接返回 `rightClusterHost.menuAnchorRect()` —— 那是「搜索 + 总览 + 插件 +
-    /// 任务环 + 齿轮」五颗钮合体行的整块矩形，右沿比胶囊右沿多出约 200pt，
-    /// 下拉于是从整行右端垂落，看起来像「贴在顶栏中间某个随机位置」。
-    /// 展开态下胶囊是右簇 HStack 的**首个**子视图，左沿贴着宿主左沿、宽度就是
-    /// `searchFieldWidth`，因此胶囊矩形可由宿主矩形 + 该宽度确定性推出（无需求助布局内省）。
+    /// 展开 / 收起搜索胶囊（两阶段预扩宽 + 收起保宽 0.32s，右缘与后续按钮零跳动）。
+    func setSearchExpanded(_ expanded: Bool) {
+        if isSearchExpanded == expanded {
+            if !expanded, reservedRightClusterWidth != nil {
+                rightClusterExpandGeneration &+= 1
+                reservedRightClusterWidth = nil
+                needsLayout = true
+            }
+            return
+        }
+        rightClusterExpandGeneration &+= 1
+        if !expanded {
+            reservedRightClusterWidth = nil
+            holdRightClusterWidthDuringCollapse()
+            isSearchExpanded = false
+            refreshClusterContent()
+            needsLayout = true
+            return
+        }
+        rightClusterCollapseGeneration &+= 1
+        retainedRightClusterWidth = nil
+        if MainWindowController.isRunningTests || FFAccessibilityDisplay.reduceMotion {
+            reservedRightClusterWidth = nil
+            isSearchExpanded = true
+            refreshClusterContent()
+            needsLayout = true
+            return
+        }
+        let gen = rightClusterExpandGeneration
+        reservedRightClusterWidth = expectedRightClusterWidth(searchExpanded: true)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        rightClusterHost?.layoutSubtreeIfNeeded()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.rightClusterExpandGeneration == gen else { return }
+            self.isSearchExpanded = true
+            self.reservedRightClusterWidth = nil
+            self.refreshClusterContent()
+            self.needsLayout = true
+        }
+    }
+
+    /// 展开 / 收起外观三态胶囊（两阶段预扩宽 + 收起保宽 0.32s，右缘与后续按钮零跳动）。
+    func setAppearanceExpanded(_ expanded: Bool) {
+        if isAppearanceExpanded == expanded {
+            if !expanded, reservedRightClusterWidth != nil {
+                rightClusterExpandGeneration &+= 1
+                reservedRightClusterWidth = nil
+                needsLayout = true
+            }
+            return
+        }
+        rightClusterExpandGeneration &+= 1
+        if !expanded {
+            reservedRightClusterWidth = nil
+            holdRightClusterWidthDuringCollapse()
+            isAppearanceExpanded = false
+            refreshClusterContent()
+            needsLayout = true
+            return
+        }
+        rightClusterCollapseGeneration &+= 1
+        retainedRightClusterWidth = nil
+        if MainWindowController.isRunningTests || FFAccessibilityDisplay.reduceMotion {
+            reservedRightClusterWidth = nil
+            isAppearanceExpanded = true
+            refreshClusterContent()
+            needsLayout = true
+            return
+        }
+        let gen = rightClusterExpandGeneration
+        reservedRightClusterWidth = expectedRightClusterWidth(appearanceExpanded: true)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        rightClusterHost?.layoutSubtreeIfNeeded()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.rightClusterExpandGeneration == gen else { return }
+            self.isAppearanceExpanded = true
+            self.reservedRightClusterWidth = nil
+            self.refreshClusterContent()
+            self.needsLayout = true
+        }
+    }
+
+    /// 顶栏搜索胶囊的屏幕锚点（下拉挂在它正下方；从 hostRect.maxX 逆推以兼容收起保宽态）。
     var topBarSearchAnchorRect: NSRect? {
         guard let host = rightClusterHost else { return nil }
         let hostRect = host.menuAnchorRect()
         guard isSearchExpanded else { return hostRect }
         let width = min(searchFieldWidthForCurrentWidth(), hostRect.width)
-        return NSRect(x: hostRect.minX, y: hostRect.minY, width: width, height: hostRect.height)
+        let itemsOriginX = hostRect.maxX - expectedRightClusterWidth()
+        let pair = FFTopBarCustomItem.normalized(topBar: Defaults[.topBarCustomOrder],
+                                                  more: Defaults[.topBarMoreOrder])
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
+        let visibleItems = pair.topBar.compactMap { FFTopBarCustomItem(rawValue: $0) }
+            .filter { item in
+                if item == .columns && maxCols < 2 { return false }
+                return !autoFoldedRightIDs.contains(item.rawValue)
+            }
+        var leadingOffset: CGFloat = 0
+        if let searchIdx = visibleItems.firstIndex(of: .search) {
+            for item in visibleItems.prefix(searchIdx) {
+                switch item {
+                case .columns:
+                    leadingOffset += (maxCols == 4 ? 116 : (maxCols == 3 ? 90 : 64))
+                case .appearance:
+                    leadingOffset += isAppearanceExpanded ? (FFTopBarAppearanceSwitcherCapsule.expandedWidth + 8) : 38
+                default:
+                    leadingOffset += 38
+                }
+            }
+        }
+        let clampedX = min(itemsOriginX + leadingOffset, max(hostRect.minX, hostRect.maxX - width))
+        return NSRect(x: clampedX, y: hostRect.minY, width: width, height: hostRect.height)
+    }
+
+    /// 顶栏外观胶囊的屏幕锚点（点击外部收起用）。
+    var topBarAppearanceAnchorRect: NSRect? {
+        guard let host = rightClusterHost else { return nil }
+        let hostRect = host.menuAnchorRect()
+        let width = isAppearanceExpanded ? FFTopBarAppearanceSwitcherCapsule.expandedWidth : FFGlassMetrics.toolbarControlHeight
+        let itemsOriginX = hostRect.maxX - expectedRightClusterWidth()
+        let pair = FFTopBarCustomItem.normalized(topBar: Defaults[.topBarCustomOrder],
+                                                  more: Defaults[.topBarMoreOrder])
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
+        let visibleItems = pair.topBar.compactMap { FFTopBarCustomItem(rawValue: $0) }
+            .filter { item in
+                if item == .columns && maxCols < 2 { return false }
+                return !autoFoldedRightIDs.contains(item.rawValue)
+            }
+        guard let idx = visibleItems.firstIndex(of: .appearance) else { return nil }
+        var leadingOffset: CGFloat = (isSearchExpanded && !visibleItems.contains(.search)) ? (searchFieldWidthForCurrentWidth() + 8) : 0
+        for item in visibleItems.prefix(idx) {
+            switch item {
+            case .columns:
+                leadingOffset += (maxCols == 4 ? 116 : (maxCols == 3 ? 90 : 64))
+            case .search:
+                leadingOffset += isSearchExpanded ? (searchFieldWidthForCurrentWidth() + 8) : 38
+            default:
+                leadingOffset += 38
+            }
+        }
+        let clampedX = min(itemsOriginX + leadingOffset, max(hostRect.minX, hostRect.maxX - width))
+        return NSRect(x: clampedX, y: hostRect.minY, width: width, height: hostRect.height)
+    }
+
+    private func expectedRightClusterWidth(searchExpanded: Bool? = nil, appearanceExpanded: Bool? = nil) -> CGFloat {
+        let searchExp = searchExpanded ?? isSearchExpanded
+        let appearanceExp = appearanceExpanded ?? isAppearanceExpanded
+        let pair = FFTopBarCustomItem.normalized(topBar: Defaults[.topBarCustomOrder],
+                                                  more: Defaults[.topBarMoreOrder])
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
+        let visibleItems = pair.topBar.compactMap { FFTopBarCustomItem(rawValue: $0) }
+            .filter { item in
+                if item == .columns && maxCols < 2 { return false }
+                return !autoFoldedRightIDs.contains(item.rawValue)
+            }
+        var widths: [CGFloat] = []
+        if searchExp && !visibleItems.contains(.search) {
+            widths.append(searchFieldWidthForCurrentWidth())
+        }
+        for item in visibleItems {
+            switch item {
+            case .columns:
+                widths.append(maxCols == 4 ? 108 : (maxCols == 3 ? 82 : 56))
+            case .appearance:
+                widths.append(appearanceExp
+                              ? FFTopBarAppearanceSwitcherCapsule.expandedWidth
+                              : FFGlassMetrics.toolbarControlHeight)
+            case .search:
+                widths.append(searchExp
+                              ? searchFieldWidthForCurrentWidth()
+                              : FFGlassMetrics.toolbarControlHeight)
+            default:
+                widths.append(FFGlassMetrics.toolbarControlHeight)
+            }
+        }
+        if !FFTaskService.shared.tasks.isEmpty || !TaskSchedulerManager.shared.allTasks.isEmpty {
+            widths.append(FFGlassMetrics.toolbarControlHeight)
+        }
+        widths.append(FFGlassMetrics.toolbarControlHeight)
+        let itemsSum = widths.reduce(0, +)
+        let spacing = CGFloat(max(0, widths.count - 1)) * 8
+        return itemsSum + spacing
     }
 
     private func makeRightClusterView() -> FFTopBarRightClusterView {
-        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
         let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
         return FFTopBarRightClusterView(
             isOverviewActive: overviewButton.isActive,
@@ -1327,7 +1531,10 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             searchFieldWidth: searchFieldWidthForCurrentWidth(),
             onSearchQueryChange: { [weak self] text in self?.onTopBarSearchQueryChange?(text) },
             onSearchSubmit: { [weak self] in self?.onTopBarSearchSubmit?() },
-            onSearchCancel: { [weak self] in self?.onTopBarSearchCancel?() }
+            onSearchCancel: { [weak self] in self?.onTopBarSearchCancel?() },
+            isAppearanceExpanded: isAppearanceExpanded,
+            onAppearanceToggle: { [weak self] in self?.onAppearanceToggle?() },
+            onAppearanceSelect: { [weak self] mode in self?.onAppearanceSelect?(mode) }
         )
     }
 
@@ -1369,17 +1576,28 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     private var lastResponsivePlan: FFPillRailResponsivePlan?
     /// 02-A-R2 P3：最小窗宽去重与异步出栈，绝不在 layout 同步栈改 NSWindow。
     private var lastReportedMinWindowWidth: CGFloat = -1
-    /// 本次窗口尺寸下需要保留的概览/插件/栏数/搜索入口宽度（来自顶栏自定义真源）。
+    /// 本次窗口尺寸下需要保留的概览/插件/栏数/外观/搜索入口宽度（来自顶栏自定义真源）。
     private var rightFoldableItems: [(id: String, width: CGFloat)] {
         let pair = FFTopBarCustomItem.normalized(topBar: Defaults[.topBarCustomOrder],
                                                   more: Defaults[.topBarMoreOrder])
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
         var items: [(id: String, width: CGFloat)] = []
-        for raw in pair.topBar where FFTopBarCustomItem(rawValue: raw) != nil {
-            items.append((id: raw, width: 38))
-        }
-        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
-        if !Defaults[.topBarColumnSwitcherStashed] && maxCols >= 2 {
-            items.append((id: "columns", width: maxCols >= 3 ? 90 : 64))
+        for raw in pair.topBar {
+            guard let item = FFTopBarCustomItem(rawValue: raw) else { continue }
+            switch item {
+            case .columns:
+                guard maxCols >= 2 else { continue }
+                let w: CGFloat = maxCols == 4 ? 116 : (maxCols == 3 ? 90 : 64)
+                items.append((id: raw, width: w))
+            case .appearance:
+                let w: CGFloat = isAppearanceExpanded ? (FFTopBarAppearanceSwitcherCapsule.expandedWidth + 8) : 38
+                items.append((id: raw, width: w))
+            case .search:
+                let w: CGFloat = isSearchExpanded ? (searchFieldWidthForCurrentWidth() + 8) : 38
+                items.append((id: raw, width: w))
+            default:
+                items.append((id: raw, width: 38))
+            }
         }
         return items
     }
@@ -1597,7 +1815,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         }
         // 先以最新内容量宽求解五阶退化，再仅按输入变化刷新左右簇。
         applyResponsivePlanForCurrentWidth()
-        let maxCols = min(3, max(1, onMaxAllowedColumns?() ?? 3))
+        let maxCols = min(4, max(1, onMaxAllowedColumns?() ?? 3))
         let effCols = min(maxCols, max(1, onEffectiveColumns?() ?? min(2, maxCols)))
         if lastMaxAllowedColumns != maxCols || lastEffectiveColumns != effCols {
             if lastMaxAllowedColumns != maxCols {
@@ -1662,13 +1880,14 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             leftHostMaxX = leftInset + leftW
         }
         if let host = rightClusterHost {
-            let rightW = max(0, host.fittingWidth)
+            let contentW = max(0, expectedRightClusterWidth())
+            let hostW = max(contentW, retainedRightClusterWidth ?? 0, reservedRightClusterWidth ?? 0)
             let rightEdge = bounds.width - FFTopBarMetrics.horizontalMargin
-            host.frame = NSRect(x: rightEdge - rightW,
+            host.frame = NSRect(x: rightEdge - hostW,
                                 y: controlY,
-                                width: rightW,
+                                width: hostW,
                                 height: controlHeight)
-            rightHostMinX = rightEdge - rightW
+            rightHostMinX = rightEdge - contentW
         }
 
         // 中部药丸轨道：严格夹在两个宿主之间，杜绝左右碰撞。

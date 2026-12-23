@@ -216,7 +216,7 @@ extension MainWindowController {
         if rightActiveBorder?.isHidden == false { rightActiveBorder?.isHidden = true }
     }
 
-    /// 同步右侧 99% 不透明背板 frame：侧栏区域（`0 ... sidebarWidth`）保持纯磨砂透明，
+    /// 同步右侧 99% 不透明背板 frame：侧栏区域（`0 ... sidebarWidth`）保持原生液态玻璃透明，
     /// 右侧区域（以及侧栏收起后的全窗）由 `rightOpaqueBackingView` 铺设 99% 不透明底色。
     func syncRightOpaqueBackingFrame() {
         guard let backing = rightOpaqueBackingView,
@@ -225,13 +225,21 @@ extension MainWindowController {
               host.bounds.height > 1 else {
             return
         }
+        let sidebarCollapsed = !isSidebarVisible || (sidebarSplitViewItem?.isCollapsed == true)
         let rightOriginX: CGFloat
-        if sidebarAnimationTimer != nil {
-            rightOriginX = max(0, sidebarView.frame.width)
-        } else if !isSidebarVisible {
+        if sidebarCollapsed {
             rightOriginX = 0
         } else {
-            rightOriginX = max(0, sidebarView.frame.width > 1 ? sidebarView.frame.width : layoutSidebarWidth)
+            let measuredWidth = mainSplitView?.arrangedSubviews.first?.frame.width ?? sidebarView.frame.width
+            rightOriginX = max(0, measuredWidth > 1 ? measuredWidth : layoutSidebarWidth)
+            let targetDeckLeading = rightOriginX + FFSidebarMetrics.cardGap
+            if let constraint = deckLeadingToSidebar, abs(constraint.constant - targetDeckLeading) > 0.25 {
+                constraint.constant = targetDeckLeading
+            }
+            let targetHandleCenterX = rightOriginX + FFSidebarResizeHandle.Metrics.seamCenterOffset
+            if let constraint = sidebarResizeHandleCenterX, abs(constraint.constant - targetHandleCenterX) > 0.25 {
+                constraint.constant = targetHandleCenterX
+            }
         }
         let clampedX = min(rightOriginX, host.bounds.width)
         let targetFrame = NSRect(x: clampedX,
@@ -269,22 +277,17 @@ extension MainWindowController {
         cardDeck.sidebarVisible = isSidebarVisible
     }
 
-    /// 显隐侧栏。
-    ///
-    /// 收起 = 把主分栏分隔线推到 0（不是 removeFromSuperview）：侧栏上挂着工具面板等
-    /// 一批跨视图约束，从层级里摘掉会让它们全部失效。动画结束后才 `isHidden = true`，
-    /// 免得动画期间侧栏内容被压到 0 宽反复重排。
+    /// 显隐侧栏（走官方 `NSSplitViewItem(sidebarWithViewController:).isCollapsed`）。
     func setSidebarVisible(_ visible: Bool, animated: Bool) {
         guard visible != isSidebarVisible,
-              let split = mainSplitView else { return }
-        let sidebar = sidebarView
+              let split = mainSplitView,
+              let sidebarItem = sidebarSplitViewItem else { return }
+        let currentWidth = split.arrangedSubviews.first?.frame.width ?? sidebarView.frame.width
 
-        // 分隔线归零后 frame 宽度就取不到了，隐藏前先记下来
-        if !visible, sidebar.frame.width >= MainWindowController.sidebarMinWidth {
-            // 隐藏瞬间若分栏尚未完成布局，frame.width 可能是占位/异常大值；
-            // 必须钳制在真实可调区间，恢复时不能把窗口撑到 16000pt 触发约束重入崩溃。
+        // 收起前先记住真实宽度（钳制在合法区间内），展开时还原。
+        if !visible, currentWidth >= MainWindowController.sidebarMinWidth {
             savedSidebarWidthWhileHidden = min(MainWindowController.sidebarMaxWidth,
-                                               max(MainWindowController.sidebarMinWidth, sidebar.frame.width))
+                                               max(MainWindowController.sidebarMinWidth, currentWidth))
         }
 
         isSidebarVisible = visible
@@ -298,11 +301,6 @@ extension MainWindowController {
         globalTopBar?.setSidebarVisible(visible)
         applySidebarHiddenToolbarInset()
 
-        // 动画期间放开最小宽度：0 宽是「收起」的合法状态
-        sidebarMinWidthOverride = 0
-        (mainSplitView as? FFSplitView)?.leadingMinWidth = 0
-        if visible { sidebar.isHidden = false }
-
         let target = visible
             ? min(MainWindowController.sidebarMaxWidth,
                   max(MainWindowController.sidebarMinWidth,
@@ -310,72 +308,44 @@ extension MainWindowController {
             : 0
         if visible {
             sidebarWidthPreference = target
-            // 清掉隐藏期间残留的满宽 frame，避免恢复时 NSSplitView 以旧宽度反推窗口约束。
-            sidebar.frame.size.width = target
         }
 
-        animateMainDivider(to: target, animated: animated) { [weak self] in
-            guard let self else { return }
+        let duration = (animated && !MainWindowController.isRunningTests)
+            ? FFMotion.animationDuration(MainWindowController.sidebarAnimationDuration)
+            : 0
+        isAdjustingPaneMode = true
+        if duration > 0 {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = duration
+                ctx.allowsImplicitAnimation = true
+                sidebarItem.animator().isCollapsed = !visible
+            }, completionHandler: { [weak self] in
+                guard let self else { return }
+                if visible {
+                    self.mainSplitView?.setPosition(target, ofDividerAt: 0)
+                }
+                self.isAdjustingPaneMode = false
+                self.finishSidebarVisibilityTransition(visible: visible)
+            })
+        } else {
+            sidebarItem.isCollapsed = !visible
             if visible {
-                self.sidebarMinWidthOverride = nil
-                (self.mainSplitView as? FFSplitView)?.leadingMinWidth = MainWindowController.sidebarMinWidth
-            } else {
-                self.mainSplitView?.setPosition(0, ofDividerAt: 0)
-                self.sidebarView.frame.size.width = 0
-                self.sidebarView.isHidden = true
-                (self.mainSplitView as? FFSplitView)?.leadingMinWidth = 0
+                split.setPosition(target, ofDividerAt: 0)
             }
-            self.enforceDeckTakeoverSplitVisibility()
-            self.syncRightOpaqueBackingFrame()
-            self.sidebarResizeHandle?.isHidden = !visible
-            self.applyWindowLayoutGeometry()
-            // 侧栏动画结束后 wrapperLeading 才变成最终值；必须再算一次标签条左缘，
-            // 否则 offset 仍停留在动画前的 0，标签条会压在红绿灯上。
-            self.updateTabStripFrames()
-            FFLayoutDiagnostics.logTransition("侧栏\(visible ? "显示" : "隐藏")完成", self)
-            FFLayoutDiagnostics.logNextRunLoop("侧栏\(visible ? "显示" : "隐藏")下一拍", self)
+            mainContainerView?.layoutSubtreeIfNeeded()
+            isAdjustingPaneMode = false
+            finishSidebarVisibilityTransition(visible: visible)
         }
     }
 
-    /// 主分栏分隔线动画：60fps 定时器按 ease-in-out 插值，0.18s 收放。
-    /// `isAdjustingPaneMode` 全程为真，禁止把动画中间的宽度写进 `sidebar_width`。
-    private func animateMainDivider(to target: CGFloat, animated: Bool, completion: @escaping () -> Void) {
-        guard let split = mainSplitView else { completion(); return }
-        sidebarAnimationTimer?.invalidate()
-        sidebarAnimationTimer = nil
-
-        let start = split.arrangedSubviews.first?.frame.width ?? 0
-        let duration = animated ? FFMotion.animationDuration(MainWindowController.sidebarAnimationDuration) : 0
-        guard duration > 0, abs(target - start) > 0.5 else {
-            isAdjustingPaneMode = true
-            split.setPosition(target, ofDividerAt: 0)
-            isAdjustingPaneMode = false
-            completion()
-            return
-        }
-
-        isAdjustingPaneMode = true
-        let startTime = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
-            guard let self, let split = self.mainSplitView else { timer.invalidate(); return }
-            let progress = min(1, (CACurrentMediaTime() - startTime) / duration)
-            // easeInOutQuad：两端慢、中间快，和系统侧栏动画的手感一致
-            let eased = progress < 0.5
-                ? 2 * progress * progress
-                : 1 - pow(-2 * progress + 2, 2) / 2
-            split.setPosition(start + (target - start) * CGFloat(eased), ofDividerAt: 0)
-            self.applyWindowLayoutGeometry(updateConstraint: false)
-            if progress >= 1 {
-                timer.invalidate()
-                self.sidebarAnimationTimer = nil
-                split.setPosition(target, ofDividerAt: 0)
-                self.applyWindowLayoutGeometry(updateConstraint: false)
-                self.isAdjustingPaneMode = false
-                completion()
-            }
-        }
-        sidebarAnimationTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+    private func finishSidebarVisibilityTransition(visible: Bool) {
+        enforceDeckTakeoverSplitVisibility()
+        syncRightOpaqueBackingFrame()
+        sidebarResizeHandle?.isHidden = !visible
+        applyWindowLayoutGeometry()
+        updateTabStripFrames()
+        FFLayoutDiagnostics.logTransition("侧栏\(visible ? "显示" : "隐藏")完成", self)
+        FFLayoutDiagnostics.logNextRunLoop("侧栏\(visible ? "显示" : "隐藏")下一拍", self)
     }
 
     /// 标签条按分栏实际位置逐帧对齐。
@@ -396,8 +366,9 @@ extension MainWindowController {
         // 任何同步整窗布局，只走 enforce 的等值守卫 / 至多一次 setPosition。
         if MainWindowController.isRunningTests, window?.inLiveResize == false {
             if let window, let main = mainSplitView, !isAdjustingPaneMode, !isAnimatingPaneMode {
+                let isMainDragging = (main as? FFSplitView)?.isDragging ?? false
                 window.contentView?.layoutSubtreeIfNeeded()
-                if isSidebarVisible, let preferred = sidebarWidthPreference, !main.isDragging {
+                if isSidebarVisible, let preferred = sidebarWidthPreference, !isMainDragging {
                     main.setPosition(preferred, ofDividerAt: 0)
                 }
                 window.contentView?.layoutSubtreeIfNeeded()
@@ -433,6 +404,7 @@ extension MainWindowController {
 
     /// **W9-3.3**：`windowDidEndLiveResize` 的独立入口 —— 只负责起 9 秒计时。
     @objc func handleWindowDidEndLiveResize() {
+        defer { refreshCardOverviewIfVisible() }
         demotionFinalizeWork?.cancel()
         demotionFinalizeWork = nil
     }

@@ -373,6 +373,7 @@ final class FFPillItemView: NSView, FFRegionAware {
     private var glassView: NSGlassEffectView?
     private var trackingAreaRef: NSTrackingArea?
     private var hoverActivateWork: DispatchWorkItem?
+    private var pressedAt: TimeInterval = 0
     private(set) var mouseDownScreenPoint: NSPoint?
     private var didBeginDrag = false
     private var pressedOnAction = false
@@ -623,6 +624,14 @@ final class FFPillItemView: NSView, FFRegionAware {
     }
 
     override func mouseDown(with event: NSEvent) {
+        pressedAt = ProcessInfo.processInfo.systemUptime
+        if spec.isLocked {
+            let token = pressedAt
+            DispatchQueue.main.asyncAfter(deadline: .now() + FFCardLockPolicy.holdDuration) { [weak self] in
+                guard let self, self.pressedAt == token, NSEvent.pressedMouseButtons & 1 != 0 else { return }
+                self.liftPill(at: NSEvent.mouseLocation)
+            }
+        }
         mouseDownScreenPoint = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         didBeginDrag = false
         isPressed = true
@@ -633,11 +642,23 @@ final class FFPillItemView: NSView, FFRegionAware {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        liftPill(at: window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation)
+    }
+
+    private func liftPill(at point: NSPoint) {
         guard let start = mouseDownScreenPoint else { return }
-        let point = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         if !didBeginDrag {
             let dx = point.x - start.x, dy = point.y - start.y
             guard (dx * dx + dy * dy).squareRoot() >= FFPillRailMath.dragLiftThreshold else { return }
+            if spec.isLocked {
+                guard FFCardLockPolicy.canRelease(held: ProcessInfo.processInfo.systemUptime - pressedAt,
+                                                  distance: hypot(dx, dy)),
+                      let host = window?.windowController as? MainWindowController,
+                      let id = UUID(uuidString: spec.id) else { return }
+                host.toggleCardLock(id)
+                guard !host.isCardPinned(id) else { return }
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
             didBeginDrag = true
             isPressed = false
             onPressChanged?(spec.id, false)
@@ -1357,7 +1378,7 @@ final class FFPillRailView: NSView, FFRegionAware {
         menu.autoenablesItems = false
         for item in FFDynamicContextMenuBuilder.items(for: .topbarCardPill(cardIndex: 0)) {
             if item.role == .separator { menu.addItem(.separator()); continue }
-            if item.title == titles.lockToLeft, spec.isLocked { continue }
+            if item.title == titles.lockToLeft, spec.isLocked || !spec.canLock { continue }
             if item.title == titles.unlockFromLeft, !spec.isLocked { continue }
             let action: (() -> Void)?
             switch item.title {
@@ -1567,5 +1588,14 @@ final class FFPillRailView: NSView, FFRegionAware {
     deinit {
         NotificationCenter.default.removeObserver(self)
         if let monitor = pointerMonitor { NSEvent.removeMonitor(monitor) }
+    }
+}
+
+extension FFPillRailView {
+    func isEmptyOverviewArea(_ point: NSPoint) -> Bool {
+        guard bounds.contains(convert(point, from: nil)), !isHiddenOrHasHiddenAncestor else { return false }
+        return !([addButton as NSView] + pillViews.map { $0 as NSView }).contains {
+            !$0.isHidden && $0.bounds.contains($0.convert(point, from: nil))
+        }
     }
 }

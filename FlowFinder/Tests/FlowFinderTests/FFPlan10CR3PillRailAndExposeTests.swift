@@ -175,19 +175,31 @@ final class FFPlan10CR3PillRailAndExposeTests: XCTestCase {
     func testExposeSwipeThresholds() {
         XCTAssertEqual(FFCardOverviewSwipe.cardSwipeDistance, 48, accuracy: 0.01,
                        "卡片级纵向手势阈值必须是 48pt")
-        XCTAssertEqual(FFCardOverviewSwipe.autoUnlockDistance, 48, accuracy: 0.01,
-                       "已锁定卡自动解锁与手势共用同一刻度")
+        XCTAssertEqual(FFCardOverviewSwipe.autoUnlockDistance, 96, accuracy: 0.01)
+        XCTAssertFalse(FFCardLockPolicy.canRelease(held: 0.849, distance: 180))
+        XCTAssertFalse(FFCardLockPolicy.canRelease(held: 2, distance: 95))
+        XCTAssertTrue(FFCardLockPolicy.canRelease(held: 0.85, distance: 96))
+    }
+
+    func testNewestLockLeadsAndOneColumnStaysFree() {
+        XCTAssertEqual((1...4).map { FFCardLockPolicy.maxLocks(visibleCount: $0) }, [0, 1, 2, 3])
+        var order = ["A", "B", "C", "D", "E"]
+        XCTAssertEqual(FFCardLockPolicy.applyLock(&order, index: 2, lockedCount: 0, visibleCount: 1), 0)
+        XCTAssertEqual(FFCardLockPolicy.applyLock(&order, index: 2, lockedCount: 0, visibleCount: 3), 1)
+        XCTAssertEqual(FFCardLockPolicy.applyLock(&order, index: 4, lockedCount: 1, visibleCount: 3), 2)
+        XCTAssertEqual(order, ["E", "C", "A", "B", "D"])
+        FFCardLockPolicy.applyReplace(&order, slot: 1, index: 4, lockedCount: 2)
+        XCTAssertEqual(order, ["D", "E", "C", "A", "B"])
     }
 
     func testExposeTailHasAddCardPlaceholder() throws {
         let raw = try XCTUnwrap(snapshot("UI__SwiftUI__FFCardOverviewSwiftUIView.swift"))
         let code = stripComments(raw)
-        XCTAssertTrue(code.contains("addCardPlaceholder"),
-                      "Exposé 网格尾部必须有虚线 + 新建卡片占位")
-        XCTAssertTrue(code.contains("dash:"),
-                      "拖拽落位框必须是虚线（不是加粗实线）")
-        XCTAssertTrue(code.contains("onAddCard"),
-                      "占位卡必须接真实新建动作，不得是空壳")
+        let action = try XCTUnwrap(code.range(of: "Button { onAddCard?() }"))
+        let tail = try XCTUnwrap(code.range(of: ".position(location(list.count,", range: action.upperBound..<code.endIndex))
+        let placeholder = code[action.lowerBound..<tail.lowerBound]
+        XCTAssertTrue(placeholder.contains(#"Image(systemName: "plus")"#), "网格尾部应是新建卡片按钮")
+        XCTAssertTrue(placeholder.contains("dash:"), "新建卡片应使用虚线占位")
     }
 
     // MARK: - 工具

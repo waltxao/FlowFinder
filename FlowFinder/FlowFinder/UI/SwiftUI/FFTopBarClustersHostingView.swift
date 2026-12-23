@@ -98,6 +98,21 @@ class FFGlassHostingView<Content: View>: NSView, FFRegionAware {
 
     override var isOpaque: Bool { false }
 
+    /// 可选命中穿透判定（入参为本视图本地坐标）：返回 true 时 `hitTest` 返回 `nil`，
+    /// 让透明留白（如侧边栏顶部红绿灯与 `◧` 之间的空白）穿透回 `FFGlobalTopBar(.title)` 触发拖窗。
+    var shouldPassThroughHitTest: ((NSPoint) -> Bool)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
+        if let shouldPassThroughHitTest {
+            let local = superview.map { convert(point, from: $0) } ?? point
+            if shouldPassThroughHitTest(local) {
+                return nil
+            }
+        }
+        return super.hitTest(point)
+    }
+
     override func layout() {
         super.layout()
         hosting.frame = bounds
@@ -276,7 +291,7 @@ struct FFTopBarColumnSwitcherCapsule: View {
     let onSelectColumns: (Int) -> Void
 
     static func options(for capacity: Int) -> [Int] {
-        capacity >= 3 ? [1, 2, 3] : (capacity == 2 ? [1, 2] : [])
+        capacity >= 2 ? Array(1...min(4, capacity)) : []
     }
 
     private var visibleCounts: [Int] { Self.options(for: maxAllowedColumns) }
@@ -291,7 +306,18 @@ struct FFTopBarColumnSwitcherCapsule: View {
                         guard !isEditingTopBar else { return }
                         onSelectColumns(count)
                     }) {
-                        Image(systemName: symbol)
+                        Group {
+                            if count == 4 {
+                                HStack(spacing: 1) {
+                                    ForEach(0..<4, id: \.self) { _ in
+                                        RoundedRectangle(cornerRadius: 0.8).stroke(lineWidth: 0.9)
+                                            .frame(width: 3, height: 10)
+                                    }
+                                }
+                            } else {
+                                Image(systemName: symbol)
+                            }
+                        }
                             .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                             .frame(width: 24, height: 22)
@@ -362,7 +388,7 @@ struct FFMoreColumnSwitcherRow: View {
         .animation(.easeOut(duration: 0.14), value: isHovered)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .draggable(FFTopBarRightClusterView.columnSwitcherDragToken)
+        .draggable(FFTopBarCustomItem.columns.dragToken)
         .contextMenu {
             if !isAutoFolded {
                 Button("放回顶栏", action: onRestoreToTopBar)
@@ -379,7 +405,15 @@ struct FFMoreColumnSwitcherRow: View {
                 Button {
                     onSelectColumns(count)
                 } label: {
-                    Image(systemName: symbol)
+                    Group {
+                        if count == 4 {
+                            HStack(spacing: 1) {
+                                ForEach(0..<4, id: \.self) { _ in
+                                    RoundedRectangle(cornerRadius: 0.8).stroke(lineWidth: 0.9).frame(width: 3, height: 10)
+                                }
+                            }
+                        } else { Image(systemName: symbol) }
+                    }
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 22, height: 22)
                         .background(
@@ -408,54 +442,101 @@ struct FFMoreColumnSwitcherRow: View {
     }
 }
 
-/// 「更多 (⋯)」面板中的侧边栏选中态风格行（柔和灰 / 主题色）。
-struct FFMoreSidebarHighlightRow: View {
-    @Default(.sidebarHighlightStyle) private var sidebarHighlightStyle
-    @ObservedObject private var accentStore = FFAccentStore.shared
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
+/// 外观模式符号：浅色用太阳、深色用月亮、跟随系统用圆润粗体「A」。
+struct FFAppearanceModeGlyph: View {
+    let mode: AppearanceMode
+    var size: CGFloat = 12
+    var isSelected: Bool = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sidebar.left")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(FFSettingsQuickPopover.readableIconColor(isDark: colorScheme == .dark))
-                .frame(width: 16)
-            Text("侧边栏选中").font(.system(size: 12)).lineLimit(1)
-            Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                chip(title: "柔和灰", value: "neutral", tooltip: "现代 Finder 中性灰选中态")
-                chip(title: "主题色", value: "accent", tooltip: "系统强调色实底选中态")
-            }
-            .padding(2)
-            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
-            .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-            .animation(.spring(response: 0.28, dampingFraction: 0.78), value: sidebarHighlightStyle)
+        switch mode {
+        case .light:
+            Image(systemName: "sun.max.fill")
+                .font(.system(size: size, weight: isSelected ? .semibold : .regular))
+        case .dark:
+            Image(systemName: "moon.fill")
+                .font(.system(size: size, weight: isSelected ? .semibold : .regular))
+        case .system:
+            Text("A")
+                .font(.system(size: size, weight: isSelected ? .bold : .semibold, design: .rounded))
         }
-        .padding(.horizontal, 6).padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
-        .animation(.easeOut(duration: 0.14), value: isHovered)
-        .onHover { isHovered = $0 }
+    }
+}
+
+/// 顶栏右侧外观控件：收起态为 30×30 圆钮（显示当前态图标），点击原地展开为 84pt 三态胶囊并向左避让。
+struct FFTopBarAppearanceSwitcherCapsule: View {
+    static let expandedWidth: CGFloat = 84
+
+    let currentMode: AppearanceMode
+    var isExpanded: Bool = false
+    let isEditingTopBar: Bool
+    var onToggleExpand: () -> Void = {}
+    let onSelectMode: (AppearanceMode) -> Void
+
+    private static let modes: [(mode: AppearanceMode, tooltip: String, id: String)] = [
+        (.light, "浅色模式", "topBar.appearance.light"),
+        (.dark, "深色模式", "topBar.appearance.dark"),
+        (.system, "跟随系统外观", "topBar.appearance.system"),
+    ]
+
+    private var currentTooltip: String {
+        switch currentMode {
+        case .light: return "外观：浅色（点击切换）"
+        case .dark: return "外观：深色（点击切换）"
+        case .system: return "外观：跟随系统（点击切换）"
+        }
     }
 
-    private func chip(title: String, value: String, tooltip: String) -> some View {
-        let isActive = (sidebarHighlightStyle == "accent") == (value == "accent")
-        return Button { sidebarHighlightStyle = value } label: {
-            Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
-                .padding(.horizontal, 7).frame(height: 20)
-                .background(
-                    isActive
-                        ? Capsule(style: .continuous).fill(Color(nsColor: accentStore.color).opacity(0.92))
-                        : Capsule(style: .continuous).fill(Color.clear)
-                )
-                .foregroundStyle(isActive
-                                 ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
-                                 : Color.primary)
-                .contentShape(Capsule(style: .continuous))
+    var body: some View {
+        let controlSize = FFGlassMetrics.toolbarControlHeight
+        ZStack(alignment: .trailing) {
+            if isExpanded {
+                HStack(spacing: 2) {
+                    ForEach(Self.modes, id: \.id) { entry in
+                        let isSelected = currentMode == entry.mode
+                        Button {
+                            guard !isEditingTopBar else { return }
+                            onSelectMode(entry.mode)
+                        } label: {
+                            FFAppearanceModeGlyph(mode: entry.mode, size: 11.5, isSelected: isSelected)
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                .frame(width: 24, height: 22)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(isSelected ? Color.primary.opacity(0.14) : Color.clear)
+                                )
+                                .contentShape(Capsule(style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help(entry.tooltip)
+                        .accessibilityIdentifier(entry.id)
+                    }
+                }
+                .padding(.horizontal, 3)
+                .transition(.opacity)
+            } else {
+                Button {
+                    guard !isEditingTopBar else { return }
+                    onToggleExpand()
+                } label: {
+                    FFAppearanceModeGlyph(mode: currentMode, size: 12.5, isSelected: true)
+                        .foregroundStyle(Color.primary)
+                        .frame(width: controlSize, height: controlSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(currentTooltip)
+                .accessibilityIdentifier("topBar.appearance.toggle")
+                .transition(.opacity)
+            }
         }
-        .buttonStyle(.plain)
-        .help(tooltip)
+        .frame(width: isExpanded ? Self.expandedWidth : controlSize,
+               height: controlSize,
+               alignment: .trailing)
+        .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+        .clipShape(Capsule(style: .continuous))
+        .animation(FFAccessibilityDisplay.reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: isExpanded)
     }
 }
 

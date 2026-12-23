@@ -1,13 +1,35 @@
 import AppKit
 
-// W02（Plan 08 · M3）：从 `MainWindowController+Tabs.swift`（3342 行）迁出的卡片总览。
-//
-// 迁移口径：整段 `MARK: 总览浮层` 原样搬出，不改一行实现 —— 行为零变化、测试零改动。
-// 只做一件事：让「标签切换 / 卡片编排」与「总览浮层」各自有边界，
-// 后续改总览不必在 3000 行文件里翻找。
+final class FFOverviewSession {
+    var anchors: [UUID: (path: String, offset: CGFloat)] = [:]
+    var previous: FFSavedCardSet?
+    var pinch: CGFloat?
+    var startedOpen = false
+    var controls: [(NSButton, Bool, Bool)] = []
+    var chrome: [(NSView, Bool)] = []
+    var exitToken = UUID()
+}
 
 extension MainWindowController {
-
+    func routeOverviewMagnification(_ event: NSEvent) -> NSEvent? {
+        let state = overviewSession
+        if event.phase == .began {
+            state.startedOpen = cardOverview != nil
+            state.pinch = state.startedOpen ? 1 : 0
+        }
+        guard let previous = state.pinch else { return event }
+        let value = min(1, max(0, previous - event.magnification * 3))
+        state.pinch = value
+        if value > 0.035 && cardOverview == nil { showCardOverview() }
+        cardOverview?.setPinch(value)
+        if event.phase == .ended || event.phase == .cancelled {
+            let keep = event.phase == .cancelled ? state.startedOpen : value > 0.5
+            state.pinch = nil
+            cardOverview?.setPinch(nil)
+            if !keep { hideCardOverview() }
+        }
+        return nil
+    }
     /// 总览：把全部卡片排成网格浮层（设计系统 .expose-overlay）。
     /// 再点一次 ⊞ 收起；点任一格回到该卡（Task 1.3 前先落到对应标签/面板）。
     func toggleCardOverviewFromTopBar() {
@@ -19,7 +41,12 @@ extension MainWindowController {
     }
 
     func showCardOverview() {
-        guard let host = mainContainerView else { return }
+        guard cardOverview == nil, let window, let host = window.contentView else { return }
+        // 顶栏搜索浮窗是独立子窗口，仅隐藏顶栏不会移除它的事件监视器。
+        if globalTopBar != nil {
+            collapseTopBarSearch()
+            collapseTopBarAppearance()
+        }
         // M8（2026-11-26）：换成 SwiftUI 总览。`LazyVGrid(.adaptive)` 天然等宽，
         // 不再出现「2 张卡排成 1093pt + 218pt」的畸形行；深浅色由系统材质自动解析，
         // 不需要像 AppKit 版那样手动 performAsCurrentDrawingAppearance 刷死值。
@@ -32,7 +59,7 @@ extension MainWindowController {
         // `savedSets` 与 5 个卡组回调，但这里一直没传 → 总览里的「常用卡组」条
         // 永远拿不到数据、按钮点了没反应。这里一次性补齐（6 个参数全接线，不留 nil）。
         let overlay = FFCardOverviewSwiftUIHostingView(
-            tiles: tiles,
+            tiles: tiles, controller: self,
             aspectRatio: currentCardAspectRatio(),
             savedSets: FFSavedCardSetStore.shared.sets,
             onSelect: { [weak self] id in
@@ -65,8 +92,8 @@ extension MainWindowController {
             onReorder: { [weak self] source, target in
                 guard let self, let from = self.cardTrackIndex(source),
                       let to = self.cardTrackIndex(target) else { return }
-                self.handleCardReorder(source, to: to)
-                _ = from
+                guard from >= self.activeLockCount, to >= self.activeLockCount else { return }
+                self.reorderPill(source.uuidString, to: to)
                 self.refreshCardOverviewIfVisible()
             },
             // Wave 3 · W3-3.2：总览尾部虚线占位卡 → 新建一张卡片。
@@ -86,7 +113,6 @@ extension MainWindowController {
             onApplySet: { [weak self] setID in
                 guard let self else { return }
                 self.applyCardSet(setID)
-                self.hideCardOverview()
             },
             onRenameSet: { [weak self] setID, newName in
                 FFSavedCardSetStore.shared.rename(setID, to: newName)
@@ -103,12 +129,29 @@ extension MainWindowController {
             }
         )
         overlay.alphaValue = 0
-        host.addSubview(overlay)
+        // 顶栏在工作区内设有独立层级，底坞挂在其父视图。总览必须位于两者以上。
+        overviewSession.exitToken = UUID()
+        if overviewSession.controls.isEmpty {
+            for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                guard let button = window.standardWindowButton(type) else { continue }
+                overviewSession.controls.append((button, button.isHidden, button.isEnabled))
+                button.isEnabled = false
+                button.isHidden = true
+            }
+        }
+        if overviewSession.chrome.isEmpty {
+            for view in [globalTopBar as NSView?, windowDockCoordinator.host as NSView?].compactMap({ $0 }) {
+                overviewSession.chrome.append((view, view.isHidden))
+                view.isHidden = true
+            }
+        }
+        host.addSubview(overlay, positioned: .above, relativeTo: nil)
+        overlay.layer?.zPosition = 100
         NSLayoutConstraint.activate([
-            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 24),
-            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -24),
-            overlay.topAnchor.constraint(equalTo: host.topAnchor, constant: 16),
-            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -24)
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor)
         ])
         cardOverview = overlay
         // 2026-11-26 返工：右上「总览」玻璃钮的高亮必须跟着浮层开合。
@@ -127,8 +170,19 @@ extension MainWindowController {
         // Plan 10C-R2 · 2.1：改走宿主自带的 Exposé 出场（0.86 缩放 + 淡出 + spring）。
         // `animateOut` 内部已带 `FFMotion.settle` 兜底（锁屏 / 离屏时动画回调不触发，
         // 遮罩会留在窗口上吞点击），所以这里不再叠第二层 alpha 动画与兜底。
-        overlay.animateOut {
+        let token = UUID()
+        overviewSession.exitToken = token
+        overlay.animateOut { [weak self] in
             overlay.removeFromSuperview()
+            guard let self, self.overviewSession.exitToken == token else { return }
+            for (view, hidden) in self.overviewSession.chrome { view.isHidden = hidden }
+            self.overviewSession.chrome.removeAll()
+            for (button, hidden, enabled) in self.overviewSession.controls {
+                button.isHidden = hidden
+                button.isEnabled = enabled
+            }
+            self.overviewSession.controls.removeAll()
+            self.alignTrafficLightsToTopBar()
         }
     }
 
@@ -160,15 +214,11 @@ extension MainWindowController {
     /// 现在目录卡注入当前已加载的前 5 条真实条目（名称 / 大小 / 是否目录），
     /// 工具卡注入一句当前真实状态；无内容时如实显示空态，不再画假骨架。
     func cardOverviewSwiftUITiles() -> [FFCardOverviewSwiftUIView.Tile] {
-        var tiles: [FFCardOverviewSwiftUIView.Tile] = []
-        // N03：总览覆盖全部参与渲染的槽位（第三栏有标签时也要出磁贴）。
-        for slot in activeSlots {
-            guard let store = tabsStore(slot: slot) else { continue }
-            for (index, tab) in store.tabs.enumerated() {
-                tiles.append(overviewTile(for: tab, index: index, slot: slot, store: store))
-            }
+        cardDeck.cards.compactMap { card in
+            guard let loc = locateCardSlot(card.id), let store = tabsStore(slot: loc.slot),
+                  let tab = tabSession(for: card.id), !tab.isPlaceholder else { return nil }
+            return overviewTile(for: tab, index: loc.index, slot: loc.slot, store: store)
         }
-        return tiles
     }
 
     /// 构造单张总览磁贴（全量刷新与冷卡增量回填共用）。
@@ -176,19 +226,31 @@ extension MainWindowController {
                               index: Int,
                               slot: Int,
                               store: PaneTabsStore) -> FFCardOverviewSwiftUIView.Tile {
-        let visibleCount = cardDeck.metrics.visibleCount
-        let lockedCount = cardDeck.userPinnedCount
+        let visibleCount = lockableColumnCount
+        let lockedCount = activeLockCount
         let side = side(forSlot: slot)
-        let focused = slot == activePaneSlot && index == store.activeIndex
+        let focused = cardDeck.focusedCardIDForQA.map { $0 == tab.id } ?? (slot == activePaneSlot && index == store.activeIndex)
         let kind = cardKind(for: tab)
-        let locked = isCardPinned(tab.id)
+        let locked = (cardTrackIndex(tab.id) ?? Int.max) < lockedCount
         let preview = overviewPreviewEntries(for: side, tab: tab, isActiveTab: focused)
         let subtitle = tab.isFileTab ? tab.state.path : Self.cardSubtitle(for: tab)
         let trackIndex = cardTrackIndex(tab.id)
         let lockAction = trackIndex.map {
             FFCardLockPolicy.action(index: $0, lockedCount: lockedCount, visibleCount: visibleCount)
         }
-        return FFCardOverviewSwiftUIView.Tile(
+        // 仅同目录、同视图和同排序的普通文件卡可共享当前可见缩略图。
+        var image = FFCardSnapshotCache.shared.image(for: tab.id, path: tab.state.path)
+        if image == nil, tab.isFileTab, tab.state.smartFolder == nil, !tab.state.path.isEmpty {
+            for view in cardDeck.visibleCardViews + cardDeck.lockedCardViews {
+                guard let id = view.cardIDForTesting, let live = tabSession(for: id),
+                      live.isFileTab, live.state.smartFolder == nil,
+                      live.state.path == tab.state.path, live.state.viewMode == tab.state.viewMode,
+                      live.state.sortField == tab.state.sortField, live.state.sortAscending == tab.state.sortAscending else { continue }
+                image = FFCardSnapshotCache.shared.image(for: id, path: tab.state.path)
+                if image != nil { break }
+            }
+        }
+        var tile = FFCardOverviewSwiftUIView.Tile(
             id: tab.id,
             title: tab.title,
             subtitle: subtitle,
@@ -197,11 +259,20 @@ extension MainWindowController {
             kindIcon: overviewKindIcon(for: kind),
             itemCountText: preview.countText,
             previewRows: preview.rows,
-            snapshot: FFCardSnapshotCache.shared.image(for: tab.id, path: tab.state.path),
-            canClose: store.canClose && !locked,
+            snapshot: image,
+            canClose: totalLiveCardCount > 1 && !locked,
             canToggleLockSlot: lockAction == .replaceLockedSlot,
             isReorderable: !locked && Self.canTearOffCard(kind: kind),
-            canToggleLock: windowState.canLockFocusedCard || locked)
+            canToggleLock: visibleCount > 1)
+        tile.visible = locked || trackIndex.map { cardDeck.visibleTrackIndices.contains($0) } == true
+        tile.entry = Self.cardSetEntry(for: tab)
+        if let card = (cardDeck.visibleCardViews + cardDeck.lockedCardViews).first(where: { $0.cardIDForTesting == tab.id }),
+           let host = mainContainerView {
+            let rect = card.convert(card.bounds, to: host)
+            tile.origin = CGRect(x: rect.minX, y: host.isFlipped ? rect.minY : host.bounds.height - rect.maxY,
+                                 width: rect.width, height: rect.height)
+        }
+        return tile
     }
 
     /// N05：打开总览前把「当前可见的活卡」截成低成本缩略图（宽 ≤560px，内存可控）。
@@ -217,14 +288,13 @@ extension MainWindowController {
         cardDeck.lockedCardViews.forEach(captureCard)
     }
 
-    /// N05：主窗口当前真实单卡宽高比（clamp 到 0.72…1.05），总览磁贴按它等比渲染。
+    /// 同一窗口使用同一张实卡的比例，避免在宽窗里压扁或裁掉快照。
     func currentCardAspectRatio() -> CGFloat {
         let width = cardDeck.metrics.cardWidth
-        let height = cardDeck.stageView.bounds.height
+        let height = cardDeck.visibleCardViews.first?.bounds.height ?? cardDeck.stageView.bounds.height
         guard width > 1, height > 1 else { return FFCardOverviewSwiftUIView.defaultAspect }
         let ratio = width / height
-        return max(FFCardOverviewSwiftUIView.minAspect,
-                   min(FFCardOverviewSwiftUIView.maxAspect, ratio))
+        return ratio
     }
 
     /// N05：总览内改动了卡片状态（锁定 / 关闭 / 重排）后刷新浮层。
@@ -235,6 +305,7 @@ extension MainWindowController {
     func refreshCardOverviewIfVisible() {
         guard let overlay = cardOverview else { return }
         // C2：状态刷新不再同步全量重抓图；图片按路径一致性缓存读取。
+        overlay.updateRatio(currentCardAspectRatio())
         overlay.update(tiles: cardOverviewSwiftUITiles(),
                        savedSets: FFSavedCardSetStore.shared.sets)
     }

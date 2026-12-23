@@ -2285,6 +2285,7 @@ public class FileListView: NSView, FFRegionAware {
     }
 
     public func reloadData() {
+        defer { (window?.windowController as? MainWindowController)?.restoreVisibleAnchors() }
         let signpost = FFPerf.begin("Render.list")
         defer { FFPerf.end("Render.list", signpost) }
         // T09（Plan 07）：切目录立刻取消本面板全部在途的目录大小计算。
@@ -3742,3 +3743,26 @@ final class FFCreateTagColorHolder: NSObject {
 }
 
 // MARK: - Notification Names
+
+extension FileListView {
+    func overviewAnchor() -> (path: String, offset: CGFloat)? {
+        guard let tableView, let files = viewModel?.files else { return nil }
+        let top = tableView.rows(in: tableView.visibleRect).location
+        guard displayRows.indices.contains(top) else { return nil }
+        for i in top..<displayRows.count {
+            let row = displayRows[i]
+            guard !row.isHeader, files.indices.contains(row.fileIndex) else { continue }
+            return (files[row.fileIndex].id, tableView.visibleRect.minY - tableView.rect(ofRow: i).minY)
+        }
+        return nil
+    }
+
+    func restoreOverviewAnchor(_ path: String, offset: CGFloat) -> Bool {
+        guard let tableView, let files = viewModel?.files,
+              let i = files.firstIndex(where: { $0.path == path }),
+              let row = displayRows.firstIndex(where: { !$0.isHeader && $0.fileIndex == i }),
+              row < tableView.numberOfRows else { return false }
+        tableView.scroll(NSPoint(x: 0, y: max(0, tableView.rect(ofRow: row).minY + offset)))
+        return true
+    }
+}

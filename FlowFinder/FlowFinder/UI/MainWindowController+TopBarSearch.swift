@@ -25,15 +25,15 @@ extension MainWindowController {
 
     func expandTopBarSearch() {
         guard !globalTopBar.isSearchExpanded else { return }
+        collapseTopBarAppearance()
         globalTopBar.setSearchExpanded(true)
         topBarSearchModel.reset()
-        installTopBarSearchDropdown()
-        // B11（Plan 08 · M4）：点搜索胶囊 / 下拉面板**外面**立即收起。
-        // 旧实现只有 Esc 与「升格」两条退出路径，用户点了别处胶囊一直挂着，
-        // 顶栏被 264pt 输入框长期占位（真机最常被抱怨的一条）。
+        topBarSearchContentHeight = 0
+        // 空输入时不浮现结果浮窗，等用户输入非空关键词后再自动展开。
+        teardownTopBarSearchDropdown()
+        // B11（Plan 08 · M4）：点搜索胶囊 / 下拉面板**外面**立即收起；
+        // 同时兜底拦截胶囊右侧关闭钮 `×` 的点击，避免被 TextField 焦点态吞掉。
         installTopBarSearchOutsideMonitor()
-        // 展开后立刻按当前窗口的卡片填第一组（空词时下拉显示提示语，不列结果）。
-        refreshTopBarSearchHits(query: "")
     }
 
     func collapseTopBarSearch() {
@@ -42,15 +42,79 @@ extension MainWindowController {
         teardownTopBarSearchDropdown()
         removeTopBarSearchOutsideMonitor()
         topBarSearchModel.reset()
+        topBarSearchContentHeight = 0
     }
 
-    // MARK: - B11 点击外部收起
+    // MARK: - 顶栏外观圆钮原地展开 / 收起
+
+    func toggleTopBarAppearance() {
+        if globalTopBar.isAppearanceExpanded {
+            collapseTopBarAppearance()
+        } else {
+            expandTopBarAppearance()
+        }
+    }
+
+    func expandTopBarAppearance() {
+        guard !globalTopBar.isAppearanceExpanded else { return }
+        collapseTopBarSearch()
+        globalTopBar.setAppearanceExpanded(true)
+        installTopBarAppearanceOutsideMonitor()
+    }
+
+    func collapseTopBarAppearance() {
+        guard globalTopBar.isAppearanceExpanded else { return }
+        globalTopBar.setAppearanceExpanded(false)
+        removeTopBarAppearanceOutsideMonitor()
+    }
+
+    func selectTopBarAppearance(_ mode: AppearanceMode) {
+        ThemeManager.shared.applyMode(mode)
+        collapseTopBarAppearance()
+    }
+
+    private func installTopBarAppearanceOutsideMonitor() {
+        removeTopBarAppearanceOutsideMonitor()
+        topBarAppearanceOutsideMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.globalTopBar.isAppearanceExpanded else { return event }
+            if let anchor = self.globalTopBar.topBarAppearanceAnchorRect,
+               anchor.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) {
+                return event
+            }
+            self.collapseTopBarAppearance()
+            return event
+        }
+    }
+
+    func removeTopBarAppearanceOutsideMonitor() {
+        if let monitor = topBarAppearanceOutsideMonitor {
+            NSEvent.removeMonitor(monitor)
+            topBarAppearanceOutsideMonitor = nil
+        }
+    }
+
+    // MARK: - B11 点击外部收起 & 关闭钮兜底
 
     private func installTopBarSearchOutsideMonitor() {
         removeTopBarSearchOutsideMonitor()
         topBarSearchOutsideMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, self.globalTopBar.isSearchExpanded else { return event }
+            let screenPoint = NSEvent.mouseLocation
+            // 若点击落在搜索胶囊右侧关闭钮 `×` 热区内，直接收起搜索并消费该点击，
+            // 彻底杜绝 macOS TextField 焦点态拦截 SwiftUI plain Button 点击的问题。
+            if event.type == .leftMouseDown,
+               let anchor = self.topBarSearchDroppingAnchorRect {
+                let closeRect = NSRect(x: anchor.maxX - 30,
+                                       y: anchor.minY - 2,
+                                       width: 32,
+                                       height: anchor.height + 4)
+                if closeRect.contains(screenPoint) {
+                    self.collapseTopBarSearch()
+                    return nil
+                }
+            }
             let point = event.locationInWindow
             // 命中胶囊或下拉面板 → 放行；否则收起（事件本身照常派发）。
             if let hit = self.window?.contentView?.hitTest(point),
@@ -58,7 +122,7 @@ extension MainWindowController {
                 return event
             }
             if let panel = self.topBarSearchPanel,
-               panel.frame.contains(NSEvent.mouseLocation) {
+               panel.frame.contains(screenPoint) {
                 return event
             }
             self.collapseTopBarSearch()
@@ -73,12 +137,19 @@ extension MainWindowController {
         }
     }
 
-    /// 命中判定：从命中的视图向上找，看到顶栏搜索宿主或搜索胶囊即视为「点在搜索里」。
+    /// 命中判定：仅点击在展开后的搜索胶囊区域或输入框内时视为「点在搜索里」；
+    /// 点击顶栏其他按钮或空白处一律放行并收起搜索，恢复为圆形搜索钮。
     private func isInsideTopBarSearchChrome(_ view: NSView) -> Bool {
-        var node: NSView? = view
-        while let current = node {
-            if current === globalTopBar { return true }
-            node = current.superview
+        if let anchor = topBarSearchDroppingAnchorRect,
+           anchor.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) {
+            return true
+        }
+        if view is NSTextView,
+           let win = window,
+           let topBar = globalTopBar,
+           view.isDescendant(of: topBar),
+           win.firstResponder === view {
+            return true
         }
         return false
     }
@@ -173,18 +244,36 @@ extension MainWindowController {
     ///    SwiftUI 报回的 `topBarSearchContentHeight`（由 `onGeometryChange` 异步写入），
     ///    上限 480pt，超出部分由内部 ScrollView 承担。
     /// ③ **阴影**：高度里已含上下各 28pt 透明画布，宽度同理，投影不再被窗口边界裁成方框。
+    private func estimatedTopBarSearchContentHeight() -> CGFloat {
+        let cards = topBarSearchModel.cardHits.count
+        let disks = topBarSearchModel.diskHits.count
+        if cards == 0 && disks == 0 {
+            return 96
+        }
+        var height: CGFloat = 54
+        if cards > 0 {
+            height += 26 + CGFloat(cards) * 42
+        }
+        if disks > 0 || topBarSearchModel.isSearching {
+            height += 26 + CGFloat(max(disks, 1)) * 42
+        }
+        return min(FFTopBarSearchDropdownSwiftUIView.maxCardHeight, max(96, height))
+    }
+
     func layoutTopBarSearchDropdown() {
         guard let panel = topBarSearchPanel else { return }
         let canvas = FFTopBarSearchDropdownSwiftUIView.shadowCanvas
         let width = FFTopBarSearchDropdownSwiftUIView.cardWidth + canvas * 2
-        // 内容高度：优先用 SwiftUI 回传的真实值；尚未回传时按「一行提示 + 底部升格」估算，
-        // 保证首帧也不出现 120pt 那种贴地裁切。
-        let contentHeight = topBarSearchContentHeight > 0 ? topBarSearchContentHeight : 92
+        // 内容高度：合并 SwiftUI 异步回传值与当前命中条数保底估算，防止首帧/结果回流时塌缩或延迟展开。
+        let estimated = estimatedTopBarSearchContentHeight()
+        let contentHeight = topBarSearchContentHeight > 0 ? max(topBarSearchContentHeight, estimated) : estimated
         let cardHeight = min(FFTopBarSearchDropdownSwiftUIView.maxCardHeight, max(64, contentHeight))
         let height = cardHeight + canvas * 2
         let screen = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         guard let anchor = topBarSearchDroppingAnchorRect else {
             panel.setContentSize(NSSize(width: width, height: height))
+            topBarSearchHosting?.frame = NSRect(origin: .zero, size: panel.frame.size)
+            panel.orderFrontRegardless()
             return
         }
         // 右对齐胶囊右沿；靠屏右缘时自动左移，绝不越界。
@@ -198,11 +287,14 @@ extension MainWindowController {
             originY = max(originY, screen.minY + 8)
         }
         panel.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
+        topBarSearchHosting?.frame = NSRect(origin: .zero, size: panel.frame.size)
+        panel.orderFrontRegardless()
     }
 
     // MARK: - 结果
 
-    /// 输入词变化 → 刷新两组结果。卡片组即时（纯内存），全盘组 0.25s 防抖。
+    /// 输入词变化 → 刷新两组结果。空输入时收起浮窗；有输入词后自动展开浮窗。
+    /// 卡片组即时（纯内存），全盘组 0.25s 防抖且在后台 Spotlight 队列上限早停，不卡主线程。
     func refreshTopBarSearchHits(query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         topBarSearchModel.query = query
@@ -210,11 +302,14 @@ extension MainWindowController {
             topBarSearchModel.cardHits = []
             topBarSearchModel.diskHits = []
             topBarSearchModel.isSearching = false
-            topBarSearchDebounce?.cancel()
-            SpotlightBridge.shared.cancel()
-            layoutTopBarSearchDropdown()
+            topBarSearchContentHeight = 0
+            teardownTopBarSearchDropdown()
             return
         }
+
+        // 确保搜索胶囊已落位后再按真实锚点展开下拉浮窗。
+        globalTopBar.layoutSubtreeIfNeeded()
+        installTopBarSearchDropdown()
 
         // 第一组：当前窗口已打开的卡片（标题 / 副标题命中，最多 4 条）。
         let lowered = trimmed.lowercased()
@@ -233,16 +328,18 @@ extension MainWindowController {
         topBarSearchModel.cardHits = cardHits
         layoutTopBarSearchDropdown()
 
-        // 第二组：全盘快速匹配（Spotlight 系统索引，最多 6 条）。
+        // 第二组：全盘快速匹配（后台 Spotlight 系统索引，仅取前 maxDiskHits 条立即早停）。
         topBarSearchModel.isSearching = true
         topBarSearchDebounce?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             SpotlightBridge.shared.search(query: trimmed,
-                                          scopes: [NSMetadataQueryLocalComputerScope]) { [weak self] results in
+                                          scopes: [NSMetadataQueryLocalComputerScope],
+                                          maxResults: FFTopBarSearchDropdownModel.maxDiskHits) { [weak self] results in
                 guard let self else { return }
-                // 迟到的结果不能覆盖新词：只接受与当前输入一致的回调。
-                guard self.topBarSearchModel.query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                // 迟到的结果不能覆盖新词，且搜索已收起时不再重新弹出浮窗。
+                guard self.globalTopBar.isSearchExpanded,
+                      self.topBarSearchModel.query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                     return
                 }
                 let hits = results.prefix(FFTopBarSearchDropdownModel.maxDiskHits).map { result -> FFTopBarSearchHit in

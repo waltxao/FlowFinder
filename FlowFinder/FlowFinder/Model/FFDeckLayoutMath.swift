@@ -140,7 +140,7 @@ public enum FFDeckLayoutMath {
     /// 旧实现写死 6 槽：宽屏（≥1700pt）会挂出第 4～6 张前景卡，其中第三～四槽容器在
     /// 深色模式下仍是创建当刻的浅色底快照（整块惨白）。现在 `visibleCapacity` /
     /// `columnCount` / `foregroundCapacity` 等一律以本值为硬上限，超出的卡片进入左右薄纸叠边。
-    public static let maxVisibleCount: Int = 3
+    public static let maxVisibleCount: Int = 4
 
     // MARK: - W8-2（P0 · 栏数引擎）：显式栏数模式
 

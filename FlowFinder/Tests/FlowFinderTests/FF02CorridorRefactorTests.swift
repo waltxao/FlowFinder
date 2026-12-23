@@ -101,8 +101,8 @@ final class FF02CorridorRefactorTests: XCTestCase {
             XCTAssertEqual(deck.leftUnderCardViews[1].frame.minY, 16, accuracy: 0.5, "d2 垂直内缩 16pt")
         }
 
-        // 单图钉：最多 1 张，替换旧钉位，且固定卡不参与轨道滑动。
-        XCTAssertEqual(FFCardLockPolicy.maxPinnedCount, 1)
+        // 此处舞台只能容纳两栏，仍然只有一个锁位。
+        XCTAssertEqual(FFCardLockPolicy.maxLocks(visibleCount: 2), 1)
         controller.toggleCardLock(deck.cards[0].id)
         XCTAssertEqual(deck.userPinnedCount, 1, "最多只能钉 1 张")
         XCTAssertEqual(deck.cards.first?.id, deck.cards[0].id)
