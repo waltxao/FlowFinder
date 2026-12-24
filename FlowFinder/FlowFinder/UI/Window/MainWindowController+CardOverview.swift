@@ -63,8 +63,8 @@ extension MainWindowController {
             aspectRatio: currentCardAspectRatio(),
             savedSets: FFSavedCardSetStore.shared.sets,
             onSelect: { [weak self] id in
-                self?.focusCard(id)
                 self?.hideCardOverview()
+                self?.focusCard(id)
             },
             onClose: { [weak self] id in
                 guard let self else { return }
@@ -101,8 +101,8 @@ extension MainWindowController {
             // 建完一张就把他弹出去会让「连续新建」变成「建一张 → 重开总览」的循环。
             onAddCard: { [weak self] in
                 guard let self else { return }
+                // 新卡在合批聚焦后才进入总览。
                 _ = self.openOrFocusNewCard()
-                self.refreshCardOverviewIfVisible()
             },
             onDismiss: { [weak self] in self?.hideCardOverview() },
             onSaveSet: { [weak self] name, cardIDs in
@@ -239,14 +239,15 @@ extension MainWindowController {
             FFCardLockPolicy.action(index: $0, lockedCount: lockedCount, visibleCount: visibleCount)
         }
         // 仅同目录、同视图和同排序的普通文件卡可共享当前可见缩略图。
-        var image = FFCardSnapshotCache.shared.image(for: tab.id, path: tab.state.path)
+        let cache = FFCardSnapshotCache.shared
+        var image = cache.image(for: tab.id, path: tab.state.path)
         if image == nil, tab.isFileTab, tab.state.smartFolder == nil, !tab.state.path.isEmpty {
             for view in cardDeck.visibleCardViews + cardDeck.lockedCardViews {
                 guard let id = view.cardIDForTesting, let live = tabSession(for: id),
                       live.isFileTab, live.state.smartFolder == nil,
                       live.state.path == tab.state.path, live.state.viewMode == tab.state.viewMode,
                       live.state.sortField == tab.state.sortField, live.state.sortAscending == tab.state.sortAscending else { continue }
-                image = FFCardSnapshotCache.shared.image(for: id, path: tab.state.path)
+                image = cache.image(for: id, path: tab.state.path)
                 if image != nil { break }
             }
         }
@@ -277,13 +278,17 @@ extension MainWindowController {
 
     /// N05：打开总览前把「当前可见的活卡」截成低成本缩略图（宽 ≤560px，内存可控）。
     /// 只有真正挂在舞台上的卡才有可截内容；冷卡不伪造，交给后台预读真实条目。
-    func captureVisibleCardSnapshots() {
+    func captureVisibleCardSnapshots(missingOnly: Bool = false) {
         // P0-7：截图时一并记下「这张卡当时在哪个目录」，供读图时校验。
         func captureCard(_ card: FFWorkspaceCardView) {
             guard let id = card.cardIDForTesting else { return }
-            let path = tabSession(for: id)?.state.path
-            FFCardSnapshotCache.shared.capture(card, id: id, path: path)
+            guard let path = tabSession(for: id)?.state.path else { return }
+            let cache = FFCardSnapshotCache.shared
+            if missingOnly, cache.image(for: id, path: path) != nil { return }
+            card.layoutSubtreeIfNeeded()
+            cache.capture(card, id: id, path: path)
         }
+        window?.contentView?.layoutSubtreeIfNeeded()
         cardDeck.visibleCardViews.forEach(captureCard)
         cardDeck.lockedCardViews.forEach(captureCard)
     }
@@ -304,7 +309,8 @@ extension MainWindowController {
     /// `update(tiles:savedSets:)` 只换数据、不碰 rootView、不重播入场。
     func refreshCardOverviewIfVisible() {
         guard let overlay = cardOverview else { return }
-        // C2：状态刷新不再同步全量重抓图；图片按路径一致性缓存读取。
+        // 追加或切换卡片后，仅给新挂载且没有有效快照的卡补拍。
+        captureVisibleCardSnapshots(missingOnly: true)
         overlay.updateRatio(currentCardAspectRatio())
         overlay.update(tiles: cardOverviewSwiftUITiles(),
                        savedSets: FFSavedCardSetStore.shared.sets)

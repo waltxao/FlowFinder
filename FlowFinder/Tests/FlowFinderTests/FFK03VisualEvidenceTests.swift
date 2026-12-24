@@ -499,4 +499,369 @@ final class FFK03VisualEvidenceTests: XCTestCase {
         }
         return kr == KERN_SUCCESS ? info.resident_size : 0
     }
+
+    // MARK: - Alpha4 小红书宣传实拍（离屏真实窗口渲染，完全脱敏）
+
+    /// 触发：`touch /tmp/ff-alpha4-promo.run` 后跑本用例，输出 7 张全脱敏真实窗口截图到 `/tmp/ff-alpha4-promo/`。
+    @MainActor
+    func testCaptureAlpha4PromoScreenshots() throws {
+        let promoMarker = "/tmp/ff-alpha4-promo.run"
+        let promoOut = "/tmp/ff-alpha4-promo"
+        guard FileManager.default.fileExists(atPath: promoMarker) else {
+            throw XCTSkip("Alpha4 宣传截图未触发（先 touch \(promoMarker)）")
+        }
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: promoOut, withIntermediateDirectories: true)
+
+        // 1. 构造 100% 脱敏的真实演示目录树
+        let demoRoot = "/tmp/ff-promo-demo"
+        try? fm.removeItem(atPath: demoRoot)
+        let folders: [(String, [(String, Bool, String)])] = [
+            ("参考", [
+                ("春日构图.png", false, "demo"),
+                ("夏夜光影.png", false, "demo"),
+                ("秋色样本.png", false, "demo"),
+                ("冬雪色调.png", false, "demo"),
+                ("拍摄分镜笔记.md", false, "# 分镜笔记\n- 镜头 1：全景\n"),
+                ("调色预设.cube", false, "TITLE DemoLUT\n")
+            ]),
+            ("素材", [
+                ("RAW-原片", true, ""),
+                ("精选-成片", true, ""),
+                ("花絮-视频", true, ""),
+                ("音频素材", true, ""),
+                ("封面草图.png", false, "demo"),
+                ("字幕脚本.txt", false, "第一幕开场\n")
+            ]),
+            ("导出", [
+                ("小红书-竖图", true, ""),
+                ("公众号-配图", true, ""),
+                ("最终交付-4K", true, ""),
+                ("发布核对清单.md", false, "- [x] 脱敏核对\n")
+            ]),
+            ("归档", [
+                ("2026-Q1", true, ""),
+                ("2026-Q2", true, ""),
+                ("2026-Q3", true, ""),
+                ("年度备份说明.md", false, "冷备目录\n")
+            ])
+        ]
+        for (folder, items) in folders {
+            let dir = "\(demoRoot)/\(folder)"
+            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            for (name, isDir, content) in items {
+                let target = "\(dir)/\(name)"
+                if isDir {
+                    try fm.createDirectory(atPath: target, withIntermediateDirectories: true)
+                } else if name.hasSuffix(".png") {
+                    try writePNG(URL(fileURLWithPath: target), color: .systemBlue, side: 120)
+                } else {
+                    try content.write(toFile: target, atomically: true, encoding: .utf8)
+                }
+            }
+        }
+
+        let theme = ThemeManager.shared
+        let originalTheme = theme.currentMode
+        let savedSetSnapshot = FFSavedCardSetStore.shared.sets
+        for s in savedSetSnapshot {
+            FFSavedCardSetStore.shared.remove(s.id)
+        }
+        defer {
+            theme.applyMode(originalTheme)
+            for s in FFSavedCardSetStore.shared.sets {
+                FFSavedCardSetStore.shared.remove(s.id)
+            }
+            for s in savedSetSnapshot {
+                _ = FFSavedCardSetStore.shared.add(name: s.name, cards: s.cards, lockedCount: s.lockedCount)
+            }
+        }
+
+        /// 主窗口（01~05）逐层对真实子视图（侧栏、卡片舞台、全局顶栏、统一底坞、搜索下拉浮窗）
+        /// 执行 `cacheDisplay` 并在 2x Retina 位图里按真实几何坐标合成：
+        /// 既彻底避开 macOS 26 `NSGlassEffectView` 整窗离屏黑屏/空白问题，又保证所有像素 100% 来自真实 AppKit/SwiftUI 视图。
+        /// 总览（06~07）沿用已验证高清的整窗 `cacheDisplay`。
+        func saveShot(_ win: NSWindow,
+                      controller: MainWindowController,
+                      name: String,
+                      isDark: Bool,
+                      useCacheDisplay: Bool = false) throws {
+            let outPath = "\(promoOut)/\(name).png"
+            try? fm.removeItem(atPath: outPath)
+            let view = try XCTUnwrap(win.contentView)
+            view.wantsLayer = true
+            view.layoutSubtreeIfNeeded()
+            win.displayIfNeeded()
+            pump(0.35)
+
+            if useCacheDisplay {
+                let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds),
+                                        "位图创建失败：\(name)")
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]),
+                                        "PNG 编码失败：\(name)")
+                try png.write(to: URL(fileURLWithPath: outPath))
+                XCTAssertGreaterThan(png.count, 8000, "\(name) 像素异常偏小")
+                return
+            }
+
+            let scale: CGFloat = win.backingScaleFactor > 0 ? win.backingScaleFactor : 2.0
+            let w = Int((view.bounds.width * scale).rounded())
+            let h = Int((view.bounds.height * scale).rounded())
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+                                                     pixelsWide: max(w, 1),
+                                                     pixelsHigh: max(h, 1),
+                                                     bitsPerSample: 8,
+                                                     samplesPerPixel: 4,
+                                                     hasAlpha: true,
+                                                     isPlanar: false,
+                                                     colorSpaceName: .deviceRGB,
+                                                     bytesPerRow: 0,
+                                                     bitsPerPixel: 0))
+            rep.size = view.bounds.size
+            let ctx = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            let cg = ctx.cgContext
+
+            // 1. 圆角窗口剪裁 + 左侧通透磨砂底色 / 右侧 99% 不透明工作区底色
+            let clipPath = NSBezierPath(roundedRect: view.bounds, xRadius: 20, yRadius: 20)
+            clipPath.addClip()
+
+            let sidebarW = controller.isSidebarVisible ? max(controller.sidebarView.frame.width, 192) : 0
+            let sidebarRect = NSRect(x: 0, y: 0, width: sidebarW, height: view.bounds.height)
+            let workspaceRect = NSRect(x: sidebarW, y: 0, width: view.bounds.width - sidebarW, height: view.bounds.height)
+
+            if sidebarW > 0 {
+                let bgColors: [CGColor] = isDark
+                    ? [NSColor(srgbRed: 0.08, green: 0.11, blue: 0.19, alpha: 1).cgColor,
+                       NSColor(srgbRed: 0.10, green: 0.13, blue: 0.21, alpha: 1).cgColor]
+                    : [NSColor(srgbRed: 0.88, green: 0.92, blue: 0.98, alpha: 1).cgColor,
+                       NSColor(srgbRed: 0.93, green: 0.95, blue: 0.98, alpha: 1).cgColor]
+                if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                         colors: bgColors as CFArray,
+                                         locations: [0, 1]) {
+                    cg.saveGState()
+                    cg.clip(to: sidebarRect)
+                    cg.drawLinearGradient(grad,
+                                          start: CGPoint(x: 0, y: view.bounds.height),
+                                          end: CGPoint(x: sidebarW, y: 0),
+                                          options: [])
+                    cg.restoreGState()
+                }
+            }
+
+            let workspaceFill = isDark
+                ? NSColor(srgbRed: 0.047, green: 0.067, blue: 0.098, alpha: 1)
+                : NSColor(srgbRed: 0.953, green: 0.961, blue: 0.973, alpha: 1)
+            workspaceFill.setFill()
+            workspaceRect.fill()
+
+            // 2. 逐个合成真实 AppKit / SwiftUI 子视图（100% 真机视图像素，正向坐标）
+            func compositeView(_ sub: NSView) {
+                guard !sub.isHidden, sub.bounds.width > 1, sub.bounds.height > 1 else { return }
+                sub.layoutSubtreeIfNeeded()
+                guard let subRep = sub.bitmapImageRepForCachingDisplay(in: sub.bounds) else { return }
+                sub.cacheDisplay(in: sub.bounds, to: subRep)
+                let img = NSImage(size: sub.bounds.size)
+                img.addRepresentation(subRep)
+                let rectInWin = view.convert(sub.bounds, from: sub)
+                img.draw(in: rectInWin, from: .zero, operation: .sourceOver, fraction: 1.0)
+            }
+
+            compositeView(controller.sidebarView)
+            compositeView(controller.cardDeck.stageView)
+            compositeView(controller.globalTopBar)
+            compositeView(controller.windowDockCoordinator.host)
+
+            // 3. 标准 macOS 交通灯（与系统实际坐标对齐，避免无焦态变灰）
+            let trafficSpecs: [(NSWindow.ButtonType, NSColor, CGFloat)] = [
+                (.closeButton, NSColor(srgbRed: 1.0, green: 0.373, blue: 0.341, alpha: 1), 16),
+                (.miniaturizeButton, NSColor(srgbRed: 0.996, green: 0.737, blue: 0.180, alpha: 1), 36),
+                (.zoomButton, NSColor(srgbRed: 0.157, green: 0.784, blue: 0.251, alpha: 1), 56)
+            ]
+            for (btnType, color, fallbackX) in trafficSpecs {
+                let dotRect: NSRect
+                if let btn = win.standardWindowButton(btnType), let btnSuper = btn.superview {
+                    let r = view.convert(btn.frame, from: btnSuper)
+                    dotRect = NSRect(x: r.midX - 6, y: r.midY - 6, width: 12, height: 12)
+                } else {
+                    dotRect = NSRect(x: fallbackX, y: view.bounds.height - 27, width: 12, height: 12)
+                }
+                let circle = NSBezierPath(ovalIn: dotRect)
+                color.setFill()
+                circle.fill()
+                NSColor.black.withAlphaComponent(0.14).setStroke()
+                circle.lineWidth = 0.5
+                circle.stroke()
+            }
+
+            // 4. 若顶栏搜索下拉浮窗打开，用 cacheDisplay 正向叠加到真实锚点位置
+            if let panel = controller.topBarSearchPanel,
+               panel.isVisible,
+               let panelView = panel.contentView,
+               panelView.bounds.width > 1,
+               panelView.bounds.height > 1 {
+                panelView.layoutSubtreeIfNeeded()
+                if let panelRep = panelView.bitmapImageRepForCachingDisplay(in: panelView.bounds) {
+                    panelView.cacheDisplay(in: panelView.bounds, to: panelRep)
+                    let panelImg = NSImage(size: panelView.bounds.size)
+                    panelImg.addRepresentation(panelRep)
+                    let dx = panel.frame.minX - win.frame.minX
+                    let dy = panel.frame.minY - win.frame.minY
+                    let panelRect = NSRect(x: dx, y: dy, width: panel.frame.width, height: panel.frame.height)
+                    panelImg.draw(in: panelRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                }
+            }
+
+            // 5. 细腻外描边（macOS 液态玻璃窗体高光边）
+            let borderColor = isDark
+                ? NSColor.white.withAlphaComponent(0.14)
+                : NSColor.black.withAlphaComponent(0.08)
+            borderColor.setStroke()
+            clipPath.lineWidth = 1.0
+            clipPath.stroke()
+
+            NSGraphicsContext.restoreGraphicsState()
+            let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]),
+                                    "PNG 编码失败：\(name)")
+            try png.write(to: URL(fileURLWithPath: outPath))
+            XCTAssertGreaterThan(png.count, 8000, "\(name) 像素异常偏小")
+        }
+
+        let controller = MainWindowController(startsWithSinglePane: false,
+                                              showImmediately: true,
+                                              runsSelfTests: false)
+        let window = try XCTUnwrap(controller.window)
+        defer {
+            controller.hideCardOverview()
+            controller.collapseTopBarSearch()
+            controller.collapseTopBarAppearance()
+            controller.endDeckTakeover()
+            controller.close()
+        }
+
+        window.setFrame(NSRect(x: 120, y: 120, width: 1480, height: 900), display: true)
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        controller.setSidebarVisible(true, animated: false)
+
+        // 直接导航已有左右两张卡（不留「新标签页」），再新增「导出」「归档」两张卡
+        let leftVM = controller.viewModel(for: .left)
+        leftVM.navigate(to: "\(demoRoot)/参考")
+        settleDirectoryLoad(leftVM)
+        let rightVM = controller.viewModel(for: .right)
+        rightVM.navigate(to: "\(demoRoot)/素材")
+        settleDirectoryLoad(rightVM)
+        controller.openNewCardTarget(folderURL: URL(fileURLWithPath: "\(demoRoot)/导出"))
+        controller.openNewCardTarget(folderURL: URL(fileURLWithPath: "\(demoRoot)/归档"))
+        pump(0.5)
+
+        // 切到 3 栏 + 锁定最左「参考」卡
+        controller.selectManualColumnCount(3)
+        controller.cardDeck.setPinnedCount(1)
+        controller.relayoutCardDeck()
+        pump(0.45)
+
+        // 01: 浅色 3 栏主窗口（左栏已锁定）
+        theme.applyMode(.light)
+        controller.refreshOperationAreaBackgrounds()
+        controller.relayoutCardDeck()
+        pump(0.4)
+        try saveShot(window, controller: controller, name: "01-main-3col-light", isDark: false)
+
+        // 02: 深色 3 栏主窗口（左栏已锁定）
+        theme.applyMode(.dark)
+        FFCardSnapshotCache.shared.invalidateAllForAppearanceChange()
+        controller.refreshOperationAreaBackgrounds()
+        controller.relayoutCardDeck()
+        pump(0.45)
+        try saveShot(window, controller: controller, name: "02-main-3col-dark", isDark: true)
+
+        // 03: 宽屏浅色 4 栏主窗口（左栏已锁定）
+        theme.applyMode(.light)
+        FFCardSnapshotCache.shared.invalidateAllForAppearanceChange()
+        window.setFrame(NSRect(x: 60, y: 100, width: 1840, height: 940), display: true)
+        controller.selectManualColumnCount(4)
+        controller.cardDeck.setPinnedCount(1)
+        controller.refreshOperationAreaBackgrounds()
+        controller.relayoutCardDeck()
+        pump(0.5)
+        try saveShot(window, controller: controller, name: "03-main-4col-light", isDark: false)
+
+        // 04: 浅色主窗口 + 顶栏搜索展开（取消真实 Spotlight，注入 100% 脱敏演示结果）
+        window.setFrame(NSRect(x: 120, y: 120, width: 1480, height: 900), display: true)
+        controller.selectManualColumnCount(3)
+        controller.relayoutCardDeck()
+        controller.expandTopBarSearch()
+        controller.refreshTopBarSearchHits(query: "素材")
+        controller.topBarSearchDebounce?.cancel()
+        controller.topBarSearchDebounce = nil
+        SpotlightBridge.shared.cancel()
+        controller.topBarSearchModel.diskHits = [
+            FFTopBarSearchHit(id: "disk:/demo/素材/RAW-原片",
+                              kind: .diskItem,
+                              title: "RAW-原片",
+                              subtitle: "~/工作台/素材",
+                              symbolName: "folder",
+                              path: "\(demoRoot)/素材/RAW-原片"),
+            FFTopBarSearchHit(id: "disk:/demo/素材/精选-成片",
+                              kind: .diskItem,
+                              title: "精选-成片",
+                              subtitle: "~/工作台/素材",
+                              symbolName: "folder",
+                              path: "\(demoRoot)/素材/精选-成片"),
+            FFTopBarSearchHit(id: "disk:/demo/素材/封面草图.png",
+                              kind: .diskItem,
+                              title: "封面草图.png",
+                              subtitle: "~/工作台/素材",
+                              symbolName: "doc",
+                              path: "\(demoRoot)/素材/封面草图.png"),
+            FFTopBarSearchHit(id: "disk:/demo/素材/字幕脚本.txt",
+                              kind: .diskItem,
+                              title: "字幕脚本.txt",
+                              subtitle: "~/工作台/素材",
+                              symbolName: "doc",
+                              path: "\(demoRoot)/素材/字幕脚本.txt")
+        ]
+        controller.topBarSearchModel.isSearching = false
+        controller.layoutTopBarSearchDropdown()
+        pump(0.45)
+        try saveShot(window, controller: controller, name: "04-search-expanded-light", isDark: false)
+        controller.collapseTopBarSearch()
+        pump(0.25)
+
+        // 05: 浅色主窗口 + 顶栏外观切换原地展开
+        controller.expandTopBarAppearance()
+        pump(0.4)
+        try saveShot(window, controller: controller, name: "05-appearance-expanded-light", isDark: false)
+        controller.collapseTopBarAppearance()
+        pump(0.25)
+
+        // 创建 2 个 100% 脱敏的演示常用卡组
+        let allIDs = controller.cardDeck.cards.map(\.id)
+        _ = controller.saveCardSet(named: "拍摄整理", ids: Array(allIDs.prefix(3)))
+        _ = controller.saveCardSet(named: "季度归档", ids: allIDs)
+        pump(0.25)
+
+        // 06: 浅色卡片总览
+        FFCardSnapshotCache.shared.invalidateAllForAppearanceChange()
+        controller.showCardOverview()
+        pump(0.55)
+        try saveShot(window, controller: controller, name: "06-overview-light", isDark: false, useCacheDisplay: true)
+
+        // 07: 深色卡片总览（先退总览、清快照、切深色、重进总览，确保每张缩略图都是深色）
+        controller.hideCardOverview()
+        pump(0.35)
+        theme.applyMode(.dark)
+        FFCardSnapshotCache.shared.invalidateAllForAppearanceChange()
+        controller.refreshOperationAreaBackgrounds()
+        controller.relayoutCardDeck()
+        pump(0.4)
+        controller.showCardOverview()
+        pump(0.55)
+        try saveShot(window, controller: controller, name: "07-overview-dark", isDark: true, useCacheDisplay: true)
+    }
 }

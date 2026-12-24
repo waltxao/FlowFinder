@@ -488,6 +488,7 @@ extension MainWindowController: PaneTabStripDelegate {
             syncWindowStateCards()
             refreshPillRail()
             refreshFocusChromeAfterBatch(cardID: cardID, side: side)
+            refreshCardOverviewIfVisible()
             return
         }
     }

@@ -172,8 +172,8 @@ extension MainWindowController {
             return nil
         }
         overviewSession.previous = .init(name: "上次工作区", cards: old, lockedCount: activeLockCount)
-        installWorkspace(set, tabs: tabs)
         hideCardOverview()
+        installWorkspace(set, tabs: tabs)
         return first.id
     }
 

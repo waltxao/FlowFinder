@@ -1274,6 +1274,7 @@ public class MainWindowController: NSWindowController {
         if flag.contains(.newCardFocus), let id = pendingNewCardFocusIDs.last {
             pendingNewCardFocusIDs.removeAll()
             focusNewCardAfterBatch(id)
+            refreshCardOverviewIfVisible()
         }
         if flag.contains(.pillRail) { refreshPillRail() }
         if flag.contains(.topBar) { updateGlobalTopBarLayout() }

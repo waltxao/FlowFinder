@@ -378,6 +378,29 @@ final class FFCardDeckV081Tests: XCTestCase {
 
     // MARK: - 7b. 总览浮层挂载 / 卡片数据同源
 
+    func testOverviewRefreshAfterNewCardCommit() throws {
+        let controller = makeController()
+        defer { controller.close() }
+        controller.showCardOverview()
+        let overlay = try XCTUnwrap(controller.cardOverview)
+        let count = overlay.tileCount
+        let oldID = try XCTUnwrap(controller.cardDeck.focusedCardIDForQA)
+        overlay.onAddCard?()
+        controller.flushStageCommitsIfNeeded()
+        XCTAssertEqual(overlay.tileCount, count + 1)
+        let id = try XCTUnwrap(controller.cardDeck.focusedCardIDForQA)
+        XCTAssertNotEqual(id, oldID)
+        let cache = FFCardSnapshotCache.shared
+        print("OVDBG", id, controller.cardDeck.visibleCardViews.map { ($0.cardIDForTesting, $0.bounds, $0.window != nil) }, controller.cardDeck.visibleTrackIndices)
+        let image = try XCTUnwrap(cache.image(for: id))
+        controller.refreshCardOverviewIfVisible()
+        XCTAssertTrue(cache.image(for: id) === image)
+        cache.invalidate(oldID)
+        controller.focusCard(oldID)
+        XCTAssertNotNil(cache.image(for: oldID))
+        XCTAssertTrue(controller.cardOverview === overlay)
+    }
+
     func testOverviewToggleAddsAndRemovesOverlay() {
         let controller = makeController()
         defer { controller.close() }
