@@ -295,6 +295,88 @@ final class FFCardEditingV081Tests: XCTestCase {
 
     // MARK: - ⌘S 原子保存与 isDirty 复位
 
+    func testQuitChecksEveryDistinctDraftAndCancellingDoesNotDiscardEarlierDrafts() throws {
+        let editors = try ["one", "two"].map { name -> FFTextEditorCardView in
+            let url = tempDir.appendingPathComponent(name + ".txt")
+            try name.write(to: url, atomically: true, encoding: .utf8)
+            let editor = FFTextEditorCardView(frame: .zero)
+            editor.open(url: url)
+            editor.typeForTesting("draft " + name)
+            return editor
+        }
+        let presenter = FFGlassDialogPresenter.shared
+        let old = presenter.testInterceptor
+        defer { presenter.testInterceptor = old }
+        var prompts = 0
+        presenter.testInterceptor = { _, _ in
+            prompts += 1
+            return prompts == 1 ? 1 : nil
+        }
+        let delegate = AppDelegate()
+        let both = [editors[0], editors[0], editors[1]]
+        XCTAssertEqual(delegate.quitDecision(editors: both), .terminateCancel)
+        XCTAssertEqual(prompts, 2)
+        XCTAssertEqual(editors.map(\.textForTesting), ["draft one", "draft two"])
+        XCTAssertTrue(editors.allSatisfy(\.hasUnsavedChanges))
+
+        presenter.testInterceptor = { _, _ in 0 }
+        XCTAssertEqual(delegate.quitDecision(editors: both), .terminateNow)
+        XCTAssertTrue(editors.allSatisfy { !$0.hasUnsavedChanges })
+        for editor in editors {
+            XCTAssertEqual(try String(contentsOf: XCTUnwrap(editor.url), encoding: .utf8), editor.textForTesting)
+        }
+        presenter.testInterceptor = { _, _ in XCTFail("干净的编辑器不应该询问"); return nil }
+        XCTAssertEqual(delegate.quitDecision(editors: both), .terminateNow)
+    }
+
+    func testQuitChecksSamePathEditorsAndRejectsChangedDiscardDecision() throws {
+        let url = tempDir.appendingPathComponent("same.txt")
+        try "start".write(to: url, atomically: true, encoding: .utf8)
+        let first = FFTextEditorCardView(frame: .zero)
+        let second = FFTextEditorCardView(frame: .zero)
+        for card in [first, second] {
+            card.open(url: url)
+            card.typeForTesting("draft")
+        }
+        let presenter = FFGlassDialogPresenter.shared
+        let old = presenter.testInterceptor
+        defer { presenter.testInterceptor = old }
+        var calls = 0
+        presenter.testInterceptor = { _, _ in
+            calls += 1
+            if calls == 2 { first.typeForTesting("newer") }
+            return 1
+        }
+        XCTAssertEqual(AppDelegate().quitDecision(editors: [first, first, second]), .terminateCancel)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(first.textForTesting, "newer")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "start")
+    }
+
+    func testQuitRefusesFailedSaveAndReentrantQuit() throws {
+        let url = tempDir.appendingPathComponent("quit.txt")
+        try "before".write(to: url, atomically: true, encoding: .utf8)
+        let editor = FFTextEditorCardView(frame: .zero)
+        editor.open(url: url)
+        editor.typeForTesting("draft")
+        try "external".write(to: url, atomically: true, encoding: .utf8)
+        let presenter = FFGlassDialogPresenter.shared
+        let old = presenter.testInterceptor
+        defer { presenter.testInterceptor = old }
+        let delegate = AppDelegate()
+        presenter.testInterceptor = { _, _ in
+            XCTAssertEqual(delegate.quitDecision(editors: []), .terminateCancel)
+            return 0
+        }
+        XCTAssertEqual(delegate.quitDecision(editors: [editor]), .terminateCancel)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "external")
+        XCTAssertEqual(editor.textForTesting, "draft")
+        XCTAssertTrue(editor.hasUnsavedChanges)
+        presenter.testInterceptor = { _, _ in 1 }
+        XCTAssertEqual(delegate.quitDecision(editors: [editor]), .terminateNow)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "external")
+    }
+
     func testSaveResetsDirtyAndWritesAtomically() throws {
         let url = tempDir.appendingPathComponent("todo.txt")
         try "原始内容".write(to: url, atomically: true, encoding: .utf8)
