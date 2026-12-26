@@ -1373,6 +1373,19 @@ fn read_body(path: &str, size: u64) -> Option<String> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
+    // Check the BOM before interpreting zero bytes as a binary signature.
+    let little = bytes.starts_with(&[0xff, 0xfe]);
+    if little || bytes.starts_with(&[0xfe, 0xff]) {
+        if bytes.len() % 2 != 0 {
+            return None;
+        }
+        let units = bytes[2..].chunks_exact(2).map(|pair| {
+            let raw = [pair[0], pair[1]];
+            if little { u16::from_le_bytes(raw) } else { u16::from_be_bytes(raw) }
+        });
+        let text: String = char::decode_utf16(units).collect::<Result<_, _>>().ok()?;
+        return (!text.contains('\0')).then_some(text);
+    }
     let sniff_len = bytes.len().min(SNIFF_LEN);
     if bytes[..sniff_len].contains(&0u8) {
         return None;
@@ -1572,6 +1585,40 @@ mod tests {
         let mut v = vec![0xEF, 0xBB, 0xBF];
         v.extend_from_slice("héllo".as_bytes());
         assert_eq!(decode_text(&v), "héllo");
+    }
+
+    #[test]
+    fn bom_text_reaches_index_and_binary_stays_excluded() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("bom");
+        let units = "project 中文".encode_utf16();
+        let mut le = vec![0xff, 0xfe];
+        let mut be = vec![0xfe, 0xff];
+        for unit in units {
+            le.extend(unit.to_le_bytes());
+            be.extend(unit.to_be_bytes());
+        }
+        write_file(dir.path(), "le.txt", &le);
+        write_file(dir.path(), "be.txt", &be);
+        init(&db).unwrap();
+        let flag = TestBool::new(false);
+        build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &flag, &flag);
+        assert_eq!(run_query(&db, "project").len(), 2);
+    }
+
+    #[test]
+    fn binary_or_partial_utf16_is_not_indexed() {
+        let dir = scratch_dir("invalid-bom");
+        for (name, bytes) in [
+            ("binary.txt", &[65, 0, 66, 0][..]),
+            ("odd.txt", &[255, 254, 65][..]),
+            ("nul.txt", &[255, 254, 0, 0, 0, 0][..]),
+        ] {
+            let path = write_file(dir.path(), name, bytes);
+            assert!(read_body(&path, bytes.len() as u64).is_none());
+        }
     }
 
     #[test]
