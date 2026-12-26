@@ -6,28 +6,37 @@
 
 **流方达** · 原生 macOS 卡片式文件工作台 — Swift / AppKit · Rust Core · Liquid Glass
 
-![Version](https://img.shields.io/badge/version-V0.8.1--Alpha4-orange)
 ![Status](https://img.shields.io/badge/status-Technical%20Preview-red)
 ![Platform](https://img.shields.io/badge/platform-macOS-green)
 ![Swift](https://img.shields.io/badge/Swift-5.9+-F05138)
 ![Rust](https://img.shields.io/badge/Rust-2021+-DEA584)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha4](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha4) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📝 [变更日志](CHANGELOG.md)
+🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha5](https://github.com/waltxao/FlowFinder/releases) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📝 [变更日志](CHANGELOG.md)
 
-**当前状态：** **`V0.8.1-Alpha4` 技术预览** · 开源协议 **`GPL-3.0`** · **插件系统 SDK v1 已公开**
+**当前状态：** **`V0.8.1-Alpha5` 技术预览** · 开源协议 **`GPL-3.0`** · **插件系统 SDK v1 已公开**
 
 </div>
 
 > ⚠️ **技术预览警告（必读）**
 >
-> 当前版本为 **`V0.8.1-Alpha4` 技术预览测试版**，**使用过程中可能存在大量 bug**，部分功能仍在快速迭代中。请勿将其用于唯一重要的生产文件操作；测试前请务必做好备份。
+> 当前版本为 **`V0.8.1-Alpha5` 技术预览测试版**，**使用过程中可能存在大量 bug**，部分功能仍在快速迭代中。请勿将其用于唯一重要的生产文件操作；测试前请务必做好备份。
 >
 > **首次打开**　本版未公证。请从本仓库 Releases 下载，校验安装包并阅读 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。
 
 > 🧩 **插件系统先公开**
 >
 > FlowFinder 现已公开 Plugin SDK v1 清单规范（`plugin.json`）、四大 UI 挂载点与权限白名单，欢迎提前验证并提交反馈：详见 **[插件适配指南（docs/PLUGIN-GUIDE.md）](docs/PLUGIN-GUIDE.md)**。
+
+---
+
+## V0.8.1-Alpha5 · 菜单栏快捷浮窗、跨沿暂存篮与单行卡头
+
+- **顶部菜单栏快捷浮窗**：常驻顶部菜单栏（不抢占前台焦点），支持点击固定、悬停展开与全局拖文件自动弹出投递；内置「暂存篮」与「快捷目录」双标签，关闭主窗口后仍可常驻。
+- **轻拟物跨沿暂存篮与清晰拖出语义**：侧边栏暂存篮改为跨沿探出缩略图口袋与无箭角液态玻璃浮层，支持悬停轻预览、打包 ZIP 与分节移动；移动/删除拖出自动移出（`⌘Z` 可撤销），复制拖出（`⌘`/跨卷/拖入外部应用）自动保留。
+- **单行卡头与按住 `⌥` 路径预览**：目录卡头收拢为单行，单按 `⌥` 或拖拽起手时平滑展示可点击/可投放的上级路径；补齐目录三层视图偏好、七项分组维度与逐项判卷混卷拖拽。
+
+完整改动与修复见 [变更日志（CHANGELOG.md）](CHANGELOG.md)。
 
 ---
 
@@ -112,26 +121,26 @@ FlowFinder 已公开 **`plugin.json` 清单规范**、严格路径沙盒、权�
 
 ---
 
-## 下载与安装（V0.8.1-Alpha4）
+## 下载与安装（V0.8.1-Alpha5）
 
 系统要求为 macOS 26.0 或更高版本，使用 Apple Silicon 芯片。
 
-前往顶部 **下载 V0.8.1-Alpha4** 链接（GitHub Releases `V0.8.1-Alpha4`）获取以下安装包：
+前往顶部 **下载 V0.8.1-Alpha5** 链接（GitHub Releases `V0.8.1-Alpha5`）获取以下安装包：
 
 | 文件 | 说明 | 适用架构 |
 |---|---|---|
-| `FlowFinder-0.8.1-Alpha4.dmg` | macOS 安装镜像（拖入「应用程序」） | Apple Silicon (arm64) |
-| `FlowFinder-0.8.1-Alpha4.zip` | 压缩包（解压即得 `FlowFinder.app`） | Apple Silicon (arm64) |
-| `FlowFinder-0.8.1-Alpha4.sha256` | 发布产物 SHA-256 校验文件 | — |
+| `FlowFinder-0.8.1-Alpha5.dmg` | macOS 安装镜像（拖入「应用程序」） | Apple Silicon (arm64) |
+| `FlowFinder-0.8.1-Alpha5.zip` | 压缩包（解压即得 `FlowFinder.app`） | Apple Silicon (arm64) |
+| `FlowFinder-0.8.1-Alpha5.sha256` | 发布产物 SHA-256 校验文件 | — |
 
 ### 安装与校验步骤
 
 1. 下载 DMG 或 ZIP 及同版的 SHA-256 校验文件。在下载目录执行对应命令，确认显示 `OK`。
    ```bash
    # DMG
-   grep -F '.dmg' FlowFinder-0.8.1-Alpha4.sha256 | shasum -a 256 -c -
+   grep -F '.dmg' FlowFinder-0.8.1-Alpha5.sha256 | shasum -a 256 -c -
    # ZIP
-   grep -F '.zip' FlowFinder-0.8.1-Alpha4.sha256 | shasum -a 256 -c -
+   grep -F '.zip' FlowFinder-0.8.1-Alpha5.sha256 | shasum -a 256 -c -
    ```
 2. 打开 DMG 或解压 ZIP，将 `FlowFinder.app` 拖入「应用程序」。
 3. 本预览版尚未公证。如遇系统警告，请参阅 [Apple 支持](https://support.apple.com/zh-cn/102445)。无法确认来源或校验失败时，请停止安装。
@@ -185,7 +194,7 @@ make swift-test
 make run
 
 # 本机打包 Alpha / Beta 安装包（生成 .dmg / .zip / .sha256 到 build-beta/）
-BETA_LABEL=Alpha4 bash scripts/package-beta.sh
+BETA_LABEL=Alpha5 bash scripts/package-beta.sh
 ```
 
 更多版本改动详见 **[变更日志（CHANGELOG.md）](CHANGELOG.md)**。
