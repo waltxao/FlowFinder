@@ -1366,6 +1366,13 @@ extension MainWindowController: PaneTabStripDelegate {
     /// P0-3（Plan 09 · M1）：每张预览卡各自的预览页实例（按 cardID 存放，卡消失即回收）。
     private static var previewPages: [UUID: FFPreviewToolPage] = [:]
 
+    /// 退出不能只检查当前窗口的焦点卡；后台卡、拆出窗口及旧预览宿主都可能有草稿。
+    static var previewEditorsForQuit: [FFTextEditorCardView] {
+        var editors = previewPages.values.compactMap { $0.editorCard }
+        if let shared = FFPreviewToolPage.shared.editorCard { editors.append(shared) }
+        return editors
+    }
+
     /// 取（或建）某张预览卡的独立预览页，并把它切到 `url`。
     ///
     /// 为什么按 cardID 而不是按标签 / 路径：同路径也能开两张（锁一张看 A、另一张换到别处），
