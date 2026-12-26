@@ -13,6 +13,7 @@ STATUS_FILE="$BRIDGE_DIR/status"
 LOG_FILE="$BRIDGE_DIR/response.log"
 HEARTBEAT_FILE="$BRIDGE_DIR/heartbeat"
 RELEASE_NOTES_FILE="$BRIDGE_DIR/release-notes.md"
+RELEASE_TITLE_FILE="$BRIDGE_DIR/release-title.txt"
 GH_COMMENT_FILE="$BRIDGE_DIR/gh-comment.md"
 
 mkdir -p "$BRIDGE_DIR"
@@ -89,7 +90,7 @@ run_release_alpha() {
     "${prefix}.dmg" \
     "${prefix}.zip" \
     "${prefix}.sha256" \
-    --title "$tag" \
+    --title "FlowFinder ${tag} (build ${FF_BUILD})" \
     --notes-file "$RELEASE_NOTES_FILE" \
     --prerelease || return 1
 
@@ -152,6 +153,16 @@ while true; do
           write_status "done|${REQ_ID}|126"
           continue
         fi
+        ;;
+      gh-edit-release:*)
+        RELEASE_LABEL="${CMD#gh-edit-release:}"
+        if [[ ! "$RELEASE_LABEL" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]]; then
+          echo "[$(date '+%H:%M:%S')] ✗ 拒绝非法发布标签: $RELEASE_LABEL"
+          printf '拒绝非法发布标签: %s\n' "$RELEASE_LABEL" > "$LOG_FILE"
+          write_status "done|${REQ_ID}|126"
+          continue
+        fi
+        ACTION_KIND="gh-edit-release"
         ;;
       release-alpha:*)
         RELEASE_LABEL="${CMD#release-alpha:}"
@@ -223,6 +234,14 @@ while true; do
         GH_BIN="$(command -v gh 2>/dev/null || echo /opt/homebrew/bin/gh)"
         cd "$REPO_DIR"
         "$GH_BIN" issue comment "$RELEASE_LABEL" --body-file "$GH_COMMENT_FILE"
+      ) 2>&1 | tee "$LOG_FILE"
+    elif [ "$ACTION_KIND" = "gh-edit-release" ]; then
+      (
+        GH_BIN="$(command -v gh 2>/dev/null || echo /opt/homebrew/bin/gh)"
+        cd "$REPO_DIR"
+        "$GH_BIN" release edit "$RELEASE_LABEL" \
+          --title "$(cat "$RELEASE_TITLE_FILE")" \
+          --notes-file "$RELEASE_NOTES_FILE"
       ) 2>&1 | tee "$LOG_FILE"
     elif [ "$ACTION_KIND" = "release-alpha" ]; then
       (
