@@ -8,6 +8,59 @@ import XCTest
 /// 跨目录迁入 + 撤销配对、失败项保留，以及窄窗自动折叠的阈值判定。
 final class FFSidebarDropStackV081Tests: XCTestCase {
 
+    func testRefreshingUnverifiedItemNeverAdoptsANewFile() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let item = FFDropStackItem(url: file)
+        let store = FFDropStackStore(items: [item])
+        try Data([1]).write(to: file, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertNil(store.dragURL(for: item.id))
+        _ = store.resolveItems()
+        _ = store.resolveItems()
+        XCTAssertNil(store.items.first?.inode)
+        XCTAssertNil(store.dragURL(for: item.id))
+    }
+
+    func testVerifiedReferenceCanFollowRenamedOriginalButNotItsReplacement() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let src = root.appendingPathComponent("one.txt")
+        let renamed = root.appendingPathComponent("two.txt")
+        try Data([1]).write(to: src)
+        let item = FFDropStackItem(path: src.path, referenceURL: renamed)
+        let store = FFDropStackStore(items: [item])
+        try fm.moveItem(at: src, to: renamed)
+        try Data([2]).write(to: src)
+        let verified = try XCTUnwrap(store.dragURL(for: item.id))
+        XCTAssertEqual(verified.path, renamed.path)
+        XCTAssertEqual(try Data(contentsOf: verified), Data([1]))
+    }
+
+    func testDragRejectsReplacementWithoutReopeningAndNeverRemovesReaddedPath() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("item.txt")
+        try Data([1]).write(to: source)
+        // 模拟不支持按引用追踪的卷：引用仍指向旧路径。
+        let old = FFDropStackItem(path: source.path, referenceURL: source)
+        let store = FFDropStackStore(items: [old])
+        XCTAssertEqual(store.dragURL(for: old.id)?.path, source.path)
+        try fm.moveItem(at: source, to: root.appendingPathComponent("old.txt"))
+        try Data([2]).write(to: source)
+        XCTAssertNil(store.dragURL(for: old.id))
+        XCTAssertEqual(store.items.first?.isMissing, true)
+        let new = FFDropStackItem(url: source)
+        store.add(new)
+        XCTAssertNil(store.remove(id: old.id))
+        XCTAssertNil(store.dragURL(for: old.id))
+        XCTAssertEqual(store.dragURL(for: new.id)?.path, source.path)
+        XCTAssertEqual(try Data(contentsOf: source), Data([2]))
+    }
+
     // MARK: - Plan 10B · T8 源码判据辅助
 
     /// 源码快照读取：测试宿主读**外置卷**上的 .swift 会卡在 `open()`（R09 实测 1535s 停在

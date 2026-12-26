@@ -122,9 +122,8 @@ struct FFDropStackPopoverView: View {
     private var list: some View {
         ScrollView {
             VStack(spacing: 2) {
-                ForEach(Array(model.dropStackNames.enumerated()), id: \.offset) { index, name in
-                    let isMissing = model.dropStackMissingNames.contains(name)
-                    row(name: name, index: index, isMissing: isMissing)
+                ForEach(Array(model.dropStackItems.enumerated()), id: \.element.id) { index, item in
+                    row(item: item, index: index)
                 }
             }
             .padding(.horizontal, 8)
@@ -133,19 +132,19 @@ struct FFDropStackPopoverView: View {
         .frame(minHeight: 40, maxHeight: Self.listMaxHeight)
     }
 
-    private func row(name: String, index: Int, isMissing: Bool) -> some View {
+    private func row(item: FFDropStackItem, index: Int) -> some View {
+        let name = item.name
+        let isMissing = item.isMissing
         let isHovered = hoveredRowIndex == index
-        let itemPath = model.dropStackPaths.indices.contains(index) ? model.dropStackPaths[index] : nil
-        let parentName: String? = itemPath.map { path in
-            let parent = (path as NSString).deletingLastPathComponent
-            let last = (parent as NSString).lastPathComponent
-            return last.isEmpty ? parent : last
-        }
+        let itemPath = item.path
+        let parent = (itemPath as NSString).deletingLastPathComponent
+        let last = (parent as NSString).lastPathComponent
+        let parentName = last.isEmpty ? parent : last
         let bgFill: Color = isHovered ? hoverFill : (index.isMultiple(of: 2) ? Color.clear : zebraFill)
 
         return HStack(spacing: 8) {
             HStack(spacing: 8) {
-                if !isMissing, let itemPath {
+                if !isMissing {
                     FFAsyncThumbnailView(path: itemPath, size: CGSize(width: 22, height: 22), cornerRadius: 4)
                 } else {
                     Image(systemName: isMissing ? "exclamationmark.triangle" : "doc")
@@ -165,10 +164,10 @@ struct FFDropStackPopoverView: View {
                 Spacer(minLength: 4)
 
                 if isMissing {
-                    Text("已失效")
+                    Text("请重新暂存")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color(nsColor: FFDesign.Color.srgb(1, 59.0 / 255.0, 48.0 / 255.0)))
-                } else if let parentName, !isHovered {
+                } else if !isHovered {
                     Text(parentName)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
@@ -179,12 +178,12 @@ struct FFDropStackPopoverView: View {
             }
             .contentShape(Rectangle())
             .overlay {
-                if !isMissing, let itemPath {
+                if !isMissing {
                     FFNativeFileDragOverlay(
-                        filePath: itemPath,
+                        resolveURL: { model.dropStackDragURL?(item.id) },
                         onDragBegan: { hoverPreview.dismissImmediately() },
-                        onDragCompleted: { path, op in
-                            model.onDropStackDragCompleted?(path, op)
+                        onDragCompleted: { op in
+                            model.onDropStackDragCompleted?(item.id, op)
                         }
                     )
                 }
@@ -194,7 +193,6 @@ struct FFDropStackPopoverView: View {
                 HStack(spacing: 2) {
                     if !isMissing {
                         Button {
-                            guard let itemPath else { return }
                             hoverPreview.dismissImmediately()
                             pickerTarget = .single(name: name, path: itemPath)
                         } label: {
@@ -210,7 +208,7 @@ struct FFDropStackPopoverView: View {
 
                     Button {
                         hoverPreview.dismissImmediately()
-                        model.onDropStackRemove?(name)
+                        model.onDropStackRemove?(item.id)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
@@ -234,7 +232,7 @@ struct FFDropStackPopoverView: View {
         .onHover { hovering in
             if hovering {
                 hoveredRowIndex = index
-                if !isMissing, let itemPath {
+                if !isMissing {
                     hoverPreview.scheduleShow(path: itemPath)
                 } else {
                     hoverPreview.dismissImmediately()
@@ -460,48 +458,47 @@ struct FFDropStackPopoverView: View {
 // MARK: - 原生 NSDraggingSource 拖出层（支持微信/邮件等外部 App 复制拖出 + 完成后自动移出）
 
 struct FFNativeFileDragOverlay: NSViewRepresentable {
-    let filePath: String
+    let resolveURL: () -> URL?
     var onDragBegan: (() -> Void)?
-    var onDragCompleted: ((String, NSDragOperation) -> Void)?
+    var onDragCompleted: ((NSDragOperation) -> Void)?
 
     func makeNSView(context: Context) -> FFNativeFileDragSourceView {
         let view = FFNativeFileDragSourceView()
-        view.filePath = filePath
-        view.onDragBegan = onDragBegan
-        view.onDragCompleted = onDragCompleted
+        view.source = self
         return view
     }
 
     func updateNSView(_ nsView: FFNativeFileDragSourceView, context: Context) {
-        nsView.filePath = filePath
-        nsView.onDragBegan = onDragBegan
-        nsView.onDragCompleted = onDragCompleted
+        nsView.source = self
     }
 }
 
 final class FFNativeFileDragSourceView: NSView, NSDraggingSource {
-    var filePath: String = ""
-    var onDragBegan: (() -> Void)?
-    var onDragCompleted: ((String, NSDragOperation) -> Void)?
-
+    var source: FFNativeFileDragOverlay?
+    // SwiftUI 可在按下到松手期间更新同一视图，整次手势只使用按下那一行的回调。
+    private var pending: FFNativeFileDragOverlay?
+    private var completion: ((NSDragOperation) -> Void)?
     private var mouseDownPoint: NSPoint?
-    private var didStartDrag = false
 
     override func mouseDown(with event: NSEvent) {
         mouseDownPoint = convert(event.locationInWindow, from: nil)
-        didStartDrag = false
+        pending = source
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !didStartDrag, !filePath.isEmpty, let start = mouseDownPoint else { return }
+        guard let pending, let start = mouseDownPoint else { return }
         let current = convert(event.locationInWindow, from: nil)
         guard hypot(current.x - start.x, current.y - start.y) >= 3 else { return }
-        didStartDrag = true
-        onDragBegan?()
+        self.pending = nil
+        guard let url = pending.resolveURL(), url.isFileURL else {
+            NSSound.beep()
+            return
+        }
+        completion = pending.onDragCompleted
+        pending.onDragBegan?()
 
-        let url = URL(fileURLWithPath: filePath)
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-        let icon = ThumbnailManager.shared.cachedWorkspaceIcon(for: filePath, pointSize: 32)
+        let icon = ThumbnailManager.shared.cachedWorkspaceIcon(for: url.path, pointSize: 32)
             ?? NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
             ?? NSImage(size: NSSize(width: 32, height: 32))
         item.setDraggingFrame(NSRect(x: current.x - 16, y: current.y - 16, width: 32, height: 32), contents: icon)
@@ -510,7 +507,7 @@ final class FFNativeFileDragSourceView: NSView, NSDraggingSource {
 
     override func mouseUp(with event: NSEvent) {
         mouseDownPoint = nil
-        didStartDrag = false
+        pending = nil
     }
 
     func draggingSession(_ session: NSDraggingSession,
@@ -528,8 +525,9 @@ final class FFNativeFileDragSourceView: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession,
                          endedAt screenPoint: NSPoint,
                          operation: NSDragOperation) {
-        guard operation != [] else { return }
-        onDragCompleted?(filePath, operation)
+        let finish = completion
+        completion = nil
+        finish?(operation)
     }
 }
 

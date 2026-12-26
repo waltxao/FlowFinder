@@ -824,8 +824,8 @@ private final class FFMenuBarShelfViewModel: ObservableObject {
         reloadDropStack()
     }
 
-    func removeFromDropStack(path: String) {
-        _ = FFDropStackStore.shared.remove(path: path)
+    func removeFromDropStack(id: UUID) {
+        FFDropStackStore.shared.remove(id: id)
         reloadDropStack()
     }
 
@@ -834,12 +834,11 @@ private final class FFMenuBarShelfViewModel: ObservableObject {
         reloadDropStack()
     }
 
-    func handleDragOutCompleted(path: String, operation: NSDragOperation, fromDropStack: Bool) {
+    func handleDragOutCompleted(operation: NSDragOperation, itemID: UUID? = nil) {
         isDraggingOut = false
         onDragStateChanged?(false)
-        guard fromDropStack, operation.contains(.move) || operation.contains(.delete) else { return }
-        _ = FFDropStackStore.shared.remove(path: path)
-        reloadDropStack()
+        guard let itemID, operation.contains(.move) || operation.contains(.delete) else { return }
+        removeFromDropStack(id: itemID)
     }
 
     func handleDragOutBegan() {
@@ -1048,7 +1047,7 @@ private struct FFMenuBarShelfView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if item.isMissing {
-                        Text("原文件已移动或删除")
+                        Text("无法确认原件，请重新暂存")
                             .font(.system(size: 10))
                             .foregroundStyle(.red)
                     }
@@ -1059,17 +1058,17 @@ private struct FFMenuBarShelfView: View {
             .overlay {
                 if !item.isMissing {
                     FFNativeFileDragOverlay(
-                        filePath: item.path,
+                        resolveURL: { FFDropStackStore.shared.dragURL(for: item.id) },
                         onDragBegan: { model.handleDragOutBegan() },
-                        onDragCompleted: { path, op in
-                            model.handleDragOutCompleted(path: path, operation: op, fromDropStack: true)
+                        onDragCompleted: { op in
+                            model.handleDragOutCompleted(operation: op, itemID: item.id)
                         }
                     )
                 }
             }
 
             Button {
-                model.removeFromDropStack(path: item.path)
+                model.removeFromDropStack(id: item.id)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
@@ -1258,10 +1257,10 @@ private struct FFMenuBarShelfView: View {
             .overlay {
                 if !entry.isDirectory {
                     FFNativeFileDragOverlay(
-                        filePath: entry.path,
+                    resolveURL: { URL(fileURLWithPath: entry.path) },
                         onDragBegan: { model.handleDragOutBegan() },
-                        onDragCompleted: { path, op in
-                            model.handleDragOutCompleted(path: path, operation: op, fromDropStack: false)
+                    onDragCompleted: { op in
+                        model.handleDragOutCompleted(operation: op)
                         }
                     )
                 }
