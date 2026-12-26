@@ -3,6 +3,66 @@ import SwiftUI
 import XCTest
 @testable import FlowFinder
 
+final class FFSidebarTransferTests: XCTestCase {
+    @MainActor
+    func testSkipAndKeepBothAndNeverTreatTrashAsOrdinaryFolder() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dest = root.appendingPathComponent("dest")
+        defer { try? fm.removeItem(at: root) }
+        for name in ["a", "b", "dest"] {
+            let folder = root.appendingPathComponent(name)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(name.utf8).write(to: folder.appendingPathComponent("same.txt"))
+        }
+        let paths = ["a", "b"].map { root.appendingPathComponent($0 + "/same.txt").path }
+        let presenter = FFGlassDialogPresenter.shared
+        let old = presenter.testInterceptor
+        defer { presenter.testInterceptor = old }
+        presenter.testInterceptor = { dialog, _ in
+            XCTAssertEqual(dialog.buttons.count, 2)
+            return 0
+        }
+        XCTAssertTrue(ConflictResolver.resolveConflicts(srcPaths: paths, destDir: dest.path,
+                                                        window: nil, allowReplace: false).isEmpty)
+        presenter.testInterceptor = { _, _ in 1 }
+        let plan = ConflictResolver.resolveConflicts(srcPaths: paths, destDir: dest.path,
+                                                     window: nil, allowReplace: false)
+        let result = FFSidebarTransfer.execute(plan, into: dest.path, moving: [paths[0]])
+        XCTAssertTrue(result.errors.isEmpty)
+        XCTAssertEqual(result.moves.map { $0.src }, [paths[0]])
+        XCTAssertEqual(result.copies.map { $0.src }, [paths[1]])
+        XCTAssertFalse(fm.fileExists(atPath: paths[0]))
+        XCTAssertTrue(fm.fileExists(atPath: paths[1]))
+        let data = try fm.contentsOfDirectory(at: dest, includingPropertiesForKeys: nil).map { try Data(contentsOf: $0) }
+        XCTAssertEqual(Set(data), Set(["a", "b", "dest"].map { Data($0.utf8) }))
+        XCTAssertFalse(FFSidebarTransfer.accepts(FFAliasHelper.trashPath))
+        XCTAssertFalse(FFSidebarTransfer.accepts("/tmp/find.savedSearch"))
+    }
+
+    func testLateCollisionCannotReplaceTargetOnMoveOrCopy() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dest = root.appendingPathComponent("destination")
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let src = root.appendingPathComponent("note.txt")
+        let dst = dest.appendingPathComponent("note.txt")
+        try Data("source".utf8).write(to: src)
+        let plan = ConflictResolver.resolveConflicts(srcPaths: [src.path], destDir: dest.path,
+                                                     window: nil, allowReplace: false)
+        try Data("new".utf8).write(to: dst)
+        for moving in [true, false] {
+            let result = FFSidebarTransfer.execute(plan, into: dest.path, moving: moving ? [src.path] : [])
+            XCTAssertEqual(result.errors.count, 1)
+            XCTAssertTrue(result.moves.isEmpty && result.copies.isEmpty)
+            XCTAssertEqual(try Data(contentsOf: src), Data("source".utf8))
+            XCTAssertEqual(try Data(contentsOf: dst), Data("new".utf8))
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: dest.path), ["note.txt"])
+        }
+    }
+}
+
 /// T09 · 侧栏 SwiftUI 薄壳的守护测试。
 ///
 /// 与纯值测试的区别：这里实例化真实 `NSView` / `NSHostingView` 并布局，

@@ -1147,8 +1147,8 @@ class SidebarView: NSView, FFRegionAware {
         // F04 真缺陷修复：宿主此前只有点击，没有任何 NSDraggingDestination 业务出口 ——
         // 往收藏 / 位置 / 标签 / Drop Stack 拖文件 100% 无反应。
         // 这里按落点行分发到既有实现，不新开文件操作路径。
-        host.onDropFiles = { [weak self] urls, kind, index in
-            self?.handleSidebarDrop(urls: urls, kind: kind, index: index)
+        host.onDropFiles = { [weak self] urls, kind, index, mask in
+            self?.handleSidebarDrop(urls: urls, kind: kind, index: index, sourceMask: mask) ?? false
         }
         // H05：落在收藏区**行间**插入线上 = 在该位置插入收藏（不移动文件）。
         host.onDropFavoritesAtInsertion = { [weak self] urls, insertionIndex in
@@ -1163,34 +1163,33 @@ class SidebarView: NSView, FFRegionAware {
     /// F04：侧栏落点分发（四条落点各自复用既有入口）。
     ///
     /// 口径（与旧 AppKit 侧栏一致）：
-    /// - 收藏行：拖入**文件夹** = 加收藏（不移动文件，防误操作）；
-    /// - 位置行：移动 / 复制到该卷根目录（同卷移动、跨卷复制，⌘ 反转）；
+    /// - 收藏行 / 普通位置行：同卷移动、跨卷或 ⌘ 复制；行间插入只加收藏。
     /// - 标签行：批量追加该标签（后台写 xattr）；
     /// - Drop Stack：收入暂存篮。
-    func handleSidebarDrop(urls: [URL], kind: FFSidebarRowKind, index: Int) {
-        guard !urls.isEmpty else { return }
+    @discardableResult
+    func handleSidebarDrop(urls: [URL], kind: FFSidebarRowKind, index: Int,
+                           sourceMask: NSDragOperation = [.copy, .move]) -> Bool {
+        guard !urls.isEmpty else { return false }
         switch kind {
         case .favorite:
             // 04-1：拖到收藏行上 = 移动/复制到该目录（行间 8pt 插入带负责把文件夹加入收藏）。
             let items = favoritesStore.items
-            guard items.indices.contains(index) else { return }
+            guard items.indices.contains(index) else { return false }
             let fav = items[index]
-            guard !favoritesStore.isMissing(id: fav.id) else { return }
-            moveOrCopy(urls: urls, toDirectory: fav.path)
+            guard !favoritesStore.isMissing(id: fav.id) else { return false }
+            return moveOrCopy(urls: urls, toDirectory: fav.path, sourceMask: sourceMask)
         case .place:
             let places = sidebarModel.places
-            guard places.indices.contains(index) else { return }
-            moveOrCopy(urls: urls, toDirectory: places[index].path)
+            guard places.indices.contains(index) else { return false }
+            return moveOrCopy(urls: urls, toDirectory: places[index].path, sourceMask: sourceMask)
         case .tag:
             let tags = tagsDataSource.allTags()
-            guard tags.indices.contains(index) else { return }
+            guard tags.indices.contains(index) else { return false }
             applyDroppedFilesToTag(urls, tag: tags[index])
         case .smartFolder:
-            let folders = smartFolderService.folders
-            guard folders.indices.contains(index) else { return }
-            moveOrCopy(urls: urls, toDirectory: folders[index].url.path)
+            return false
         case .dropStack:
-            guard let stack = dropStackView else { return }
+            guard let stack = dropStackView else { return false }
             let entries = urls.map { url -> FFDropStackItem in
                 var isDir: ObjCBool = false
                 FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
@@ -1200,6 +1199,7 @@ class SidebarView: NSView, FFRegionAware {
             stack.refresh()
             syncSidebarModel()
         }
+        return true
     }
 
     /// H05：拖到收藏区行间插入线 = 在该位置插入收藏（只收目录，不移动文件）。
@@ -1247,40 +1247,56 @@ class SidebarView: NSView, FFRegionAware {
         }
     }
 
-    /// F04：拖到位置 / 智能文件夹 = 搬文件（同卷移动、跨卷复制；⌘ 反转）。
-    /// 走 `CoreBridge` 的既有 FFI，不新造 IO 路径；完成后广播文件系统变更让面板刷新。
-    private func moveOrCopy(urls: [URL], toDirectory destination: String) {
-        // 智能文件夹的 .savedSearch 是配置文件而非目录：绝不允许把用户文件搬进该路径。
-        if (destination as NSString).pathExtension.lowercased() == "savedsearch" { return }
-        let forceCopy = NSEvent.modifierFlags.contains(.command)
-        var moved = 0
-        // volumeIdentifier 是 Any 类型（NSUUID / NSString 都可能），不能直接 ==；
-        // 取 description 比字符串，同卷判定足够（只用于「移动还是复制」的选择）。
-        func volumeKey(_ path: String) -> String {
-            let value = (try? URL(fileURLWithPath: path)
-                .resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier).flatMap { $0 }
-            return value.map { String(describing: $0) } ?? ""
+    private func moveOrCopy(urls: [URL], toDirectory destination: String,
+                            sourceMask: NSDragOperation) -> Bool {
+        let operations = FFSidebarTransfer.operations(urls, into: destination, sourceMask: sourceMask,
+                                                      command: NSEvent.modifierFlags.contains(.command))
+        guard !operations.isEmpty else { return false }
+        let active = Set(operations.movePaths + operations.copyPaths)
+        let plan = ConflictResolver.resolveConflicts(srcPaths: urls.map(\.path).filter(active.contains),
+                                                    destDir: destination, window: window, allowReplace: false)
+        guard !plan.isEmpty else { return false }
+        let moving = Set(operations.movePaths).intersection(plan.normalSrcs + plan.keepBoth.map { $0.src })
+        if MoveConfirmation.shouldAsk(enabled: FFAppSettings.confirmMove(), isMove: !moving.isEmpty),
+           !MoveConfirmation.confirmSynchronously(count: moving.count, destination: destination, window: window) {
+            return false
         }
-        let destinationVolume = volumeKey(destination)
-        for url in urls {
-            let target = (destination as NSString).appendingPathComponent(url.lastPathComponent)
-            guard target != url.path else { continue }
-            let sameVolume = !destinationVolume.isEmpty && volumeKey(url.path) == destinationVolume
-            let shouldMove = sameVolume && !forceCopy
-            do {
-                if shouldMove {
-                    try CoreBridge.shared.moveFile(src: url.path, dst: target)
-                } else {
-                    try CoreBridge.shared.copyFile(src: url.path, dst: target)
+        let owner = window?.windowController as? MainWindowController
+        MainWindowController.undoRedoQueue.async { [weak self, weak owner] in
+            let result = FFSidebarTransfer.execute(plan, into: destination, moving: moving)
+            let receipts = FFCopyReceiptBox(FFCopyReceipt.readAll(paths: result.copies.map { $0.dst }))
+            DispatchQueue.main.async {
+                let name = FFDragOperationPlan.undoActionName(movedCount: result.moves.count,
+                                                              copiedCount: result.copies.count)
+                if !result.moves.isEmpty || !result.copies.isEmpty {
+                    if let owner {
+                        owner.ffUndoManager.registerUndo(withTarget: owner) { controller in
+                            if !result.moves.isEmpty {
+                                controller.undoMoveBack(pairs: result.moves, actionName: name)
+                            }
+                            if !result.copies.isEmpty {
+                                controller.undoDeleteCopied(pairs: result.copies, receipts: receipts, actionName: name)
+                            }
+                        }
+                        owner.ffUndoManager.setActionName(name)
+                    }
+                    // 与 FSEvents 共用单路径协议，由接收窗口按批次合并刷新。
+                    var paths = Set(result.moves.map { $0.src })
+                    paths.formUnion(result.moves.map { $0.dst })
+                    paths.formUnion(result.copies.map { $0.dst })
+                    paths.insert(destination)
+                    for path in paths {
+                        NotificationCenter.default.post(name: .fileSystemDidChange, object: self,
+                                                        userInfo: ["path": path])
+                    }
                 }
-                moved += 1
-            } catch {
-                FFLog.debug("[F04] sidebar drop failed \(url.path) -> \(target): \(error)", log: FFLog.ui)
+                if !result.errors.isEmpty {
+                    FFGlassToast.show(kind: .warning, title: "\(result.errors.count) 项未能完成",
+                                      message: result.errors.prefix(3).joined(separator: "\n"), scope: .window)
+                }
             }
         }
-        guard moved > 0 else { return }
-        NotificationCenter.default.post(name: .fileSystemDidChange, object: self,
-                                        userInfo: ["paths": urls.map(\.path)])
+        return true
     }
 
     /// T10（Plan 07）· 侧栏「位置」分组末尾的废纸篓固定行。
