@@ -13,7 +13,7 @@ public struct FFDropStackItem: Equatable, Hashable {
     /// 稳定身份（撤销 / 列表 diff 用；路径会变，id 不变）。
     public let id: UUID
     /// 入栈时的绝对路径。
-    public let path: String
+    public private(set) var path: String
     /// 显示名（取自路径末段，保留原名便于回滚后对账）。
     public let name: String
     /// 是否为目录；仅用于图标与「打包 ZIP」的可用性判定。
@@ -39,14 +39,16 @@ public struct FFDropStackItem: Equatable, Hashable {
     }
     /// **W5-3**：原文件是否已不可达（被移动 / 删除 / 所在卷卸载）。
     /// 保留条目灰显而非静默消失 —— 用户需要知道「我暂存过这个东西，现在没了」。
-    public let isMissing: Bool
+    public private(set) var isMissing: Bool
 
     public init(path: String, name: String? = nil, isDirectory: Bool = false,
                 referenceURL: URL? = nil, inode: UInt64? = nil, isMissing: Bool = false,
                 id: UUID = UUID(), volume: dev_t? = nil) {
         self.id = id
         var info = stat()
-        self.volume = volume ?? (lstat(path, &info) == 0 ? info.st_dev : nil)
+        let found = lstat(path, &info) == 0
+        self.volume = volume ?? (found ? info.st_dev : nil)
+        self.inode = inode ?? (found ? UInt64(info.st_ino) : nil)
         self.path = path
         self.name = name ?? (path as NSString).lastPathComponent
         self.isDirectory = isDirectory
@@ -56,26 +58,15 @@ public struct FFDropStackItem: Equatable, Hashable {
         // 它是**尽力而为**：tmpfs / 部分网络卷上会退化成纯路径，此时靠 `inode` 兜底。
         self.referenceURL = referenceURL
             ?? (URL(fileURLWithPath: path) as NSURL).fileReferenceURL()
-        // inode 用 `fileResourceIdentifier`（同卷 rename 后不变）。
-        self.inode = inode ?? FFDropStackItem.inodeOf(path: path)
         self.isMissing = isMissing
     }
 
-    /// 读 inode（同卷 rename 后不变；跨卷 / 删除后失效）。
-    static func inodeOf(path: String) -> UInt64? {
-        var st = stat()
-        guard lstat(path, &st) == 0 else { return nil }
-        return UInt64(st.st_ino)
-    }
-
-    /// 带新解析结果的副本（`resolveItems()` 用）。
+    /// 原始身份可能就是空，刷新可达状态不能把后来出现的新文件认成原件。
     func resolved(path newPath: String, isMissing missing: Bool) -> FFDropStackItem {
-        FFDropStackItem(path: newPath,
-                        name: name,
-                        isDirectory: isDirectory,
-                        referenceURL: referenceURL,
-                        inode: inode,
-                        isMissing: missing, id: id, volume: volume)
+        var copy = self
+        copy.path = newPath
+        copy.isMissing = missing
+        return copy
     }
 
     /// 与 `URL` 互转，便于拖拽来源直接入栈。
@@ -245,18 +236,37 @@ public final class FFDropStackStore {
         return changed
     }
 
+    /// 在真正写入拖拽剪贴板前核验原件；不信任浮层打开时的路径快照。
+    func dragURL(for id: UUID) -> URL? {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        let item = items[index]
+        guard !item.isMissing else { return nil }
+        if item.matches(item.path) { return item.url }
+        if let path = item.referenceURL?.path, item.matches(path) {
+            return URL(fileURLWithPath: path)
+        }
+        items[index] = item.resolved(path: item.path, isMissing: true)
+        notifyDidChange()
+        return nil
+    }
+
     /// 移除单项（右键「从暂存篮移除」或拖出成功后默认自动移出）。
     @discardableResult
     public func remove(path: String) -> Bool {
-        guard let index = items.firstIndex(where: { $0.path == path }) else { return false }
-        let removed = items[index]
-        items.remove(at: index)
+        guard let item = items.first(where: { $0.path == path }) else { return false }
+        return remove(id: item.id) != nil
+    }
+
+    @discardableResult
+    func remove(id: UUID) -> FFDropStackItem? {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = items.remove(at: index)
         // **W5-3**：注册撤销 —— `⌘Z` 把这一条放回原位置（而不是末尾）。
         undoManager?.registerUndo(withTarget: self) { store in
             store.insert(removed, at: index)
         }
         notifyDidChange()
-        return true
+        return removed
     }
 
     /// 批量移除（拖出多项成功后默认自动移出，整批支持一次 `⌘Z` 恢复）。

@@ -1121,18 +1121,19 @@ class SidebarView: NSView, FFRegionAware {
             self.syncSidebarModel()
             self.dropStackPopover?.dismiss()
         }
-        sidebarModel.onDropStackRemove = { [weak self] name in
+        sidebarModel.onDropStackRemove = { [weak self] id in
             guard let self,
-                  let item = self.dropStackView.store.items.first(where: { $0.name == name }) else { return }
-            _ = self.dropStackView.store.remove(path: item.path)
+                  let item = self.dropStackView.store.remove(id: id) else { return }
             self.registerDropStackUndo(restoring: [item])
             self.dropStackView.refresh()
             self.syncSidebarModel()
         }
-        sidebarModel.onDropStackDragCompleted = { [weak self] path, operation in
+        sidebarModel.dropStackDragURL = { [weak self] id in
+            self?.dropStackView.store.dragURL(for: id)
+        }
+        sidebarModel.onDropStackDragCompleted = { [weak self] id, operation in
             guard let self, operation.contains(.move) || operation.contains(.delete) else { return }
-            guard let item = self.dropStackView.store.items.first(where: { $0.path == path }) else { return }
-            _ = self.dropStackView.store.remove(path: path)
+            guard let item = self.dropStackView.store.remove(id: id) else { return }
             self.registerDropStackUndo(restoring: [item])
             self.dropStackView.refresh()
             self.syncSidebarModel()
@@ -1337,9 +1338,8 @@ class SidebarView: NSView, FFRegionAware {
                                     isReadable: false)
         }
         let stackItems = dropStackView?.store.items ?? []
-        let missingNames = stackItems.filter(\.isMissing).map(\.name)
-        if sidebarModel.dropStackMissingNames != missingNames {
-            sidebarModel.dropStackMissingNames = missingNames
+        if sidebarModel.dropStackItems != stackItems {
+            sidebarModel.dropStackItems = stackItems
         }
         sidebarModel.apply(favorites: favorites,
                            places: places,
