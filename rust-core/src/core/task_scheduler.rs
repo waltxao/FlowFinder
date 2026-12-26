@@ -554,6 +554,23 @@ mod tests {
     }
 
     #[test]
+    fn pending_cancellation_is_archived_once_without_starting() {
+        let scheduler = TaskScheduler::new();
+        *scheduler.inner.max_concurrent.lock() = 0;
+        let id = scheduler.submit(TaskType::Scan, TaskPriority::Normal, HashMap::new());
+        assert!(scheduler.cancel(id));
+        assert!(!scheduler.cancel(id));
+        assert!(scheduler.list_tasks().is_empty());
+        assert!(scheduler.inner.queue.lock().is_empty());
+        let history = scheduler.get_history();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, id);
+        assert_eq!(history[0].status, TaskStatus::Cancelled);
+        assert!(history[0].started_at.is_none());
+        assert!(history[0].completed_at.is_some());
+    }
+
+    #[test]
     fn test_task_scheduler_cancel() {
         let scheduler = TaskScheduler::new();
         let id = scheduler.submit(TaskType::Scan, TaskPriority::Normal, HashMap::new());
