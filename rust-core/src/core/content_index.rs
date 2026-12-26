@@ -1699,6 +1699,33 @@ mod tests {
     }
 
     #[test]
+    fn dirty_same_size_same_mtime_refreshes_body_and_chunks() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("dirty");
+        let path = write_file(dir.path(), "same.txt", b"alpha");
+        let original = std::fs::metadata(&path).unwrap().modified().unwrap();
+        init(&db).unwrap();
+        let flag = TestBool::new(false);
+        let build = || build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &flag, &flag);
+        assert_eq!(build(), BuildOutcome::Completed);
+        assert_eq!(run_query(&db, "alpha").len(), 1);
+        std::fs::write(&path, b"bravo").unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap()
+            .set_modified(original).unwrap();
+        mark_dirty(&path);
+        assert_eq!(build(), BuildOutcome::Completed);
+        assert_eq!(run_query(&db, "bravo").len(), 1);
+        assert!(run_query(&db, "alpha").is_empty());
+        let conn = Connection::open(&db).unwrap();
+        let body: String = conn.query_row("SELECT body FROM documents", [], |row| row.get(0)).unwrap();
+        assert_eq!(body, "bravo");
+        let chunk: String = conn.query_row("SELECT text FROM chunks", [], |row| row.get(0)).unwrap();
+        assert_eq!(chunk, "bravo");
+    }
+
+    #[test]
     fn test_dirty_update_and_delete() {
         let _g = lock();
         reset_for_test();
