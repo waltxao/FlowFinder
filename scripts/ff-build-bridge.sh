@@ -35,7 +35,7 @@ echo "=========================================="
 echo "✓ FlowFinder 本地构建桥接已启动 (PID $$)"
 echo "  仓库目录: $REPO_DIR"
 echo "  监听目录: $BRIDGE_DIR"
-echo "  白名单命令: build / test-fast / rust-test / swift-test / static-scan / desktop-copy / clean"
+echo "  白名单命令: build / test-fast / rust-test / swift-test / static-scan / desktop-copy / clean / git-push"
 echo "  按 Ctrl+C 随时停止"
 echo "=========================================="
 
@@ -60,6 +60,7 @@ while true; do
     fi
 
     MAKE_TARGET=""
+    ACTION_KIND="make"
     case "$CMD" in
       build)        MAKE_TARGET="build" ;;
       test-fast)    MAKE_TARGET="test-fast" ;;
@@ -68,6 +69,7 @@ while true; do
       static-scan)  MAKE_TARGET="static-scan" ;;
       desktop-copy) MAKE_TARGET="desktop-copy" ;;
       clean)        MAKE_TARGET="clean" ;;
+      git-push)     ACTION_KIND="git-push" ;;
       *)
         echo "[$(date '+%H:%M:%S')] ✗ 拒绝非白名单命令: $CMD"
         printf '拒绝非白名单命令: %s\n' "$CMD" > "$LOG_FILE"
@@ -77,7 +79,11 @@ while true; do
     esac
 
     echo ""
-    echo "[$(date '+%H:%M:%S')] ▶ 收到请求 #${REQ_ID}: make ${MAKE_TARGET}"
+    if [ "$ACTION_KIND" = "git-push" ]; then
+      echo "[$(date '+%H:%M:%S')] ▶ 收到请求 #${REQ_ID}: git push origin HEAD"
+    else
+      echo "[$(date '+%H:%M:%S')] ▶ 收到请求 #${REQ_ID}: make ${MAKE_TARGET}"
+    fi
     write_status "running|${REQ_ID}|${CMD}"
     : > "$LOG_FILE"
 
@@ -90,9 +96,15 @@ while true; do
     ) &
     BEAT_PID=$!
 
-    (
-      cd "$REPO_DIR" && make "$MAKE_TARGET"
-    ) 2>&1 | tee "$LOG_FILE"
+    if [ "$ACTION_KIND" = "git-push" ]; then
+      (
+        cd "$REPO_DIR" && git push origin HEAD && git status -sb
+      ) 2>&1 | tee "$LOG_FILE"
+    else
+      (
+        cd "$REPO_DIR" && make "$MAKE_TARGET"
+      ) 2>&1 | tee "$LOG_FILE"
+    fi
     EXIT_CODE=${PIPESTATUS[0]}
 
     kill "$BEAT_PID" 2>/dev/null || true
