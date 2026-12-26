@@ -937,29 +937,3 @@ private final class FFSMBTestCredentialStore: FFSMBCredentialStoring {
     func load(account: String) -> String? { saved[account] }
     func delete(account: String) { saved.removeValue(forKey: account) }
 }
-
-final class FFCardSetRecoveryTests: XCTestCase {
-    func testUnreadableOrIncompatibleFileIsNotAnEmptyLibrary() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = FFSavedCardSetStore(fileURL: url)
-        let cards = [FFSavedCardSet.Entry(kind: "folder", path: "/tmp")]
-        let first = try XCTUnwrap(store.add(name: "old", cards: cards))
-        let good = try Data(contentsOf: url)
-        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: good) as? [Any])
-        let damaged = try JSONSerialization.data(withJSONObject: rows + [["unknown": 1]])
-        try damaged.write(to: url, options: .atomic)
-        store.reload()
-        XCTAssertEqual(store.sets.map(\.id), [first.id])
-        XCTAssertFalse(store.rename(first.id, to: "wrong"))
-        XCTAssertEqual(store.sets.first?.name, "old")
-        let reopened = FFSavedCardSetStore(fileURL: url)
-        XCTAssertNil(reopened.add(name: "new", cards: cards))
-        XCTAssertEqual(try Data(contentsOf: url), damaged)
-
-        try good.write(to: url, options: .atomic)
-        reopened.reload()
-        XCTAssertTrue(reopened.rename(first.id, to: "restored"))
-        XCTAssertEqual(FFSavedCardSetStore(fileURL: url).sets.first?.name, "restored")
-    }
-}

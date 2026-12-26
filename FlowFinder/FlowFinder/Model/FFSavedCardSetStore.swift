@@ -99,18 +99,29 @@ final class FFSavedCardSetStore {
 
     // MARK: - 读写
 
+    private var readError: Error?
+    private var lastLoaded: [FFSavedCardSet] = []
+
     func reload() {
-        guard let data = try? Data(contentsOf: fileURL) else {
-            sets = []
-            return
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            lastLoaded = try decoder.decode([FFSavedCardSet].self, from: data)
+            readError = nil
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            lastLoaded = []
+            readError = nil
+        } catch {
+            readError = error
+            FFDebug.log("[CARDSETS] 读取失败，保留原文件并暂停写入：" + error.localizedDescription)
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        sets = (try? decoder.decode([FFSavedCardSet].self, from: data)) ?? []
+        sets = lastLoaded
     }
 
     @discardableResult
     func save() -> Bool {
+        guard readError == nil else { return false }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -119,6 +130,7 @@ final class FFSavedCardSetStore {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
+            lastLoaded = sets
             if self === Self.shared {
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: Self.changed, object: nil)
@@ -204,6 +216,8 @@ final class FFSavedCardSetStore {
     var fileURLForTesting: URL { fileURL }
     func resetForTesting() {
         sets = []
+        lastLoaded = []
+        readError = nil
         try? FileManager.default.removeItem(at: fileURL)
     }
 }
