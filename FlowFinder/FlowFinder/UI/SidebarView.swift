@@ -1280,9 +1280,15 @@ class SidebarView: NSView, FFRegionAware {
                         }
                         owner.ffUndoManager.setActionName(name)
                     }
-                    let paths = result.moves.map { $0.src } + [destination]
-                    NotificationCenter.default.post(name: .fileSystemDidChange, object: self,
-                                                    userInfo: ["paths": paths])
+                    // 与 FSEvents 共用单路径协议，由接收窗口按批次合并刷新。
+                    var paths = Set(result.moves.map { $0.src })
+                    paths.formUnion(result.moves.map { $0.dst })
+                    paths.formUnion(result.copies.map { $0.dst })
+                    paths.insert(destination)
+                    for path in paths {
+                        NotificationCenter.default.post(name: .fileSystemDidChange, object: self,
+                                                        userInfo: ["path": path])
+                    }
                 }
                 if !result.errors.isEmpty {
                     FFGlassToast.show(kind: .warning, title: "\(result.errors.count) 项未能完成",
