@@ -208,12 +208,9 @@ impl TaskScheduler {
         let task_arc = Arc::new(Mutex::new(task));
 
         {
-            let mut tasks = self.inner.tasks.lock();
-            tasks.insert(id, task_arc.clone());
-        }
-
-        {
+            // Publish the queue entry and task under the same lock order as dispatch.
             let mut queue = self.inner.queue.lock();
+            self.inner.tasks.lock().insert(id, task_arc);
             queue.push_back(id);
 
             // P0-1 修复：排序前一次性快照所有优先级到 Vec<(u64, i32)>，
@@ -249,15 +246,26 @@ impl TaskScheduler {
     }
 
     pub fn cancel(&self, id: u64) -> bool {
-        let tasks = self.inner.tasks.lock();
-        if let Some(task_arc) = tasks.get(&id) {
-            let mut task = task_arc.lock();
-            if task.status == TaskStatus::Pending || task.status == TaskStatus::Running {
-                task.status = TaskStatus::Cancelled;
-                return true;
-            }
+        let mut queue = self.inner.queue.lock();
+        let Some(handle) = self.inner.tasks.lock().get(&id).cloned() else {
+            return false;
+        };
+        let mut task = handle.lock();
+        let pending = task.status == TaskStatus::Pending;
+        if !pending && task.status != TaskStatus::Running {
+            return false;
         }
-        false
+        task.status = TaskStatus::Cancelled;
+        task.completed_at = Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs());
+        if pending {
+            queue.retain(|queued| *queued != id);
+            let snapshot = task.clone();
+            drop(task);
+            drop(queue);
+            // Pending tasks have no worker to archive them. Running ones still do.
+            self.move_to_history(&snapshot);
+        }
+        true
     }
 
     pub fn list_tasks(&self) -> Vec<Task> {
@@ -356,9 +364,16 @@ impl TaskScheduler {
             thread::sleep(Duration::from_millis(100));
         }
 
+        self.finish_execution(&task_arc);
+    }
+
+    fn finish_execution(&self, task_arc: &Mutex<Task>) {
         let mut task = task_arc.lock();
-        task.progress = 1.0;
-        task.status = TaskStatus::Completed;
+        // A cancel may have won the lock while the final progress update slept.
+        if task.status != TaskStatus::Cancelled {
+            task.progress = 1.0;
+            task.status = TaskStatus::Completed;
+        }
         task.completed_at = Some(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -551,6 +566,38 @@ mod tests {
         
         let tasks = scheduler.list_tasks();
         assert!(!tasks.is_empty());
+    }
+
+    #[test]
+    fn pending_cancellation_is_archived_once_without_starting() {
+        let scheduler = TaskScheduler::new();
+        *scheduler.inner.max_concurrent.lock() = 0;
+        let id = scheduler.submit(TaskType::Scan, TaskPriority::Normal, HashMap::new());
+        assert!(scheduler.cancel(id));
+        assert!(!scheduler.cancel(id));
+        assert!(scheduler.list_tasks().is_empty());
+        assert!(scheduler.inner.queue.lock().is_empty());
+        let history = scheduler.get_history();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, id);
+        assert_eq!(history[0].status, TaskStatus::Cancelled);
+        assert!(history[0].started_at.is_none());
+        assert!(history[0].completed_at.is_some());
+    }
+
+    #[test]
+    fn cancellation_after_last_progress_wins_over_completion() {
+        let s = TaskScheduler::new();
+        let mut task = Task::new(42, TaskType::Copy, TaskPriority::Normal, HashMap::new());
+        task.status = TaskStatus::Running;
+        task.progress = 1.0;
+        let handle = Arc::new(Mutex::new(task));
+        s.inner.tasks.lock().insert(42, handle.clone());
+        assert!(s.cancel(42));
+        s.finish_execution(&handle);
+        assert!(s.list_tasks().is_empty());
+        assert_eq!(s.get_history()[0].status, TaskStatus::Cancelled);
+        assert!(!s.cancel(42));
     }
 
     #[test]
