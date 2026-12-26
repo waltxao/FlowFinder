@@ -1373,6 +1373,19 @@ fn read_body(path: &str, size: u64) -> Option<String> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
+    // Check the BOM before interpreting zero bytes as a binary signature.
+    let little = bytes.starts_with(&[0xff, 0xfe]);
+    if little || bytes.starts_with(&[0xfe, 0xff]) {
+        if bytes.len() % 2 != 0 {
+            return None;
+        }
+        let units = bytes[2..].chunks_exact(2).map(|pair| {
+            let raw = [pair[0], pair[1]];
+            if little { u16::from_le_bytes(raw) } else { u16::from_be_bytes(raw) }
+        });
+        let text: String = char::decode_utf16(units).collect::<Result<_, _>>().ok()?;
+        return (!text.contains('\0')).then_some(text);
+    }
     let sniff_len = bytes.len().min(SNIFF_LEN);
     if bytes[..sniff_len].contains(&0u8) {
         return None;
