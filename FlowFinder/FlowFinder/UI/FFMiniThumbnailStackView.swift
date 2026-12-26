@@ -73,7 +73,7 @@ final class FFMiniThumbnailStackView: NSView {
         // 为每个条目异步生成缩略图（小尺寸，最多 4 个）
         for (i, entry) in entries.prefix(4).enumerated() {
             let path = entry.path
-            ThumbnailManager.shared.generateThumbnail(path: path, size: CGSize(width: 64, height: 64)) { [weak self] image in
+            ThumbnailManager.shared.generateStackThumbnail(path: path, size: CGSize(width: 64, height: 64)) { [weak self] image in
                 guard let self = self, let image = image else { return }
                 // 校验仍显示同一批条目（避免过期回调覆盖）
                 guard i < self.displayPaths.count, self.displayPaths[i] == path else { return }
@@ -101,20 +101,15 @@ final class FFMiniThumbnailStackView: NSView {
             let rect = NSRect(x: x, y: y, width: thumbSize, height: thumbSize)
 
             if let img = thumbnails[i] {
-                // 有缩略图：绘制（带轻微阴影和圆角边框，突出层叠）
+                let fitted = FFThumbnailGeometry.fit(img.size, in: rect)
                 let shadow = NSShadow()
                 shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
                 shadow.shadowBlurRadius = 2
                 shadow.shadowOffset = NSSize(width: 0, height: -1)
                 NSGraphicsContext.saveGraphicsState()
                 shadow.set()
-                img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                img.draw(in: fitted, from: .zero, operation: .sourceOver, fraction: 1.0)
                 NSGraphicsContext.restoreGraphicsState()
-                // 圆角边框
-                let border = FFContinuousCornerPath.bezierPath(in: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
-                NSColor.separatorColor.setStroke()
-                border.lineWidth = 0.5
-                border.stroke()
             } else {
                 // 缩略图未就绪：画浅色占位
                 let placeholder = FFContinuousCornerPath.bezierPath(in: rect, cornerRadius: 4)

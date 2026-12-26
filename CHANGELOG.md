@@ -4,6 +4,47 @@
 
 ---
 
+## [未发版] · 构建 26122607 · 2026-12-26
+
+- 目录卡改为单行标题，展开 50pt、紧凑 42pt。同名目录按需补父路径。宽卡保留视图、排序、分组、显示、简介、更多，终端移入更多。分组菜单与计算层共用七项。调整底缘纸芯和卡头约束。
+- 焦点卡单按 ⌥ 或窗口内列表、网格起拖时，原标题右移显示可点击和投放的上级路径。标题右键复制当前路径。投放复用文件冲突、混卷及撤销逻辑。
+- 修正无导航项时沿用旧宽度。卡头与拖拽等四组 XCTest 138 项，134 通过、4 跳过、0 失败。合成样本核对原生离屏卡头，实际跨卷拖放仍待验收。
+
+## [未发版] · 构建 26122606 · 2026-12-26
+
+- **06-T05 修饰键卡头路径退场**：`MainWindowController.swift` 新增 `.flagsChanged` 本地监视器 `flagsEventMonitor`（编辑文本或卡片总览打开时自动放行），静止单按 `⌥` 时触发焦点目录卡 `setOptionPathPreviewVisible(_:animated:)` 平滑退场右侧控件簇，保持卡头固定高度，并在 `deinit` 中安全移除。
+- **06-T06 分组维度补齐**：`PaneState.swift` 与 `FFFolderMenuFactory.swift` 新增「名称 (`name`)」「应用程序 (`app`)」「创建日期 (`created`)」三种分组维度，与既有类型/修改日期/大小/标签并存。
+- **06-T07 网格名称位置自动解析**：`FFDirectoryViewPreferences.swift` 为 `FFDirectoryLabelPosition` 新增 `resolved(cardWidth:iconSize:)`（手动下置/右置优先，自动模式按卡宽与图标尺寸切换）。
+- **验证与视觉实拍**：
+  - `FFAppSettingsTests` **31/31 通过**（`TEST EXECUTE SUCCEEDED`，0.075s）。
+  - 5 类回归套件中 `FFLiquidGlassCardsSmokeTests` 21/21（1 跳过）、Codex `ThumbnailCachePathTests` 5/5、`FFUnifiedBottomDockTests` 含于套件、`FFCardDeckV081Tests` 57/58（10 跳过，1 项既有 `testOverviewAspectRatioTracksRealCardGeometryAndClamps` 偏差）。
+  - `make build` 成功并重启桌面版 **`26122606`**；已实拍窗口 ID `16904`（1400×900）核对厚卡纸底缘、单行卡头、选中行圆角与深浅层次，并记录底坞右侧文字透出观察项。未提交、未推送、未发布。
+
+## [未发版] · 构建 26122605 · 2026-12-26
+
+- **06-T01 复核修复**：新增 `FFDragOperationPlan.filtered(to:)` 与 `FFDragTransferExecutor`，`FileListView` 与 `FileGridView` 在冲突处理后重算有效计划（跳过同卷项后确认框/进度/文案与实际执行一致）；`parallelMove` 与 `parallelCopy` 各自独立捕获异常，确保一批成功、下一批抛错时仍保留已成功项的撤销/重做、缓存失效与 UI 刷新。
+- **06-T02 复核修复**：`TagSystem.swift` 新增 `FinderTagSourceReadResult`（`.valid` / `.corrupt` / `.missing`），`FinderTags` 含无名称字典整份判为损坏；`syncFastNow/syncNow` 在主源存在但损坏时直接保护现有清单、跳过 Spotlight / FavoriteTagNames 备用回退，合法全部隐藏仍正常清空。新增真实后台 `syncNow` 集成测试。
+- **06-T03/T04 生产接线**：`PaneViewModel` 接入可注入 `FFDirectoryViewPreferenceStore`（`navigate` 读取全局默认+目录覆盖，主动改视图/排序/分组写入稀疏补丁，提供 `applyCurrentViewAsGlobalDefault`/`resetCurrentDirectoryViewToDefault`）；`MainWindowController+Tabs` 的 `onShowCardMoreMenu`（宽/窄卡）挂载「应用当前视图为默认」「恢复此目录默认视图」及 `directoryToolbar` 插件槽位（受最小权限与沙盒判定约束）。
+- **06-T05 厚卡纸与卡头**：对照 `06-1-weight.png` / `06-2-layout.png` / `06-2-slide.png`，在 `FFWorkspaceCardView` 新增底缘切边厚度层 `cardstockBottomEdgeLayer`（位于 `clipContainer` 视觉底缘 `y=0`）与 `setOptionPathPreviewVisible(_:animated:)`。
+- **验证**：`FFAppSettingsTests`（含 T01 部分失败/冲突跳过、T02 真实 `syncNow`、T03 双卡独立/重启继承、T04 真实插件菜单接线）**30/30 通过**。保留 Codex 全局缩略图修复与 04 侧栏裁定。`make build` 成功并重启桌面版 **`26122605`**。未提交、未推送、未发布。
+
+## [未发版] · 构建 26122604 · 2026-12-26
+
+- 修复暂存篮图片外围悬空白框和详情堆叠拉伸。图片与视频堆叠使用独立内容缓存，普通图标沿用 Finder 模式。同路径并发请求独立完成。缩略图定向 XCTest 6/6 通过，桌面实景待核对。
+
+- **06-T01 拖放逐项判卷**：新增 `FFDragOperationPlan` 与 `FFDragBehaviorPolicy.plan(...)`，统一 `FileListView` 与 `FileGridView` 的预览光标、冲突拆分、移动确认、缓存失效、复制凭证与撤销/重做；修复两处按首项判卷与网格忽略 `FFAppSettings.dragBehavior()` 的问题。混卷光标返回 `.copy` 并以「移动 X、复制 Y」提示，保留 `04` 收藏行与暂存篮现有行为。
+- **06-T02 标签空集同步**：`TagSystem.swift` 新增 `FinderTagParseResult`（`.valid` / `.unavailable`），区分 Finder 合法空集（全部隐藏）与读取/解析失败；合法空集清空侧栏清单，失败保留现有清单，不再回退 Spotlight / FavoriteTagNames。
+- **06-T03 目录三层状态模型**：新增 `Model/FFDirectoryViewPreferences.swift`（`.list/.grid/.columns` 单栏专属规则、稀疏补丁 `FFDirectoryViewPatch`、全局默认/目录覆盖/分组折叠记忆与隔离 JSON 存储）。
+- **06-T04 目录工具栏插件契约**：`FFPluginSDK.swift` 新增 `FFPluginSlot.directoryToolbar` 与 `FFDirectoryToolbarActionDescriptor`（`stableID` + 默认进更多）；`FFPluginHostManager.swift` 增加最小权限校验与停用过滤。
+- **06-T05 厚卡纸低反光光学基线**：`FFCardOptics.swift` 更新卡片底色为浅色暖白 `#FCFCFB → #F8F8F6`、深色 `#2C3038 → #262A31`，压低顶缘反光并微增接触暗影。
+- **06-T08 驻留参数单源对齐**：新增 `FFDragBehaviorPolicy.springLoadDelay = 0.56`（560 ms），列表与网格统一复用。
+- **验证**：`FFAppSettingsTests` 27/27 通过；5 类定向+光学门禁测试 122 项中 **120 通过、1 跳过、1 失败**（唯一失败为既有 `testEverySwiftUISymbolImageCarriesBodyWeight`）。`make build` 成功并重启桌面版 `26122604`。未提交、未推送、未发布。
+
+## [未发版] · 构建 26122601 · 2026-12-26
+
+- 总览在新卡正文换绑完成后刷新。切换和追加卡组时仅补拍缺少有效快照的已挂载卡，替换成功时避免退出前重拍。
+- 12-24 构建 26122401 两次定向测试均暴露新卡缺图。12-26 本构建诊断复现，调整时序后仅卡组替换测试数据未满足恢复条件，改用可恢复工作区后 4 项 XCTest 全通过。
+
 ## [未发版] · 构建 26122401
 
 - 总览入场前先完成窗口布局再拍摄工作区卡片。总览打开期间，追加或切换后已挂载且缺少有效快照的卡片会补拍。

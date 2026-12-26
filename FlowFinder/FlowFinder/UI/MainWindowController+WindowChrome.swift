@@ -177,17 +177,19 @@ extension MainWindowController {
 
     // MARK: - 02 终局 · 单源窗口几何（FFWindowLayoutEngine）
 
-    /// 当前侧栏逻辑宽度：拖动偏好优先，其次真实 frame，最后恢复默认值。
+    /// 当前侧栏逻辑宽度：优先取已布局的真实分栏宽度（保证顶栏图标与侧栏右沿严格对齐），
+    /// 尚未布局完成时退回拖动偏好与持久化默认值。
     var layoutSidebarWidth: CGFloat {
         guard isSidebarVisible else { return 0 }
+        let measured = mainSplitView?.arrangedSubviews.first?.frame.width ?? sidebarView.frame.width
+        if measured >= MainWindowController.sidebarMinWidth,
+           measured <= MainWindowController.sidebarMaxWidth {
+            return measured
+        }
         if let pref = sidebarWidthPreference,
            pref >= MainWindowController.sidebarMinWidth,
            pref <= MainWindowController.sidebarMaxWidth {
             return pref
-        }
-        let fw = sidebarView.frame.width
-        if fw >= MainWindowController.sidebarMinWidth, fw <= MainWindowController.sidebarMaxWidth {
-            return fw
         }
         return MainWindowController.restoredSidebarWidth()
     }
@@ -246,13 +248,31 @@ extension MainWindowController {
                                  y: 0,
                                  width: max(0, host.bounds.width - clampedX),
                                  height: host.bounds.height)
+        let leftFrame = NSRect(x: 0, y: 0, width: clampedX, height: host.bounds.height)
+        let shouldHideLeftBlur = clampedX <= 0.5
         let current = backing.frame
-        if abs(current.origin.x - targetFrame.origin.x) > 0.25
+        let needsRightUpdate = abs(current.origin.x - targetFrame.origin.x) > 0.25
             || abs(current.origin.y - targetFrame.origin.y) > 0.25
             || abs(current.width - targetFrame.width) > 0.25
-            || abs(current.height - targetFrame.height) > 0.25 {
+            || abs(current.height - targetFrame.height) > 0.25
+        let needsLeftUpdate: Bool = {
+            guard let leftBlur = leftSidebarBlurView else { return false }
+            if leftBlur.isHidden != shouldHideLeftBlur { return true }
+            let cur = leftBlur.frame
+            return abs(cur.origin.x - leftFrame.origin.x) > 0.25
+                || abs(cur.origin.y - leftFrame.origin.y) > 0.25
+                || abs(cur.width - leftFrame.width) > 0.25
+                || abs(cur.height - leftFrame.height) > 0.25
+        }()
+        if needsRightUpdate || needsLeftUpdate {
             let actions = ScopedCAActionDisabler()
-            backing.frame = targetFrame
+            if needsRightUpdate {
+                backing.frame = targetFrame
+            }
+            if needsLeftUpdate, let leftBlur = leftSidebarBlurView {
+                leftBlur.isHidden = shouldHideLeftBlur
+                leftBlur.frame = shouldHideLeftBlur ? .zero : leftFrame
+            }
             actions.commit()
         }
     }
@@ -314,6 +334,12 @@ extension MainWindowController {
             ? FFMotion.animationDuration(MainWindowController.sidebarAnimationDuration)
             : 0
         isAdjustingPaneMode = true
+        if !visible {
+            sidebarWidthConstraint?.isActive = false
+        } else {
+            sidebarWidthConstraint?.constant = target
+            sidebarWidthConstraint?.isActive = true
+        }
         if duration > 0 {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = duration
@@ -322,6 +348,8 @@ extension MainWindowController {
             }, completionHandler: { [weak self] in
                 guard let self else { return }
                 if visible {
+                    self.sidebarWidthConstraint?.constant = target
+                    self.sidebarWidthConstraint?.isActive = true
                     self.mainSplitView?.setPosition(target, ofDividerAt: 0)
                 }
                 self.isAdjustingPaneMode = false
@@ -344,6 +372,10 @@ extension MainWindowController {
         sidebarResizeHandle?.isHidden = !visible
         applyWindowLayoutGeometry()
         updateTabStripFrames()
+        alignTrafficLightsToTopBar()
+        DispatchQueue.main.async { [weak self] in
+            self?.alignTrafficLightsToTopBar()
+        }
         FFLayoutDiagnostics.logTransition("侧栏\(visible ? "显示" : "隐藏")完成", self)
         FFLayoutDiagnostics.logNextRunLoop("侧栏\(visible ? "显示" : "隐藏")下一拍", self)
     }
@@ -620,6 +652,8 @@ extension MainWindowController {
         let sidebarWidth = Defaults[.sidebarHidden]
             ? 0
             : preferredSidebar
+        sidebarWidthConstraint?.constant = preferredSidebar
+        sidebarWidthConstraint?.isActive = !Defaults[.sidebarHidden]
         mainSplitView?.setPosition(sidebarWidth, ofDividerAt: 0)
         if let split = paneSplitView, split.bounds.width > 1, !isSinglePaneMode {
             split.adjustSubviews()
@@ -819,8 +853,12 @@ extension MainWindowController {
     /// 修复验证：此前日志显示 isKey=false，导致鼠标事件无法到达。
     public func windowDidBecomeKey(_ notification: Notification) {
         FFDebug.log("windowDidBecomeKey: window is now key window")
-        // AppKit 可能在激活时重排标题栏按钮；下一拍再对齐一次。
+        alignTrafficLightsToTopBar()
+        // AppKit 可能在激活或首显后重排标题栏按钮；下一拍及短暂稳定后再对齐一次。
         DispatchQueue.main.async { [weak self] in
+            self?.alignTrafficLightsToTopBar()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
             self?.alignTrafficLightsToTopBar()
         }
     }
@@ -831,6 +869,7 @@ extension MainWindowController {
     }
 
     public func windowDidResignKey(_ notification: Notification) {
+        cardDeck.focusedCardViewForHandoff?.setOptionPathPreviewVisible(false, animated: false)
         FFDebug.log("windowDidResignKey: window lost key status")
         // N04 Stage 5：失焦同样必须回滚进行中的卡片拖拽 —— 切到别的 App 再回来时
         // 那张卡会永远停在抬起态（zPosition 50 + 0.95 缩放 + Ghost 槽留在原地）。
@@ -839,6 +878,10 @@ extension MainWindowController {
 
     public func windowDidBecomeMain(_ notification: Notification) {
         FFDebug.log("windowDidBecomeMain: window is now main window")
+        alignTrafficLightsToTopBar()
+        DispatchQueue.main.async { [weak self] in
+            self?.alignTrafficLightsToTopBar()
+        }
     }
 
     public func windowDidResignMain(_ notification: Notification) {
@@ -883,6 +926,7 @@ extension MainWindowController {
     public func windowDidMove(_ notification: Notification) {
         // 025：彻底拆除窗口拖动碰撞合并；本回调不再驱动任何候选、高亮或提交。
         // 既有测试符号保留供单测引用。
+        alignTrafficLightsToTopBar()
     }
 
     /// 当前应并入的目标主窗（中心点落在内缩 20pt 命中区内，且不是自己）。

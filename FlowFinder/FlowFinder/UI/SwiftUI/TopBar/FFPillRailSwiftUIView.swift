@@ -142,39 +142,105 @@ struct FFPillChipView: View {
         .animation(.easeOut(duration: 0.12), value: tightCapsule)
         .buttonStyle(.plain)
         .tint(spec.isFocused ? accent : Color.secondary)
-        .background(shape.fill(fillColor))
+        .background(
+            shape.fill(pillSurfaceGradient)
+        )
         .overlay {
-            shape.stroke(borderColor, lineWidth: borderWidth)
+            shape.stroke(pillBevelStroke, lineWidth: borderWidth)
                 .allowsHitTesting(false)
         }
+        .shadow(color: pillShadowColor,
+                radius: state == .focused ? 3 : (state == .hovered ? 1.5 : 0),
+                x: 0,
+                y: state == .focused ? 1.5 : (state == .hovered ? 0.75 : 0))
     }
 
-    /// R1：原生轻量半透明底，不再挂实时交互液态玻璃。
-    private var fillColor: Color {
+    /// 轻拟物 + 卡片式药丸表面：焦点卡呈微隆起的柔和玻璃键帽（顶亮底稳），非焦点呈克制磨砂片。
+    private var pillSurfaceGradient: LinearGradient {
         switch state {
         case .dropHovered:
-            return Color.green.opacity(isDark ? 0.24 : 0.18)
+            return LinearGradient(
+                colors: [Color.green.opacity(isDark ? 0.28 : 0.22),
+                         Color.green.opacity(isDark ? 0.18 : 0.14)],
+                startPoint: .top, endPoint: .bottom
+            )
         case .focused:
-            if let dotHoverTint { return dotHoverTint.opacity(isDark ? 0.20 : 0.14) }
-            return accent.opacity(isDark ? 0.22 : 0.16)
+            if let dotHoverTint {
+                return LinearGradient(
+                    colors: [dotHoverTint.opacity(isDark ? 0.26 : 0.20),
+                             dotHoverTint.opacity(isDark ? 0.16 : 0.12)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+            return LinearGradient(
+                colors: isDark
+                    ? [Color.white.opacity(0.20), accent.opacity(0.22)]
+                    : [Color.white.opacity(0.94), Color.white.opacity(0.76)],
+                startPoint: .top, endPoint: .bottom
+            )
         case .hovered:
-            return isDark ? Color.white.opacity(0.14) : Color.primary.opacity(0.10)
+            return LinearGradient(
+                colors: isDark
+                    ? [Color.white.opacity(0.15), Color.white.opacity(0.10)]
+                    : [Color.white.opacity(0.68), Color.white.opacity(0.46)],
+                startPoint: .top, endPoint: .bottom
+            )
         case .normal:
-            return isDark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055)
+            return LinearGradient(
+                colors: isDark
+                    ? [Color.white.opacity(0.08), Color.white.opacity(0.05)]
+                    : [Color.white.opacity(0.36), Color.primary.opacity(0.03)],
+                startPoint: .top, endPoint: .bottom
+            )
         }
     }
 
-    private var borderColor: Color {
+    /// 轻拟物顶缘高光描边（顶部受光、底部微暗，焦点态融入强调色呼吸边）。
+    private var pillBevelStroke: LinearGradient {
         switch state {
         case .dropHovered:
-            return Color.green.opacity(0.62)
+            return LinearGradient(
+                colors: [Color.green.opacity(0.75), Color.green.opacity(0.45)],
+                startPoint: .top, endPoint: .bottom
+            )
         case .focused:
-            if let dotHoverTint { return dotHoverTint.opacity(0.60) }
-            return accent.opacity(isDark ? 0.62 : 0.48)
+            if let dotHoverTint {
+                return LinearGradient(
+                    colors: [dotHoverTint.opacity(0.70), dotHoverTint.opacity(0.45)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+            return LinearGradient(
+                colors: isDark
+                    ? [Color.white.opacity(0.36), accent.opacity(0.55)]
+                    : [Color.white.opacity(0.95), accent.opacity(0.42)],
+                startPoint: .top, endPoint: .bottom
+            )
         case .hovered:
-            return isDark ? Color.white.opacity(0.18) : Color.primary.opacity(0.12)
+            return LinearGradient(
+                colors: isDark
+                    ? [Color.white.opacity(0.22), Color.white.opacity(0.08)]
+                    : [Color.white.opacity(0.80), Color.black.opacity(0.08)],
+                startPoint: .top, endPoint: .bottom
+            )
         case .normal:
-            return isDark ? Color.white.opacity(0.10) : Color.primary.opacity(0.08)
+            return LinearGradient(
+                colors: isDark
+                    ? [Color.white.opacity(0.12), Color.white.opacity(0.04)]
+                    : [Color.white.opacity(0.55), Color.black.opacity(0.06)],
+                startPoint: .top, endPoint: .bottom
+            )
+        }
+    }
+
+    private var pillShadowColor: Color {
+        switch state {
+        case .focused:
+            return isDark ? Color.black.opacity(0.38) : Color.black.opacity(0.10)
+        case .hovered:
+            return isDark ? Color.black.opacity(0.22) : Color.black.opacity(0.05)
+        case .dropHovered, .normal:
+            return .clear
         }
     }
 
@@ -389,19 +455,28 @@ struct FFPillRailSwiftUIView: View {
                     .offset(x: locked.minX, y: locked.minY)
             }
 
-            // 分段外框：每段只框住连续可见的一组药丸。
+            // 分段外框：轻拟物微凹槽（顶部微暗内影 + 底部微光托底 + 克制强调边），衬托内部微隆起药丸。
             ForEach(Array(computedLayout.viewportFrames.enumerated()), id: \.offset) { _, viewport in
                 Capsule()
-                    .fill(isDark
-                          ? Color.white.opacity(0.07)
-                          : Color.primary.opacity(0.055))
-                    .overlay(Capsule().fill(accent.opacity(0.06)))
+                    .fill(
+                        LinearGradient(
+                            colors: isDark
+                                ? [Color.black.opacity(0.24), Color.white.opacity(0.05)]
+                                : [Color.black.opacity(0.065), Color.white.opacity(0.22)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+                    .overlay(Capsule().fill(accent.opacity(isDark ? 0.08 : 0.05)))
                     .overlay(
                         Capsule().strokeBorder(
-                            isDark
-                                ? accent.opacity(0.36)
-                                : Color(nsColor: accentStore.readableForeground()).opacity(0.34),
-                            lineWidth: FFPillRailMath.viewportBorderWidth)
+                            LinearGradient(
+                                colors: isDark
+                                    ? [Color.black.opacity(0.35), accent.opacity(0.42)]
+                                    : [Color.black.opacity(0.11), Color.white.opacity(0.75)],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            lineWidth: FFPillRailMath.viewportBorderWidth
+                        )
                     )
                     .frame(width: viewport.width, height: viewport.height)
                     .offset(x: viewport.minX, y: viewport.minY)

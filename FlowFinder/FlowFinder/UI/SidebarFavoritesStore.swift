@@ -163,6 +163,17 @@ final class SidebarFavoritesStore {
         return true
     }
 
+    /// 04-1：重新定位失效收藏项（保留原位置与 id，更新路径并置为可用）。
+    @discardableResult
+    func relocate(id: String, toPath newPath: String, name newName: String? = nil) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
+        let resolvedName = newName ?? (newPath as NSString).lastPathComponent
+        items[index] = FavoriteItem(id: id, name: resolvedName.isEmpty ? newPath : resolvedName, path: newPath)
+        availability[id] = .available
+        persist()
+        return true
+    }
+
     // MARK: - 顺序
 
     /// 按拖放插入位置重排；返回是否实际发生变化

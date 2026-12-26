@@ -130,11 +130,28 @@ public typealias FFDropStackMover = (_ src: String, _ dst: String) -> String?
 /// 4. 迁入冲突（目标已存在同名）不覆盖，记为该条失败并保留在篮里。
 public final class FFDropStackStore {
 
+    /// 04-3：应用级共享暂存篮真源（主窗侧栏、多窗口与顶部菜单栏浮窗 1:1 实时同步）。
+    public static let shared = FFDropStackStore()
+
+    /// 任意增删/解析/迁出变更时广播（object = 发生变更的 store 实例）。
+    public static let didChangeNotification = Notification.Name("FFDropStackStore.didChange")
+
     /// 当前暂存项（按入栈顺序）。
     public private(set) var items: [FFDropStackItem] = []
 
     public init(items: [FFDropStackItem] = []) {
         self.items = items
+    }
+
+    private func notifyDidChange() {
+        if Thread.isMainThread {
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+            }
+        }
     }
 
     /// 是否为空（决定 UI 走虚线空态还是实线有内容态）。
@@ -149,6 +166,7 @@ public final class FFDropStackStore {
         let isNew = !items.contains { $0.path == item.path }
         if !isNew { items.removeAll { $0.path == item.path } }
         items.append(item)
+        notifyDidChange()
         return isNew
     }
 
@@ -220,11 +238,14 @@ public final class FFDropStackStore {
             if newPath != item.path || missing != item.isMissing { changed = true }
             resolved.append(item.resolved(path: newPath, isMissing: missing))
         }
-        if changed { items = resolved }
+        if changed {
+            items = resolved
+            notifyDidChange()
+        }
         return changed
     }
 
-    /// 移除单项（右键「从暂存篮移除」）。
+    /// 移除单项（右键「从暂存篮移除」或拖出成功后默认自动移出）。
     @discardableResult
     public func remove(path: String) -> Bool {
         guard let index = items.firstIndex(where: { $0.path == path }) else { return false }
@@ -234,13 +255,33 @@ public final class FFDropStackStore {
         undoManager?.registerUndo(withTarget: self) { store in
             store.insert(removed, at: index)
         }
+        notifyDidChange()
         return true
+    }
+
+    /// 批量移除（拖出多项成功后默认自动移出，整批支持一次 `⌘Z` 恢复）。
+    @discardableResult
+    public func remove(paths: [String]) -> Int {
+        let targetSet = Set(paths)
+        guard items.contains(where: { targetSet.contains($0.path) }) else { return 0 }
+        let snapshot = items
+        let beforeCount = items.count
+        items.removeAll { targetSet.contains($0.path) }
+        let removedCount = beforeCount - items.count
+        if removedCount > 0 {
+            undoManager?.registerUndo(withTarget: self) { store in
+                store.restore(snapshot)
+            }
+            notifyDidChange()
+        }
+        return removedCount
     }
 
     /// 在指定下标插回（撤销用）。
     func insert(_ item: FFDropStackItem, at index: Int) {
         let clamped = max(0, min(items.count, index))
         items.insert(item, at: clamped)
+        notifyDidChange()
     }
 
     /// 清空（C-07 菜单「清空」；不碰磁盘文件）。
@@ -252,11 +293,13 @@ public final class FFDropStackStore {
         undoManager?.registerUndo(withTarget: self) { store in
             store.restore(snapshot)
         }
+        notifyDidChange()
     }
 
     /// 恢复整批（撤销用）。
     func restore(_ snapshot: [FFDropStackItem]) {
         items = snapshot
+        notifyDidChange()
     }
 
     /// 全部迁入目标目录。
@@ -299,8 +342,37 @@ public final class FFDropStackStore {
         if !pairs.isEmpty {
             let moved = Set(pairs.map { $0.src })
             items.removeAll { moved.contains($0.path) }
+            notifyDidChange()
         }
         return FFDropStackFlushResult(pairs: pairs, failures: failures)
+    }
+
+    /// 04-3：单项迁入指定目标目录（复用同名冲突与 inode 校验，成功后自动移出该项）。
+    @discardableResult
+    public func flushSingle(path: String,
+                            into directory: String,
+                            mover: FFDropStackMover,
+                            fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+                            sourceMatches: (FFDropStackItem) -> Bool = { $0.matches($0.path) }) -> FFDropStackFlushResult {
+        guard let item = items.first(where: { $0.path == path }) else {
+            return FFDropStackFlushResult(failures: [(path, "暂存篮中已无此项")])
+        }
+        let dst = (directory as NSString).appendingPathComponent(item.name)
+        if dst == item.path {
+            return FFDropStackFlushResult(failures: [(item.path, "已在目标目录内")])
+        }
+        if item.isMissing || !sourceMatches(item) {
+            return FFDropStackFlushResult(failures: [(item.path, "原件已被替换或无法确认，请重新选择")])
+        }
+        if fileExists(dst) {
+            return FFDropStackFlushResult(failures: [(item.path, "目标已存在同名项，未覆盖")])
+        }
+        if let reason = mover(item.path, dst) {
+            return FFDropStackFlushResult(failures: [(item.path, reason)])
+        }
+        items.removeAll { $0.path == item.path }
+        notifyDidChange()
+        return FFDropStackFlushResult(pairs: [(src: item.path, dst: dst)], failures: [])
     }
 }
 

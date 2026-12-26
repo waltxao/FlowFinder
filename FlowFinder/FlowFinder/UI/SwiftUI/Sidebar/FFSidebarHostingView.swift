@@ -50,6 +50,8 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     static let favoriteInsertionBandHalfHeight: CGFloat = 4
     /// 按下行（画按压态，松手前不跳转）。
     private var pressedRow: (kind: FFSidebarRowKind, index: Int)?
+    /// 按下可推出卷行尾「推出」热区时的位置行下标（由宿主直接派发，不依赖 SwiftUI hitTest）。
+    private var pressedEjectPlaceIndex: Int?
     /// 按下时的视图本地坐标（判定是否拖出该行）。
     private var pressOrigin: CGPoint = .zero
     /// F04：滚动位移（来源 model，几何计算读它）。
@@ -61,6 +63,11 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     var onSelectTag: ((Int, Bool) -> Void)?
     var onSelectSmartFolder: ((Int) -> Void)?
     var onDropStackActivate: (() -> Void)?
+    /// 04-1：⌘+单击 / 鼠标中键 → 在新卡片中打开；⌥⌘+单击 → 在新窗口中打开。
+    var onOpenInNewCard: ((String) -> Void)?
+    var onOpenInNewWindow: ((String) -> Void)?
+    /// 中键按下的行（防中键按下后拖走误触）。
+    private var middlePressedRow: (kind: FFSidebarRowKind, index: Int)?
     /// E04：当前选中路径（由 SidebarView 写入，SwiftUI 据此画选中胶囊）。
     func setSelectedPath(_ path: String?) {
         model.setSelectedPath(path)
@@ -179,6 +186,46 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     }
 
     required init?(coder: NSCoder) { fatalError("FFSidebarHostingView 不支持 IB 初始化") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let oldWindow = window {
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: oldWindow)
+            center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: oldWindow)
+            center.removeObserver(self, name: NSWindow.didBecomeMainNotification, object: oldWindow)
+            center.removeObserver(self, name: NSWindow.didResignMainNotification, object: oldWindow)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                               name: NSWindow.didBecomeKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                               name: NSWindow.didResignKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                               name: NSWindow.didBecomeMainNotification, object: window)
+            center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                               name: NSWindow.didResignMainNotification, object: window)
+        }
+        syncWindowActiveState()
+    }
+
+    @objc private func handleWindowActiveStateChange() {
+        syncWindowActiveState()
+    }
+
+    private func syncWindowActiveState() {
+        let active = window.map { $0.isKeyWindow || $0.isMainWindow } ?? true
+        model.setWindowActive(active)
+    }
 
     override func layout() {
         super.layout()
@@ -318,25 +365,22 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     /// 事件进了宿主的 `mouseDown`，再沿响应链上抛，SwiftUI 按钮依然收不到。
     /// 直接把 hosting 交出去，SwiftUI 的命中处理原样接管（它内部仍会对空白返回 nil，
     /// 此时事件顺理成章落到宿主自己被声明为 `.panel` 的区域 —— 按压反馈、不拖窗口）。
+    /// 判断点是否落在某可推出位置行右侧 34pt 的「推出」热区内。
+    private func isEjectHotspot(at point: CGPoint, placeIndex: Int) -> Bool {
+        guard model.places.indices.contains(placeIndex),
+              model.places[placeIndex].canEject,
+              layoutModel.placeFrames.indices.contains(placeIndex) else { return false }
+        let rowRect = layoutModel.placeFrames[placeIndex]
+        return rowRect.contains(point) && point.x >= rowRect.maxX - 34
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0.01 else { return nil }
         let local = superview.map { convert(point, from: $0) } ?? point
         guard bounds.contains(local) else { return nil }
-        // **W9B-4.3（P0）**：外置卷行尾 30pt 是「推出」钮热区，必须放行给 SwiftUI。
-        //
-        // 旧写法「命中山任何行就 `return self`」把整个行矩形吃掉，于是行尾那枚
-        // `eject.fill` 永远收不到点击（真机表现：光标变手型、按下去毫无反应）。
-        // 只对**可推出卷**的右侧 30pt 放行，其余区域照常返回 `self`（行点击与拖拽）。
-        if let hit = row(at: local) {
-            if hit.kind == .place,
-               model.places.indices.contains(hit.index),
-               model.places[hit.index].canEject,
-               layoutModel.placeFrames.indices.contains(hit.index) {
-                let rowRect = layoutModel.placeFrames[hit.index]
-                if local.x >= rowRect.maxX - 30 {
-                    return hosting.hitTest(local) ?? self
-                }
-            }
+        // 整行（含外置卷行尾「推出」热区）统一由宿主直接处理 mouseDown/mouseUp，
+        // 彻底避免 NSHostingView.hitTest 在全列遮罩下吞掉或漏掉推出按钮点击。
+        if row(at: local) != nil {
             return self
         }
         return hosting.hitTest(local) ?? self
@@ -355,6 +399,13 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
             super.mouseDown(with: event)
             return
         }
+        if hit.kind == .place && isEjectHotspot(at: point, placeIndex: hit.index) {
+            pressedEjectPlaceIndex = hit.index
+            pressedRow = nil
+            model.setPressedRow(nil)
+            return
+        }
+        pressedEjectPlaceIndex = nil
         pressedRow = hit
         pressOrigin = point
         model.setPressedRow(identity(for: hit.kind, index: hit.index))
@@ -372,25 +423,84 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         }
     }
 
+    /// 04-1：按行解析可打开的路径（失效收藏返回 nil）。
+    private func navigablePath(for kind: FFSidebarRowKind, index: Int) -> String? {
+        switch kind {
+        case .favorite:
+            guard model.favorites.indices.contains(index), !model.favorites[index].isMissing else { return nil }
+            return model.favorites[index].path
+        case .place:
+            guard model.places.indices.contains(index) else { return nil }
+            return model.places[index].path
+        case .smartFolder:
+            guard model.smartFolders.indices.contains(index), model.smartFolders[index].isReadable else { return nil }
+            return model.smartFolders[index].url.path
+        case .tag, .dropStack:
+            return nil
+        }
+    }
+
     override func mouseUp(with event: NSEvent) {
         defer {
             pressedRow = nil
+            pressedEjectPlaceIndex = nil
             model.setPressedRow(nil)
         }
-        guard let pressed = pressedRow else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if let ejectIndex = pressedEjectPlaceIndex {
+            if isEjectHotspot(at: point, placeIndex: ejectIndex),
+               model.places.indices.contains(ejectIndex) {
+                model.onEjectVolume?(model.places[ejectIndex].path)
+            }
+            return
+        }
+        guard let pressed = pressedRow else { return }
         guard let hit = row(at: point),
               hit.kind == pressed.kind, hit.index == pressed.index else { return }
+        let flags = event.modifierFlags
+        if flags.contains(.command), hit.kind == .favorite || hit.kind == .place || hit.kind == .smartFolder {
+            if let path = navigablePath(for: hit.kind, index: hit.index) {
+                if flags.contains(.option) {
+                    onOpenInNewWindow?(path)
+                } else {
+                    onOpenInNewCard?(path)
+                }
+                return
+            }
+        }
         // E04：确认点击才写选中（路径在 SidebarView 侧已知，这里只给行）。
         switch hit.kind {
         case .favorite: onSelectFavorite?(hit.index)
         case .place: onSelectPlace?(hit.index)
         case .tag:
-            let additive = event.modifierFlags.contains(.command)
+            let additive = flags.contains(.command)
             onSelectTag?(hit.index, additive)
         case .smartFolder: onSelectSmartFolder?(hit.index)
         case .dropStack: onDropStackActivate?()
         }
+    }
+
+    /// 04-1：鼠标中键按下记录行，松手仍在同一行时在新卡片中打开。
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        middlePressedRow = row(at: point)
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        defer { middlePressedRow = nil }
+        guard event.buttonNumber == 2, let pressed = middlePressedRow else {
+            super.otherMouseUp(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let hit = row(at: point),
+              hit.kind == pressed.kind, hit.index == pressed.index,
+              let path = navigablePath(for: hit.kind, index: hit.index) else { return }
+        onOpenInNewCard?(path)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -474,9 +584,14 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         let urls = droppedURLs(sender)
         guard !urls.isEmpty else { return false }
         let point = convert(sender.draggingLocation, from: nil)
-        // H05：行间插入优先于行命中 —— 插入带只有 8pt 高，落在带内一定是「想插在这里」。
+        // H05 / 04-1：行间插入优先于行命中 —— 仅接受文件夹，普通文件在行间拒收。
         if let insertion = favoriteInsertionIndex(at: point) {
-            onDropFavoritesAtInsertion?(urls, insertion)
+            let folders = urls.filter { url in
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+            }
+            guard !folders.isEmpty else { return false }
+            onDropFavoritesAtInsertion?(folders, insertion)
             return true
         }
         guard let hit = row(at: point) else { return false }
@@ -503,13 +618,26 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
             options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
 
+    private func containsDirectory(_ sender: NSDraggingInfo) -> Bool {
+        droppedURLs(sender).contains { url in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+        }
+    }
+
     /// 悬停时刷新落点行高亮（Drop Stack 与普通行同一套判定）。
     private func updateDropTarget(with sender: NSDraggingInfo) -> NSDragOperation {
         guard carriesFileURLs(sender) else {
             model.setDropTargetRow(nil)
+            model.setFavoriteInsertionIndex(nil)
             return []
         }
         let point = convert(sender.draggingLocation, from: nil)
+        if favoriteInsertionIndex(at: point) != nil, !containsDirectory(sender) {
+            model.setDropTargetRow(nil)
+            model.setFavoriteInsertionIndex(nil)
+            return []
+        }
         return resolveDropTarget(at: point)
     }
 

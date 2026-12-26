@@ -92,14 +92,10 @@ enum FFSidebarMetrics {
     static let sectionSpacing: CGFloat = 14
     /// Drop Stack 与内容区的间距。
     static let dropStackGap: CGFloat = 8
-    /// 暂存篮展开高度（有暂存项 / 拖拽悬停时）。
-    /// 暂存篮展开态高度（Wave 4C · W4C-9 #6：**74 → 88**）。
-    ///
-    /// 74pt 时第 3 条文件名直接撞在底部框线上被截底。
-    /// 88pt 让 3 条文件名上下呼吸对称（`spacing 3.5` + `padding(.vertical, 7)`），零裁切。
-    static let dropStackHeight: CGFloat = 88
-    /// 暂存篮空置紧凑高度：H05 起空篮只留一条 38pt 单行提示，不再常年占 74pt 空白。
-    static let dropStackCompactHeight: CGFloat = 38
+    /// 暂存篮展开高度（有暂存项 / 拖拽悬停时）：含顶部 22pt 缩略图跨沿探出空间 + 104pt 口袋本体。
+    static let dropStackHeight: CGFloat = 126
+    /// 暂存篮空置紧凑高度：保留立体桌面托盘/篮子形态（而非扁平单行条）。
+    static let dropStackCompactHeight: CGFloat = 66
     /// 标签色点直径（用户裁定：7pt 彩色圆点，去掉实心彩底药丸）。
     static let tagDotSize: CGFloat = 7
     /// 悬浮卡圆角（用户裁定：14pt，与 FFCardSurface 主卡同档）。

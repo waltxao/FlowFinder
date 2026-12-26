@@ -53,6 +53,7 @@ extension MainWindowController {
         //
         // N05：打开总览前先把可见活卡截成低成本缩略图（宽 ≤560px），冷卡交给后台预读
         // 真实前 5 条条目 —— 于是总览里看到的是「真的像那张卡」，而不是一排同构文字块。
+        host.layoutSubtreeIfNeeded()
         captureVisibleCardSnapshots()
         let tiles = cardOverviewSwiftUITiles()
         // P02（2026-12-03）：`FFCardOverviewSwiftUIHostingView.init` 早就声明了
@@ -101,7 +102,7 @@ extension MainWindowController {
             // 建完一张就把他弹出去会让「连续新建」变成「建一张 → 重开总览」的循环。
             onAddCard: { [weak self] in
                 guard let self else { return }
-                // 新卡在合批聚焦后才进入总览。
+                // 新卡在合批换绑后才进入总览。
                 _ = self.openOrFocusNewCard()
             },
             onDismiss: { [weak self] in self?.hideCardOverview() },
@@ -288,7 +289,6 @@ extension MainWindowController {
             card.layoutSubtreeIfNeeded()
             cache.capture(card, id: id, path: path)
         }
-        window?.contentView?.layoutSubtreeIfNeeded()
         cardDeck.visibleCardViews.forEach(captureCard)
         cardDeck.lockedCardViews.forEach(captureCard)
     }

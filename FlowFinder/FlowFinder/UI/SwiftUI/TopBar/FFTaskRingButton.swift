@@ -96,25 +96,42 @@ struct FFTaskRingButton: View {
         }
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
     var body: some View {
+        let isDark = colorScheme == .dark
         Button(action: onToggle) {
             ZStack {
                 Circle()
-                    .fill(isPanelOpen ? Color(nsColor: accentStore.color).opacity(0.16) : Color.clear)
+                    .fill(isPanelOpen
+                          ? Color(nsColor: accentStore.color).opacity(0.18)
+                          : (isHovered ? Color.primary.opacity(isDark ? 0.08 : 0.04) : Color.clear))
                 ring
                 glyph
-                // Plan 10C-R3 · A4：右下角外飘 `countBadge` **彻底删除**。
-                //
-                // 旧实现在 `offset(x: 8, y: 8)` 上挂一枚 11pt 胶囊数字，30pt 钮里它会
-                // 超出圆钮边界 8pt —— 真机上读作「一枚角标从圆钮右下角飘出去」，
-                // 与相邻圆钮互相压边。计划口径改为**圆心正中显示任务数**（见 `glyph`），
-                // 数字与环在同一视觉重心上，不再需要角标。
             }
             .frame(width: Self.diameter, height: Self.diameter)
-            .scaleEffect(flashScale)
+            .scaleEffect(flashScale * (isHovered ? 1.03 : 1.0))
         }
         .buttonStyle(.plain)
         .glassEffect(FFGlassTone.interactive(), in: .circle)
+        .overlay(
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: isDark
+                            ? [Color.white.opacity(isPanelOpen ? 0.34 : 0.22), Color.black.opacity(0.28)]
+                            : [Color.white.opacity(0.92), Color.black.opacity(0.11)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    lineWidth: 0.6
+                )
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.08),
+                radius: isHovered ? 2.5 : 1.5, x: 0, y: 1)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.14), value: isHovered)
         .help(helpText)
         .accessibilityLabel(helpText)
         .onChange(of: state) { _, newValue in

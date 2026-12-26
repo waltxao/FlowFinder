@@ -345,7 +345,7 @@ struct FFPluginCenterSwiftUIView: View {
         FFCardGlassSubcard {
             VStack(spacing: 10) {
                 // Plan 10C-R3 · A4：插件中心统一叠层图标。
-                Image(systemName: "square.3.layers.3d")
+                Image(systemName: "puzzlepiece.extension")
                     .font(.system(size: 26, weight: .light))
                     .foregroundStyle(.tertiary)
                 Text("还没有安装第三方扩展")

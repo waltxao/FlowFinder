@@ -152,6 +152,31 @@ final class FFPluginHostManager {
         }
     }
 
+    /// 06-T04：按触发卡上下文筛出允许挂载到目录工具栏的插件（停用/缺失的插件自动跳过，不影响内置工具）。
+    func directoryToolbarPlugins(for context: FFSelectionContext,
+                                 disabledPluginIDs: Set<String> = []) -> [FFValidatedPlugin] {
+        plugins(for: .directoryToolbar).filter { plugin in
+            guard !disabledPluginIDs.contains(plugin.manifest.id) else { return false }
+            return plugin.manifest.triggers.matches(utiList: context.utiList, selectionCount: context.count)
+        }
+    }
+
+    /// 06-T04：校验动作是否满足权限与上下文最小范围要求。
+    /// - `.selectedItems` 动作必须声明 `.readSelected` 权限且满足 `minSelection`。
+    /// - `.currentDirectory` 动作仅接收触发卡当前目录，绝不附带未授权选中项。
+    static func isActionAuthorized(_ action: FFDirectoryToolbarActionDescriptor,
+                                   plugin: FFValidatedPlugin,
+                                   selectionCount: Int) -> Bool {
+        guard action.pluginID == plugin.manifest.id else { return false }
+        guard selectionCount >= action.minSelection else { return false }
+        switch action.scope {
+        case .currentDirectory:
+            return true
+        case .selectedItems:
+            return plugin.permissions.contains(.readSelected) && selectionCount > 0
+        }
+    }
+
     // MARK: - 沙盒
 
     /// 执行判定：入口必须是插件目录内的普通文件，扩展名与运行时匹配。

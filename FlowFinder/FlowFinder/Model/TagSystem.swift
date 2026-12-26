@@ -389,6 +389,44 @@ final class TagLibraryStore {
         _ = TagStoreFile.quarantineCorruptStore(at: fileURL)
     }
 
+    /// 以 Finder 标签清单为唯一真源同步侧栏标签库（增强型标签插件未就绪时）。
+    ///
+    /// - 仅保留 Finder 侧栏可见标签，严格保持 Finder 的顺序、名称与 7 色索引；
+    /// - 按规范化名称复用既有 `id`，避免侧栏/管理页 UI 身份抖动；
+    /// - `allowEmpty == true` 时（成功解析到合法的 SyncedPreferences `FinderTags`），允许清空侧栏标签，
+    ///   防止用户在 Finder 全部隐藏后旧清单残留或被 Spotlight 回填；
+    /// - 内容无变化时不写盘也不广播。
+    func syncFromFinder(_ records: [FinderTagRecord], allowEmpty: Bool = false) {
+        let visible = records.filter(\.isVisibleInSidebar)
+        guard !visible.isEmpty || allowEmpty else { return }
+
+        lock.lock()
+        let existingByKey = Dictionary(
+            storage.map { (TagIndexStore.normalize($0.name), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var seen = Set<String>()
+        var next: [TagLibraryEntry] = []
+        for record in visible {
+            let trimmed = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = TagIndexStore.normalize(trimmed)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            let id = existingByKey[key]?.id ?? UUID().uuidString
+            next.append(TagLibraryEntry(id: id,
+                                        name: trimmed,
+                                        colorIndex: record.colorIndex,
+                                        order: next.count))
+        }
+        guard next != storage else {
+            lock.unlock()
+            return
+        }
+        storage = next
+        saveLocked()
+        lock.unlock()
+        postChange()
+    }
+
     private func postChange() {
         // UI 观察者（侧栏/管理页）必须在主线程收到；后台测试/迁移写库时不能
         // 在写线程同步回调 AppKit，否则观察者里的 main.sync 会把写线程卡死。
@@ -397,6 +435,389 @@ final class TagLibraryStore {
             post()
         } else {
             DispatchQueue.main.async(execute: post)
+        }
+    }
+}
+
+// MARK: - Finder 标签清单同步（增强型标签插件未就绪时的唯一真源）
+
+/// Finder `SyncedPreferences/com.apple.finder.plist` 里的单条标签记录。
+struct FinderTagRecord: Equatable {
+    let name: String
+    let colorIndex: TagColor
+    let isVisibleInSidebar: Bool
+}
+
+/// 读取并持续监听 macOS Finder 标签清单，使 FlowFinder 侧栏标签与 Finder 保持 1:1 同步。
+///
+/// 多源策略（按优先级，不再因单路径缺失而静默退回默认三标签）：
+/// 1. `~/Library/SyncedPreferences/com.apple.finder.plist`（`values.FinderTagDict.value.FinderTags` 或顶层 `FinderTags`）
+/// 2. `~/Library/Preferences/com.apple.finder.plist`（`FavoriteTagNames`，结合 `NSWorkspace.shared.fileLabels` 映射 7 色索引）
+/// 3. Spotlight 已使用标签补充（`mdfind 'kMDItemUserTags == *'` 抽样读取原生 `_kMDItemUserTags`，补全 Finder 中已使用但未出现在上述 plist 中的自定义标签）
+final class FinderTagSyncService {
+    static let shared = FinderTagSyncService()
+
+    private let queue = DispatchQueue(label: "com.flowfinder.findertagsync", qos: .utility)
+    private var dirSources: [DispatchSourceFileSystemObject] = []
+    private var activeObserver: NSObjectProtocol?
+    private var debounceWork: DispatchWorkItem?
+    private var isMonitoring = false
+
+    private init() {}
+
+    static var defaultPlistURL: URL {
+        URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/SyncedPreferences/com.apple.finder.plist")
+    }
+
+    static var localFinderPrefsURL: URL {
+        URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Preferences/com.apple.finder.plist")
+    }
+
+    /// Finder `SyncedPreferences` 解析结果：区分「合法（含合法空集）」「损坏/畸形」「文件缺失」。
+    enum FinderTagParseResult: Equatable {
+        case valid([FinderTagRecord])
+        case unavailable
+    }
+
+    /// 内部读取结果：用于 `syncNow` 严格区分「文件不存在」与「文件存在但损坏/无权限」，
+    /// 避免主数据源损坏时被备用 Spotlight / FavoriteTagNames 覆盖正确清单。
+    enum FinderTagSourceReadResult: Equatable {
+        case valid([FinderTagRecord])
+        case corrupt
+        case missing
+    }
+
+    static func readPrimarySource(at url: URL) -> FinderTagSourceReadResult {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return .missing
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            return .corrupt
+        }
+        switch parseFinderTagsResult(from: data) {
+        case .valid(let records): return .valid(records)
+        case .unavailable: return .corrupt
+        }
+    }
+
+    /// 解析 `SyncedPreferences/com.apple.finder.plist` 中的 `FinderTags`（保留成功/失败状态）。
+    /// 若 `FinderTags` 中存在缺失有效名称 `n` 的畸形字典，整份视为 `.unavailable` 以免误清空现有清单。
+    static func parseFinderTagsResult(from data: Data) -> FinderTagParseResult {
+        guard let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+            return .unavailable
+        }
+        let rawTags: [[String: Any]]?
+        if let values = root["values"] as? [String: Any],
+           let tagDict = values["FinderTagDict"] as? [String: Any],
+           let value = tagDict["value"] as? [String: Any],
+           let list = value["FinderTags"] as? [[String: Any]] {
+            rawTags = list
+        } else if let tagDict = root["FinderTagDict"] as? [String: Any],
+                  let value = tagDict["value"] as? [String: Any],
+                  let list = value["FinderTags"] as? [[String: Any]] {
+            rawTags = list
+        } else if let list = root["FinderTags"] as? [[String: Any]] {
+            rawTags = list
+        } else {
+            rawTags = nil
+        }
+        guard let rawTags else { return .unavailable }
+        var records: [FinderTagRecord] = []
+        records.reserveCapacity(rawTags.count)
+        for item in rawTags {
+            guard let name = item["n"] as? String else {
+                return .unavailable
+            }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                return .unavailable
+            }
+            let colorIdx = (item["l"] as? Int) ?? (item["l"] as? NSNumber)?.intValue ?? 0
+            let visible: Bool
+            if let v = item["v"] as? Bool {
+                visible = v
+            } else if let num = item["v"] as? NSNumber {
+                visible = num.boolValue
+            } else if let p = item["p"] as? Bool {
+                visible = p
+            } else if let num = item["p"] as? NSNumber {
+                visible = num.boolValue
+            } else {
+                // Finder 未在侧栏勾选的标签常省略 "v" 键，不可默认视为可见，避免多出一堆未用默认标签。
+                visible = false
+            }
+            records.append(FinderTagRecord(name: trimmed,
+                                           colorIndex: TagColor.fromFinderIndex(colorIdx),
+                                           isVisibleInSidebar: visible))
+        }
+        return .valid(records)
+    }
+
+    /// 解析 `SyncedPreferences/com.apple.finder.plist` 中的 `FinderTags`。
+    static func parseFinderTags(from data: Data) -> [FinderTagRecord] {
+        switch parseFinderTagsResult(from: data) {
+        case .valid(let records): return records
+        case .unavailable: return []
+        }
+    }
+
+    /// 解析本地 `~/Library/Preferences/com.apple.finder.plist` 中的 `FavoriteTagNames`，
+    /// 并通过 `NSWorkspace.shared.fileLabels`（索引 0...7 与 Finder 颜色索引一一对应）反推系统标签色。
+    static func parseLocalFinderFavoriteTags(from data: Data,
+                                             systemLabels: [String] = NSWorkspace.shared.fileLabels) -> [FinderTagRecord] {
+        guard let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let names = root["FavoriteTagNames"] as? [String] else {
+            return []
+        }
+        var colorByLabelKey: [String: TagColor] = [:]
+        for (idx, label) in systemLabels.enumerated() where idx > 0 {
+            let key = TagIndexStore.normalize(label)
+            if !key.isEmpty { colorByLabelKey[key] = TagColor.fromFinderIndex(idx) }
+        }
+        let builtinFallback: [(String, TagColor)] = [
+            ("红色", .red), ("red", .red),
+            ("橙色", .orange), ("orange", .orange),
+            ("黄色", .yellow), ("yellow", .yellow),
+            ("绿色", .green), ("green", .green),
+            ("蓝色", .blue), ("blue", .blue),
+            ("紫色", .purple), ("purple", .purple),
+            ("灰色", .grey), ("gray", .grey), ("grey", .grey),
+        ]
+        for (name, color) in builtinFallback {
+            let key = TagIndexStore.normalize(name)
+            if colorByLabelKey[key] == nil { colorByLabelKey[key] = color }
+        }
+
+        var seen = Set<String>()
+        return names.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = TagIndexStore.normalize(trimmed)
+            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+            let color = colorByLabelKey[key] ?? .none
+            return FinderTagRecord(name: trimmed, colorIndex: color, isVisibleInSidebar: true)
+        }
+    }
+
+    /// 通过 Spotlight 发现本机已打在文件/文件夹上的真实 Finder 标签（保留准确的颜色索引）。
+    private static func discoverSpotlightTags(limit: Int = 180) -> [FinderTagRecord] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+        process.arguments = ["kMDItemUserTags == *"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return []
+        }
+        let group = DispatchGroup()
+        group.enter()
+        var output = Data()
+        DispatchQueue.global(qos: .utility).async {
+            output = pipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        if group.wait(timeout: .now() + .seconds(3)) == .timedOut {
+            process.terminate()
+            return []
+        }
+        process.waitUntilExit()
+        guard let text = String(data: output, encoding: .utf8) else { return [] }
+        let paths = text.split(separator: "\n").prefix(limit).map(String.init)
+        let io = NativeTagIO()
+        var byKey: [String: FinderTagRecord] = [:]
+        var orderedKeys: [String] = []
+        for path in paths {
+            guard let tags = try? io.read(path: path), !tags.isEmpty else { continue }
+            for tag in tags {
+                let key = TagIndexStore.normalize(tag.name)
+                guard !key.isEmpty else { continue }
+                if let existing = byKey[key] {
+                    if existing.colorIndex == .none && tag.colorIndex != .none {
+                        byKey[key] = FinderTagRecord(name: existing.name,
+                                                     colorIndex: tag.colorIndex,
+                                                     isVisibleInSidebar: true)
+                    }
+                } else {
+                    byKey[key] = FinderTagRecord(name: tag.name,
+                                                 colorIndex: tag.colorIndex,
+                                                 isVisibleInSidebar: true)
+                    orderedKeys.append(key)
+                }
+            }
+        }
+        return orderedKeys.compactMap { byKey[$0] }
+    }
+
+    /// 快速读取 Finder 偏好 plist（毫秒级，可安全用于启动首帧同步）。
+    ///
+    /// 仅在 `SyncedPreferences/com.apple.finder.plist` 存在且包含显式可见标签时返回；
+    /// 不再硬编码回落 7 色系统标签，避免把用户在 Finder 取消勾选的默认标签塞进侧栏。
+    static func readSystemFinderTags(from url: URL = defaultPlistURL,
+                                     localPrefsURL: URL = localFinderPrefsURL) -> [FinderTagRecord] {
+        if let data = try? Data(contentsOf: url) {
+            let synced = parseFinderTags(from: data)
+            let visibleSynced = synced.filter(\.isVisibleInSidebar)
+            if !visibleSynced.isEmpty {
+                FFLog.debug("[FinderTagSync] 从 SyncedPreferences 读取 \(visibleSynced.count) 条可见标签", log: FFLog.bridge)
+                return visibleSynced
+            }
+        }
+        return []
+    }
+
+    static func mergeFinderRecords(primary: [FinderTagRecord],
+                                   isCompleteSyncedSource: Bool,
+                                   discovered: [FinderTagRecord]) -> [FinderTagRecord] {
+        guard !discovered.isEmpty else { return primary }
+        let discoveredByKey = Dictionary(
+            discovered.map { (TagIndexStore.normalize($0.name), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var result: [FinderTagRecord] = []
+        var seen = Set<String>()
+        for rec in primary {
+            let key = TagIndexStore.normalize(rec.name)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            var color = rec.colorIndex
+            if color == .none, let found = discoveredByKey[key], found.colorIndex != .none {
+                color = found.colorIndex
+            }
+            result.append(FinderTagRecord(name: rec.name,
+                                          colorIndex: color,
+                                          isVisibleInSidebar: rec.isVisibleInSidebar))
+        }
+        if !isCompleteSyncedSource {
+            for rec in discovered {
+                let key = TagIndexStore.normalize(rec.name)
+                guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                result.append(rec)
+            }
+        }
+        return result
+    }
+
+    /// 启动首帧快速同步（仅读本地 plist，不跑 Spotlight），保证侧栏第一帧即与 Finder 对齐。
+    /// - 主源 `.valid`（含合法空集）：直接同步并允许清空；
+    /// - 主源 `.corrupt`：保护现有清单，绝不回退备用数据源；
+    /// - 主源 `.missing`：才回退 Preferences/FavoriteTagNames。
+    func syncFastNow(into store: TagLibraryStore = .shared,
+                     plistURL: URL = defaultPlistURL,
+                     localPrefsURL: URL = localFinderPrefsURL) {
+        switch Self.readPrimarySource(at: plistURL) {
+        case .valid(let records):
+            store.syncFromFinder(records, allowEmpty: true)
+            return
+        case .corrupt:
+            FFLog.debug("[FinderTagSync] 主源存在但损坏/不可读，保护现有清单", log: FFLog.bridge)
+            return
+        case .missing:
+            break
+        }
+        let records = Self.readSystemFinderTags(from: plistURL, localPrefsURL: localPrefsURL)
+        guard !records.isEmpty else { return }
+        store.syncFromFinder(records)
+    }
+
+    /// 完整后台同步（优先 SyncedPreferences 合法真源；主源存在但损坏时保护现有清单；仅主源缺失时才回退 Spotlight / FavoriteTagNames）。
+    func syncNow(into store: TagLibraryStore = .shared,
+                 plistURL: URL = defaultPlistURL,
+                 localPrefsURL: URL = localFinderPrefsURL,
+                 completion: (() -> Void)? = nil) {
+        queue.async {
+            defer { completion?() }
+            switch Self.readPrimarySource(at: plistURL) {
+            case .valid(let allRecords):
+                let syncedVisible = allRecords.filter(\.isVisibleInSidebar)
+                if syncedVisible.isEmpty {
+                    store.syncFromFinder([], allowEmpty: true)
+                } else {
+                    let discovered = Self.discoverSpotlightTags()
+                    let merged = Self.mergeFinderRecords(primary: syncedVisible,
+                                                         isCompleteSyncedSource: true,
+                                                         discovered: discovered)
+                    store.syncFromFinder(merged, allowEmpty: true)
+                }
+                return
+            case .corrupt:
+                FFLog.debug("[FinderTagSync] 主源存在但损坏/不可读，保护现有清单，跳过备用回退", log: FFLog.bridge)
+                return
+            case .missing:
+                break
+            }
+            let discovered = Self.discoverSpotlightTags()
+            if !discovered.isEmpty {
+                FFLog.debug("[FinderTagSync] 从 Spotlight 发现 \(discovered.count) 条已用标签", log: FFLog.bridge)
+                store.syncFromFinder(discovered)
+                return
+            }
+            if let data = try? Data(contentsOf: localPrefsURL) {
+                let favorites = Self.parseLocalFinderFavoriteTags(from: data)
+                if !favorites.isEmpty {
+                    FFLog.debug("[FinderTagSync] 兜底读取 Preferences/FavoriteTagNames \(favorites.count) 条标签", log: FFLog.bridge)
+                    store.syncFromFinder(favorites)
+                }
+            }
+        }
+    }
+
+    /// 开始监听 Finder 偏好目录变动与应用回到前台，自动同步 Finder 新增/改名/改色/排序。
+    func startMonitoring(store: TagLibraryStore = .shared,
+                         plistURL: URL = defaultPlistURL,
+                         localPrefsURL: URL = localFinderPrefsURL) {
+        queue.async { [weak self] in
+            guard let self, !self.isMonitoring else { return }
+            self.isMonitoring = true
+
+            let watchDirs = Array(Set([
+                plistURL.deletingLastPathComponent().path,
+                localPrefsURL.deletingLastPathComponent().path
+            ]))
+            for dirPath in watchDirs {
+                let fd = Darwin.open(dirPath, O_EVTONLY)
+                guard fd >= 0 else { continue }
+                let source = DispatchSource.makeFileSystemObjectSource(
+                    fileDescriptor: fd,
+                    eventMask: [.write, .rename, .extend, .attrib],
+                    queue: self.queue
+                )
+                source.setEventHandler { [weak self] in
+                    self?.scheduleSync(into: store, plistURL: plistURL, localPrefsURL: localPrefsURL)
+                }
+                source.setCancelHandler {
+                    Darwin.close(fd)
+                }
+                self.dirSources.append(source)
+                source.resume()
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.activeObserver = NotificationCenter.default.addObserver(
+                    forName: NSApplication.didBecomeActiveNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    self?.scheduleSync(into: store, plistURL: plistURL, localPrefsURL: localPrefsURL)
+                }
+            }
+        }
+    }
+
+    private func scheduleSync(into store: TagLibraryStore,
+                              plistURL: URL,
+                              localPrefsURL: URL) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.debounceWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.syncNow(into: store, plistURL: plistURL, localPrefsURL: localPrefsURL)
+            }
+            self.debounceWork = work
+            self.queue.asyncAfter(deadline: .now() + 0.3, execute: work)
         }
     }
 }

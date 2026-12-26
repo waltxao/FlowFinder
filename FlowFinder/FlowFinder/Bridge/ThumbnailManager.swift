@@ -1,6 +1,7 @@
 import Foundation
 import QuickLookThumbnailing
 import AppKit
+import UniformTypeIdentifiers
 import os.log
 
 /// 缩略图管理器：QLThumbnailGenerator 异步生成 + NSCache LRU + 磁盘缓存
@@ -57,10 +58,10 @@ public final class ThumbnailManager {
     private let maxDiskCacheBytes: Int64 = 100 * 1024 * 1024  // 100 MB
 
     /// 活跃请求（用于取消）。请求完成后必须移除，否则会泄漏 QLThumbnailGenerator.Request 对象。
-    private var activeRequests: [String: QLThumbnailGenerator.Request] = [:]
+    private var activeRequests: [Int: QLThumbnailGenerator.Request] = [:]
     /// K02②：每个在飞请求的票根。cancelGeneration 把票根作废后，迟到的回调
     /// 发现票根失配就直接丢弃 —— 快速滑动胶片条时旧图不会盖住新图，也不写缓存。
-    private var requestTokens: [String: Int] = [:]
+    private var requestTokens: [Int: String] = [:]
     private var nextRequestToken: Int = 0
     private let lock = NSLock()
 
@@ -92,7 +93,18 @@ public final class ThumbnailManager {
         size: CGSize = CGSize(width: 64, height: 64),
         completion: @escaping (NSImage?) -> Void
     ) {
-        let cacheKey = cacheKey(for: path, size: size)
+        generate(path: path, size: size, stack: false, completion: completion)
+    }
+
+    /// Stack previews have their own lifetime, independent of filmstrip cancellation.
+    func generateStackThumbnail(path: String, size: CGSize, completion: @escaping (NSImage?) -> Void) {
+        generate(path: path, size: size, stack: true, completion: completion)
+    }
+
+    private func generate(path: String, size: CGSize, stack: Bool, completion: @escaping (NSImage?) -> Void) {
+        let content = stack && Self.prefersContent(path)
+        let owner = stack ? "stack\0" + path : path
+        let cacheKey = cacheKey(for: path, size: size, content: content)
 
         // 1. 查内存缓存（命中才同步返回，避免主线程 I/O）
         if let cached = memoryCache.object(forKey: cacheKey) {
@@ -105,7 +117,7 @@ public final class ThumbnailManager {
         lock.lock()
         nextRequestToken += 1
         let token = nextRequestToken
-        requestTokens[path] = token
+        requestTokens[token] = owner
         lock.unlock()
 
         // 2. 磁盘缓存 / 3. 生成 全部放到后台队列，主线程回调
@@ -114,11 +126,14 @@ public final class ThumbnailManager {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            guard self.isCurrentToken(token, for: path) else { return }
+            guard self.isCurrentToken(token, for: owner) else { return }
 
             // 2. 查磁盘缓存（后台线程）
             if let diskImage = self.loadFromDiskCache(cacheKey: cacheKey as String) {
-                guard self.isCurrentToken(token, for: path) else { return }
+                self.lock.lock()
+                let valid = self.requestTokens.removeValue(forKey: token) == owner
+                self.lock.unlock()
+                guard valid else { return }
                 self.storeInMemoryCache(diskImage, forKey: cacheKey)
                 DispatchQueue.main.async { completion(diskImage) }
                 return
@@ -129,8 +144,8 @@ public final class ThumbnailManager {
 
             // 3. 异步生成（QLThumbnailGenerator 本身异步，但请求构建移到后台）
             let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-            // Plan 10B-Fix · T5：请求构造收口到 `makeRequest`（iconMode = true 的唯一出口）。
-            let request = Self.makeRequest(path: path, size: size, scale: scale)
+            // Plan 10B-Fix · T5：请求构造收口到 `makeRequest`（按用途决定 iconMode）。
+            let request = Self.makeRequest(path: path, size: size, scale: scale, content: content)
 
             let reqRef = request
 
@@ -143,9 +158,9 @@ public final class ThumbnailManager {
             // 留在表里，hasActiveGeneration 恒为 true（真机上表现为关窗/换图后仍有
             // 在飞 QL 请求，单跑不复现、全量跑必现）。票根失配就既不登记也不发请求。
             self.lock.lock()
-            let stillCurrentAtRegistration = (self.requestTokens[path] == token)
+            let stillCurrentAtRegistration = (self.requestTokens[token] == owner)
             if stillCurrentAtRegistration {
-                self.activeRequests[path] = reqRef
+                self.activeRequests[token] = reqRef
             }
             self.lock.unlock()
             guard stillCurrentAtRegistration else { return }
@@ -154,9 +169,9 @@ public final class ThumbnailManager {
                 guard let self = self else { return }
                 // 请求完成（无论成功/失败）都必须从 activeRequests 移除，避免泄漏 Request 对象。
                 self.lock.lock()
-                self.activeRequests.removeValue(forKey: path)
-                let stillCurrent = (self.requestTokens[path] == token)
-                if stillCurrent { self.requestTokens.removeValue(forKey: path) }
+                self.activeRequests.removeValue(forKey: token)
+                let stillCurrent = (self.requestTokens[token] == owner)
+                if stillCurrent { self.requestTokens.removeValue(forKey: token) }
                 self.lock.unlock()
 
                 // K02②：票根已作废（用户滑走了 / 换了图）→ 丢弃结果，不写缓存也不回调。
@@ -285,13 +300,16 @@ public final class ThumbnailManager {
     /// - Parameter path: 文件路径
     public func cancelGeneration(for path: String) {
         lock.lock()
-        requestTokens.removeValue(forKey: path)
-        let request = activeRequests.removeValue(forKey: path)
+        let tokens = requestTokens.compactMap { $0.value == path ? $0.key : nil }
+        let requests = tokens.compactMap { token -> QLThumbnailGenerator.Request? in
+            requestTokens.removeValue(forKey: token)
+            return activeRequests.removeValue(forKey: token)
+        }
         statsLock.lock()
         cancelledRequestCount += 1
         statsLock.unlock()
         lock.unlock()
-        if let request = request {
+        for request in requests {
             generator.cancel(request)
         }
     }
@@ -305,7 +323,7 @@ public final class ThumbnailManager {
     public func hasActiveGeneration(for path: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return activeRequests[path] != nil || requestTokens[path] != nil
+        return requestTokens.values.contains(path)
     }
 
     // MARK: - K02② 内存红线诊断（测试用只读快照）
@@ -356,11 +374,11 @@ public final class ThumbnailManager {
 
     // MARK: - Private
 
-    /// K02②：票根是否仍然有效（未取消、未被同路径的新请求顶替）。
+    /// K02②：票根是否仍然有效（未取消，同路径请求互不顶替）。
     private func isCurrentToken(_ token: Int, for path: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return requestTokens[path] == token
+        return requestTokens[token] == path
     }
 
     /// K02②：按像素字节数（RGBA8）计价写入内存缓存，受 totalCostLimit 约束。
@@ -434,7 +452,12 @@ public final class ThumbnailManager {
     nonisolated static var usesFinderIconMode: Bool { true }
 
     /// 构造请求（**唯一出口**）：生产路径与测试判据共用，避免两处各写一份 iconMode。
-    static func makeRequest(path: String, size: CGSize, scale: CGFloat) -> QLThumbnailGenerator.Request {
+    static func prefersContent(_ path: String) -> Bool {
+        guard let type = UTType(filenameExtension: (path as NSString).pathExtension) else { return false }
+        return (type.conforms(to: .image) && !type.conforms(to: .icns)) || type.conforms(to: .movie)
+    }
+
+    static func makeRequest(path: String, size: CGSize, scale: CGFloat, content: Bool = false) -> QLThumbnailGenerator.Request {
         let request = QLThumbnailGenerator.Request(
             fileAt: URL(fileURLWithPath: path),
             size: size,
@@ -443,11 +466,12 @@ public final class ThumbnailManager {
         )
         // Plan 10B-Fix · T5：Finder 1:1 缩略图。iconMode 让 QL 走「文档图标」渲染 ——
         // 白底 PNG 自动垫浅灰卡纸 + 折角外框 + 轻投影，纯文本 .txt 不再在深色下变成白砖。
-        request.iconMode = usesFinderIconMode
+        request.iconMode = !content && usesFinderIconMode
         return request
     }
 
-    private func cacheKey(for path: String, size: CGSize) -> NSString {
+    private func cacheKey(for path: String, size: CGSize, content: Bool = false) -> NSString {
+        if content { return "v3_content_\(path)_\(Int(size.width))x\(Int(size.height))" as NSString }
         return "v2_icon_\(path)_\(Int(size.width))x\(Int(size.height))" as NSString
     }
 
@@ -544,5 +568,14 @@ private extension String {
             hash = hash &* 33 &+ UInt64(char)
         }
         return hash
+    }
+}
+
+enum FFThumbnailGeometry {
+    static func fit(_ source: CGSize, in bounds: CGRect) -> CGRect {
+        guard source.width > 0, source.height > 0, !bounds.isEmpty else { return .zero }
+        let scale = min(bounds.width / source.width, bounds.height / source.height)
+        let w = source.width * scale, h = source.height * scale
+        return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
     }
 }

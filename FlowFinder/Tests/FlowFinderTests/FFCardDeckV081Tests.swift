@@ -391,7 +391,6 @@ final class FFCardDeckV081Tests: XCTestCase {
         let id = try XCTUnwrap(controller.cardDeck.focusedCardIDForQA)
         XCTAssertNotEqual(id, oldID)
         let cache = FFCardSnapshotCache.shared
-        print("OVDBG", id, controller.cardDeck.visibleCardViews.map { ($0.cardIDForTesting, $0.bounds, $0.window != nil) }, controller.cardDeck.visibleTrackIndices)
         let image = try XCTUnwrap(cache.image(for: id))
         controller.refreshCardOverviewIfVisible()
         XCTAssertTrue(cache.image(for: id) === image)
@@ -399,6 +398,33 @@ final class FFCardDeckV081Tests: XCTestCase {
         controller.focusCard(oldID)
         XCTAssertNotNil(cache.image(for: oldID))
         XCTAssertTrue(controller.cardOverview === overlay)
+    }
+
+    func testOverviewSavedGroupRefresh() throws {
+        let controller = makeController()
+        defer { controller.close() }
+        // 替换前必须能完整恢复原工作区，不依赖测试宿主的目录与历史。
+        for slot in 0..<4 {
+            guard let store = controller.tabsStore(slot: slot) else { continue }
+            if controller.activeSlots.contains(slot) {
+                var tab = PaneTabSession(state: PaneState())
+                tab.content = .newCard
+                store.replaceAll([tab], activeAt: 0)
+            } else {
+                store.resetToPlaceholder(controller.placeholderSession())
+            }
+        }
+        controller.relayoutCardDeck()
+        controller.showCardOverview()
+        let overlay = try XCTUnwrap(controller.cardOverview)
+        let count = overlay.tileCount
+        let group = FFSavedCardSet(name: "追加", cards: [.init(kind: "newCard")], lockedCount: 0)
+        let id = try XCTUnwrap(controller.openWorkspace(group, destination: .append))
+        XCTAssertEqual(overlay.tileCount, count + 1)
+        controller.focusCard(id)
+        XCTAssertNotNil(FFCardSnapshotCache.shared.image(for: id))
+        XCTAssertNotNil(controller.openWorkspace(group))
+        XCTAssertNil(controller.cardOverview)
     }
 
     func testOverviewToggleAddsAndRemovesOverlay() {

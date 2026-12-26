@@ -493,7 +493,7 @@ struct FFNewCardStartSwiftUIView: View {
         var items: [ToolEntry] = [
             ToolEntry(id: "search", title: "打开搜索卡片", symbol: "magnifyingglass") { onOpenSearch("") },
             // Plan 10C-R3 · A4：插件中心统一叠层图标。
-            ToolEntry(id: "pluginCenter", title: "插件中心", symbol: "square.3.layers.3d") { onOpenTool(.pluginCenter) },
+            ToolEntry(id: "pluginCenter", title: "插件中心", symbol: "puzzlepiece.extension") { onOpenTool(.pluginCenter) },
             ToolEntry(id: "settings", title: "设置", symbol: "gearshape") { onOpenTool(.settings) }
         ]
         if isBuiltinPluginEnabled("builtin.dedup") {

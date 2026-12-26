@@ -74,27 +74,24 @@ enum FFCardOptics {
         return colors.map { $0.withAlphaComponent(1) }
     }
 
-    /// R01（2026-12-03，Plan 05）· 方向 A「清透微磨砂」纸面叠层。
-    ///
-    /// 变化的只有 alpha：卡壳底部现在垫着一层 `NSVisualEffectView`（微冷磨砂），
-    /// 纸面必须让出通透度，磨砂才透得上来；颜色仍是同一组冷调，避免整卡发灰。
-    /// 焦点卡：深 #202736 0.80 → #191E2A 0.74 / 浅 #FFFFFF 0.86 → #F7FAFE 0.80；
-    /// 非焦点卡：深 0.68 / 浅 0.74。`reduceTransparency` 时 `sheenColors` 统一压回 1.0。
+    /// 06-1 / 项目规则铁律：B 厚卡纸 + 低反光。
+    /// 浅色暖白 `#FCFCFB`、深色 `#2C3038`，单层厚卡纸实体感，避免冷白半透明玻璃混用。
+    /// `reduceTransparency` 时 `sheenColors` 统一压回 1.0。
     private static func baseSheenColors(_ t: Traits) -> [NSColor] {
         if t.isFocused {
             if t.isDark {
-                return [NSColor(hex: "#202736")?.withAlphaComponent(0.80) ?? .black,
-                        NSColor(hex: "#171D27")?.withAlphaComponent(0.74) ?? .black]
+                return [NSColor(hex: "#2C3038")?.withAlphaComponent(0.96) ?? .black,
+                        NSColor(hex: "#262A31")?.withAlphaComponent(0.95) ?? .black]
             }
-            return [NSColor(hex: "#FFFFFF")?.withAlphaComponent(0.86) ?? .white,
-                    NSColor(hex: "#F3F6FA")?.withAlphaComponent(0.80) ?? .white]
+            return [NSColor(hex: "#FCFCFB")?.withAlphaComponent(0.98) ?? .white,
+                    NSColor(hex: "#F8F8F6")?.withAlphaComponent(0.96) ?? .white]
         }
         if t.isDark {
-            return [NSColor(hex: "#171C26")?.withAlphaComponent(0.68) ?? .black,
-                    NSColor(hex: "#131720")?.withAlphaComponent(0.68) ?? .black]
+            return [NSColor(hex: "#252930")?.withAlphaComponent(0.92) ?? .black,
+                    NSColor(hex: "#20242B")?.withAlphaComponent(0.90) ?? .black]
         }
-        return [NSColor(hex: "#F7F9FC")?.withAlphaComponent(0.74) ?? .white,
-                NSColor(hex: "#F2F5FA")?.withAlphaComponent(0.74) ?? .white]
+        return [NSColor(hex: "#F5F5F3")?.withAlphaComponent(0.94) ?? .white,
+                NSColor(hex: "#F0F0ED")?.withAlphaComponent(0.92) ?? .white]
     }
 
     /// 卡头底色：取梯度顶端的不透明版本，保证 H07 残留②的「挡下层洗染」仍然成立。
@@ -127,9 +124,9 @@ enum FFCardOptics {
                     (0.16, NSColor.white.withAlphaComponent(mid)),
                     (0.35, NSColor.white.withAlphaComponent(0))]
         }
-        // 浅色：仅顶部极柔微光，0.35 之后全透明（左右竖边与底边 alpha 恒为 0）。
-        let strong: CGFloat = t.isFocused ? 0.28 : 0.20
-        let mid: CGFloat = t.isFocused ? 0.06 : 0.05
+        // 浅色：低反光厚卡纸顶缘柔光，0.35 之后全透明（左右竖边与底边 alpha 恒为 0）。
+        let strong: CGFloat = t.isFocused ? 0.22 : 0.14
+        let mid: CGFloat = t.isFocused ? 0.05 : 0.03
         return [(0.0, NSColor.white.withAlphaComponent(strong)),
                 (0.16, NSColor.white.withAlphaComponent(mid)),
                 (0.35, NSColor.white.withAlphaComponent(0))]
@@ -214,9 +211,9 @@ enum FFCardOptics {
         var contactAlpha: (light: Float, dark: Float) {
             switch self {
             case .canvas: return (0, 0)
-            case .panel: return (0.035, 0.22)
-            case .focused: return (0.095, 0.42)
-            case .floating: return (0.10, 0.46)
+            case .panel: return (0.045, 0.26)
+            case .focused: return (0.11, 0.46)
+            case .floating: return (0.11, 0.48)
             }
         }
 

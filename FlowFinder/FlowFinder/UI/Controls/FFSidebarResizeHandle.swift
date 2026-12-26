@@ -174,9 +174,10 @@ class FFResizeHandle: NSView, FFRegionAware {
     override func mouseDragged(with event: NSEvent) {
         guard dragging else { return }
         let delta = event.locationInWindow.x - dragOriginX
-        guard abs(delta) > 0.5 else { return }
-        dragOriginX = event.locationInWindow.x
-        onDrag?(delta)
+        let stepped = delta.rounded(.towardZero)
+        guard abs(stepped) >= 1 else { return }
+        dragOriginX += stepped
+        onDrag?(stepped)
     }
 
     override func mouseUp(with event: NSEvent) {

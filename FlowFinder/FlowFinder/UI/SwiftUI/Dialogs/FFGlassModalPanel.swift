@@ -25,14 +25,18 @@ final class FFGlassModalPanel: NSPanel {
     /// 现在直接把按钮下标写进 `rawValue`，调用方按 `rawValue` 判断，1 钮 / 2 钮 / 3 钮一律正确。
     private(set) var selectedButtonIndex: Int?
 
+    /// 阴影安全边（与 `FFGlassPopoverPanel` 对齐，确保 `.ffElevationShadow(.floating)` 无硬边裁切）。
+    static let shadowInset: CGFloat = 30
+
     init(model: FFGlassDialogModel) {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: model.width, height: 160),
+        let inset = Self.shadowInset
+        super.init(contentRect: NSRect(x: 0, y: 0, width: model.width + inset * 2, height: 160 + inset * 2),
                    styleMask: [.borderless, .fullSizeContentView],
                    backing: .buffered,
                    defer: false)
         isOpaque = false
-        backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.001)
-        hasShadow = true
+        backgroundColor = .clear
+        hasShadow = false   // 阴影由 FFGlassDialog 侧 `.ffElevationShadow` 绘制，避免矩形窗影硬边
         level = .modalPanel
         isMovableByWindowBackground = true
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
@@ -46,13 +50,13 @@ final class FFGlassModalPanel: NSPanel {
         }
         let host = NSHostingView(rootView: AnyView(view))
         host.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: model.width, height: 160))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: model.width + inset * 2, height: 160 + inset * 2))
         container.addSubview(host)
         NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            host.topAnchor.constraint(equalTo: container.topAnchor),
-            host.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            host.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: inset),
+            host.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -inset),
+            host.topAnchor.constraint(equalTo: container.topAnchor, constant: inset),
+            host.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -inset),
         ])
         contentView = container
         hosting = host
@@ -61,7 +65,7 @@ final class FFGlassModalPanel: NSPanel {
         // 用 `fittingSize` 让 SwiftUI 自己算需要多高，再夹一个下限（160）防极端内容塌成一条。
         let fit = host.fittingSize
         let height = max(160, ceil(fit.height))
-        setContentSize(NSSize(width: model.width, height: height))
+        setContentSize(NSSize(width: model.width + inset * 2, height: height + inset * 2))
         center()
     }
 

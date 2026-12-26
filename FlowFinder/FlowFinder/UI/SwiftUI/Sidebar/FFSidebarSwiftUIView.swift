@@ -61,19 +61,20 @@ struct FFSidebarSwiftUIView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            cardBackground
-            contentLayer
-            dropStackLayer
+        GeometryReader { geo in
+            let liveWidth = max(1, geo.size.width)
+            let liveHeight = geo.size.height > 1 ? geo.size.height : hostHeight
+            ZStack(alignment: .topLeading) {
+                cardBackground
+                contentLayer(liveWidth: liveWidth, liveHeight: liveHeight)
+                dropStackLayer(liveWidth: liveWidth, liveHeight: liveHeight)
+            }
+            .frame(width: liveWidth, height: liveHeight, alignment: .topLeading)
         }
-        // Plan 10C-R2 · T1.1：`outerInset == 0` 后 `cardFrame` 铺满整列，
-        // 本式仍保持「宿主宽 = cardFrame.maxX + outerInset」的原语义
-        // （= size.width），这样以后若再把 outerInset 调回非零也不会突然裁掉卡片。
-        // **W9B-4.3**：启动即从 `Defaults` 同步折叠/隐藏态（与宿主读同一份持久化键）。
+        // 始终顶左贴齐 NSHostingView 全尺寸，宽度由 GeometryReader 同步驱动，
+        // 彻底消除拖动调宽时 1 帧异步重算间隙导致的行/图标水平抖动。
         .onAppear { syncSectionsFromDefaults() }
-        .frame(width: layout.cardFrame.maxX + FFSidebarMetrics.outerInset,
-               height: hostHeight,
-               alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - 访达通栏侧边栏背景
@@ -83,49 +84,50 @@ struct FFSidebarSwiftUIView: View {
     /// 这里不再叠画 14pt 圆角悬浮卡片与外投影，消除「原版悬浮卡片」观感。
     private var cardBackground: some View {
         Color.clear
-            .frame(width: layout.cardFrame.width, height: layout.cardFrame.height)
-            .position(point(layout.cardFrame))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - 内容区（分区标题 + 行），裁剪到可滚动视口
 
-    private var contentLayer: some View {
-        ZStack(alignment: .topLeading) {
+    private func contentLayer(liveWidth: CGFloat, liveHeight: CGFloat) -> some View {
+        let liveInnerX = FFSidebarMetrics.outerInset + FFSidebarMetrics.contentInset
+        let liveInnerW = max(0, liveWidth - liveInnerX * 2)
+        return ZStack(alignment: .topLeading) {
             ForEach(Array(layout.sectionHeaderFrames.enumerated()), id: \.offset) { index, rect in
                 sectionHeader(title: headerTitle(index))
-                    .frame(width: rect.width, height: rect.height, alignment: .leading)
-                    .position(point(rect))
+                    .frame(width: liveInnerW, height: rect.height, alignment: .leading)
+                    .offset(x: liveInnerX, y: (liveHeight - rect.maxY).rounded())
             }
 
             ForEach(Array(model.favorites.enumerated()), id: \.element.id) { index, row in
                 if let rect = rect(layout.favoriteFrames, index) {
                     favoriteRow(row)
-                        .frame(width: rect.width, height: rect.height, alignment: .leading)
-                        .position(point(rect))
+                        .frame(width: liveInnerW, height: rect.height, alignment: .leading)
+                        .offset(x: liveInnerX, y: (liveHeight - rect.maxY).rounded())
                 }
             }
 
             ForEach(Array(model.places.enumerated()), id: \.element.id) { index, row in
                 if let rect = rect(layout.placeFrames, index) {
                     placeRow(row)
-                        .frame(width: rect.width, height: rect.height, alignment: .leading)
-                        .position(point(rect))
+                        .frame(width: liveInnerW, height: rect.height, alignment: .leading)
+                        .offset(x: liveInnerX, y: (liveHeight - rect.maxY).rounded())
                 }
             }
 
             ForEach(Array(model.tags.enumerated()), id: \.element.id) { index, row in
                 if let rect = rect(layout.tagFrames, index) {
                     tagRow(row)
-                        .frame(width: rect.width, height: rect.height, alignment: .leading)
-                        .position(point(rect))
+                        .frame(width: liveInnerW, height: rect.height, alignment: .leading)
+                        .offset(x: liveInnerX, y: (liveHeight - rect.maxY).rounded())
                 }
             }
 
             ForEach(Array(model.smartFolders.enumerated()), id: \.element.id) { index, row in
                 if let rect = rect(layout.smartFolderFrames, index) {
                     smartFolderRow(row)
-                        .frame(width: rect.width, height: rect.height, alignment: .leading)
-                        .position(point(rect))
+                        .frame(width: liveInnerW, height: rect.height, alignment: .leading)
+                        .offset(x: liveInnerX, y: (liveHeight - rect.maxY).rounded())
                 }
             }
 
@@ -133,173 +135,386 @@ struct FFSidebarSwiftUIView: View {
             if let line = favoriteInsertionLine() {
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
                     .fill(Color(nsColor: accentStore.color))
-                    .frame(width: line.width, height: 2)
-                    .position(x: line.midX, y: hostHeight - line.midY)
+                    .frame(width: max(0, liveInnerW - 8), height: 2)
+                    .offset(x: liveInnerX + 4, y: (liveHeight - line.maxY).rounded())
                     .allowsHitTesting(false)
             }
         }
+        .frame(width: liveWidth, height: liveHeight, alignment: .topLeading)
+        .transaction { $0.animation = nil }
+        .opacity(model.isWindowActive ? 1.0 : 0.78)
         .mask(
-            Rectangle()
-                .frame(width: layout.contentViewport.width, height: layout.contentViewport.height)
-                .position(point(layout.contentViewport))
+            ZStack(alignment: .topLeading) {
+                Rectangle()
+                    .frame(width: liveInnerW, height: layout.contentViewport.height)
+                    .offset(x: liveInnerX, y: (liveHeight - layout.contentViewport.maxY).rounded())
+            }
+            .frame(width: liveWidth, height: liveHeight, alignment: .topLeading)
         )
     }
 
-    // MARK: - 暂存篮（底部通栏分隔条，对齐交互稿 v2 `.sb-dropstack`）
+    // MARK: - 暂存篮（轻拟物跨沿探出口袋 + macOS 桌面式堆叠缩略图）
 
-    /// H05：`Drop Stack` 中文化为「暂存篮」；空篮收成 38pt 紧凑单行，只在拖拽悬停或含项时展开。
+    /// 篮子前沿弧形取物唇边（经典桌面文件篮前挡板 + 中央缓弧取物凹口）。
+    private struct FFDropBasketFrontLipShape: Shape {
+        var scoopWidth: CGFloat
+        var scoopDepth: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            let midX = rect.midX
+            let halfScoop = min(scoopWidth * 0.5, rect.width * 0.28)
+            let depth = min(scoopDepth, rect.height * 0.55)
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: midX - halfScoop, y: rect.minY))
+            path.addCurve(
+                to: CGPoint(x: midX, y: rect.minY + depth),
+                control1: CGPoint(x: midX - halfScoop * 0.45, y: rect.minY),
+                control2: CGPoint(x: midX - halfScoop * 0.35, y: rect.minY + depth)
+            )
+            path.addCurve(
+                to: CGPoint(x: midX + halfScoop, y: rect.minY),
+                control1: CGPoint(x: midX + halfScoop * 0.35, y: rect.minY + depth),
+                control2: CGPoint(x: midX + halfScoop * 0.45, y: rect.minY)
+            )
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.closeSubpath()
+            return path
+        }
+    }
+
+    /// 仅绘制前挡板顶缘曲线（高光边 / 投影线专用，不闭合底边）。
+    private struct FFDropBasketLipTopEdgeShape: Shape {
+        var scoopWidth: CGFloat
+        var scoopDepth: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            let midX = rect.midX
+            let halfScoop = min(scoopWidth * 0.5, rect.width * 0.28)
+            let depth = min(scoopDepth, rect.height * 0.55)
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: midX - halfScoop, y: rect.minY))
+            path.addCurve(
+                to: CGPoint(x: midX, y: rect.minY + depth),
+                control1: CGPoint(x: midX - halfScoop * 0.45, y: rect.minY),
+                control2: CGPoint(x: midX - halfScoop * 0.35, y: rect.minY + depth)
+            )
+            path.addCurve(
+                to: CGPoint(x: midX + halfScoop, y: rect.minY),
+                control1: CGPoint(x: midX + halfScoop * 0.35, y: rect.minY + depth),
+                control2: CGPoint(x: midX + halfScoop * 0.45, y: rect.minY)
+            )
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            return path
+        }
+    }
+
+    /// 轻拟物桌面文件袋：展开态下三层立体纵深 ——
+    /// 1) 背板与内凹篮腔整体下沉；
+    /// 2) 缩略图向上跨越口袋上沿探出约 16pt，下半截插进前挡板后方；
+    /// 3) 弧形取物前挡板自然托住底部，并直接承载文件名与箭头（移除右上角冗余角标）。
     @ViewBuilder
-    private var dropStackLayer: some View {
+    private func dropStackLayer(liveWidth: CGFloat, liveHeight: CGFloat) -> some View {
         let rect = layout.dropStackFrame
         if !rect.isEmpty && !model.showsToolPage {
             let isDark = colorScheme == .dark
             let compact = rect.height <= FFSidebarMetrics.dropStackCompactHeight + 0.5
             let isHovered = model.hoveredRowID == FFSidebarHostingView.dropStackIdentity
             let isDropTarget = model.dropTargetRowID == FFSidebarHostingView.dropStackIdentity
-            let dividerColor = isDark
-                ? Color.white.opacity(0.08)
-                : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.08)
-            let hoverFill = isDark
-                ? Color.white.opacity(0.06)
-                : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.045)
-            let fullWidth = max(rect.width, layout.cardFrame.width)
-            Group {
+            let cardWidth = max(60, liveWidth - 18)
+            let totalHeight = max(54, compact ? rect.height - 6 : rect.height)
+            let protrusion: CGFloat = compact ? 0 : 20
+            let shellHeight = max(54, totalHeight - protrusion)
+            let accentColor = Color(nsColor: accentStore.color)
+            let active = model.isWindowActive
+
+            let shellGradient = LinearGradient(
+                colors: isDark
+                    ? [Color(red: 52.0 / 255.0, green: 56.0 / 255.0, blue: 64.0 / 255.0),
+                       Color(red: 36.0 / 255.0, green: 39.0 / 255.0, blue: 46.0 / 255.0)]
+                    : [Color(red: 252.0 / 255.0, green: 253.0 / 255.0, blue: 255.0 / 255.0),
+                       Color(red: 237.0 / 255.0, green: 240.0 / 255.0, blue: 246.0 / 255.0)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            let wellGradient = LinearGradient(
+                colors: isDark
+                    ? [Color.black.opacity(0.42), Color.black.opacity(0.18)]
+                    : [Color(red: 204.0 / 255.0, green: 212.0 / 255.0, blue: 226.0 / 255.0).opacity(0.76),
+                       Color(red: 228.0 / 255.0, green: 233.0 / 255.0, blue: 242.0 / 255.0).opacity(0.52)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            let lipGradient = LinearGradient(
+                colors: isDark
+                    ? [Color(red: 66.0 / 255.0, green: 70.0 / 255.0, blue: 80.0 / 255.0).opacity(0.97),
+                       Color(red: 40.0 / 255.0, green: 44.0 / 255.0, blue: 52.0 / 255.0).opacity(0.99)]
+                    : [Color.white.opacity(0.98),
+                       Color(red: 235.0 / 255.0, green: 239.0 / 255.0, blue: 246.0 / 255.0).opacity(0.99)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            let outerBevel = LinearGradient(
+                colors: isDark
+                    ? [Color.white.opacity(0.18), Color.black.opacity(0.45)]
+                    : [Color.white.opacity(0.96), Color.black.opacity(0.11)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            ZStack(alignment: .bottom) {
+                // 1. 口袋背板 + 内凹篮腔（下沉到底部，顶部留出探出空间）
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(shellGradient)
+
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(wellGradient)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: isDark
+                                            ? [Color.black.opacity(0.55), Color.white.opacity(0.08)]
+                                            : [Color.black.opacity(0.13), Color.white.opacity(0.85)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.75
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(accentColor.opacity(isDropTarget ? (isDark ? 0.18 : 0.11) : 0))
+                        )
+                        .padding(.horizontal, 5)
+                        .padding(.top, 5)
+                        .padding(.bottom, 6)
+                }
+                .frame(width: cardWidth, height: shellHeight)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            isDropTarget
+                                ? AnyShapeStyle(accentColor.opacity(0.88))
+                                : AnyShapeStyle(outerBevel),
+                            lineWidth: isDropTarget ? 1.5 : 0.75
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.36 : (isHovered ? 0.11 : 0.075)),
+                    radius: isHovered ? 6 : 4,
+                    x: 0,
+                    y: isHovered ? 2.5 : 1.5
+                )
+                .shadow(
+                    color: isDropTarget ? accentColor.opacity(0.22) : Color.clear,
+                    radius: 8,
+                    x: 0,
+                    y: 2
+                )
+
+                // 2. 篮内内容（空态提示 或 跨沿探出的大号堆叠缩略图）
                 if compact {
-                    compactDropStackRow
+                    compactDropStackRow(isDropTarget: isDropTarget)
+                        .padding(.horizontal, 11)
+                        .padding(.top, 5)
+                        .padding(.bottom, 12)
+                        .frame(width: cardWidth, height: shellHeight, alignment: .center)
                 } else {
-                    expandedDropStack
+                    // 缩略图顶部跨越口袋上沿自由探出，左右限制在篮宽内，底部自然插进前挡板后方
+                    fanStackView(cardWidth: cardWidth)
+                        .saturation(active ? 1.0 : 0.25)
+                        .frame(width: max(48, cardWidth - 10), height: totalHeight - 8, alignment: .top)
+                        .clipped()
+                        .padding(.bottom, 8)
                 }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, compact ? 0 : 8)
-            .frame(width: fullWidth, height: rect.height, alignment: compact ? .leading : .topLeading)
-            .background(
-                Rectangle()
-                    .fill(isHovered ? hoverFill : (compact ? Color.clear : hoverFill.opacity(0.65)))
-            )
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(dividerColor)
-                    .frame(height: FFGlassMetrics.hairlineWidth)
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        isDropTarget ? Color(nsColor: accentStore.color).opacity(0.85) : Color.clear,
-                        lineWidth: 1.5
+
+                // 3. 弧形取物前挡板（展开态压住缩略图下半截，并直接承载文件名与箭头）
+                let lipHeight: CGFloat = compact ? 15 : 38
+                let scoopWidth = min(48, cardWidth * 0.28)
+                let scoopDepth: CGFloat = compact ? 5.5 : 8.0
+
+                ZStack(alignment: .bottom) {
+                    FFDropBasketFrontLipShape(scoopWidth: scoopWidth, scoopDepth: scoopDepth)
+                        .fill(lipGradient)
+                        .shadow(color: Color.black.opacity(isDark ? 0.42 : 0.12), radius: 3, x: 0, y: -1.5)
+
+                    FFDropBasketLipTopEdgeShape(scoopWidth: scoopWidth, scoopDepth: scoopDepth)
+                        .stroke(
+                            isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.96),
+                            lineWidth: 1.0
+                        )
+
+                    if !compact {
+                        expandedDropStackLabelRow(active: active)
+                            .padding(.horizontal, 11)
+                            .padding(.top, scoopDepth + 1)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    }
+                }
+                .frame(width: cardWidth, height: lipHeight)
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 14,
+                        bottomTrailingRadius: 14,
+                        topTrailingRadius: 0,
+                        style: .continuous
                     )
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
+                )
+                .overlay(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 14,
+                        bottomTrailingRadius: 14,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                    .strokeBorder(
+                        isDropTarget
+                            ? AnyShapeStyle(accentColor.opacity(0.88))
+                            : AnyShapeStyle(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)),
+                        lineWidth: isDropTarget ? 1.5 : 0.65
+                    )
+                )
+                .allowsHitTesting(false)
+            }
+            .frame(width: cardWidth, height: totalHeight, alignment: .bottom)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if !compact { model.onOpenDropStackPopover?() }
+            }
+            .help(compact ? "拖入文件暂存" : "点击展开暂存篮")
+            .accessibilityIdentifier(compact ? "sidebar.dropStack.compact" : "sidebar.dropStack.expanded")
+            .opacity(active ? 1.0 : 0.84)
+            .transaction { $0.animation = nil }
+            .offset(
+                x: ((liveWidth - cardWidth) * 0.5).rounded(),
+                y: (liveHeight - rect.maxY + (rect.height - totalHeight) * 0.5).rounded()
             )
-            .animation(.easeInOut(duration: 0.16), value: rect.height)
-            .position(CGPoint(x: layout.cardFrame.midX, y: hostHeight - rect.midY))
         }
     }
 
-    /// 空篮紧凑态：对齐 v2 底部暂存栏（图标 + 暂存篮 + 右侧柔角药丸提示）。
-    private var compactDropStackRow: some View {
+    /// 空篮态：凹槽内的柔和虚线导引 + 标题与提示文案，明确传达「可放入文件的桌面收纳篮」。
+    private func compactDropStackRow(isDropTarget: Bool) -> some View {
         let isDark = colorScheme == .dark
-        let badgeBg = isDark
-            ? Color.white.opacity(0.12)
-            : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.075)
-        return HStack(spacing: 8) {
-            Image(systemName: "tray.and.arrow.down")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-            Text("暂存篮")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Text("拖入暂存")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Capsule(style: .continuous).fill(badgeBg))
-        }
-        .frame(height: FFSidebarMetrics.dropStackCompactHeight - 8)
-    }
-
-    /// 展开态（88pt）：**三层微旋转扇形缩略图叠卡** + 主文案 + 数量角标 + 展开入口。
-    ///
-    /// **W7-7**：旧实现是「标题 + 最多三行文件名」的纯文字列表 ——
-    /// 在 88pt 里读起来像一个小型日志框，完全没有「我暂存了几个东西」的视觉直觉。
-    /// 现在左侧是真实缩略图叠卡（−5° / 0° / +5°），右侧是「首项名 等 N 个项目」。
-    private var expandedDropStack: some View {
-        HStack(spacing: 10) {
-            fanStackView
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.dropStackPrimaryText)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                HStack(spacing: 4) {
-                    if model.dropStackMissingCount > 0 {
-                        Text("\(model.dropStackMissingCount) 项已失效")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color(nsColor: FFDesign.Color.srgb(1, 59.0 / 255.0, 48.0 / 255.0)))
-                    } else {
-                        Text("点击展开暂存篮")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            Spacer(minLength: 0)
-            // 数量角标 + 展开箭头（提示这里可点）。
-            HStack(spacing: 3) {
-                Text("\(model.dropStackCount)")
-                    .font(.system(size: 10, weight: .semibold))
-                    .monospacedDigit()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundStyle(.secondary)
-        }
-        .frame(maxHeight: .infinity, alignment: .center)
-        .contentShape(Rectangle())
-        .onTapGesture { model.onOpenDropStackPopover?() }
-        .help("展开暂存篮")
-        .accessibilityIdentifier("sidebar.dropStack.expanded")
-    }
-
-    /// 三层扇形叠卡：最多取前 3 项，旋转 −5° / 0° / +5° 交错。
-    ///
-    /// 缩略图走异步缓存（`ThumbnailManager.cachedWorkspaceIcon`），**严禁**同步
-    /// `NSWorkspace.shared.icon` —— 侧栏每帧重算时那会直接卡住主线程。
-    private var fanStackView: some View {
-        ZStack {
-            ForEach(Array(model.dropStackNames.prefix(3).enumerated()), id: \.offset) { index, _ in
-                let angle = Double(index - 1) * 5.0   // −5 / 0 / +5
-                let itemPath = model.dropStackPaths.indices.contains(index) ? model.dropStackPaths[index] : nil
+        let accentColor = Color(nsColor: accentStore.color)
+        return HStack(spacing: 9) {
+            ZStack {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(index == 1 ? 0.14 : 0.09))
-                    .overlay {
-                        if let itemPath {
-                            FFAsyncIconView(path: itemPath, size: 22)
-                        } else {
-                            // ≤12pt 图标按仓库字重契约必须是 `.semibold`（`medium` 只用于 14–16pt）。
-                            Image(systemName: "doc")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    .fill(isDark ? Color.white.opacity(0.07) : Color.white.opacity(0.82))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.10),
-                                          lineWidth: FFGlassMetrics.hairlineWidth)
+                            .strokeBorder(
+                                isDropTarget
+                                    ? accentColor.opacity(0.65)
+                                    : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)),
+                                style: StrokeStyle(lineWidth: 0.75, dash: isDropTarget ? [] : [3, 2])
+                            )
                     )
-                    .frame(width: 30, height: 34)
-                    .rotationEffect(.degrees(angle))
-                    .offset(x: CGFloat(index) * 7 - 7, y: CGFloat(abs(index - 1)) * 2)
-                    .zIndex(index == 1 ? 1 : 0)
+                    .shadow(color: Color.black.opacity(isDark ? 0.25 : 0.05), radius: 1.5, x: 0, y: 1)
+                Image(systemName: "tray.and.arrow.down")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(isDropTarget ? accentColor : Color.secondary)
+            }
+            .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text("暂存篮")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isDropTarget ? accentColor : Color.primary.opacity(0.82))
+                    .lineLimit(1)
+                Text(isDropTarget ? "松开放入暂存篮" : "拖入文件暂存")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 2)
+        }
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    /// 展开态前挡板前沿的文件名行（无右上角冗余角标，多文件直接显示「xxx 等 N 个项目」）。
+    private func expandedDropStackLabelRow(active: Bool) -> some View {
+        HStack(spacing: 4) {
+            if model.dropStackMissingCount > 0 {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(active
+                                     ? Color(nsColor: FFDesign.Color.srgb(1, 59.0 / 255.0, 48.0 / 255.0))
+                                     : Color.secondary)
+            }
+            Text(model.dropStackPrimaryText)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 2)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    /// 跨沿探出式 macOS 桌面文件堆叠缩略图：按侧栏列宽自适应铺展，最多 3 层错落叠放，
+    /// 顶部跨过口袋上沿探出约 16pt，下半截插进前挡板后方。
+    private func fanStackView(cardWidth: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        let count = min(model.dropStackNames.count, 3)
+        let shadowColor = Color.black.opacity(isDark ? 0.50 : 0.24)
+        let heroW = min(132, max(48, (cardWidth * 0.63).rounded()))
+        let heroH: CGFloat = 82
+        let spread = min(34, max(14, ((cardWidth - heroW) * 0.46 + 10).rounded()))
+
+        func cardTransform(for index: Int) -> (angle: Double, x: CGFloat, y: CGFloat, scale: CGFloat, z: Double, opacity: Double) {
+            switch count {
+            case 1:
+                return (0, 0, 4, 1.0, 3, 1.0)
+            case 2:
+                return index == 0
+                    ? (2.5, spread * 0.35, 4, 1.0, 3, 1.0)
+                    : (-6, -spread * 0.65, 10, 0.88, 2, 0.94)
+            default:
+                switch index {
+                case 0: return (0, 0, 3, 1.0, 3, 1.0)
+                case 1: return (6, spread, 11, 0.86, 2, 0.94)
+                default: return (-6, -spread, 10, 0.84, 1, 0.90)
+                }
             }
         }
-        .frame(width: 44, height: 38)
+
+        return ZStack(alignment: .top) {
+            ForEach(Array(0..<count).reversed(), id: \.self) { index in
+                let t = cardTransform(for: index)
+                let itemPath = model.dropStackPaths.indices.contains(index) ? model.dropStackPaths[index] : nil
+                Group {
+                    if let itemPath {
+                        FFAsyncThumbnailView(path: itemPath, size: CGSize(width: heroW, height: heroH), cornerRadius: 5, inStack: true)
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isDark ? Color(white: 0.24) : Color.white)
+                            .overlay(
+                                Image(systemName: "doc")
+                                    .font(.system(size: 22, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            )
+                            .frame(width: heroW, height: heroH)
+                    }
+                }
+                .shadow(color: shadowColor, radius: index == 0 ? 6.0 : 3.0, x: 0, y: index == 0 ? 3.0 : 1.5)
+                .scaleEffect(t.scale)
+                .rotationEffect(.degrees(t.angle))
+                .offset(x: t.x, y: t.y)
+                .opacity(t.opacity)
+                .zIndex(t.z)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityHidden(true)
     }
 
@@ -421,7 +636,7 @@ struct FFSidebarSwiftUIView: View {
     }
 
     private func isSolidAccentSelected(path: String) -> Bool {
-        sidebarHighlightStyle == "accent" && isSelected(path: path)
+        model.isWindowActive && sidebarHighlightStyle == "accent" && isSelected(path: path)
     }
 
     private func favoriteRow(_ row: FFSidebarFavoriteRow) -> some View {
@@ -494,6 +709,7 @@ struct FFSidebarSwiftUIView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .help("安全推出「\(row.name)」")
             }
         }
@@ -511,8 +727,11 @@ struct FFSidebarSwiftUIView: View {
     /// 剩余不足 15%（已用 > 85%）转暖橙——满盘是唯一需要用户立刻行动的信号。
     static let capacityWarningThreshold: Double = 0.85
 
-    /// 容量条颜色：正常走**响应式**强调色，满盘转暖橙。
+    /// 容量条颜色：激活态走**响应式**强调色（满盘转暖橙），窗口失活时去色为中性灰。
     func capacityBarColor(usedFraction: Double) -> Color {
+        guard model.isWindowActive else {
+            return Color.secondary.opacity(0.45)
+        }
         if usedFraction > Self.capacityWarningThreshold {
             return Color(nsColor: FFDesign.Color.srgb(1.0, 0.584, 0.0))
         }
@@ -526,6 +745,8 @@ struct FFSidebarSwiftUIView: View {
         return HStack(spacing: 8) {
             Circle()
                 .fill(tagColor(row.colorHex))
+                .saturation(model.isWindowActive ? 1.0 : 0.0)
+                .opacity(model.isWindowActive ? 1.0 : 0.65)
                 .frame(width: FFSidebarMetrics.tagDotSize, height: FFSidebarMetrics.tagDotSize)
                 .overlay(
                     Circle().strokeBorder(solidAccent
@@ -590,11 +811,16 @@ struct FFSidebarSwiftUIView: View {
     @ViewBuilder
     private func rowHighlight(path: String) -> some View {
         let isDark = colorScheme == .dark
-        let selectedFill: Color = sidebarHighlightStyle == "accent"
-            ? Color(nsColor: accentStore.color)
-            : (isDark
-               ? Color.white.opacity(0.12)
-               : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.085))
+        let inactiveSelectedFill: Color = isDark
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.06)
+        let selectedFill: Color = !model.isWindowActive
+            ? inactiveSelectedFill
+            : (sidebarHighlightStyle == "accent"
+               ? Color(nsColor: accentStore.color)
+               : (isDark
+                  ? Color.white.opacity(0.12)
+                  : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.085)))
         let hoverFill: Color = isDark
             ? Color.white.opacity(0.06)
             : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0).opacity(0.045)
@@ -648,8 +874,9 @@ struct FFSidebarSwiftUIView: View {
                          accented: Bool = false,
                          overrideTint: NSColor? = nil) -> some View {
         let isDark = colorScheme == .dark
-        let ink = overrideTint ?? (accented ? accentStore.readableForeground() : FFStandardLocationIcon.resolvedColor(isDark: isDark))
-        if let standard = (accented || overrideTint != nil)
+        let effectiveAccented = accented && model.isWindowActive
+        let ink = overrideTint ?? (effectiveAccented ? accentStore.readableForeground() : FFStandardLocationIcon.resolvedColor(isDark: isDark))
+        if let standard = (effectiveAccented || overrideTint != nil)
             ? FFStandardLocationIcon.tintedIcon(forPath: path, side: 16, isDark: isDark, tint: ink)
             : FFStandardLocationIcon.icon(forPath: path, side: 16, isDark: isDark) {
             Image(nsImage: standard)
@@ -660,29 +887,14 @@ struct FFSidebarSwiftUIView: View {
             let symbol = Self.unifiedSymbol(isDirectory: isDirectory,
                                             isNetwork: isNetwork,
                                             path: path)
-            // P1-12：挂载卷 / 外接盘条目优先用 workspaceIcon(for:) 拿真实磁盘图标。
-            // 旧顺序先问 `FFIconInk.matchedToFolder` —— 它对任何合法 SF Symbol 都返回非空绘制图，
-            // 于是后面的 `else if let fallback = workspaceIcon` 成为永远不可达的死代码，
-            // 外接盘永远显示通用灰符号。现在卷根（非网络卷）先取真实图标：命中缓存当即显示；
-            // 未命中时 workspaceIcon 会触发异步回填并返回 nil，此时才回落到符号图标，
-            // 回填完成后 model.markIconReady 触发重绘，下一帧即换成真实磁盘图标。
-            let prefersWorkspaceIcon = isDirectory && !isNetwork && Self.isVolumeRoot(path)
-            if prefersWorkspaceIcon, let realIcon = workspaceIcon(for: path) {
-                Image(nsImage: realIcon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 16, height: 16)
-            } else if let image = FFIconInk.matchedToFolder(
+            // 04-2：全侧栏统一 16pt 单色 SF Symbols（移除 3D 拟物磁盘图标分支），
+            // 个人收藏跟强调色，位置分区（内置盘/外接盘/iCloud/网络卷/废纸篓）保持中性灰。
+            if let image = FFIconInk.matchedToFolder(
                 symbolName: symbol,
                 side: 16,
                 color: ink
             ) {
                 Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 16, height: 16)
-            } else if let fallback = workspaceIcon(for: path) {
-                Image(nsImage: fallback)
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 16, height: 16)
@@ -705,6 +917,7 @@ struct FFSidebarSwiftUIView: View {
     /// 侧栏里「一个硬盘图标挂在某个文件夹上」——用户根本分不清哪个是卷、哪个是目录。
     static func unifiedSymbol(isDirectory: Bool, isNetwork: Bool, path: String) -> String {
         if isNetwork, isVolumeRoot(path) { return "server.rack" }
+        if let iCloud = FFSidebarViewModel.iCloudDrivePath, path == iCloud { return "icloud" }
         // T10（Plan 07）：废纸篓行必须有「垃圾桶」这个形状，否则它在「位置」分组里
         // 与外接卷同形（都是 folder），一眼认不出那是废纸篓。
         // 刻意不写进 FFStandardLocationIcon.specs()：那 8 个标准位置有精确计数与
@@ -778,12 +991,12 @@ struct FFSidebarSwiftUIView: View {
 
     // MARK: - 坐标换算
 
-    /// AppKit rect（左下原点）→ SwiftUI 的 position 点（左上原点）。
+    /// AppKit rect（左下原点）→ SwiftUI 顶左偏移（像素取整）。
     ///
-    /// SwiftUI 的 `.position` 接收的是**中心点**，坐标系原点在左上；
-    /// 本视图挂在非翻转的 NSHostingView 里，所以 y 要翻一次。
-    private func point(_ rect: CGRect) -> CGPoint {
-        CGPoint(x: rect.midX, y: hostHeight - rect.midY)
+    /// 改用 top-leading `.offset` 替代中心 `.position(midX)`：拖动调宽时 `rect.minX`
+    /// 恒定不变，彻底消除奇数宽度像素下 `midX` 半像素跳动引发的图标水平抖动。
+    private func topLeadingOffset(_ rect: CGRect) -> CGSize {
+        CGSize(width: rect.minX.rounded(), height: (hostHeight - rect.maxY).rounded())
     }
 
     private func rect(_ frames: [CGRect], _ index: Int) -> CGRect? {

@@ -45,6 +45,7 @@ struct FFSettingsQuickPopover: View {
     var onOpenFullSettings: () -> Void = {}
     var onOverview: () -> Void = {}
     var onPlugins: () -> Void = {}
+    var onOpenTasks: () -> Void = {}
     /// 02-A：由顶栏求解器下发的自动收纳项（`columns` 等内置 id 或 `search`）。
     var autoFoldedRightIDs: [String] = []
     var onSearch: () -> Void = {}
@@ -60,6 +61,8 @@ struct FFSettingsQuickPopover: View {
     @Default(.uiSizeLevel) private var uiSizeLevel
 
     @ObservedObject private var accentStore = FFAccentStore.shared
+    @ObservedObject private var taskService = FFTaskService.shared
+    @ObservedObject private var taskScheduler = TaskSchedulerManager.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var appearanceMode: AppearanceMode
     @State private var isDropTargeted = false
@@ -82,6 +85,7 @@ struct FFSettingsQuickPopover: View {
          onOpenFullSettings: @escaping () -> Void = {},
          onOverview: @escaping () -> Void = {},
          onPlugins: @escaping () -> Void = {},
+         onOpenTasks: @escaping () -> Void = {},
          autoFoldedRightIDs: [String] = [],
          onSearch: @escaping () -> Void = {},
          onDismissPopover: (() -> Void)? = nil,
@@ -96,6 +100,7 @@ struct FFSettingsQuickPopover: View {
         self.onOpenFullSettings = onOpenFullSettings
         self.onOverview = onOverview
         self.onPlugins = onPlugins
+        self.onOpenTasks = onOpenTasks
         self.autoFoldedRightIDs = autoFoldedRightIDs
         self.onSearch = onSearch
         self.onDismissPopover = onDismissPopover
@@ -300,6 +305,7 @@ struct FFSettingsQuickPopover: View {
         case .overview: return "⌘⇧E"
         case .plugins: return nil
         case .search: return "⌘⇧F"
+        case .tasks: return nil
         case .appearance:
             switch appearanceMode {
             case .light: return "浅色"
@@ -316,6 +322,9 @@ struct FFSettingsQuickPopover: View {
         case .overview: onOverview()
         case .plugins: onPlugins()
         case .search: onSearch()
+        case .tasks:
+            onDismissPopover?()
+            onOpenTasks()
         case .appearance: ThemeManager.shared.applyMode(ThemeManager.shared.currentMode.toggled)
         case .uiSizeLevel:
             let all = FFSizeLevel.allCases
@@ -354,10 +363,16 @@ struct FFSettingsQuickPopover: View {
 
     @ViewBuilder
     private func rowIcon(for item: FFTopBarCustomItem) -> some View {
-        Image(systemName: item.symbol)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
-            .frame(width: 16)
+        if item == .uiSizeLevel {
+            FFFontSizeGlyph(baseSize: 12, weight: .semibold)
+                .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
+                .frame(width: 16)
+        } else {
+            Image(systemName: item.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark))
+                .frame(width: 16)
+        }
     }
 
     private func moreRow(for item: FFTopBarCustomItem) -> some View {
@@ -371,8 +386,24 @@ struct FFSettingsQuickPopover: View {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark).opacity(hovered ? 0.95 : 0.55))
-                .frame(width: 18, height: 18)
-                .help("上下拖动调整顺序，或直接拖到顶栏成为独立按钮")
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+                .draggable(item.dragToken) {
+                    HStack(spacing: 6) {
+                        if item == .uiSizeLevel {
+                            FFFontSizeGlyph(baseSize: 11, weight: .semibold)
+                        } else {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text(item.title)
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule(style: .continuous).fill(.regularMaterial))
+                }
+                .help("按住把手拖动调整顺序，或拖到顶栏成为独立按钮")
                 .accessibilityLabel("拖动 \(item.title)")
                 .animation(.easeOut(duration: 0.14), value: hovered)
         }
@@ -386,7 +417,6 @@ struct FFSettingsQuickPopover: View {
         .onHover { inside in
             hoveredRowID = inside ? item.rawValue : nil
         }
-        .draggable(item.dragToken)
     }
 
     // MARK: - 行内主控件（选项 A 解耦，图形按钮组）
@@ -435,6 +465,21 @@ struct FFSettingsQuickPopover: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             .help("全局搜索 (⌘⇧F)")
+
+        case .tasks:
+            Button {
+                onDismissPopover?()
+                onOpenTasks()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(item.title).font(.system(size: 12)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("有任务时自动显示")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            .help("查看进行中与历史文件任务；收进「更多」时仅在有进行中任务时自动出现在顶栏")
 
         case .appearance:
             HStack(spacing: 8) {

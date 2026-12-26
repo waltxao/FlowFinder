@@ -10,8 +10,9 @@ final class FFDropStackView: NSView, FFRegionAware {
 
     var ffRegion: FFRegion { .panel }
 
-    /// 数据层：由 SidebarView 持有并注入，视图只读它的 items 做渲染。
-    let store = FFDropStackStore()
+    /// 数据层：生产模式走应用级共享真源 `FFDropStackStore.shared`（多窗口 + 菜单栏 1:1 同步）；
+    /// 测试宿主默认使用隔离实例，避免用例间串扰。
+    let store: FFDropStackStore
 
     /// 请求「全部迁入焦点卡」；目标目录与撤销注册在控制器侧。
     var onRequestFlush: (() -> Void)?
@@ -29,7 +30,9 @@ final class FFDropStackView: NSView, FFRegionAware {
     private let emptyLabel = NSTextField(labelWithString: "拖入暂存，右键批量迁出")
     private let listStack = NSStackView()
 
-    override init(frame frameRect: NSRect) {
+    init(frame frameRect: NSRect = .zero,
+         store: FFDropStackStore? = nil) {
+        self.store = store ?? (MainWindowController.isRunningTests ? FFDropStackStore() : .shared)
         super.init(frame: frameRect)
         setupUI()
         refresh()

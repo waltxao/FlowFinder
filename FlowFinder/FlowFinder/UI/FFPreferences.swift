@@ -48,6 +48,15 @@ extension Defaults.Keys {
     /// 已隐藏的侧栏分区（设置页可开关）。
     static let sidebarHiddenSections = Key<[String]>("sidebarHiddenSections") { [] }
 
+    // MARK: - 04 · 暂存篮与顶部菜单栏浮窗
+
+    /// 04-4：是否启用顶部菜单栏快捷浮窗图标（默认开）。
+    static let menuBarShelfEnabled = Key<Bool>("menubar_shelf_enabled") { true }
+    /// 04-4：菜单栏图标是否支持悬停 250ms 自动展开（关 = 仅点击展开，拖入文件仍 0ms 展开）。
+    static let menuBarShelfHoverEnabled = Key<Bool>("menubar_shelf_hover_enabled") { true }
+    /// 04-4：关闭最后一个主窗口后是否继续保留菜单栏常驻（默认开）。
+    static let menuBarKeepRunningOnClose = Key<Bool>("menubar_keep_running_on_close") { true }
+
     // MARK: - 卡片轨道（Wave 8 · W8-2）
 
     /// 用户显式选择的栏数（1…4，默认 1 = 单栏）。
@@ -207,7 +216,7 @@ enum FFTopBarCoreItem: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview: return "macwindow.on.rectangle"
-        case .plugins: return "square.3.layers.3d"
+        case .plugins: return "puzzlepiece.extension"
         }
     }
 }
@@ -226,6 +235,7 @@ enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
     case plugins
     /// P2-3：全局搜索（⌘⇧F）补入顶栏 / 「更多」可自定义列表与设置页清单。
     case search
+    case tasks
     case appearance
     case uiSizeLevel
 
@@ -245,6 +255,7 @@ enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
         case .overview: return "全部卡片总览"
         case .plugins: return "插件中心"
         case .search: return "全局搜索"
+        case .tasks: return "文件任务"
         case .appearance: return "外观"
         case .uiSizeLevel: return "字号"
         }
@@ -254,14 +265,15 @@ enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
         switch self {
         case .columns: return "rectangle.split.2x1"
         case .overview: return "macwindow.on.rectangle"
-        case .plugins: return "square.3.layers.3d"
+        case .plugins: return "puzzlepiece.extension"
         case .search: return "magnifyingglass"
+        case .tasks: return "arrow.down.circle"
         case .appearance: return "circle.lefthalf.filled"
         case .uiSizeLevel: return "textformat.size"
         }
     }
 
-    /// 出厂默认顶栏常驻项（任务环 / 更多为固定锚点，不在此表）。
+    /// 出厂默认顶栏常驻项（更多为固定锚点，不在此表）。
     static let defaultTopBarOrder: [String] = [
         Self.columns.rawValue,
         Self.search.rawValue,
@@ -269,8 +281,9 @@ enum FFTopBarCustomItem: String, CaseIterable, Identifiable {
         Self.plugins.rawValue,
     ]
 
-    /// 出厂默认「更多」面板项。
+    /// 出厂默认「更多」面板项（文件任务收进「更多」后仅在有进行中任务时自动出现在顶栏；拖出到顶栏则常显）。
     static let defaultMoreOrder: [String] = [
+        Self.tasks.rawValue,
         Self.appearance.rawValue,
         Self.uiSizeLevel.rawValue,
     ]

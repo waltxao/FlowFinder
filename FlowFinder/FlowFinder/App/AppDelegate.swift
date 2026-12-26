@@ -1,4 +1,5 @@
 import Cocoa
+import Defaults
 
 /// FSEvents 前置过滤（纯函数，供投递口与单测共用）。
 enum FFFileEventFilter {
@@ -229,6 +230,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 || CommandLine.arguments.contains("--qa-02")
                 || CommandLine.arguments.contains("--qa-tour")
             if !isAutomationRun {
+                // 04-4：顶部菜单栏快捷浮窗（非测试宿主与非自动化巡检下按偏好启动）。
+                FFMenuBarShelfController.shared.startIfEnabled()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                     self?.warnIfAnotherInstanceIsRunning()
                 }
@@ -470,7 +473,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        return false
+        // 04-4：默认关闭最后一个主窗后菜单栏常驻；若用户关闭了「关窗常驻」则随主窗退出。
+        if Self.isRunningTestHost { return false }
+        return !Defaults[.menuBarKeepRunningOnClose]
     }
 
     private static let overviewKey = "FlowFinder.Overview.Windows.v1"
@@ -537,6 +542,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         return true
+    }
+
+    /// 04-4：菜单栏快捷浮窗「在主窗打开」入口（唤醒或重建主窗并按需导航到目录）。
+    func showOrCreateMainWindow(openingPath: String? = nil) {
+        _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        if !Self.isRunningTestHost {
+            if #available(macOS 14.0, *) {
+                NSApp.activate()
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+        guard let path = openingPath, !path.isEmpty else { return }
+        let name = (path as NSString).lastPathComponent
+        let entry = FileEntry(path: path, name: name.isEmpty ? path : name, isDirectory: true)
+        NotificationCenter.default.post(
+            name: .sidebarDidSelectDirectory,
+            object: nil,
+            userInfo: ["entry": entry, "path": path]
+        )
     }
 
     /// 现存的主窗（含最小化的那些）；没有则为 nil。

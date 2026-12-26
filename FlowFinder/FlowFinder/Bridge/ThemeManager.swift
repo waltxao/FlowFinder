@@ -125,6 +125,10 @@ public final class ThemeManager: ObservableObject {
         // window.appearance = nil 以保持玻璃效果；
         // mainContainer 显式设置 appearance 确保子视图能解析选中高亮色。
         for window in NSApp.windows {
+            // 绝不覆盖系统菜单栏状态项窗口（NSStatusBarWindow）的 appearance：
+            // macOS 依据壁纸/菜单栏底色动态给 NSStatusBarWindow 设 vibrantDark / vibrantLight，
+            // 一旦被改写为 nil 或 aqua，状态栏模板图标在深色菜单栏上就会卡死成纯黑。
+            if isSystemStatusBarWindow(window) { continue }
             // 显式浅/深色必须把窗口 appearance 一起锁定；只有 .system 才交给系统。
             // 之前玻璃窗口一律设 nil，实时切到浅色时侧栏/顶栏/标签仍按深色解析，
             // 出现白底白字；重启后因初始化按浅色才正常。
@@ -286,11 +290,17 @@ public final class ThemeManager: ObservableObject {
 
     // MARK: - Private
 
+    /// 判断是否为 macOS 菜单栏状态项私有窗口（`NSStatusBarWindow`）。
+    private func isSystemStatusBarWindow(_ window: NSWindow) -> Bool {
+        NSStringFromClass(type(of: window)).contains("StatusBarWindow")
+    }
+
     @objc private func systemAppearanceChanged() {
         // 任务 F11-3: .system 模式下，系统切换浅/深色时需实际刷新窗口外观；
         // light/dark 模式下用户已显式锁定，仅刷新玻璃效果令牌。
         if currentMode == .system {
             for window in NSApp.windows {
+                if isSystemStatusBarWindow(window) { continue }
                 window.appearance = nil  // 跟随系统
                 // Q00 P0-2：同上，.system 下 mainContainer 必须一并解除锁定，
                 // 否则系统切换深浅色后容器子树仍按上一次解析出的外观绘制。
@@ -300,6 +310,7 @@ public final class ThemeManager: ObservableObject {
             }
         } else {
             for window in NSApp.windows {
+                if isSystemStatusBarWindow(window) { continue }
                 window.appearance = NSApp.appearance
                 if let mainContainer = findMainContainer(in: window) {
                     mainContainer.appearance = NSApp.appearance ?? NSApp.effectiveAppearance

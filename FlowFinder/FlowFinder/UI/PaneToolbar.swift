@@ -256,8 +256,7 @@ class PaneToolbar: NSView, FFRegionAware {
 
     // MARK: - G03B · 卡片头部三钮的菜单真源
 
-    /// 分组依据菜单：无 / 类型 / 修改日期 / 大小 / 标签，当前项打勾。
-    /// 键值与 `PaneState.computeGroupedFiles()` 的分支严格一致（none / kind / date / size / tag）。
+    /// 卡头与目录其他入口共享全部分组选项。
     func makeGroupByMenu() -> NSMenu {
         let menu = NSMenu(title: "分组依据")
         menu.autoenablesItems = false
@@ -274,13 +273,7 @@ class PaneToolbar: NSView, FFRegionAware {
     }
 
     /// 计划 G03B 指定的五个分组维度（顺序即菜单顺序）。
-    static let groupByOptions: [(key: String, title: String)] = [
-        ("none", "无"),
-        ("kind", "类型"),
-        ("date", "修改日期"),
-        ("size", "大小"),
-        ("tag", "标签"),
-    ]
+    static let groupByOptions = FFFolderMenuFactory.groupByOptions
 
     /// 「更多」菜单：排序方式 + 显示列 + 显示隐藏文件 + 刷新。
     /// 刻意与 `makeRow2OverflowMenu()` 分开：后者被旧契约测试钉死为「不得含排序」，
@@ -313,13 +306,13 @@ class PaneToolbar: NSView, FFRegionAware {
         viewMenu.autoenablesItems = false
         let listItem = NSMenuItem(title: "列表视图", action: nil, keyEquivalent: "")
         listItem.state = viewMode == .list ? .on : .off
-        listItem.representedObject = onSwitchView
+        listItem.representedObject = { if viewMode != .list { onSwitchView() } }
         listItem.target = self
         listItem.action = #selector(runClosureMenuItem(_:))
         viewMenu.addItem(listItem)
         let gridItem = NSMenuItem(title: "图标网格", action: nil, keyEquivalent: "")
         gridItem.state = viewMode == .grid ? .on : .off
-        gridItem.representedObject = onSwitchView
+        gridItem.representedObject = { if viewMode != .grid { onSwitchView() } }
         gridItem.target = self
         gridItem.action = #selector(runClosureMenuItem(_:))
         viewMenu.addItem(gridItem)
@@ -327,6 +320,9 @@ class PaneToolbar: NSView, FFRegionAware {
         menu.addItem(viewItem)
 
         // ② 分组依据：直接复用同一份菜单真源。
+        let sortItem = NSMenuItem(title: "排序方式", action: nil, keyEquivalent: "")
+        sortItem.submenu = makeSortSubmenu()
+        menu.addItem(sortItem)
         let groupItem = NSMenuItem(title: "分组依据", action: nil, keyEquivalent: "")
         groupItem.submenu = makeGroupByMenu()
         menu.addItem(groupItem)
@@ -412,7 +408,7 @@ class PaneToolbar: NSView, FFRegionAware {
         return menu
     }
 
-    private func makeSortSubmenu() -> NSMenu {
+    func makeSortSubmenu() -> NSMenu {
         let menu = NSMenu(title: "排序方式")
         menu.autoenablesItems = false
         for (field, title) in Self.sortOptions {

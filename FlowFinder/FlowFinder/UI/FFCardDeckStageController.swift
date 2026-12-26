@@ -540,6 +540,8 @@ final class FFCardDeckStageController {
     /// H04：卡片 id → 该卡所属面板的终端是否开着（决定 `>_` 钮画强调色还是灰）。
     var terminalOpenProvider: ((UUID) -> Bool)?
     /// D05：卡头面包屑点击 → 面板按路径跳转。
+    var onPathDrop: ((UUID, [URL], String, Bool) -> Bool)?
+    var onHeaderTool: ((UUID, NSView, Bool) -> Void)?
     var onBreadcrumbSelect: ((UUID, String) -> Void)?
     /// M4（Plan 09）：卡头标题单击 → 原地重命名（参数：卡 id、当前目录名）。
     var onRenameTitle: ((UUID, String) -> Void)?
@@ -936,6 +938,19 @@ final class FFCardDeckStageController {
                                    rightWingWidth: rightWing)
     }
 
+    static func directoryHint(for url: URL, among peers: [URL]) -> String {
+        let parents = peers.filter { $0.path != url.path }.map { $0.deletingLastPathComponent().pathComponents }
+        guard !parents.isEmpty else { return "" }
+        let components = url.deletingLastPathComponent().pathComponents
+        for depth in 1...max(1, components.count) {
+            let suffix = components.suffix(depth)
+            if !parents.contains(where: { $0.suffix(depth).elementsEqual(suffix) }) {
+                return NSString.path(withComponents: Array(suffix))
+            }
+        }
+        return url.deletingLastPathComponent().path
+    }
+
     private func rebuildCardViews() {
         // **W9B-3.1（退场快照抓拍）**：在覆写 `visibleCards` **之前**，把即将离开视口的旧卡拍下来。
         //
@@ -946,6 +961,14 @@ final class FFCardDeckStageController {
         pendingOutgoingSnapshots = []
         syncVisibleCardCount(trackWindow.slots)
         syncLockedCardCount(metrics.lockedCount)
+        let folders = (visibleCards + lockedCards).compactMap { card -> (FFWorkspaceCardView, URL)? in
+            guard case .folder(let url) = card.cardKindForQA else { return nil }
+            return (card, url)
+        }
+        for (card, url) in folders {
+            let peers = folders.filter { $0.0.titleText == card.titleText }.map { $0.1 }
+            card.setDirectoryHint(Self.directoryHint(for: url, among: peers))
+        }
         syncUnderCardCounts()
     }
 
@@ -1044,6 +1067,12 @@ final class FFCardDeckStageController {
             }
             card.onRequestPathEdit = { [weak self] in
                 self?.onRequestPathEdit?(cardID)
+            }
+            card.onPathDrop = { [weak self] urls, path, command in
+                self?.onPathDrop?(cardID, urls, path, command) ?? false
+            }
+            card.onHeaderTool = { [weak self] anchor, sort in
+                self?.onHeaderTool?(cardID, anchor, sort)
             }
             card.onBreadcrumbSelect = { [weak self] path in
                 self?.onBreadcrumbSelect?(cardID, path)

@@ -109,6 +109,7 @@ final class FFSearchCardModel: ObservableObject {
 
     @Published var query: String
     @Published private(set) var scope: FFSearchCardScope
+    @Published var tagFilter: Tag?
     @Published private(set) var items: [FFSearchItem] = []
     @Published private(set) var isSearching = false
     @Published private(set) var errorText: String?
@@ -122,9 +123,10 @@ final class FFSearchCardModel: ObservableObject {
     private let resultBuffer = FFSearchResultBatchBuffer()
     private var activeBufferEpoch = 0
 
-    init(query: String = "", scope: FFSearchCardScope = .allDisks) {
+    init(query: String = "", scope: FFSearchCardScope = .allDisks, tagFilter: Tag? = nil) {
         self.query = query
         self.scope = scope
+        self.tagFilter = tagFilter
     }
 
     // MARK: 派生
@@ -151,24 +153,32 @@ final class FFSearchCardModel: ObservableObject {
     // MARK: 外部注入
 
     /// 换查询词与范围（升格入口会带着用户刚敲的词进来）。
-    func apply(query newQuery: String, scope newScope: FFSearchCardScope, runImmediately: Bool) {
+    func apply(query newQuery: String, scope newScope: FFSearchCardScope, tagFilter newTag: Tag? = nil, runImmediately: Bool) {
         query = newQuery
         scope = newScope
+        tagFilter = newTag
         if runImmediately { run() }
     }
 
-    /// 只换范围（范围选择器点的）。有查询词就立刻重搜。
+    /// 清除当前标签筛选并重新执行搜索。
+    func clearTagFilter() {
+        guard tagFilter != nil else { return }
+        tagFilter = nil
+        run()
+    }
+
+    /// 只换范围（范围选择器点的）。有查询词或标签筛选就立刻重搜。
     func setScope(_ newScope: FFSearchCardScope) {
         guard newScope != scope else { return }
         scope = newScope
-        if !trimmedQuery.isEmpty { run() }
+        if !trimmedQuery.isEmpty || tagFilter != nil { run() }
     }
 
-    /// 首次出现在屏幕上时自动跑一次（升格时用户已经敲好词了，不该再让他按一次回车）。
+    /// 首次出现在屏幕上时自动跑一次（升格时用户已经敲好词或点了侧栏标签，不该再让他按一次回车）。
     func runIfNeededOnAppear() {
         guard !hasAutoRun else { return }
         hasAutoRun = true
-        guard !trimmedQuery.isEmpty else { return }
+        guard !trimmedQuery.isEmpty || tagFilter != nil else { return }
         run()
     }
 
@@ -180,7 +190,8 @@ final class FFSearchCardModel: ObservableObject {
 
     func run() {
         let keyword = trimmedQuery
-        guard !keyword.isEmpty else {
+        let activeTag = tagFilter
+        guard !keyword.isEmpty || activeTag != nil else {
             cancel()
             items = []
             selectedID = nil
@@ -197,6 +208,51 @@ final class FFSearchCardModel: ObservableObject {
         selectedID = nil
         errorText = nil
         isSearching = true
+
+        if let activeTag {
+            let rootPrefix = scope.rootPath.map { ($0 as NSString).standardizingPath }
+            TagIndexStore.shared.collectPaths(forTagNamed: activeTag.name, includeSpotlight: true) { [weak self] paths in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let fm = FileManager.default
+                    let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey, .isPackageKey]
+                    var matched: [FFSearchItem] = []
+                    matched.reserveCapacity(paths.count)
+                    for rawPath in paths {
+                        let path = (rawPath as NSString).standardizingPath
+                        if let rootPrefix {
+                            let within = path == rootPrefix || path.hasPrefix(rootPrefix + "/")
+                            guard within else { continue }
+                        }
+                        guard fm.fileExists(atPath: path) else { continue }
+                        let name = (path as NSString).lastPathComponent
+                        if !keyword.isEmpty && !name.localizedCaseInsensitiveContains(keyword) {
+                            continue
+                        }
+                        let url = URL(fileURLWithPath: path)
+                        let values = try? url.resourceValues(forKeys: keys)
+                        let isDir = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+                        let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
+                        let modified = Int64(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)
+                        matched.append(FFSearchItem(path: path,
+                                                    name: name,
+                                                    size: size,
+                                                    modified: modified,
+                                                    isDirectory: isDir))
+                    }
+                    matched.sort { lhs, rhs in
+                        if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
+                        return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+                    }
+                    DispatchQueue.main.async {
+                        guard let self, self.generation == current else { return }
+                        self.items = matched
+                        self.isSearching = false
+                        if self.selectedID == nil { self.selectedID = self.visibleItems.first?.id }
+                    }
+                }
+            }
+            return
+        }
 
         if let root = scope.rootPath {
             SearchBridge.shared.search(path: root, query: keyword, resultHandler: { [weak self] result in
@@ -487,6 +543,9 @@ struct FFSearchCardSwiftUIView: View {
     /// 筛选胶囊为空（插件全关）时该行仍保留计数，不会塌掉。
     private var resultHeader: some View {
         HStack(alignment: .center, spacing: 8) {
+            if let tag = model.tagFilter {
+                tagFilterPill(tag)
+            }
             if !chipRowIsEmpty {
                 // Plan 10A · T6：**禁止横向滚动条**（全仓铁笼第 11 项）。
                 // 旧实现把筛选胶囊塞进 `ScrollView(.horizontal)`：卡窄时右侧那两枚
@@ -508,6 +567,55 @@ struct FFSearchCardSwiftUIView: View {
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 9)
+    }
+
+    private func tagFilterPill(_ tag: Tag) -> some View {
+        let dotColor = Self.tagDotColor(for: tag)
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 7, height: 7)
+            Text(tag.name)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Button {
+                model.clearTagFilter()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, height: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("取消标签筛选")
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 5)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(dotColor.opacity(0.14))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(dotColor.opacity(0.45), lineWidth: 0.5)
+        )
+        .fixedSize()
+    }
+
+    private static func tagDotColor(for tag: Tag) -> Color {
+        switch tag.colorIndex {
+        case .red: return .red
+        case .orange: return .orange
+        case .yellow: return .yellow
+        case .green: return .green
+        case .blue: return .blue
+        case .purple: return .purple
+        case .grey: return .gray
+        case .none: return .secondary
+        }
     }
 
     /// 单行排布（放得下时用）。
@@ -652,7 +760,7 @@ struct FFSearchCardSwiftUIView: View {
     private var emptyOverlay: some View {
         if model.visibleItems.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: model.query.isEmpty ? "magnifyingglass" : "questionmark.folder")
+                Image(systemName: model.tagFilter != nil ? "tag" : (model.query.isEmpty ? "magnifyingglass" : "questionmark.folder"))
                     .font(.system(size: 26, weight: .light))
                     .foregroundStyle(.tertiary)
                 Text(emptyTitle)
@@ -670,10 +778,16 @@ struct FFSearchCardSwiftUIView: View {
     private var emptyTitle: String {
         if let errorText = model.errorText { return errorText }
         if model.isSearching { return "正在搜索…" }
+        if let tag = model.tagFilter {
+            return model.query.isEmpty ? "没有带「\(tag.name)」标签的文件" : "标签「\(tag.name)」下没有匹配的文件"
+        }
         return model.query.isEmpty ? "输入关键词开始搜索" : "没有匹配的文件"
     }
 
     private var emptyHint: String {
+        if model.tagFilter != nil {
+            return "当前范围是「\(model.scope.label)」；可切换范围或点击上方标签胶囊取消筛选。"
+        }
         if model.query.isEmpty {
             return "范围是「\(model.scope.label)」；换范围不用重新打开这张卡。"
         }

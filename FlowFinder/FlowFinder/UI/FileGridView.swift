@@ -1245,8 +1245,8 @@ public class FileGridView: NSView, FFRegionAware {
         // D06（2026-11-27）：网格区此前漏配 overlay —— 系统宽滚动条会占掉内容宽度，
         // 静止时也不淡出；与列表区保持同一套悬浮样式。
         scrollView.scrollerStyle = .overlay
-        scrollView.verticalScroller = FFScroller()
-        scrollView.horizontalScroller = FFScroller()
+        scrollView.verticalScroller = FFScroller.vertical()
+        scrollView.horizontalScroller = FFScroller.horizontal()
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.contentView.drawsBackground = false
@@ -1794,11 +1794,11 @@ extension FileGridView: NSCollectionViewDelegate {
     }
 
     public func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
-        // 拖拽即将开始（占位，便于后续扩展）
+        FFWorkspaceCardView.fileDrag(in: window, active: true)
     }
 
     public func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, dragOperation: NSDragOperation) {
-        // 拖拽结束：若为移动/删除操作，源文件可能已被移走，需刷新当前目录
+        FFWorkspaceCardView.fileDrag(in: window, active: false)
         if dragOperation == .move || dragOperation == .delete {
             viewModel?.refresh()
         }
@@ -1915,9 +1915,9 @@ extension FileGridView {
 
         updateDropHighlight(folderPath: folderPath)
         updateSpringLoading(folderPath: folderPath)
-        // Wave3 Task 4: 悬停文件夹 item 时按该文件夹判定同卷/跨卷与 ⌘ 反转
+        // Wave3 Task 4: 悬停文件夹 item 时按该文件夹逐项判定同卷/跨卷与 ⌘ 反转
         // （与列表 validateDrop 的 .on 语义一致）；空白区/文件项按当前目录判定
-        return isMoveOperation(sender, destPath: destPath) ? .move : .copy
+        return dragOperationPlan(sender, destPath: destPath).dragOperation
     }
 
     /// Wave3 Task 1/4: 拖拽位置命中的条目（nil = 空白区/分组标题）。
@@ -1972,7 +1972,7 @@ extension FileGridView {
             self.viewModel?.navigate(to: folderPath)
         }
         springLoadingWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + FFDragBehaviorPolicy.springLoadDelay, execute: item)
     }
 
     /// Wave3 Task 2: 取消 Spring Loading 驻留计时
@@ -2036,20 +2036,38 @@ extension FileGridView {
         }
         guard !validURLs.isEmpty else { return false }
 
-        let isMove = isMoveOperation(sender, destPath: destPath)
+        let validPaths = validURLs.map { $0.path }
+        let plan = FFDragBehaviorPolicy.plan(
+            paths: validPaths,
+            destPath: destPath,
+            behavior: FFAppSettings.dragBehavior(),
+            commandPressed: lastDragModifierFlags.contains(.command)
+        )
+        guard !plan.isEmpty else { return false }
 
         // 任务 10：冲突预检与解决（替换/保留两者/跳过）
         let conflictPlan = ConflictResolver.resolveConflicts(
-            srcPaths: validURLs.map { $0.path },
+            srcPaths: validPaths,
             destDir: destPath,
             window: window
         )
         guard !conflictPlan.isEmpty else { return true }
 
-        // Wave3 Task 3: 直连进度模式（照抄粘贴路径 MainWindowController+MenuActions.performPasteOperation）：
-        // 主线程启动进度栏 → 后台批量操作经 progress 回调切主线程更新 → 完成后延迟收起。
-        // 进度条与展开/收起钩子在主线程捕获快照，后台/回调只使用不可变引用。
-        let operationName = isMove ? "移动" : "复制"
+        // 06-T01：冲突处理后按实际存活路径重算有效计划，确保确认框、进度、文案与实际执行严格一致。
+        let survivingPaths = Set(conflictPlan.normalSrcs + conflictPlan.keepBoth.map { $0.src })
+        let effectivePlan = plan.filtered(to: survivingPaths)
+        guard !effectivePlan.isEmpty else { return true }
+
+        // 06-T01：与列表对齐——仅对冲突后实际移动项询问移动前确认（默认关闭）
+        if MoveConfirmation.shouldAsk(enabled: FFAppSettings.confirmMove(), isMove: effectivePlan.hasMove),
+           !MoveConfirmation.confirmSynchronously(count: effectivePlan.movePaths.count,
+                                                  destination: destPath,
+                                                  window: window) {
+            return true
+        }
+
+        let movePathSet = Set(effectivePlan.movePaths)
+        let operationName = effectivePlan.operationLabel
         let progressBar = viewModel?.taskProgressBar
         let collapsed = viewModel?.progressBarsCollapsed
         progressBar?.startDirectProgress(operation: operationName,
@@ -2058,140 +2076,134 @@ extension FileGridView {
         viewModel?.progressBarsExpanded?()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let srcs = conflictPlan.normalSrcs
-            let allSrcs = srcs + conflictPlan.keepBoth.map { $0.src }
-            let total = allSrcs.count
-            do {
-                let report = FFTransferReport()
-                var success: Int
-                if isMove {
-                    success = try CoreBridge.shared.parallelMove(srcs: srcs, dstDir: destPath, report: report) { completed, total in
-                        // progress 回调来自 ffi 工作线程，切主线程更新 UI（Wave 1 线程纪律）
+            let moveNormalSrcs = conflictPlan.normalSrcs.filter { movePathSet.contains($0) }
+            let copyNormalSrcs = conflictPlan.normalSrcs.filter { !movePathSet.contains($0) }
+            let allSrcs = conflictPlan.normalSrcs + conflictPlan.keepBoth.map { $0.src }
+            let totalCountForProgress = allSrcs.count
+
+            let moveReport = FFTransferReport()
+            let copyReport = FFTransferReport()
+            let execResult = FFDragTransferExecutor.execute(
+                moveNormalSrcs: moveNormalSrcs,
+                copyNormalSrcs: copyNormalSrcs,
+                keepBoth: conflictPlan.keepBoth,
+                movePathSet: movePathSet,
+                destPath: destPath,
+                moveBatch: { srcs, dst in
+                    _ = try CoreBridge.shared.parallelMove(srcs: srcs, dstDir: dst, report: moveReport) { completed, _ in
                         DispatchQueue.main.async {
                             progressBar?.updateDirectProgress(
                                 operation: operationName,
                                 currentFileName: nil,
                                 completed: completed,
-                                total: total
+                                total: totalCountForProgress
                             )
                         }
                     }
-                } else {
-                    success = try CoreBridge.shared.parallelCopy(srcs: srcs, dstDir: destPath, report: report) { completed, total in
+                    return moveReport.completed
+                },
+                copyBatch: { srcs, dst in
+                    let base = moveReport.completed.count
+                    _ = try CoreBridge.shared.parallelCopy(srcs: srcs, dstDir: dst, report: copyReport) { completed, _ in
                         DispatchQueue.main.async {
                             progressBar?.updateDirectProgress(
                                 operation: operationName,
                                 currentFileName: nil,
-                                completed: completed,
-                                total: total
+                                completed: base + completed,
+                                total: totalCountForProgress
                             )
                         }
                     }
+                    return copyReport.completed
+                },
+                moveSingle: { src, dst in
+                    try CoreBridge.shared.moveFile(src: src, dst: dst)
+                },
+                copySingle: { src, dst in
+                    try CoreBridge.shared.copyFile(src: src, dst: dst)
+                },
+                batchFailureDetail: {
+                    [moveReport.failure, copyReport.failure].filter { !$0.isEmpty }.joined(separator: "；")
                 }
+            )
 
-                // 保留两者：逐项以改名后的目标名复制/移动（批量接口目标名取 lastPathComponent，无法表达改名）
-                // 仅记录成功项为 (src, dst) 对，保持 src/dst 严格对齐，避免部分失败时 zip 静默截断
-                var keepBothPairs: [(src: String, dst: String)] = []
-                for pair in conflictPlan.keepBoth {
-                    let dstFull = (destPath as NSString).appendingPathComponent(pair.dstName)
-                    do {
-                        if isMove {
-                            try CoreBridge.shared.moveFile(src: pair.src, dst: dstFull)
-                        } else {
-                            try CoreBridge.shared.copyFile(src: pair.src, dst: dstFull)
-                        }
-                        success += 1
-                        keepBothPairs.append((src: pair.src, dst: dstFull))
-                    } catch {
-                        // 单项失败：不计入 success，下方按 partial failure 统一提示
-                    }
-                }
+            let movedUndoPairs = execResult.movedUndoPairs
+            let copiedUndoPairs = execResult.copiedUndoPairs
+            let success = execResult.successCount
+            let total = execResult.totalCount
+            let partialDetail = execResult.failureMessages.isEmpty
+                ? (success < total ? "部分项目未能移动或复制" : "")
+                : execResult.failureMessages.joined(separator: "；")
 
-                // I2: invalidate cache so the refresh reflects the new state.
-                // Destination always changes; for a move each source parent
-                // directory also changes (items left those dirs). Best-effort.
+            if success > 0 {
                 try? CoreBridge.shared.invalidateCache(path: destPath)
-                if isMove {
-                    let sourceDirs = Set(allSrcs.map { ($0 as NSString).deletingLastPathComponent })
-                    for dir in sourceDirs where !dir.isEmpty {
-                        try? CoreBridge.shared.invalidateCache(path: dir)
-                    }
+                let movedSourceDirs = Set(movedUndoPairs.map { ($0.src as NSString).deletingLastPathComponent })
+                for dir in movedSourceDirs where !dir.isEmpty {
+                    try? CoreBridge.shared.invalidateCache(path: dir)
                 }
+            }
 
-                let partialDetail = (success < total) ? (report.failure.isEmpty ? "部分项目未能移动或复制" : report.failure) : ""
+            let copyReceipts: FFCopyReceiptBox? = !copiedUndoPairs.isEmpty
+                && FFCopyCaptureGate.shouldCapture(success: copiedUndoPairs.count, total: copiedUndoPairs.count)
+                ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: copiedUndoPairs.map { $0.dst }))
+                : nil
 
-                // 仅从本次批量回执和成功的保留两者项构造撤销，绝不从磁盘存在性推测。
-                let normalDstPaths = report.completed.map { src -> String in
-                    let name = (src as NSString).lastPathComponent
-                    return (destPath as NSString).appendingPathComponent(name)
-                }
-                let undoPairs = zip(report.completed, normalDstPaths).map { (src: $0, dst: $1) } + keepBothPairs
+            DispatchQueue.main.async {
+                self?.viewModel?.refresh()
 
-                // 复制凭证：在复制完成的同一后台批次里读取，随 pairs 一起捕获进撤销闭包。
-                // 撤销时只用这份快照校验；目标被修改/替换/删除则跳过（绝不盲删）。
-                let copyReceipts: FFCopyReceiptBox? = !isMove
-                    && FFCopyCaptureGate.shouldCapture(success: success, total: undoPairs.count)
-                    ? FFCopyReceiptBox(FFCopyReceipt.readAll(paths: undoPairs.map { $0.dst }))
-                    : nil
-
-                DispatchQueue.main.async {
-                    self?.viewModel?.refresh()
-
-                    // Wave3 Task 3: 进度完成，2.2 秒后淡出收起（与粘贴路径一致）
+                if success > 0 {
                     progressBar?.completeDirectProgress(operation: operationName, count: success)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
                         progressBar?.hide()
                         collapsed?()
                     }
-
-                    // Bug 3 修复：跨面板拖拽时，若源文件来自对侧面板的当前目录，需刷新对侧面板
-                    // （仅 move 操作会改变源目录；copy 不改变源，但为安全起见也刷新对侧）
-                    if let counterpartPath = self?.counterpartViewModel?.currentPath,
-                       !counterpartPath.isEmpty,
-                       allSrcs.contains(where: { ($0 as NSString).deletingLastPathComponent == counterpartPath }) {
-                        self?.counterpartViewModel?.refresh()
-                    }
-
-                    // 注册撤销（通过 viewModel?.undoManager 访问 per-window UndoManager）
-                    if success > 0, let view = self, let vm = view.viewModel, let undoManager = vm.undoManager {
-                        let counterpart = view.counterpartViewModel
-                        if isMove {
-                            let pairs = undoPairs
-                            let actionName = "移动 \(success) 个项目"
-                            // 注册撤销：移回原位。undoDragMove 会同步注册 redo（redoDragMove），
-                            // 而 redoDragMove 处理器内又会注册反向 undo（= undoDragMove），
-                            // 从而形成无限撤销/重做闭环。
-                            undoManager.registerUndo(withTarget: view) { [weak counterpart] targetView in
-                                targetView.undoDragMove(pairs: pairs, counterpart: counterpart, actionName: actionName)
-                            }
-                            undoManager.setActionName(actionName)
-                        } else {
-                            let pairs = undoPairs
-                            let receipts = copyReceipts ?? FFCopyReceiptBox()
-                            let actionName = "复制 \(success) 个项目"
-                            // 注册撤销：校验凭证后把复制项移入废纸篓。undoDragCopy 会同步注册 redo（redoDragCopy），
-                            // 而 redoDragCopy 处理器内又会注册反向 undo（= undoDragCopy），
-                            // 从而形成无限撤销/重做闭环。
-                            undoManager.registerUndo(withTarget: view) { [weak counterpart] targetView in
-                                targetView.undoDragCopy(pairs: pairs, receipts: receipts, counterpart: counterpart, actionName: actionName)
-                            }
-                            undoManager.setActionName(actionName)
-                        }
-                    }
-
-                    if success < total {
-                        self?.showError(error: NSError(
-                            domain: "FlowFinder", code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: "\(total - success) 个项目操作失败：\(partialDetail)"])
-                        )
-                    }
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    // Wave3 Task 3: 失败路径不吞错——既有错误弹窗 + 收起进度栏（与粘贴路径一致）
-                    self?.showError(error: error)
+                } else {
                     progressBar?.hide()
                     collapsed?()
+                }
+
+                if let counterpartPath = self?.counterpartViewModel?.currentPath,
+                   !counterpartPath.isEmpty,
+                   allSrcs.contains(where: { ($0 as NSString).deletingLastPathComponent == counterpartPath }) {
+                    self?.counterpartViewModel?.refresh()
+                }
+
+                if success > 0, let view = self, let vm = view.viewModel, let undoManager = vm.undoManager {
+                    let counterpart = view.counterpartViewModel
+                    let actionName = FFDragOperationPlan.undoActionName(
+                        movedCount: movedUndoPairs.count,
+                        copiedCount: copiedUndoPairs.count
+                    )
+                    if !movedUndoPairs.isEmpty && !copiedUndoPairs.isEmpty {
+                        let mPairs = movedUndoPairs
+                        let cPairs = copiedUndoPairs
+                        let receipts = copyReceipts ?? FFCopyReceiptBox()
+                        undoManager.registerUndo(withTarget: view) { [weak counterpart] targetView in
+                            targetView.undoDragMove(pairs: mPairs, counterpart: counterpart, actionName: actionName)
+                            targetView.undoDragCopy(pairs: cPairs, receipts: receipts, counterpart: counterpart, actionName: actionName)
+                        }
+                        undoManager.setActionName(actionName)
+                    } else if !movedUndoPairs.isEmpty {
+                        let pairs = movedUndoPairs
+                        undoManager.registerUndo(withTarget: view) { [weak counterpart] targetView in
+                            targetView.undoDragMove(pairs: pairs, counterpart: counterpart, actionName: actionName)
+                        }
+                        undoManager.setActionName(actionName)
+                    } else if !copiedUndoPairs.isEmpty {
+                        let pairs = copiedUndoPairs
+                        let receipts = copyReceipts ?? FFCopyReceiptBox()
+                        undoManager.registerUndo(withTarget: view) { [weak counterpart] targetView in
+                            targetView.undoDragCopy(pairs: pairs, receipts: receipts, counterpart: counterpart, actionName: actionName)
+                        }
+                        undoManager.setActionName(actionName)
+                    }
+                }
+
+                if success < total || !execResult.failureMessages.isEmpty {
+                    self?.showError(error: NSError(
+                        domain: "FlowFinder", code: -1,
+                        userInfo: [NSLocalizedDescriptionKey: "\(total - success) 个项目操作失败：\(partialDetail)"])
+                    )
                 }
             }
         }
@@ -2199,24 +2211,22 @@ extension FileGridView {
         return true
     }
 
-    /// 判断是否为移动操作（访达语义）：
-    /// 同盘 + 无修饰键 = 移动；同盘 + ⌘ = 复制
-    /// 跨盘 + 无修饰键 = 复制；跨盘 + ⌘ = 移动
-    /// - Parameter destPath: 真实拖放目标路径（Wave3 Task 4：拖到文件夹 item 上时为该
-    ///   文件夹路径，空白区/文件项为当前目录；默认取 viewModel?.currentPath）
-    private func isMoveOperation(_ sender: NSDraggingInfo, destPath: String? = nil) -> Bool {
-        // 读取拖拽过程中捕获的修饰键（比 NSApp.currentEvent 在回调中可靠）
+    /// 06-T01：逐项按源卷与目标卷判定移动/复制（与列表视图同源，尊重用户偏好与 ⌘ 反转）。
+    private func dragOperationPlan(_ sender: NSDraggingInfo, destPath: String? = nil) -> FFDragOperationPlan {
         let commandPressed = lastDragModifierFlags.contains(.command)
-
-        // 源与目标卷判定
-        let dest = destPath ?? viewModel?.currentPath
-        guard let dest = dest, !dest.isEmpty else { return false }
-        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
-              let srcPath = urls.first?.path else { return false }
-        let sameVolume = isSameVolume(srcPath: srcPath, destPath: dest)
-
-        // ⌘ 按下时反转默认行为（复制↔移动切换，访达语义）
-        return commandPressed ? !sameVolume : sameVolume
+        guard let dest = destPath ?? viewModel?.currentPath, !dest.isEmpty else {
+            return FFDragOperationPlan(movePaths: [], copyPaths: [])
+        }
+        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] else {
+            return FFDragOperationPlan(movePaths: [], copyPaths: [])
+        }
+        let validPaths = FFFileDropPolicy.validSources(urls.map { $0.path }, destination: dest)
+        return FFDragBehaviorPolicy.plan(
+            paths: validPaths,
+            destPath: dest,
+            behavior: FFAppSettings.dragBehavior(),
+            commandPressed: commandPressed
+        )
     }
 
     /// 检查两个路径是否在同一卷。

@@ -129,3 +129,40 @@ extension ThumbnailCachePathTests {
         XCTAssertFalse(manager.hasActiveGeneration(for: fixture.paths[0]))
     }
 }
+
+extension ThumbnailCachePathTests {
+    func testStackAspectAndRequestMode() {
+        let box = CGRect(x: 2, y: 3, width: 120, height: 80)
+        XCTAssertEqual(FFThumbnailGeometry.fit(CGSize(width: 160, height: 90), in: box),
+                       CGRect(x: 2, y: 9.25, width: 120, height: 67.5))
+        XCTAssertEqual(FFThumbnailGeometry.fit(CGSize(width: 40, height: 80), in: box),
+                       CGRect(x: 42, y: 3, width: 40, height: 80))
+        XCTAssertEqual(FFThumbnailGeometry.fit(.zero, in: box), .zero)
+        XCTAssertTrue(ThumbnailManager.prefersContent("a.PNG"))
+        XCTAssertFalse(ThumbnailManager.prefersContent("a.pdf"))
+        XCTAssertFalse(ThumbnailManager.prefersContent("a.icns"))
+    }
+}
+
+extension ThumbnailCachePathTests {
+    func testConcurrentStackAndIconRequestsComplete() throws {
+        let fixture = try Self.makePngFixtures(count: 1)
+        defer { try? FileManager.default.removeItem(at: fixture.dir) }
+        let path = fixture.paths[0]
+        let finished = expectation(description: "All independent preview requests finish")
+        finished.expectedFulfillmentCount = 4
+        for side in [32, 96] {
+            let size = CGSize(width: side, height: side)
+            ThumbnailManager.shared.generateStackThumbnail(path: path, size: size) { image in
+                XCTAssertNotNil(image)
+                finished.fulfill()
+            }
+            ThumbnailManager.shared.generateThumbnail(path: path, size: size) { image in
+                XCTAssertNotNil(image)
+                finished.fulfill()
+            }
+        }
+        wait(for: [finished], timeout: 12)
+        XCTAssertFalse(ThumbnailManager.shared.hasActiveGeneration(for: path))
+    }
+}

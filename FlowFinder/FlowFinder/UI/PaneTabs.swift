@@ -829,9 +829,7 @@ final class PaneTabStripView: NSView, FFRegionAware {
 ///
 /// 标签组仍保留在视图树里（Task 1.2 卡片栈接管后再移除），但默认隐藏：
 /// 中部空间交给药丸轨道，避免两套导航同时出现。
-private final class FFTopBarHairlineView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
+
 
 final class FFGlobalTopBar: NSView, FFRegionAware {
     var ffRegion: FFRegion { .title }
@@ -845,11 +843,13 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         let isEnabled: Bool
     }
 
-    struct LeftClusterRenderSignature: Equatable {
+    struct SidebarToggleRenderSignature: Equatable {
         let sidebarActive: Bool
+        let sidebarExpanded: Bool
+    }
+
+    struct LeftClusterRenderSignature: Equatable {
         let backOnlyCompact: Bool
-        let sidebarWidth: CGFloat
-        let contentStartX: CGFloat
         let showsNavigation: Bool
         let canGoBack: Bool
         let canGoForward: Bool
@@ -909,6 +909,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     /// 既有测试钩子，但**不再上屏**（isHidden = true）——真正画出来的是这两个
     /// `NSHostingView`，它们用 macOS 26 原生 `GlassEffectContainer` 得到
     /// Finder 顶栏那种连体胶囊 + 独立圆钮的玻璃质感（手搓 NSBezierPath 追不上）。
+    /// 独立固定的 `◧` 侧边栏开关宿主：与左导航簇完全解耦，切卡时永不改 frame、永不重绘，杜绝抖动位移。
+    private(set) var sidebarToggleHost: FFTopBarClustersHostingView<FFTopBarSidebarToggleHostView>?
     private(set) var leftClusterHost: FFTopBarClustersHostingView<FFTopBarLeftClusterView>?
     private(set) var rightClusterHost: FFTopBarClustersHostingView<FFTopBarRightClusterView>?
     /// 02-A：单调五阶自适应结果（先纳入 `•••` 的右侧入口、左簇回退态与最小窗宽）。
@@ -930,8 +932,9 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     var onSidebarToggle: (() -> Void)?
     /// 现代访达顶栏联动：查询当前可见侧边栏宽度（折叠态为 0）。
     var onSidebarWidth: (() -> CGFloat)?
-    /// 顶栏底部分界发丝线（仅从侧边栏分界线向右延伸至窗口右沿，不侵入侧边栏）。
-    private let bottomHairline = FFTopBarHairlineView()
+    /// 顶栏完成布局后通知窗口重新对齐红绿灯中线（防止独立窗/侧栏折叠后系统复位红绿灯位置）。
+    var onNeedsTrafficLightAlignment: (() -> Void)?
+
     private var lastLayoutSidebarWidth: CGFloat = -1
     private var lastLayoutContentStartX: CGFloat = -1
     var onThemeToggle: (() -> Void)?
@@ -972,6 +975,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     private var isSinglePane = false
     private var activePane: PaneSide = .left
     private var pills: [FFPillSpec] = []
+    private var lastSidebarToggleSignature: SidebarToggleRenderSignature?
     private var lastLeftClusterSignature: LeftClusterRenderSignature?
     private var lastRightClusterSignature: RightClusterRenderSignature?
     /// 测试钩子：左右簇宿主内容真正更新的次数。
@@ -1106,11 +1110,6 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         }
         addSubview(pillRail)
 
-        bottomHairline.translatesAutoresizingMaskIntoConstraints = true
-        bottomHairline.wantsLayer = true
-        updateBottomHairlineAppearance()
-        addSubview(bottomHairline)
-
         installGlassClusters()
     }
 
@@ -1120,36 +1119,17 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         return max(0, onSidebarWidth?() ?? 0)
     }
 
-    private func updateBottomHairlineAppearance() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let dividerColor = isDark
-            ? NSColor.white.withAlphaComponent(0.08)
-            : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.08)
-        bottomHairline.layer?.backgroundColor = dividerColor.cgColor
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBottomHairlineAppearance()
-    }
-
     /// T06：把左右按钮簇交给 SwiftUI 玻璃宿主；AppKit 圆钮退居布局度量与菜单锚点。
     private func installGlassClusters() {
         for button in leftCluster + rightCluster + [themeButton] {
             button.isHidden = true
         }
+        let toggleHost = FFTopBarClustersHostingView(rootView: makeSidebarToggleView())
         let left = FFTopBarClustersHostingView(rootView: makeLeftClusterView())
         left.shouldPassThroughHitTest = { [weak self] localPoint in
             guard let self else { return false }
-            let sidebarWidth = self.effectiveSidebarWidth
-            guard sidebarWidth > 0 else { return false }
-            let metrics = FFTopBarLeftClusterView.SidebarExpandedLayoutMetrics(
-                sidebarWidth: sidebarWidth,
-                contentStartX: self.contentStartX()
-            )
-            let hasTrailingNavItems = (self.backOnlyCompact && self.contextDescriptor.showsNavigation)
-                || FFTopBarLeftClusterLayout.plannedItems(for: self.contextDescriptor).count > 1
-            return metrics.isEmptyDragGap(localX: localPoint.x, hasTrailingNavItems: hasTrailingNavItems)
+            let activeWidth = self.expectedLeftNavWidth()
+            return localPoint.x >= activeWidth
         }
         let right = FFTopBarClustersHostingView(rootView: makeRightClusterView())
         right.shouldPassThroughHitTest = { [weak self] localPoint in
@@ -1158,20 +1138,35 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             let leadingEmpty = max(0, host.bounds.width - activeWidth)
             return leadingEmpty > 1 && localPoint.x < leadingEmpty
         }
+        addSubview(toggleHost)
         addSubview(left)
         addSubview(right)
+        sidebarToggleHost = toggleHost
         leftClusterHost = left
         rightClusterHost = right
+        lastSidebarToggleSignature = makeSidebarToggleSignature()
         lastLeftClusterSignature = makeLeftClusterSignature()
         lastRightClusterSignature = makeRightClusterSignature()
     }
 
+    private func makeSidebarToggleSignature() -> SidebarToggleRenderSignature {
+        SidebarToggleRenderSignature(
+            sidebarActive: sidebarButton.isActive,
+            sidebarExpanded: effectiveSidebarWidth > 0
+        )
+    }
+
+    private func makeSidebarToggleView() -> FFTopBarSidebarToggleHostView {
+        FFTopBarSidebarToggleHostView(
+            sidebarActive: sidebarButton.isActive,
+            sidebarExpanded: effectiveSidebarWidth > 0,
+            onSidebar: { [weak self] in self?.onSidebarToggle?() }
+        )
+    }
+
     private func makeLeftClusterSignature() -> LeftClusterRenderSignature {
         LeftClusterRenderSignature(
-            sidebarActive: sidebarButton.isActive,
             backOnlyCompact: backOnlyCompact,
-            sidebarWidth: (effectiveSidebarWidth * 2).rounded() / 2,
-            contentStartX: (contentStartX() * 2).rounded() / 2,
             showsNavigation: contextDescriptor.showsNavigation,
             canGoBack: contextDescriptor.canGoBack,
             canGoForward: contextDescriptor.canGoForward,
@@ -1205,6 +1200,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     private func makeLeftClusterView() -> FFTopBarLeftClusterView {
         FFTopBarLeftClusterView(
             sidebarActive: sidebarButton.isActive,
+            showsSidebarToggle: false,
             backOnlyCompact: backOnlyCompact,
             sidebarWidth: effectiveSidebarWidth,
             contentStartX: contentStartX(),
@@ -1239,15 +1235,61 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     /// `resetMeasuredWidth()` 再重建内容，下一次 `fittingWidth` 按新内容真实量宽；
     /// 视觉对齐由 `FFTopBarLeftClusterView` 的 `.leading` 兜底（双保险）。
     private var contextTransitionUntil: CFTimeInterval = 0
+    /// 导航按钮收起动画期间临时保宽，避免首帧立刻裁切淡出动画，同时药丸轨按确定性目标宽一次滑到位。
+    private var retainedLeftClusterWidth: CGFloat?
+    private var leftClusterCollapseGeneration: UInt64 = 0
+
+    /// 仅计算左导航簇（不含已独立固定的 `◧` 开关）的目标宽度。
+    private func expectedLeftNavWidth(for descriptor: FFTopBarContextDescriptor? = nil,
+                                      backOnly: Bool? = nil) -> CGFloat {
+        let desc = descriptor ?? contextDescriptor
+        let compactBack = backOnly ?? backOnlyCompact
+        let trailingWidths: [CGFloat]
+        if compactBack && desc.showsNavigation {
+            trailingWidths = [FFGlassMetrics.toolbarControlHeight]
+        } else {
+            trailingWidths = FFTopBarLeftClusterLayout.plannedItems(for: desc).dropFirst().map { item in
+                switch item {
+                case .navigation:
+                    return 65
+                case .goUp, .extra:
+                    return FFGlassMetrics.toolbarControlHeight
+                case .sidebar:
+                    return 0
+                }
+            }.filter { $0 > 0 }
+        }
+        return trailingWidths.reduce(0, +) + CGFloat(max(0, trailingWidths.count - 1)) * 4
+    }
+
+    private func holdLeftClusterWidthDuringCollapse(previousNavWidth: CGFloat) {
+        guard !MainWindowController.isRunningTests, !FFAccessibilityDisplay.reduceMotion else {
+            retainedLeftClusterWidth = nil
+            return
+        }
+        retainedLeftClusterWidth = max(previousNavWidth, leftClusterHost?.frame.width ?? 0)
+        leftClusterCollapseGeneration &+= 1
+        let gen = leftClusterCollapseGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
+            guard let self, self.leftClusterCollapseGeneration == gen else { return }
+            self.retainedLeftClusterWidth = nil
+            self.needsLayout = true
+        }
+    }
 
     func setContextDescriptor(_ descriptor: FFTopBarContextDescriptor) {
         guard contextDescriptor.signature != descriptor.signature else { return }
-        let previousItemCount = FFTopBarLeftClusterLayout.plannedItems(for: contextDescriptor).count
-        let nextItemCount = FFTopBarLeftClusterLayout.plannedItems(for: descriptor).count
+        let previousNavWidth = expectedLeftNavWidth()
+        let nextNavWidth = expectedLeftNavWidth(for: descriptor)
         contextDescriptor = descriptor
-        if previousItemCount != nextItemCount {
-            contextTransitionUntil = CACurrentMediaTime() + 0.26
-            leftClusterHost?.resetMeasuredWidth()
+        if abs(nextNavWidth - previousNavWidth) > 0.5 {
+            contextTransitionUntil = CACurrentMediaTime() + 0.25
+            if nextNavWidth < previousNavWidth {
+                holdLeftClusterWidthDuringCollapse(previousNavWidth: previousNavWidth)
+            } else {
+                leftClusterCollapseGeneration &+= 1
+                retainedLeftClusterWidth = nil
+            }
         }
         refreshClusterContent()
         needsLayout = true
@@ -1288,6 +1330,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     private(set) var isSearchExpanded = false
     /// 顶栏外观圆钮是否已展开为三态胶囊。
     private(set) var isAppearanceExpanded = false
+    /// 「更多」浮层是否打开（当顶栏自定义项全空时，据此为 ⋯ 左侧预留「拖到此处」落点宽）。
+    private var isMorePopoverOpen = false
     /// 收起动画期间临时保留的右侧簇宿主宽度：防止收起首帧立刻裁掉 SwiftUI 0.26s 收缩动画。
     private var retainedRightClusterWidth: CGFloat?
     private var rightClusterCollapseGeneration: UInt64 = 0
@@ -1460,6 +1504,11 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         return NSRect(x: clampedX, y: hostRect.minY, width: width, height: hostRect.height)
     }
 
+    private var hasActiveTasks: Bool {
+        FFTaskPresence.summary(appTasks: FFTaskService.shared.tasks,
+                               systemTasks: TaskSchedulerManager.shared.allTasks).activeCount > 0
+    }
+
     private func expectedRightClusterWidth(searchExpanded: Bool? = nil, appearanceExpanded: Bool? = nil) -> CGFloat {
         let searchExp = searchExpanded ?? isSearchExpanded
         let appearanceExp = appearanceExpanded ?? isAppearanceExpanded
@@ -1491,7 +1540,10 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                 widths.append(FFGlassMetrics.toolbarControlHeight)
             }
         }
-        if !FFTaskService.shared.tasks.isEmpty || !TaskSchedulerManager.shared.allTasks.isEmpty {
+        if visibleItems.isEmpty && isMorePopoverOpen {
+            widths.append(68)
+        }
+        if !visibleItems.contains(.tasks) && hasActiveTasks {
             widths.append(FFGlassMetrics.toolbarControlHeight)
         }
         widths.append(FFGlassMetrics.toolbarControlHeight)
@@ -1523,6 +1575,14 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                     guard let self else { return }
                     self.rightClusterHost?.resetMeasuredWidth()
                     self.refreshClusterContent()
+                    self.needsLayout = true
+                }
+            },
+            onMorePopoverOpenChanged: { [weak self] isOpen in
+                DispatchQueue.main.async {
+                    guard let self, self.isMorePopoverOpen != isOpen else { return }
+                    self.isMorePopoverOpen = isOpen
+                    self.rightClusterHost?.resetMeasuredWidth()
                     self.needsLayout = true
                 }
             },
@@ -1589,6 +1649,8 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                 guard maxCols >= 2 else { continue }
                 let w: CGFloat = maxCols == 4 ? 116 : (maxCols == 3 ? 90 : 64)
                 items.append((id: raw, width: w))
+            case .tasks:
+                items.append((id: raw, width: 38))
             case .appearance:
                 let w: CGFloat = isAppearanceExpanded ? (FFTopBarAppearanceSwitcherCapsule.expandedWidth + 8) : 38
                 items.append((id: raw, width: w))
@@ -1715,6 +1777,12 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
     /// 宿主内容一换就要按新的真实固有宽度重新排版，所以末尾一并 needsLayout。
     private func refreshClusterContent() {
         var changed = false
+        let toggleSignature = makeSidebarToggleSignature()
+        if lastSidebarToggleSignature != toggleSignature, let host = sidebarToggleHost {
+            lastSidebarToggleSignature = toggleSignature
+            host.update(rootView: makeSidebarToggleView())
+            changed = true
+        }
         let leftSignature = makeLeftClusterSignature()
         if lastLeftClusterSignature != leftSignature, let host = leftClusterHost {
             lastLeftClusterSignature = leftSignature
@@ -1787,7 +1855,6 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         for button in leftCluster + rightCluster {
             button.needsDisplay = true
         }
-        updateBottomHairlineAppearance()
         leftTabStrip.refreshAppearance()
         rightTabStrip.refreshAppearance()
     }
@@ -1833,12 +1900,6 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
         let controlY = centerY - controlHeight / 2
         let leftInset = contentStartX()
 
-        // 顶栏底部分界发丝线：从侧边栏右沿（分界线）延伸至窗口右沿，不横穿侧边栏。
-        let dividerStartX = effectiveSidebarWidth > 0 ? effectiveSidebarWidth : 0
-        bottomHairline.frame = NSRect(x: dividerStartX,
-                                      y: 0,
-                                      width: max(0, bounds.width - dividerStartX),
-                                      height: FFGlassMetrics.hairlineWidth)
 
         // 左导航簇：◧ → ‹ → › → ↩
         // 2026-11-26 返工：AppKit 圆钮只作「菜单锚点 / 隐藏度量」，不再参与定宽——
@@ -1868,16 +1929,35 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
             rightX -= diameter + gap
         }
 
-        // T06：玻璃宿主按 SwiftUI 真实固有宽度定宽（唯一真源），永远不被压缩。
-        var leftHostMaxX = leftInset
+        // 独立固定 `◧` 侧边栏开关宿主：切卡时 frame 纹丝不动，零抖动位移。
+        let sidebarW = effectiveSidebarWidth
+        if let toggleHost = sidebarToggleHost {
+            let toggleW: CGFloat = sidebarW > 0 ? 28 : FFGlassMetrics.toolbarControlHeight
+            let toggleX: CGFloat = sidebarW > 0 ? max(leftInset, sidebarW - 10 - toggleW) : leftInset
+            toggleHost.frame = NSRect(x: toggleX,
+                                      y: controlY,
+                                      width: toggleW,
+                                      height: controlHeight)
+        }
+
+        // T06：左导航簇宿主仅承载 `‹ | ›` / `↑` / 扩展钮，紧跟侧边栏分界线或 `◧` 右侧。
+        let navStartX: CGFloat = sidebarW > 0
+            ? (sidebarW + FFSidebarMetrics.cardGap)
+            : (leftInset + FFGlassMetrics.toolbarControlHeight + 4)
+        var leftHostMaxX: CGFloat = sidebarW > 0
+            ? (sidebarW + FFSidebarMetrics.cardGap - 12)
+            : (leftInset + FFGlassMetrics.toolbarControlHeight)
         var rightHostMinX = bounds.width - FFTopBarMetrics.horizontalMargin
         if let host = leftClusterHost {
-            let leftW = max(0, host.fittingWidth)
-            host.frame = NSRect(x: leftInset,
+            let navW = max(0, expectedLeftNavWidth())
+            let hostW = max(navW, retainedLeftClusterWidth ?? 0)
+            host.frame = NSRect(x: navStartX,
                                 y: controlY,
-                                width: leftW,
+                                width: hostW,
                                 height: controlHeight)
-            leftHostMaxX = leftInset + leftW
+            if navW > 0 {
+                leftHostMaxX = navStartX + navW
+            }
         }
         if let host = rightClusterHost {
             let contentW = max(0, expectedRightClusterWidth())
@@ -1938,6 +2018,7 @@ final class FFGlobalTopBar: NSView, FFRegionAware {
                                  width: max(0, railMaxX - railMinX),
                                  height: controlHeight)
         }
+        onNeedsTrafficLightAlignment?()
     }
 
     /// 最近一次求解结果（同一轮 `layout()` 的取帧与量宽都只读这里）。

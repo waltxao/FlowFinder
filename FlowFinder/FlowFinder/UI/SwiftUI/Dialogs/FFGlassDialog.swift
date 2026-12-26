@@ -86,16 +86,9 @@ struct FFGlassDialog: View {
         // 纯 `.glassEffect` 在「浅色画布 + 深色列表文字」这类混合背景上，
         // 标题/正文对比度会被压到 4:1 以下（SSOT 要求 ≥ 7:1）。
         // 0.55 / 0.55 的背衬只是把背景「稳」住，不改变玻璃的折射观感。
-        .background(
-            RoundedRectangle(cornerRadius: FFGlassDialogMetrics.modalCornerRadius,
-                             style: .continuous)
-                .fill(isDark
-                      ? Color(nsColor: FFDesign.Color.srgb(28/255, 32/255, 42/255, alpha: 0.55))
-                      : Color.white.opacity(0.55))
-        )
-        .glassEffect(.regular,
-                     in: RoundedRectangle(cornerRadius: FFGlassDialogMetrics.modalCornerRadius,
-                                          style: .continuous))
+        .ffAccentAmbientWash(cornerRadius: FFGlassDialogMetrics.modalCornerRadius)
+        .background(FFUnifiedFloatingSurface(cornerRadius: FFGlassDialogMetrics.modalCornerRadius))
+        .ffAccentAmbientRimAndGlow(cornerRadius: FFGlassDialogMetrics.modalCornerRadius)
         .overlay(
             RoundedRectangle(cornerRadius: FFGlassDialogMetrics.modalCornerRadius,
                              style: .continuous)

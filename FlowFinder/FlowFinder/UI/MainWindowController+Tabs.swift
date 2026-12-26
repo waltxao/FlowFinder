@@ -1,5 +1,6 @@
 import Cocoa
 import Defaults
+import UniformTypeIdentifiers
 
 /// 02 终局：快照抓取节流门（同一 cardID ≥1.0s 或内容标脏才允许再次同步光栅化）。
 struct FFSnapshotCaptureGate {
@@ -129,6 +130,9 @@ extension MainWindowController: PaneTabStripDelegate {
     static func pillTitle(for tab: PaneTabSession) -> String {
         if case let .search(query, _) = tab.content {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let tag = tab.state.tagFilter {
+                return trimmed.isEmpty ? "标签：\(tag.name)" : "\(tag.name) · \(trimmed)"
+            }
             return trimmed.isEmpty ? "搜索" : "搜索：\(trimmed)"
         }
         return tab.title
@@ -829,7 +833,10 @@ extension MainWindowController: PaneTabStripDelegate {
         // Q02：起始页的副状态固定为「起始页」，不跟随继承来的目录项数。
         if case .newCard = tab.content { return "起始页" }
         // Q03：搜索卡的副状态是「搜索结果」+ 范围，不跟随继承来的目录项数。
-        if case .search = tab.content { return "搜索结果" }
+        if case .search = tab.content {
+            if let tag = tab.state.tagFilter { return "标签筛选 · \(tag.name)" }
+            return "搜索结果"
+        }
         if let tool = tab.toolID {
             switch tool {
             case .settings: return "外观与偏好"
@@ -1083,6 +1090,17 @@ extension MainWindowController: PaneTabStripDelegate {
             guard let self, let slot = self.cardActionSlot(id) else { return nil }
             return self.viewModel(slot: slot).state.groupBy
         }
+        cardDeck.onPathDrop = { [weak self] id, urls, path, command in
+            guard let self, let slot = self.cardActionSlot(id), let list = self.fileListView(slot: slot),
+                  list.viewModel === self.viewModel(slot: slot) else { return false }
+            return list.acceptDirectoryDrop(urls, into: path, command: command)
+        }
+        cardDeck.onHeaderTool = { [weak self] id, anchor, sort in
+            guard let self, let slot = self.cardActionSlot(id), let toolbar = self.paneToolbar(slot: slot) else { return }
+            self.focusCard(id)
+            let menu = sort ? toolbar.makeSortSubmenu() : toolbar.makeDisplaySettingsMenu()
+            menu.popUp(positioning: nil, at: Self.moreMenuPopUpPoint(anchor: anchor, menu: menu), in: anchor)
+        }
         cardDeck.onShowCardGroupByMenu = { [weak self] id, anchor in
             guard let self, let slot = self.cardActionSlot(id),
                   let toolbar = self.paneToolbar(slot: slot) else { return }
@@ -1145,6 +1163,8 @@ extension MainWindowController: PaneTabStripDelegate {
                             .show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
                     }
                 )
+                // 06-T03 & T04：接入目录默认设置与目录工具栏插件槽位
+                Self.appendDirectoryPrefsAndPlugins(to: menu, viewModel: vm)
                 // P1-13：折叠窄卡的「更多 ⋯」菜单向右对齐锚点并夹紧在窗口内（向左展开）。
                 let point = Self.moreMenuPopUpPoint(anchor: anchor, menu: menu)
                 menu.popUp(positioning: nil, at: point, in: anchor)
@@ -1153,6 +1173,23 @@ extension MainWindowController: PaneTabStripDelegate {
             // G03B：卡头「更多」按计划承载排序 + 列显示 + 隐藏文件 + 刷新，
             // 与 hero 的溢出菜单（不含排序的静态菜单）分开，互不影响。
             let menu = toolbar.makeCardMoreMenu()
+            func appendTool(_ title: String, handler: @escaping () -> Void) {
+                let action = FFMenuActionBox { _ in handler() }
+                let item = menu.addItem(withTitle: title, action: #selector(FFMenuActionBox.fire(_:)), keyEquivalent: "")
+                item.ffRetain(action)
+                item.target = action
+            }
+            menu.addItem(.separator())
+            if FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.terminalID) {
+                appendTool("内置终端") { [weak self] in
+                    guard let self else { return }
+                    self.setTerminalDrawerOpen(!self.isTerminalOpen(slot: slot), forSlot: slot, animated: true)
+                }
+            }
+            appendTool("显示简介") { [weak self] in self?.cardDeck.cardView(for: id)?.onRequestShowInfo?() }
+            appendTool("插件中心…") { [weak self] in self?.openToolTab(.pluginCenter) }
+            // 06-T03 & T04：接入目录默认设置与目录工具栏插件槽位
+            Self.appendDirectoryPrefsAndPlugins(to: menu, viewModel: self.viewModel(slot: slot))
             // P1-13：宽卡「更多 ⋯」菜单同样右对齐锚点并向左展开，右沿不得越出主窗口。
             let point = Self.moreMenuPopUpPoint(anchor: anchor, menu: menu)
             menu.popUp(positioning: nil, at: point, in: anchor)
@@ -1479,8 +1516,10 @@ extension MainWindowController: PaneTabStripDelegate {
             // 遮蔽掉了，于是下面取不到卡片身份，只能退化成 `card.cardID ?? UUID()`。
             // 而 `card.cardID` 在挂载瞬间可能还是 nil —— 那样会凭空分出一个孤立 UUID，
             // 搜索卡的底坞载荷从此静默失联（底坞永远显示空态，且没有任何报错）。
+            let tagFilter = tabSession(for: model.id)?.state.tagFilter
             let searchModel = FFSearchCardModel(query: query,
-                                                scope: searchScope(for: scopePath))
+                                                scope: searchScope(for: scopePath),
+                                                tagFilter: tagFilter)
             var view = FFSearchCardSwiftUIView(model: searchModel)
             view.scopeOptions = searchScopeOptions()
             view.onOpen = { [weak self] item in
@@ -1503,7 +1542,9 @@ extension MainWindowController: PaneTabStripDelegate {
             }
             // 身份取自形参 `model.id`（= 标签/卡片 id），与其余 4 类特化卡完全一致。
             view.dockBox = windowDockBox(for: model.id)
-            card.mountSwiftUIContent(view, tagID: "swiftui:search")
+            let scopeKey = scopePath ?? "all"
+            let tagKey = tagFilter?.name ?? ""
+            card.mountSwiftUIContent(view, tagID: "swiftui:search:\(query):\(scopeKey):\(tagKey)")
             return true
         case .tagManager, .taskCenter, .welcome:
             // P01（2026-12-03 真机缺陷「卡头写标签管理、正文是插件中心」）：
@@ -2249,7 +2290,7 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 单例语义：窗口内最多一张。已存在时不新建，而是把查询词与范围换成这次的值，
     /// 再把那张卡滑到焦点 —— 用户连按两次 ⌘⇧F 只会回到同一张卡，不会堆出两排结果。
     @discardableResult
-    func openSearchCard(query: String, scopePath: String?) -> Bool {
+    func openSearchCard(query: String, scopePath: String?, tagFilter: Tag? = nil) -> Bool {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedScope = searchScope(for: scopePath)
         for slot in [0, 1, 2] {
@@ -2265,7 +2306,7 @@ extension MainWindowController: PaneTabStripDelegate {
                 state.selectedFiles = []
             }
             state.searchQuery = trimmed
-            state.tagFilter = nil
+            state.tagFilter = tagFilter
             store.replaceContent(at: index,
                                  with: .search(query: trimmed, scopePath: resolvedScope.rootPath),
                                  state: state)
@@ -2284,7 +2325,7 @@ extension MainWindowController: PaneTabStripDelegate {
         }
         var state = viewModel(slot: slot).captureSession()
         state.smartFolder = nil
-        state.tagFilter = nil
+        state.tagFilter = tagFilter
         state.searchQuery = trimmed
         if let path = resolvedScope.rootPath {
             state.path = path
@@ -3209,6 +3250,59 @@ extension MainWindowController: PaneTabStripDelegate {
         let originXInWindow = desiredRight - menuWidth
         let xInAnchor = anchor.convert(NSPoint(x: originXInWindow, y: anchorInWindow.minY), from: nil).x
         return NSPoint(x: xInAnchor, y: y)
+    }
+
+    /// 06-T03 & T04：向目录卡片「更多 ⋯」菜单挂载全局默认/恢复默认与已授权目录工具栏插件。
+    /// 插件缺失、停用或无权限时静默跳过，绝不影响内置工具。
+    static func appendDirectoryPrefsAndPlugins(
+        to menu: NSMenu,
+        viewModel: PaneViewModel,
+        pluginHost: FFPluginHostManager = .shared
+    ) {
+        guard viewModel.state.smartFolder == nil, !viewModel.state.path.isEmpty else { return }
+
+        menu.addItem(.separator())
+        let applyDefaultItem = NSMenuItem(title: "应用当前视图为默认", action: nil, keyEquivalent: "")
+        let applyBox = FFMenuActionBox { [weak viewModel] _ in
+            viewModel?.applyCurrentViewAsGlobalDefault()
+        }
+        applyDefaultItem.ffRetain(applyBox)
+        applyDefaultItem.target = applyBox
+        applyDefaultItem.action = #selector(FFMenuActionBox.fire(_:))
+        menu.addItem(applyDefaultItem)
+
+        let resetDefaultItem = NSMenuItem(title: "恢复此目录默认视图", action: nil, keyEquivalent: "")
+        let resetBox = FFMenuActionBox { [weak viewModel] _ in
+            viewModel?.resetCurrentDirectoryViewToDefault()
+        }
+        resetDefaultItem.ffRetain(resetBox)
+        resetDefaultItem.target = resetBox
+        resetDefaultItem.action = #selector(FFMenuActionBox.fire(_:))
+        menu.addItem(resetDefaultItem)
+
+        let utiList = viewModel.state.selectedFiles.compactMap { entry in
+            UTType(filenameExtension: entry.fileExtension)?.identifier
+        }
+        let context = FFSelectionContext(
+            utiList: utiList,
+            count: viewModel.state.selectedFiles.count,
+            directoryPath: viewModel.state.path,
+            singleFileName: viewModel.state.selectedFiles.count == 1 ? viewModel.state.selectedFiles.first?.name : nil
+        )
+        let toolbarPlugins = pluginHost.directoryToolbarPlugins(for: context)
+        if !toolbarPlugins.isEmpty {
+            menu.addItem(.separator())
+            let header = NSMenuItem(title: "目录工具插件", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for plugin in toolbarPlugins {
+                let item = NSMenuItem(title: plugin.manifest.name, action: nil, keyEquivalent: "")
+                let info = "插件「\(plugin.manifest.name)」(\(plugin.manifest.id))"
+                item.toolTip = info
+                item.isEnabled = pluginHost.sandboxDecision(for: plugin).isAllowed
+                menu.addItem(item)
+            }
+        }
     }
 
     func tabStrip(_ strip: PaneTabStripView, didMoveTabFrom from: Int, to: Int) {

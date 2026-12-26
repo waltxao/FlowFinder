@@ -1,4 +1,5 @@
 import Cocoa
+import Defaults
 import ImageIO
 import SwiftUI
 
@@ -402,6 +403,8 @@ class SidebarView: NSView, FFRegionAware {
                                             selector: #selector(handleDiskSpaceSnapshotUpdated(_:))))
         // Q04：内置插件开关 —— 中转暂存篮停用后整块从侧栏消失，内容视口随之拉长。
         noteTokens.append(ffObserveSelector(.ffPluginsDidChange, selector: #selector(handlePluginsDidChange(_:))))
+        // 04-3：暂存篮跨窗口 + 菜单栏浮窗 1:1 实时同步。
+        noteTokens.append(ffObserveSelector(FFDropStackStore.didChangeNotification, selector: #selector(handleDropStackStoreDidChange(_:))))
         sidebarModel.dropStackPluginEnabled = FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.dropStackID)
         smartFoldersSectionView = makeSmartFoldersSection()
 
@@ -711,15 +714,18 @@ class SidebarView: NSView, FFRegionAware {
     /// 现代 macOS 访达 / Gemini 质感通栏侧边栏背景：
     /// 保留 `NSSplitViewItem(sidebarWithViewController:)` 原生 macOS 26/27 Liquid Glass + Desktop Tinting
     /// （绝不叠放会遮断原生液态玻璃的旧版 `NSVisualEffectView(.behindWindow)`），
-    /// 仅在其上叠一层轻柔半透明雾面层适度降低通透度，并在顶端 160pt 叠加桌面壁纸主色渐隐层，
+    /// 在其上叠一层自底向上线性渐隐的雾面层（底部完全不透明，向上线性过渡到当前半透通透度），
+    /// 并在顶端 160pt 叠加桌面壁纸主色渐隐层，
     /// 即使窗口被其他不透明窗口完全遮挡，侧边栏顶端仍能柔和透出桌面色调。
     private final class FFFinderSidebarBackdropView: NSView {
         private let frostTintView = NSView()
+        private let frostGradientLayer = CAGradientLayer()
         private let topDesktopTintView = NSView()
         private let topDesktopGradient = CAGradientLayer()
         private let rightDivider = NSView()
         private var topDesktopTintHeightConstraint: NSLayoutConstraint!
         private var sampledDesktopTint: NSColor? = FFDesktopWallpaperTintProvider.fallbackTint
+        private var isWindowActive: Bool = true
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -729,6 +735,10 @@ class SidebarView: NSView, FFRegionAware {
 
             frostTintView.translatesAutoresizingMaskIntoConstraints = false
             frostTintView.wantsLayer = true
+            frostGradientLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+            frostGradientLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+            frostGradientLayer.locations = [0.0, 0.45, 0.82, 1.0]
+            frostTintView.layer = frostGradientLayer
             addSubview(frostTintView)
 
             topDesktopTintView.translatesAutoresizingMaskIntoConstraints = false
@@ -743,7 +753,7 @@ class SidebarView: NSView, FFRegionAware {
             rightDivider.translatesAutoresizingMaskIntoConstraints = false
             addSubview(rightDivider)
 
-            topDesktopTintHeightConstraint = topDesktopTintView.heightAnchor.constraint(equalToConstant: 160)
+            topDesktopTintHeightConstraint = topDesktopTintView.heightAnchor.constraint(equalToConstant: 220)
             NSLayoutConstraint.activate([
                 frostTintView.leadingAnchor.constraint(equalTo: leadingAnchor),
                 frostTintView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -790,9 +800,12 @@ class SidebarView: NSView, FFRegionAware {
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             if let oldWindow = window {
-                NotificationCenter.default.removeObserver(self,
-                                                          name: NSWindow.didChangeScreenNotification,
-                                                          object: oldWindow)
+                let center = NotificationCenter.default
+                center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: oldWindow)
+                center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: oldWindow)
+                center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: oldWindow)
+                center.removeObserver(self, name: NSWindow.didBecomeMainNotification, object: oldWindow)
+                center.removeObserver(self, name: NSWindow.didResignMainNotification, object: oldWindow)
             }
             super.viewWillMove(toWindow: newWindow)
         }
@@ -800,11 +813,20 @@ class SidebarView: NSView, FFRegionAware {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let window {
-                NotificationCenter.default.addObserver(self,
-                                                       selector: #selector(handleEnvironmentTintChange),
-                                                       name: NSWindow.didChangeScreenNotification,
-                                                       object: window)
+                let center = NotificationCenter.default
+                center.addObserver(self, selector: #selector(handleEnvironmentTintChange),
+                                   name: NSWindow.didChangeScreenNotification, object: window)
+                center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                                   name: NSWindow.didBecomeKeyNotification, object: window)
+                center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                                   name: NSWindow.didResignKeyNotification, object: window)
+                center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                                   name: NSWindow.didBecomeMainNotification, object: window)
+                center.addObserver(self, selector: #selector(handleWindowActiveStateChange),
+                                   name: NSWindow.didResignMainNotification, object: window)
             }
+            isWindowActive = window.map { $0.isKeyWindow || $0.isMainWindow } ?? true
+            refreshColors()
             refreshDesktopWallpaperTint()
         }
 
@@ -815,6 +837,13 @@ class SidebarView: NSView, FFRegionAware {
 
         @objc private func handleEnvironmentTintChange() {
             refreshDesktopWallpaperTint()
+        }
+
+        @objc private func handleWindowActiveStateChange() {
+            let active = window.map { $0.isKeyWindow || $0.isMainWindow } ?? true
+            guard active != isWindowActive else { return }
+            isWindowActive = active
+            refreshColors()
         }
 
         private func refreshDesktopWallpaperTint() {
@@ -829,16 +858,36 @@ class SidebarView: NSView, FFRegionAware {
             let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            if FFDesktopWallpaperTintProvider.isDesktopTintingDisabled {
+            if FFDesktopWallpaperTintProvider.isDesktopTintingDisabled || !isWindowActive {
                 topDesktopGradient.colors = nil
             } else if let base = sampledDesktopTint {
-                let topAlpha: CGFloat = isDark ? 0.24 : 0.18
-                let midAlpha: CGFloat = isDark ? 0.10 : 0.07
-                topDesktopGradient.colors = [
-                    base.withAlphaComponent(topAlpha).cgColor,
-                    base.withAlphaComponent(midAlpha).cgColor,
-                    base.withAlphaComponent(0.0).cgColor,
-                ]
+                if isDark {
+                    let topAlpha: CGFloat = 0.16
+                    let midAlpha: CGFloat = 0.06
+                    topDesktopGradient.colors = [
+                        base.withAlphaComponent(topAlpha).cgColor,
+                        base.withAlphaComponent(midAlpha).cgColor,
+                        base.withAlphaComponent(0.0).cgColor,
+                    ]
+                } else {
+                    // 浅色模式：对齐 Gemini 桌面端侧栏顶部清透天蓝冷光——
+                    // 将采样到的壁纸色提亮至高明度低浊度柔色（中性灰壁纸回落清透天蓝），避免发灰发脏。
+                    let srgb = base.usingColorSpace(.sRGB) ?? base
+                    var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                    srgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+                    let luminous: NSColor
+                    if s < 0.08 {
+                        luminous = FFDesign.Color.srgb(0.70, 0.80, 0.98, alpha: 1.0)
+                    } else {
+                        let targetSat = min(0.44, max(0.24, s * 0.72))
+                        luminous = NSColor(hue: h, saturation: targetSat, brightness: 0.97, alpha: 1.0)
+                    }
+                    topDesktopGradient.colors = [
+                        luminous.withAlphaComponent(0.26).cgColor,
+                        luminous.withAlphaComponent(0.11).cgColor,
+                        luminous.withAlphaComponent(0.0).cgColor,
+                    ]
+                }
             } else {
                 topDesktopGradient.colors = nil
             }
@@ -857,25 +906,49 @@ class SidebarView: NSView, FFRegionAware {
         func refreshColors() {
             let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-            let frostTint: NSColor
+            let gradientColors: [CGColor]
             if reduceTransparency {
-                frostTint = NSColor.windowBackgroundColor
+                let solid = NSColor.windowBackgroundColor.cgColor
+                gradientColors = [solid, solid, solid, solid]
                 currentFrostAlphaForTesting = 1.0
+            } else if !isWindowActive {
+                // 窗口失去焦点时去色：统一收敛为原生访达式中性灰背板，不再透出桌面环境色。
+                let neutral = isDark
+                    ? FFDesign.Color.srgb(38.0 / 255.0, 38.0 / 255.0, 40.0 / 255.0, alpha: 0.96).cgColor
+                    : FFDesign.Color.srgb(241.0 / 255.0, 241.0 / 255.0, 242.0 / 255.0, alpha: 0.96).cgColor
+                gradientColors = [neutral, neutral, neutral, neutral]
+                currentFrostAlphaForTesting = 0.96
             } else if isDark {
-                // 深色模式：在原生 Liquid Glass 之上叠 0.34 柔暗雾面，降低透度同时保留桌面色温。
-                frostTint = FFDesign.Color.srgb(28.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, alpha: 0.34)
-                currentFrostAlphaForTesting = 0.34
+                // 深色模式：配合底层深度模糊，顶部 0.48 冷暗雾面充分柔化下层窗口内容，向下平滑过渡至底部 0.99。
+                let r: CGFloat = 28.0 / 255.0
+                let g: CGFloat = 30.0 / 255.0
+                let b: CGFloat = 36.0 / 255.0
+                gradientColors = [
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.48).cgColor,
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.74).cgColor,
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.94).cgColor,
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.99).cgColor,
+                ]
+                currentFrostAlphaForTesting = 0.48
             } else {
-                // 浅色模式：在原生 Liquid Glass 之上叠 0.44 柔白雾面，通透洁净不发灰、文字清晰。
-                frostTint = FFDesign.Color.srgb(248.0 / 255.0, 249.0 / 255.0, 251.0 / 255.0, alpha: 0.44)
-                currentFrostAlphaForTesting = 0.44
+                // 浅色模式：配合底层深度模糊，顶部 0.42 柔和冷银灰（#EEF0F5）压住下层高对比度元素干扰，向下线性过渡至底部 0.99。
+                let r: CGFloat = 238.0 / 255.0
+                let g: CGFloat = 240.0 / 255.0
+                let b: CGFloat = 245.0 / 255.0
+                gradientColors = [
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.42).cgColor,
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.70).cgColor,
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.92).cgColor,
+                    FFDesign.Color.srgb(r, g, b, alpha: 0.99).cgColor,
+                ]
+                currentFrostAlphaForTesting = 0.42
             }
             let divider: NSColor = isDark
                 ? NSColor.white.withAlphaComponent(0.10)
-                : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.09)
+                : FFDesign.Color.srgb(15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, alpha: 0.08)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            frostTintView.layer?.backgroundColor = frostTint.cgColor
+            frostGradientLayer.colors = gradientColors
             rightDivider.layer?.backgroundColor = divider.cgColor
             CATransaction.commit()
             applyTopDesktopGradient()
@@ -935,27 +1008,47 @@ class SidebarView: NSView, FFRegionAware {
         sidebarScrollView.isHidden = true
         dropStackView.isHidden = true
 
-        // E04：选中高亮（点哪行亮哪行；按路径匹配，收藏与位置同目录会一起亮）。
+        // E04 / 04-1：选中高亮（点哪行亮哪行；失效收藏弹窗级 Toast 提示，不做导航）。
         host.onSelectFavorite = { [weak self, weak host] index in
             guard let self else { return }
             let items = self.favoritesStore.items
             guard items.indices.contains(index) else { return }
             let fav = items[index]
+            guard !self.favoritesStore.isMissing(id: fav.id) else {
+                FFGlassToast.show(kind: .info,
+                                  title: "目录不可用",
+                                  message: "所在卷未挂载或已删除",
+                                  scope: .window)
+                return
+            }
             host?.setSelectedPath(fav.path)
-            // 失效收藏拦截（灰显项点击不作导航），与旧 outline 行为一致。
-            guard !self.favoritesStore.isMissing(id: fav.id) else { return }
             let entry = FileEntry(path: fav.path, name: fav.name, isDirectory: true)
             NotificationCenter.default.post(name: .sidebarDidSelectDirectory, object: host,
                                             userInfo: ["entry": entry])
         }
+        host.onOpenInNewCard = { [weak host] path in
+            NotificationCenter.default.post(name: .sidebarDidRequestOpenInNewTab,
+                                            object: host,
+                                            userInfo: ["path": path])
+        }
+        host.onOpenInNewWindow = { [weak host] path in
+            NotificationCenter.default.post(name: .sidebarDidRequestOpenInNewWindow,
+                                            object: host,
+                                            userInfo: ["path": path])
+        }
 
         // E04：分区标题右侧 + 新建钮接到既有新建流程（不新开路径）。
-        // 直接复用侧栏「标签 +」与「智能文件夹 +」的既有实现（同一条新建流程）。
         sidebarModel.onAddTag = { [weak self] in
             self?.showCreateTagDialog()
         }
         sidebarModel.onAddSmartFolder = { [weak self] in
             self?.addSmartFolderTapped()
+        }
+        sidebarModel.onCustomizeSidebarSections = { [weak self] in
+            guard self != nil else { return }
+            NotificationCenter.default.post(name: .openSettings,
+                                            object: nil,
+                                            userInfo: ["section": "sidebar"])
         }
         // QA-P0 · P01：位置分区「+」与主菜单共用同一条连接服务器流程；向本窗控制器派发动作，
         // 不在这里另造弹窗/挂载逻辑。
@@ -974,23 +1067,13 @@ class SidebarView: NSView, FFRegionAware {
 
         host.onSelectPlace = { [weak self, weak host] index in
             guard let self else { return }
-            let devices = self.placesDataSource.devices
-            // T10（Plan 07）：位置分组末尾多了一行「废纸篓」，它的 index 越过 devices 范围。
-            // 这里先按「是否落在 devices 内」分流，废纸篓行导航到 ~/.Trash（与卷行同一条通知出口）。
-            if index == devices.count {
-                let trash = FFAliasHelper.trashPath
-                host?.setSelectedPath(trash)
-                let entry = FileEntry(path: trash, name: FFNaming.trashDisplayName, isDirectory: true)
-                NotificationCenter.default.post(name: .sidebarDidSelectDirectory, object: host,
-                                                userInfo: ["entry": entry, "path": trash])
-                return
-            }
-            guard devices.indices.contains(index) else { return }
-            let dev = devices[index]
-            host?.setSelectedPath(dev.path)
-            let entry = FileEntry(path: dev.path, name: dev.name, isDirectory: true)
+            let places = self.sidebarModel.places
+            guard places.indices.contains(index) else { return }
+            let place = places[index]
+            host?.setSelectedPath(place.path)
+            let entry = FileEntry(path: place.path, name: place.name, isDirectory: true)
             NotificationCenter.default.post(name: .sidebarDidSelectDirectory, object: host,
-                                            userInfo: ["entry": entry, "path": dev.path])
+                                            userInfo: ["entry": entry, "path": place.path])
         }
         host.onSelectTag = { [weak self] index, additive in
             guard let self else { return }
@@ -1023,9 +1106,17 @@ class SidebarView: NSView, FFRegionAware {
             self.dropStackPopover?.dismiss()
             NotificationCenter.default.post(name: .dropStackRequestFlush, object: self.dropStackView)
         }
+        sidebarModel.onDropStackMoveAllTo = { [weak self] destination in
+            self?.flushDropStack(singlePath: nil, into: destination)
+        }
+        sidebarModel.onDropStackMoveOneTo = { [weak self] path, destination in
+            self?.flushDropStack(singlePath: path, into: destination)
+        }
         sidebarModel.onDropStackClear = { [weak self] in
             guard let self else { return }
+            let snapshot = self.dropStackView.store.items
             self.dropStackView.store.clear()
+            self.registerDropStackUndo(restoring: snapshot)
             self.dropStackView.refresh()
             self.syncSidebarModel()
             self.dropStackPopover?.dismiss()
@@ -1034,6 +1125,15 @@ class SidebarView: NSView, FFRegionAware {
             guard let self,
                   let item = self.dropStackView.store.items.first(where: { $0.name == name }) else { return }
             _ = self.dropStackView.store.remove(path: item.path)
+            self.registerDropStackUndo(restoring: [item])
+            self.dropStackView.refresh()
+            self.syncSidebarModel()
+        }
+        sidebarModel.onDropStackDragCompleted = { [weak self] path, operation in
+            guard let self, operation.contains(.move) || operation.contains(.delete) else { return }
+            guard let item = self.dropStackView.store.items.first(where: { $0.path == path }) else { return }
+            _ = self.dropStackView.store.remove(path: path)
+            self.registerDropStackUndo(restoring: [item])
             self.dropStackView.refresh()
             self.syncSidebarModel()
         }
@@ -1071,23 +1171,16 @@ class SidebarView: NSView, FFRegionAware {
         guard !urls.isEmpty else { return }
         switch kind {
         case .favorite:
-            // 拖入文件夹 = 加收藏（与旧 AppKit 侧栏一致：不移动文件，防误操作）。
-            var added = 0
-            for url in urls {
-                var isDir: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
-                      isDir.boolValue else { continue }
-                let fav = favoritesStore.add(name: url.lastPathComponent, path: url.path)
-                favoritesStore.setAvailability(.available, for: fav.id)
-                added += 1
-            }
-            guard added > 0 else { return }
-            reloadFavorites()
-            syncSidebarModel()
+            // 04-1：拖到收藏行上 = 移动/复制到该目录（行间 8pt 插入带负责把文件夹加入收藏）。
+            let items = favoritesStore.items
+            guard items.indices.contains(index) else { return }
+            let fav = items[index]
+            guard !favoritesStore.isMissing(id: fav.id) else { return }
+            moveOrCopy(urls: urls, toDirectory: fav.path)
         case .place:
-            let devices = placesDataSource.devices
-            guard devices.indices.contains(index) else { return }
-            moveOrCopy(urls: urls, toDirectory: devices[index].path)
+            let places = sidebarModel.places
+            guard places.indices.contains(index) else { return }
+            moveOrCopy(urls: urls, toDirectory: places[index].path)
         case .tag:
             let tags = tagsDataSource.allTags()
             guard tags.indices.contains(index) else { return }
@@ -1211,13 +1304,17 @@ class SidebarView: NSView, FFRegionAware {
                                  path: item.path,
                                  isMissing: favoritesStore.isMissing(id: item.id))
         }
-        let places = placesDataSource.devices.map { dev -> FFSidebarPlaceRow in
+        var places = placesDataSource.devices.map { dev -> FFSidebarPlaceRow in
             let used: Double = dev.totalSize > 0
                 ? Double(dev.totalSize - dev.freeSize) / Double(dev.totalSize) : 0
             return FFSidebarPlaceRow.make(device: dev,
                                           capacityText: Self.capacityText(for: dev),
                                           usedFraction: min(max(used, 0), 1))
-        } + [Self.trashPlaceRow()]
+        }
+        if let iCloudPath = FFSidebarViewModel.iCloudDrivePath {
+            places.append(FFSidebarPlaceRow(id: iCloudPath, name: "iCloud 云盘", path: iCloudPath))
+        }
+        places.append(Self.trashPlaceRow())
         let tags = tagsDataSource.allTags().map { tag in
             FFSidebarTagRow(id: tag.id,
                             name: tag.name,
@@ -1255,6 +1352,67 @@ class SidebarView: NSView, FFRegionAware {
         sidebarHost?.refresh()
     }
 
+    @objc private func handleDropStackStoreDidChange(_ notification: Notification) {
+        dropStackView?.refresh()
+        syncSidebarModel()
+    }
+
+    private func registerDropStackUndo(restoring items: [FFDropStackItem]) {
+        guard !items.isEmpty, let undo = window?.undoManager else { return }
+        let store = dropStackView.store
+        undo.registerUndo(withTarget: self) { target in
+            store.add(contentsOf: items)
+            target.dropStackView.refresh()
+            target.syncSidebarModel()
+        }
+        undo.setActionName("从暂存篮移除")
+    }
+
+    private func flushDropStack(singlePath: String?, into destination: String) {
+        dropStackPopover?.dismiss()
+        let mover: FFDropStackMover = { src, dst in
+            let srcVol = (try? URL(fileURLWithPath: src).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier)
+                .flatMap { $0 }.map { String(describing: $0) } ?? ""
+            let dstVol = (try? URL(fileURLWithPath: destination).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier)
+                .flatMap { $0 }.map { String(describing: $0) } ?? ""
+            do {
+                if !srcVol.isEmpty && srcVol == dstVol {
+                    try CoreBridge.shared.moveFile(src: src, dst: dst)
+                } else {
+                    try CoreBridge.shared.copyFile(src: src, dst: dst)
+                }
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        let result: FFDropStackFlushResult
+        if let singlePath {
+            result = dropStackView.store.flushSingle(path: singlePath, into: destination, mover: mover)
+        } else {
+            result = dropStackView.store.flush(into: destination, mover: mover)
+        }
+        dropStackView.refresh()
+        syncSidebarModel()
+        if result.didMoveAnything {
+            NotificationCenter.default.post(name: .fileSystemDidChange,
+                                            object: self,
+                                            userInfo: ["paths": [destination]])
+        }
+        let destName = (destination as NSString).lastPathComponent
+        if !result.failures.isEmpty {
+            FFGlassToast.show(kind: .warning,
+                              title: "部分项目移动失败（\(result.failures.count) 项）",
+                              message: "已移动 \(result.pairs.count) 项到「\(destName)」",
+                              scope: .window)
+        } else if result.didMoveAnything {
+            FFGlassToast.show(kind: .success,
+                              title: "已移动 \(result.pairs.count) 项到「\(destName)」",
+                              message: nil,
+                              scope: .window)
+        }
+    }
+
     /// 展开或收起暂存篮玻璃浮层（点击侧栏底部暂存篮卡片触发）。
     private func toggleDropStackPopover() {
         if let existing = dropStackPopover {
@@ -1264,12 +1422,22 @@ class SidebarView: NSView, FFRegionAware {
         }
         _ = dropStackView?.store.resolveItems()
         syncSidebarModel()
-        let contentHeight: CGFloat = sidebarModel.dropStackNames.isEmpty
-            ? 168
-            : min(340, 52 + CGFloat(sidebarModel.dropStackNames.count) * 35)
+        // FFGlassPopoverPanel 四边各内缩 shadowInset(18pt)，内层 FFGlassPopover 再加 padding(8pt)，
+        // 壳层总开销宽/高各 52pt，必须计入面板尺寸，否则 1~2 项时中间列表会被压成 0pt。
+        let shellInset: CGFloat = (FFGlassPopoverPanel.shadowInset + 8) * 2
+        let windowClamp = window?.frame.insetBy(dx: 8, dy: 8)
+        let maxAllowedInnerHeight = windowClamp.map { max(180, $0.height - shellInset - 12) } ?? 420
+        let rawInnerHeight: CGFloat
+        if sidebarModel.dropStackNames.isEmpty {
+            rawInnerHeight = 192
+        } else {
+            let listHeight = min(256, max(44, CGFloat(sidebarModel.dropStackNames.count) * 36 + 6))
+            rawInnerHeight = 96 + listHeight
+        }
+        let innerHeight = min(rawInnerHeight, maxAllowedInnerHeight)
         let panel = FFGlassPopoverPanel(
             content: AnyView(FFDropStackPopoverView(model: sidebarModel)),
-            size: NSSize(width: 320, height: contentHeight)
+            size: NSSize(width: 320 + shellInset, height: innerHeight + shellInset)
         )
         panel.onDismiss = { [weak self] in self?.dropStackPopover = nil }
         let anchorView: NSView = sidebarHost ?? self
@@ -1280,7 +1448,9 @@ class SidebarView: NSView, FFRegionAware {
         let screenRect = window?.convertToScreen(windowRect) ?? windowRect
         panel.show(anchoredTo: screenRect,
                    side: .trailing,
-                   gap: FFGlassPopoverGeometry.gap(overDock: false))
+                   gap: FFGlassPopoverGeometry.gap(overDock: false),
+                   constrainToBounds: windowClamp,
+                   alignBottomToAnchor: true)
         dropStackPopover = panel
     }
 
@@ -1312,40 +1482,82 @@ class SidebarView: NSView, FFRegionAware {
             let items = favoritesStore.items
             guard items.indices.contains(index) else { return nil }
             let fav = items[index]
-            let reveal = NSMenuItem(title: "在 Finder 中显示", action: nil, keyEquivalent: "")
+            if favoritesStore.isMissing(id: fav.id) {
+                let relocate = NSMenuItem(title: "重新定位…", action: #selector(relocateFavorite(_:)), keyEquivalent: "")
+                relocate.representedObject = fav.id
+                relocate.target = self
+                menu.addItem(relocate)
+                menu.addItem(.separator())
+                let remove = NSMenuItem(title: "从个人收藏移除", action: #selector(removeFavorite(_:)), keyEquivalent: "")
+                remove.representedObject = fav.id
+                remove.target = self
+                menu.addItem(remove)
+                return menu
+            }
+            let newCard = NSMenuItem(title: FFDynamicContextMenuBuilder.Titles.openInNewCard,
+                                     action: #selector(openFavoriteInNewTab(_:)), keyEquivalent: "")
+            newCard.representedObject = fav.path
+            newCard.target = self
+            menu.addItem(newCard)
+            let newWin = NSMenuItem(title: "在新窗口中打开",
+                                    action: #selector(openFavoriteInNewWindow(_:)), keyEquivalent: "")
+            newWin.representedObject = fav.path
+            newWin.target = self
+            menu.addItem(newWin)
+            let reveal = NSMenuItem(title: "在 Finder 中显示", action: #selector(revealFavoritePath(_:)), keyEquivalent: "")
             reveal.representedObject = fav.path
             reveal.target = self
-            reveal.action = #selector(revealFavoritePath(_:))
             menu.addItem(reveal)
+            let info = NSMenuItem(title: "显示简介", action: #selector(showFavoriteInfo(_:)), keyEquivalent: "")
+            info.representedObject = fav.path
+            info.target = self
+            menu.addItem(info)
             menu.addItem(.separator())
-            let remove = NSMenuItem(title: "从侧栏移除", action: nil, keyEquivalent: "")
+            let remove = NSMenuItem(title: "从个人收藏移除", action: #selector(removeFavorite(_:)), keyEquivalent: "")
             remove.representedObject = fav.id
             remove.target = self
-            remove.action = #selector(removeFavorite(_:))
             menu.addItem(remove)
         case .place:
-            let devices = placesDataSource.devices
-            // T10（Plan 07）：废纸篓行的右键 —— 「打开」+「清倒废纸篓…」（强制 .critical 确认）。
-            if index == devices.count {
-                let open = NSMenuItem(title: "打开", action: nil, keyEquivalent: "")
+            let places = sidebarModel.places
+            guard places.indices.contains(index) else { return nil }
+            let place = places[index]
+            // T10（Plan 07）：废纸篓行的右键 —— 「打开」+「在新卡片中打开」+「清倒废纸篓…」（强制 .critical 确认）。
+            if place.path == FFAliasHelper.trashPath {
+                let open = NSMenuItem(title: "打开", action: #selector(openTrashPlace(_:)), keyEquivalent: "")
                 open.target = self
-                open.action = #selector(openTrashPlace(_:))
                 menu.addItem(open)
+                let newCard = NSMenuItem(title: FFDynamicContextMenuBuilder.Titles.openInNewCard,
+                                         action: #selector(openFavoriteInNewTab(_:)), keyEquivalent: "")
+                newCard.representedObject = place.path
+                newCard.target = self
+                menu.addItem(newCard)
                 menu.addItem(.separator())
-                let empty = NSMenuItem(title: FFNaming.emptyTrashTitle, action: nil, keyEquivalent: "")
+                let empty = NSMenuItem(title: FFNaming.emptyTrashTitle, action: #selector(emptyTrashPlace(_:)), keyEquivalent: "")
                 empty.target = self
-                empty.action = #selector(emptyTrashPlace(_:))
                 menu.addItem(empty)
                 return menu
             }
-            guard devices.indices.contains(index), FFSidebarDevicePolicy.canEject(devices[index]) else {
-                return nil
+            let newCard = NSMenuItem(title: FFDynamicContextMenuBuilder.Titles.openInNewCard,
+                                     action: #selector(openFavoriteInNewTab(_:)), keyEquivalent: "")
+            newCard.representedObject = place.path
+            newCard.target = self
+            menu.addItem(newCard)
+            let newWin = NSMenuItem(title: "在新窗口中打开",
+                                    action: #selector(openFavoriteInNewWindow(_:)), keyEquivalent: "")
+            newWin.representedObject = place.path
+            newWin.target = self
+            menu.addItem(newWin)
+            let reveal = NSMenuItem(title: "在 Finder 中显示", action: #selector(revealFavoritePath(_:)), keyEquivalent: "")
+            reveal.representedObject = place.path
+            reveal.target = self
+            menu.addItem(reveal)
+            if place.canEject {
+                menu.addItem(.separator())
+                let eject = NSMenuItem(title: "推出", action: #selector(ejectPlace(_:)), keyEquivalent: "")
+                eject.representedObject = place.path
+                eject.target = self
+                menu.addItem(eject)
             }
-            let eject = NSMenuItem(title: "推出", action: nil, keyEquivalent: "")
-            eject.representedObject = devices[index].path
-            eject.target = self
-            eject.action = #selector(ejectPlace(_:))
-            menu.addItem(eject)
         case .smartFolder:
             let readable = smartFolderService.folders
             if readable.indices.contains(index) { return makeSmartFolderMenu(for: readable[index]) }
@@ -1393,6 +1605,19 @@ class SidebarView: NSView, FFRegionAware {
     @objc private func revealFavoritePath(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    /// 04-1：失效收藏重新定位（选择新目录替换原路径，不丢排序位置）。
+    @objc private func relocateFavorite(_ sender: NSMenuItem) {
+        guard let favId = sender.representedObject as? String else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "重新定位"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard favoritesStore.relocate(id: favId, toPath: url.path, name: url.lastPathComponent) else { return }
+        reloadFavorites(selecting: favId)
     }
 
     @objc private func revealUnreadableSmartFolder(_ sender: NSMenuItem) {
@@ -2037,13 +2262,18 @@ class SidebarView: NSView, FFRegionAware {
         handleVolumesChanged()
     }
 
-    /// 统一推出出口：错误态弹窗给出具体中文原因，绝不静默吞错。
+    /// 统一推出出口（04-2）：成功与失败均给明确 L4 Toast 反馈，绝不静默吞错。
     private func ejectVolume(atPath path: String) {
         let volumeName = FFVolumeDisplayName.displayName(forPath: path)
         FFVolumeEjectService.shared.ejectVolume(atPath: path) { [weak self] result in
             switch result {
             case .success:
                 FFDebug.log("[SIDEBAR] 已推出 path=\(path)")
+                FFGlassToast.show(
+                    kind: .success,
+                    title: "已安全推出「\(volumeName)」",
+                    message: nil,
+                    scope: .window)
                 self?.handleVolumesChanged()
             case .failure(let error):
                 NSSound.beep()
@@ -2051,7 +2281,7 @@ class SidebarView: NSView, FFRegionAware {
                 FFGlassDialogPresenter.shared.presentAlert(
                     title: "无法推出「\(volumeName)」",
                     message: error.userMessage,
-                    iconSymbol: "exclamationmark.triangle.fill",
+                    iconSymbol: "eject.circle.fill",
                     scope: .window)
             }
         }

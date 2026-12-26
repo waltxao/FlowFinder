@@ -212,6 +212,457 @@ final class FFAppSettingsTests: XCTestCase {
         XCTAssertEqual(FFAppSettings.dragBehavior(defaults: defaults), .alwaysMove)
     }
 
+    // MARK: - 06-T01 混卷逐项拖放计划
+
+    func testMixedVolumePlanSplitsPerItemAndInvertsWithCommand() {
+        let sameSrc = "/volA/src/same.txt"
+        let crossSrc = "/volB/src/cross.txt"
+        let dest = "/volA/dest"
+        let sameVolCheck: (String, String) -> Bool = { src, dst in
+            src.hasPrefix("/volA/") && dst.hasPrefix("/volA/")
+        }
+
+        // 默认（跟随访达）：同卷移动、跨卷复制
+        let defaultPlan = FFDragBehaviorPolicy.plan(
+            paths: [sameSrc, crossSrc],
+            destPath: dest,
+            behavior: .finder,
+            commandPressed: false,
+            isSameVolume: sameVolCheck
+        )
+        XCTAssertEqual(defaultPlan.movePaths, [sameSrc])
+        XCTAssertEqual(defaultPlan.copyPaths, [crossSrc])
+        XCTAssertTrue(defaultPlan.isMixed)
+        XCTAssertEqual(defaultPlan.dragOperation, .copy)
+        XCTAssertEqual(defaultPlan.operationLabel, "移动 1、复制 1")
+        XCTAssertEqual(FFDragOperationPlan.undoActionName(movedCount: 1, copiedCount: 1), "移动 1 个、复制 1 个项目")
+
+        // 按下 ⌘：逐项反转（同卷变复制、跨卷变移动）
+        let invertedPlan = FFDragBehaviorPolicy.plan(
+            paths: [sameSrc, crossSrc],
+            destPath: dest,
+            behavior: .finder,
+            commandPressed: true,
+            isSameVolume: sameVolCheck
+        )
+        XCTAssertEqual(invertedPlan.movePaths, [crossSrc])
+        XCTAssertEqual(invertedPlan.copyPaths, [sameSrc])
+        XCTAssertTrue(invertedPlan.isMixed)
+        XCTAssertEqual(invertedPlan.dragOperation, .copy)
+
+        // 纯同卷默认 → 全移动，光标 .move
+        let sameOnly = FFDragBehaviorPolicy.plan(
+            paths: [sameSrc],
+            destPath: dest,
+            behavior: .finder,
+            commandPressed: false,
+            isSameVolume: sameVolCheck
+        )
+        XCTAssertEqual(sameOnly.movePaths, [sameSrc])
+        XCTAssertTrue(sameOnly.copyPaths.isEmpty)
+        XCTAssertEqual(sameOnly.dragOperation, .move)
+        XCTAssertEqual(sameOnly.operationLabel, "移动")
+
+        // 显式旧偏好 .alwaysCopy / .alwaysMove 在混卷下依然生效并受 ⌘ 反转
+        let forceCopy = FFDragBehaviorPolicy.plan(
+            paths: [sameSrc, crossSrc],
+            destPath: dest,
+            behavior: .alwaysCopy,
+            commandPressed: false,
+            isSameVolume: sameVolCheck
+        )
+        XCTAssertTrue(forceCopy.movePaths.isEmpty)
+        XCTAssertEqual(forceCopy.copyPaths, [sameSrc, crossSrc])
+
+        let forceMoveInverted = FFDragBehaviorPolicy.plan(
+            paths: [sameSrc, crossSrc],
+            destPath: dest,
+            behavior: .alwaysMove,
+            commandPressed: true,
+            isSameVolume: sameVolCheck
+        )
+        XCTAssertTrue(forceMoveInverted.movePaths.isEmpty)
+        XCTAssertEqual(forceMoveInverted.copyPaths, [sameSrc, crossSrc])
+
+        // 自身 / 后代 / 同父目录过滤
+        let valid = FFFileDropPolicy.validSources(
+            ["/volA/dest", "/volA/dest/sub", "/volA/dest/sub/sibling.txt", "/volA/parent/item.txt"],
+            destination: "/volA/dest/sub"
+        )
+        XCTAssertEqual(valid, ["/volA/parent/item.txt"])
+
+        // 空目标返回空计划
+        let emptyDest = FFDragBehaviorPolicy.plan(
+            paths: [sameSrc],
+            destPath: "",
+            behavior: .finder,
+            commandPressed: false,
+            isSameVolume: sameVolCheck
+        )
+        XCTAssertTrue(emptyDest.isEmpty)
+        XCTAssertEqual(emptyDest.dragOperation, [])
+    }
+
+    // MARK: - 06-T02 Finder 标签合法空集 vs 读取失败
+
+    func testFinderTagSyncRespectsValidEmptyAndPreservesOnUnavailable() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ff-t02-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = TagLibraryStore(fileURL: dir.appendingPathComponent("tags.json"))
+        // 初始写入一条可见标签
+        let initialPlist: [String: Any] = [
+            "FinderTags": [
+                ["n": "工作", "l": 6, "v": true]
+            ]
+        ]
+        let initialData = try PropertyListSerialization.data(fromPropertyList: initialPlist, format: .binary, options: 0)
+        guard case .valid(let initialRecords) = FinderTagSyncService.parseFinderTagsResult(from: initialData) else {
+            return XCTFail("Expected valid parse result")
+        }
+        store.syncFromFinder(initialRecords, allowEmpty: true)
+        XCTAssertEqual(store.entries.map(\.name), ["工作"])
+
+        // 合法空集（全部隐藏 v: false）→ 必须清空展示，不可保留旧清单
+        let hiddenAllPlist: [String: Any] = [
+            "FinderTags": [
+                ["n": "工作", "l": 6, "v": false]
+            ]
+        ]
+        let hiddenData = try PropertyListSerialization.data(fromPropertyList: hiddenAllPlist, format: .binary, options: 0)
+        guard case .valid(let hiddenRecords) = FinderTagSyncService.parseFinderTagsResult(from: hiddenData) else {
+            return XCTFail("Expected valid empty result")
+        }
+        XCTAssertTrue(hiddenRecords.filter(\.isVisibleInSidebar).isEmpty)
+        store.syncFromFinder(hiddenRecords, allowEmpty: true)
+        XCTAssertTrue(store.entries.isEmpty)
+
+        // 再恢复一项
+        store.syncFromFinder(initialRecords, allowEmpty: true)
+        XCTAssertEqual(store.entries.map(\.name), ["工作"])
+
+        // 损坏数据 / 缺失 FinderTags 键 → .unavailable，且默认调用不清空现有库
+        let corruptData = Data("not a plist".utf8)
+        XCTAssertEqual(FinderTagSyncService.parseFinderTagsResult(from: corruptData), .unavailable)
+        let missingKeyData = try PropertyListSerialization.data(fromPropertyList: ["OtherKey": 1], format: .binary, options: 0)
+        XCTAssertEqual(FinderTagSyncService.parseFinderTagsResult(from: missingKeyData), .unavailable)
+        store.syncFromFinder([])
+        XCTAssertEqual(store.entries.map(\.name), ["工作"])
+    }
+
+    // MARK: - 06-T03 目录视图三层状态与持久化
+
+    func testDirectoryViewPreferencesDualCardIndependenceAndColumnsRule() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ff-t03-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let prefsURL = dir.appendingPathComponent("prefs.json")
+        let store = FFDirectoryViewPreferenceStore(fileURL: prefsURL)
+
+        let pathA = "/tmp/dirA"
+        let pathB = "/tmp/dirB"
+
+        // A 改视图为 grid，B 改排序为 size（稀疏补丁互不覆盖）
+        store.recordChange(for: pathA, patch: FFDirectoryViewPatch(viewMode: .grid))
+        store.recordChange(for: pathA, patch: FFDirectoryViewPatch(sortFieldKey: "size", sortAscending: false))
+
+        // 重新打开 C（模拟重启持久化）应读取到两项叠加
+        let reloaded = FFDirectoryViewPreferenceStore(fileURL: prefsURL)
+        let resolvedC = reloaded.resolvedConfig(for: pathA)
+        XCTAssertEqual(resolvedC.viewMode, .grid)
+        XCTAssertEqual(resolvedC.sortFieldKey, "size")
+        XCTAssertEqual(resolvedC.sortAscending, false)
+
+        // 应用为全局默认：只更新 globalDefault，绝不覆盖已有目录覆盖
+        var customDefault = FFDirectoryViewConfig()
+        customDefault.rowDensity = .compact
+        customDefault.viewMode = .columns
+        reloaded.applyAsGlobalDefault(customDefault)
+        XCTAssertEqual(reloaded.resolvedConfig(for: pathB).viewMode, .columns)
+        XCTAssertEqual(reloaded.resolvedConfig(for: pathA).viewMode, .grid)
+
+        // 分栏规则：单栏允许 .columns，多栏临时回 .list 且不污染偏好
+        XCTAssertEqual(FFDirectoryViewMode.columns.effectiveMode(windowColumnCount: 1), .columns)
+        XCTAssertEqual(FFDirectoryViewMode.columns.effectiveMode(windowColumnCount: 2), .list)
+        XCTAssertEqual(FFDirectoryViewMode.columns.effectiveMode(windowColumnCount: 4), .list)
+
+        // 恢复默认仅清除目标目录
+        reloaded.resetDirectoryToDefault(path: pathA)
+        XCTAssertEqual(reloaded.resolvedConfig(for: pathA).viewMode, .columns)
+
+        // 分组折叠记忆按 目录+分组依据 隔离
+        reloaded.setGroupCollapsed(true, groupID: "图片", for: pathA, groupBy: "kind")
+        XCTAssertEqual(reloaded.collapsedGroupIDs(for: pathA, groupBy: "kind"), ["图片"])
+        XCTAssertTrue(reloaded.collapsedGroupIDs(for: pathA, groupBy: "date").isEmpty)
+        XCTAssertTrue(reloaded.collapsedGroupIDs(for: pathB, groupBy: "kind").isEmpty)
+    }
+
+    // MARK: - 06-T04 插件目录工具栏契约
+
+    func testDirectoryToolbarPluginSlotAndPermissionGating() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ff-t04-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let manifest = FFPluginManifest(
+            id: "com.flowfinder.test-tool",
+            name: "测试工具",
+            entry: "main.wasm",
+            slots: [FFPluginSlot.directoryToolbar.rawValue],
+            triggers: FFPluginTriggers(uti: [], minSelection: 0),
+            permissions: [FFPluginPermission.networkNone.rawValue] // 无 readSelected 权限
+        )
+        let plugin = try FFPluginValidator.validate(manifest, directory: dir)
+        XCTAssertEqual(plugin.slots, [.directoryToolbar])
+
+        let dirAction = FFDirectoryToolbarActionDescriptor(
+            pluginID: plugin.manifest.id,
+            actionID: "open-terminal",
+            title: "打开终端",
+            symbolName: "terminal",
+            scope: .currentDirectory
+        )
+        XCTAssertEqual(dirAction.stableID, "com.flowfinder.test-tool.open-terminal")
+        XCTAssertTrue(dirAction.defaultInOverflow)
+        XCTAssertTrue(FFPluginHostManager.isActionAuthorized(dirAction, plugin: plugin, selectionCount: 0))
+
+        // 无 readSelected 权限的插件禁止访问 .selectedItems
+        let selectedAction = FFDirectoryToolbarActionDescriptor(
+            pluginID: plugin.manifest.id,
+            actionID: "compare-selected",
+            title: "对比选中",
+            symbolName: "rectangle.split.2x1",
+            scope: .selectedItems,
+            minSelection: 2
+        )
+        XCTAssertFalse(FFPluginHostManager.isActionAuthorized(selectedAction, plugin: plugin, selectionCount: 2))
+    }
+
+    // MARK: - 06-T01 复核修复：冲突后重算与部分失败保留已成功项
+
+    func testConflictSkipRecalculatesPlanAndPartialFailurePreservesMovedItems() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ff-t01-exec-\(UUID().uuidString)")
+        let srcDirA = root.appendingPathComponent("volA")
+        let srcDirB = root.appendingPathComponent("volB")
+        let destDir = root.appendingPathComponent("dest")
+        try fm.createDirectory(at: srcDirA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: srcDirB, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let moveFile = srcDirA.appendingPathComponent("move.txt")
+        let copyFile = srcDirB.appendingPathComponent("copy.txt")
+        try Data("move".utf8).write(to: moveFile)
+        try Data("copy".utf8).write(to: copyFile)
+
+        // ① 冲突跳过同卷移动项后，有效计划必须只剩跨卷复制
+        let initialPlan = FFDragBehaviorPolicy.plan(
+            paths: [moveFile.path, copyFile.path],
+            destPath: destDir.path,
+            behavior: .finder,
+            commandPressed: false,
+            isSameVolume: { src, _ in src.hasPrefix(srcDirA.path) }
+        )
+        XCTAssertTrue(initialPlan.isMixed)
+        let afterSkipPlan = initialPlan.filtered(to: [copyFile.path])
+        XCTAssertFalse(afterSkipPlan.hasMove)
+        XCTAssertEqual(afterSkipPlan.copyPaths, [copyFile.path])
+        XCTAssertEqual(afterSkipPlan.operationLabel, "复制")
+
+        // ② 混卷执行：移动成功、复制抛出异常 → 已移动项仍完整保留在结果中且可回滚
+        let partial = FFDragTransferExecutor.execute(
+            moveNormalSrcs: [moveFile.path],
+            copyNormalSrcs: [copyFile.path],
+            keepBoth: [],
+            movePathSet: [moveFile.path],
+            destPath: destDir.path,
+            moveBatch: { srcs, dst in
+                for s in srcs {
+                    let name = (s as NSString).lastPathComponent
+                    try fm.moveItem(atPath: s, toPath: (dst as NSString).appendingPathComponent(name))
+                }
+                return srcs
+            },
+            copyBatch: { _, _ in
+                throw NSError(domain: "FFTest", code: 42, userInfo: [NSLocalizedDescriptionKey: "simulated disk full"])
+            },
+            moveSingle: { _, _ in },
+            copySingle: { _, _ in }
+        )
+        let movedDest = destDir.appendingPathComponent("move.txt").path
+        XCTAssertEqual(partial.successCount, 1)
+        XCTAssertEqual(partial.totalCount, 2)
+        XCTAssertEqual(partial.movedUndoPairs.count, 1)
+        XCTAssertEqual(partial.movedUndoPairs.first?.src, moveFile.path)
+        XCTAssertEqual(partial.movedUndoPairs.first?.dst, movedDest)
+        XCTAssertNotNil(partial.fatalError)
+        XCTAssertFalse(partial.failureMessages.isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: moveFile.path))
+        XCTAssertTrue(fm.fileExists(atPath: movedDest))
+
+        // 验证可撤销（移回原位）与重做（再移回目标）
+        try fm.moveItem(atPath: movedDest, toPath: moveFile.path)
+        XCTAssertTrue(fm.fileExists(atPath: moveFile.path))
+        try fm.moveItem(atPath: moveFile.path, toPath: movedDest)
+        XCTAssertTrue(fm.fileExists(atPath: movedDest))
+    }
+
+    // MARK: - 06-T02 复核修复：真实 syncNow 后台同步与损坏保护
+
+    func testFinderTagSyncNowProtectsExistingOnCorruptAndMalformedPrimary() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("ff-t02-syncnow-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let store = TagLibraryStore(fileURL: dir.appendingPathComponent("tags.json"))
+        let primaryURL = dir.appendingPathComponent("synced.plist")
+        let fallbackURL = dir.appendingPathComponent("local.plist")
+
+        // 写入非空备用 Preferences/FavoriteTagNames
+        let fallbackPlist: [String: Any] = ["FavoriteTagNames": ["错误回退标签"]]
+        try PropertyListSerialization.data(fromPropertyList: fallbackPlist, format: .binary, options: 0)
+            .write(to: fallbackURL)
+
+        // 先建立合法可见清单
+        let validPlist: [String: Any] = ["FinderTags": [["n": "原标签", "l": 6, "v": true]]]
+        try PropertyListSerialization.data(fromPropertyList: validPlist, format: .binary, options: 0)
+            .write(to: primaryURL)
+        let exp1 = expectation(description: "valid syncNow")
+        FinderTagSyncService.shared.syncNow(into: store, plistURL: primaryURL, localPrefsURL: fallbackURL) {
+            exp1.fulfill()
+        }
+        wait(for: [exp1], timeout: 5)
+        XCTAssertEqual(store.entries.map(\.name), ["原标签"])
+
+        // 损坏主源 + 非空备用源 → 必须保护现有清单，不被备用源覆盖
+        try Data("<<<corrupt>>>".utf8).write(to: primaryURL)
+        let exp2 = expectation(description: "corrupt syncNow")
+        FinderTagSyncService.shared.syncNow(into: store, plistURL: primaryURL, localPrefsURL: fallbackURL) {
+            exp2.fulfill()
+        }
+        wait(for: [exp2], timeout: 5)
+        XCTAssertEqual(store.entries.map(\.name), ["原标签"])
+
+        // FinderTags 含无名称字典 → 整份判为损坏，保护现有清单
+        let malformedPlist: [String: Any] = ["FinderTags": [["l": 6, "v": true]]]
+        try PropertyListSerialization.data(fromPropertyList: malformedPlist, format: .binary, options: 0)
+            .write(to: primaryURL)
+        let exp3 = expectation(description: "malformed syncNow")
+        FinderTagSyncService.shared.syncNow(into: store, plistURL: primaryURL, localPrefsURL: fallbackURL) {
+            exp3.fulfill()
+        }
+        wait(for: [exp3], timeout: 5)
+        XCTAssertEqual(store.entries.map(\.name), ["原标签"])
+
+        // 合法全部隐藏 → 必须清空展示
+        let hiddenAllPlist: [String: Any] = ["FinderTags": [["n": "原标签", "l": 6, "v": false]]]
+        try PropertyListSerialization.data(fromPropertyList: hiddenAllPlist, format: .binary, options: 0)
+            .write(to: primaryURL)
+        let exp4 = expectation(description: "hiddenAll syncNow")
+        FinderTagSyncService.shared.syncNow(into: store, plistURL: primaryURL, localPrefsURL: fallbackURL) {
+            exp4.fulfill()
+        }
+        wait(for: [exp4], timeout: 5)
+        XCTAssertTrue(store.entries.isEmpty)
+    }
+
+    // MARK: - 06-T03/T04 生产接线验证
+
+    func testPaneViewModelDualCardIndependenceAndMenuWiring() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ff-t03t04-wire-\(UUID().uuidString)")
+        let dirA = root.appendingPathComponent("dirA")
+        let pluginsRoot = root.appendingPathComponent("Plugins")
+        let samplePluginDir = pluginsRoot.appendingPathComponent("demo")
+        try fm.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: samplePluginDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let prefsURL = root.appendingPathComponent("prefs.json")
+        let store = FFDirectoryViewPreferenceStore(fileURL: prefsURL)
+
+        let vmA = PaneViewModel(path: dirA.path)
+        vmA.directoryPreferenceStore = store
+        let vmB = PaneViewModel(path: dirA.path)
+        vmB.directoryPreferenceStore = store
+
+        // A 改图标视图，B 改按大小降序：已打开的两张卡互不影响
+        vmA.setViewMode(.grid)
+        XCTAssertEqual(vmB.state.viewMode, .list)
+        vmB.setSortField(.size, ascending: false)
+        XCTAssertEqual(vmA.state.sortField, .name)
+
+        // 新建 C（重启后的存储）应读取到两项叠加
+        let reloadedStore = FFDirectoryViewPreferenceStore(fileURL: prefsURL)
+        let vmC = PaneViewModel(path: dirA.path)
+        vmC.directoryPreferenceStore = reloadedStore
+        vmC.applySavedDirectoryPreferences(for: dirA.path)
+        XCTAssertEqual(vmC.state.viewMode, .grid)
+        XCTAssertEqual(vmC.state.sortField, .size)
+        XCTAssertEqual(vmC.state.sortAscending, false)
+
+        // 构造真实插件并挂载到菜单
+        let manifest = FFPluginManifest(
+            id: "com.flowfinder.wire-demo",
+            name: "演示目录工具",
+            entry: "main.wasm",
+            slots: [FFPluginSlot.directoryToolbar.rawValue],
+            triggers: FFPluginTriggers(uti: [], minSelection: 0),
+            permissions: [FFPluginPermission.networkNone.rawValue]
+        )
+        try JSONEncoder().encode(manifest).write(to: samplePluginDir.appendingPathComponent("plugin.json"))
+        try Data([0x00, 0x61, 0x73, 0x6d]).write(to: samplePluginDir.appendingPathComponent("main.wasm"))
+        let host = FFPluginHostManager(root: pluginsRoot)
+        host.scan()
+
+        let menu = NSMenu(title: "更多")
+        MainWindowController.appendDirectoryPrefsAndPlugins(to: menu, viewModel: vmC, pluginHost: host)
+        let titles = menu.items.map(\.title)
+        XCTAssertTrue(titles.contains("应用当前视图为默认"))
+        XCTAssertTrue(titles.contains("恢复此目录默认视图"))
+        XCTAssertTrue(titles.contains("演示目录工具"))
+    }
+
+    // MARK: - 06-T06/T07 新增分组维度与网格名称位置解析
+
+    func testNewGroupingModesAndGridLabelAutoResolution() {
+        let now = Date()
+        let old = Calendar.current.date(byAdding: .month, value: -3, to: now) ?? now
+        let vm = PaneViewModel(path: "")
+        vm.state.files = [
+            FileEntry(path: "/tmp/alpha.txt", name: "alpha.txt", isDirectory: false, size: 10, modificationDate: now, creationDate: now),
+            FileEntry(path: "/tmp/Beta.pdf", name: "Beta.pdf", isDirectory: false, size: 20, modificationDate: now, creationDate: old),
+            FileEntry(path: "/tmp/123.png", name: "123.png", isDirectory: false, size: 30, modificationDate: now, creationDate: now),
+            FileEntry(path: "/tmp/folder", name: "folder", isDirectory: true, size: 0, modificationDate: now, creationDate: now),
+        ]
+
+        // 按名称分组
+        vm.state.groupBy = "name"
+        let nameKeys = vm.groupedFiles.map(\.key)
+        XCTAssertEqual(nameKeys, ["0–9", "A", "B", "F"])
+
+        // 按创建日期分组
+        vm.state.groupBy = "created"
+        let createdKeys = vm.groupedFiles.map(\.key)
+        XCTAssertTrue(createdKeys.contains("今天"))
+        XCTAssertTrue(createdKeys.contains("更早"))
+
+        // 按应用分组（文件夹独立成组）
+        vm.state.groupBy = "app"
+        XCTAssertEqual(vm.groupedFiles.first?.key, "文件夹")
+
+        // 06-7 网格名称位置自动切换与手动优先
+        XCTAssertEqual(FFDirectoryLabelPosition.auto.resolved(cardWidth: 640, iconSize: 48), .right)
+        XCTAssertEqual(FFDirectoryLabelPosition.auto.resolved(cardWidth: 380, iconSize: 64), .bottom)
+        XCTAssertEqual(FFDirectoryLabelPosition.auto.resolved(cardWidth: 720, iconSize: 96), .bottom)
+        XCTAssertEqual(FFDirectoryLabelPosition.bottom.resolved(cardWidth: 720, iconSize: 48), .bottom)
+        XCTAssertEqual(FFDirectoryLabelPosition.right.resolved(cardWidth: 380, iconSize: 96), .right)
+    }
+
     // MARK: - 排序与选中
 
     func testFolderFirstSortDefaultsOnAndCanBeDisabled() {

@@ -341,7 +341,7 @@ enum FFCardHeaderMetrics {
     /// = 10 + 28 + 5 + 20 + 9 ≈ **62**。
     /// 58pt 是为旧的「17pt 标题 + 18pt 面包屑」算的；本轮标题与面包屑都变大，
     /// 不跟着涨会让两行贴在一起（58 里只剩 1pt 缝）。
-    static let expandedHeight: CGFloat = 62
+    static let expandedHeight: CGFloat = 50
     /// 紧凑态头高 —— **Plan 10C · T6 由 36 提到 42**。
     ///
     /// 为什么必须跟着簇高一起涨：滚屏收起后卡头里仍然占着 26pt 的三组玻璃簇
@@ -364,7 +364,7 @@ enum FFCardHeaderMetrics {
     /// 标题由 13.5pt → 15.5pt 丝滑放大居中呼吸」—— 36pt 单行头里 13pt 标题四周
     /// 全是空档，读作「字变小了、卡变空了」；改成 15.5 后紧凑态反而是标题最清楚的
     /// **W9-5.7**：13.5（原 15.5）—— 与工具卡的 13.5pt 齐平，紧凑态不再比工具卡大一号。
-    static let compactTitleSize: CGFloat = 13.5
+    static let compactTitleSize: CGFloat = 17
     /// 面包屑行高。
     /// **W7-5（SSOT `.bc-wrap` height 20px）**：18 → **20**。
     /// 18pt 时 11.5pt 路径文字上下只剩 3pt，与标题行贴得过紧，读作「两行挤在一起」。
@@ -553,6 +553,23 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     private let headerTopShadowLayer = CAGradientLayer()
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
+    private let pathViewport = NSScrollView()
+    private var iconLeading: NSLayoutConstraint!
+    private var pathTitleLimit: NSLayoutConstraint!
+    var revealedAncestors: [String] {
+        guard pathVisible else { return [] }
+        return pathViewport.documentView?.subviews.compactMap { ($0 as? FFAncestorButton)?.path } ?? []
+    }
+    var titleOriginForTesting: CGFloat { titleLabel.frame.minX }
+    private var pathVisible = false
+    private var draggingFiles = false
+    private var optionHeld = false
+    var onPathDrop: (([URL], String, Bool) -> Bool)?
+    var onHeaderTool: ((NSView, Bool) -> Void)?
+    private let sortTool = FFCapsuleIconButton(frame: .zero)
+    private let displayTool = FFCapsuleIconButton(frame: .zero)
+    private let inspectTool = FFCapsuleIconButton(frame: .zero)
+
     private let subtitleLabel = NSTextField(labelWithString: "")
 
     /// R02（2026-12-03，Plan 05）：卡头两枚纯装饰层（图标徽标底 / 项数胶囊底）。
@@ -637,6 +654,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// Layer 2：1pt 连续内描边（CAGradientLayer + CAShapeLayer 蒙版），替代旧 1px 直线高光。
     private let specularRimLayer = CAGradientLayer()
     private let specularRimMask = CAShapeLayer()
+    /// 06-T05：B 厚卡纸底缘切边厚度层（空卡也能看出厚度、重量与可拿起感）。
+    private let cardstockBottomEdgeLayer = CAGradientLayer()
     private var cachedShadowPath: CGPath?
     private var cachedRimPath: CGPath?
     private var lastOpticsBounds: NSRect = .zero
@@ -773,7 +792,10 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 而底坞的投影画在子视图矩形之外，只有它在无裁切层里才不会被切成硬直线。
     var dockOverlayContentView: NSView { overlayContentView }
 
-    var isFocused: Bool = false { didSet { applyAppearance() } }
+    var isFocused: Bool = false { didSet {
+        if !isFocused && optionHeld { setOptionPathPreviewVisible(false, animated: false) }
+        applyAppearance()
+    } }
     var isLocked: Bool = false { didSet { applyAppearance() } }
 
     /// G03B：卡片当前视图模式 —— 决定第一枚按钮画「切到网格」还是「切到列表」。
@@ -805,7 +827,16 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 刚导航完还没写回快照」的窗口里会分叉 —— 真机实测同一张卡左边写「6 项」、
     /// 底坞写「46 项」。这里给舞台一个直接改副标题的入口，由 `handOffPaneContainers`
     /// 在绑定时按活状态回填，保证卡头与底坞同源。
-    func applyLiveSubtitle(_ subtitle: String) {
+    private var directoryHint = ""
+    private var liveSubtitle = ""
+    func setDirectoryHint(_ hint: String) {
+        directoryHint = hint
+        applyLiveSubtitle(liveSubtitle)
+    }
+
+    func applyLiveSubtitle(_ value: String) {
+        liveSubtitle = value
+        let subtitle = [directoryHint, value].filter { !$0.isEmpty }.joined(separator: "  ·  ")
         guard subtitleLabel.stringValue != subtitle else { return }
         subtitleLabel.stringValue = subtitle
         subtitleLabel.isHidden = subtitle.isEmpty
@@ -980,6 +1011,18 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyDown
         headerBar.addSubview(iconView)
+        iconLeading = iconView.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor,
+                                                        constant: FFCardHeaderMetrics.horizontalInset)
+        pathViewport.drawsBackground = false
+        pathViewport.isHidden = true
+        pathViewport.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.addSubview(pathViewport)
+        NSLayoutConstraint.activate([
+            pathViewport.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: FFCardHeaderMetrics.horizontalInset),
+            pathViewport.trailingAnchor.constraint(equalTo: iconView.leadingAnchor),
+            pathViewport.heightAnchor.constraint(equalToConstant: 30),
+            pathViewport.centerYAnchor.constraint(equalTo: iconView.centerYAnchor)
+        ])
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         // **W9-5.7**：展开态标题 18pt **Bold**（1209 SSOT `.f-title` 700）。
@@ -1044,9 +1087,12 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         headerClusterCapsule.isHidden = true
         headerClusterGlass = nil
 
-        for (button, icon, tip) in [(terminalButton, FFIconName("terminal"), "内置终端 (⌘')"),
+        for (button, icon, tip) in [(viewModeButton, FFIconName("view-grid"), "切换图标 / 列表视图"),
+                                    (sortTool, FFIconName.arrowUpDown, "排序方式"),
                                     (groupByButton, FFIconName.groupBy, "分组依据"),
-                                    (viewModeButton, FFIconName("view-grid"), "切换图标 / 列表视图"),
+                                    (displayTool, FFIconName.displaySettings, "显示选项"),
+                                    (inspectTool, FFIconName.info, "显示简介"),
+                                    (terminalButton, FFIconName.terminal, "内置终端 (⌘')"),
                                     (moreButton, FFIconName("ellipsis"), "更多操作")] {
             button.isBordered = false
             button.bezelStyle = .inline
@@ -1135,6 +1181,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         updateViewModeIcon()
         updateGroupByIcon()
+        for tool in [sortTool, displayTool, inspectTool] {
+            tool.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide).isActive = true
+            tool.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide).isActive = true
+            tool.action = #selector(openHeaderTool(_:))
+        }
         terminalButton.action = #selector(handleTerminal)
         groupByButton.action = #selector(handleGroupBy)
         viewModeButton.action = #selector(handleViewMode)
@@ -1220,12 +1271,13 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // Q04：右边界锚到四钮容器（不是终端钮）—— 终端插件停用后不留空洞。
         // H04（Plan 08 · M2）：插件药丸挂在四钮**左侧**，标题/副标题的右边界因此再退一格，
         // 锚到整簇的 leading（`headerTrailingControls`）—— 否则长目录名会压到拼图钮上。
+        pathTitleLimit = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerBar.trailingAnchor, constant: -42)
         titleTrailingToFolderButtons = titleLabel.trailingAnchor.constraint(
-            lessThanOrEqualTo: headerTrailingControls.leadingAnchor, constant: -6)
+            lessThanOrEqualTo: headerCluster.leadingAnchor, constant: -6)
         titleTrailingToCloseButton = titleLabel.trailingAnchor.constraint(
             lessThanOrEqualTo: closeButton.leadingAnchor, constant: -6)
         subtitleTrailingToFolderButtons = subtitleLabel.trailingAnchor.constraint(
-            lessThanOrEqualTo: headerTrailingControls.leadingAnchor, constant: -8)
+            lessThanOrEqualTo: headerCluster.leadingAnchor, constant: -8)
         subtitleTrailingToCloseButton = subtitleLabel.trailingAnchor.constraint(
             lessThanOrEqualTo: closeButton.leadingAnchor, constant: -8)
         iconWidthConstraint = iconView.widthAnchor.constraint(
@@ -1255,8 +1307,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
             // E00：图标与三枚右侧控件都对齐「标题中线」，不再各自居中于卡头 ——
             // 58pt 里卡头中线比标题中线低 4pt，旧写法上图标看着比标题沉下去。
-            iconView.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor,
-                                              constant: FFCardHeaderMetrics.horizontalInset),
+            iconLeading,
             iconView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             iconWidthConstraint,
             iconHeightConstraint,
@@ -1342,17 +1393,22 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     }
 
     func apply(model: FFWorkspaceCardModel) {
-        cardKind = model.kind
         if cardID != model.id, cardDialogHostedCardID != nil, cardDialogHostedCardID != model.id {
             cardDialogHosting?.removeFromSuperview()
             cardDialogHosting = nil
             cardDialogHostedCardID = nil
         }
+        if cardID != model.id || cardKind != model.kind {
+            draggingFiles = false
+            setOptionPathPreviewVisible(false, animated: false)
+        }
+        cardKind = model.kind
         cardID = model.id
         // 02 终局：弹框宿主首次真正需要时懒加载，不在每张卡 apply 时急切建 SwiftUI 树。
         ensureCardDialogHostingIfNeeded()
         titleLabel.stringValue = model.title
-        subtitleLabel.stringValue = model.subtitle
+        directoryHint = ""
+        applyLiveSubtitle(model.subtitle)
         iconView.image = FFIcon.template(Self.iconName(for: model.kind),
                                          size: FFCardHeaderMetrics.expandedIconSize)
         // Plan 10B · T4：卡头图标走强调色的可读前景版本（黄 `#FFD60A` 在白卡头上
@@ -1369,6 +1425,13 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             isFolderCard = false
         }
         showsBreadcrumb = isFolderCard
+        titleLabel.menu = nil
+        if isFolderCard {
+            let menu = NSMenu()
+            let item = menu.addItem(withTitle: "复制当前路径", action: #selector(copyDirectoryPath), keyEquivalent: "")
+            item.target = self
+            titleLabel.menu = menu
+        }
         if case .preview = model.kind {
             if previewDefaultAppButton == nil {
                 let b = NSButton(title: "用默认软件打开", target: self,
@@ -1391,6 +1454,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // Q01：目录卡 / 特殊卡两套卡头。特殊卡固定 42pt 单行，面包屑与四枚目录钮全隐。
         headerMode = isFolderCard ? .folder : .special
         closeButton.isHidden = isFolderCard
+        subtitleLabel.font = FFDesign.Text.xs
         if !isFolderCard {
             // 特殊卡副状态走 11.5pt 轻量灰字（单行塞得下就塞，塞不下截断）。
             subtitleLabel.font = FFDesign.Font.system(FFCardHeaderMetrics.specialSubtitleSize)
@@ -1551,26 +1615,28 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         headerTier = tier
         // 窄卡：四枚目录操作钮里只留「更多」，其余三枚退出布局（visibilityPriority，
         // 不是 isHidden —— 后者只是不绘制，约束照算会留三个空洞）。
-        // 中卡：四枚全留（终端 / 分组 / 视图 / 更多），插件药丸收成拼图钮。
+        // 中卡先收检查，窄卡收进更多。
         let isFolderCard: Bool
         if case .folder = cardKind { isFolderCard = true } else { isFolderCard = false }
         guard isFolderCard else { return }
-        let terminalEnabled = FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.terminalID)
         let keepAll = tier.showsFolderOrbs
-        headerCluster.setVisibilityPriority(keepAll && terminalEnabled ? .mustHold : .notVisible,
+        for tool in [sortTool, displayTool, inspectTool] {
+            let visible = keepAll && (tool !== inspectTool || width >= 530)
+            headerCluster.setVisibilityPriority(visible ? .mustHold : .notVisible, for: tool)
+            tool.isHidden = !visible
+        }
+        headerCluster.setVisibilityPriority(.notVisible,
                                             for: terminalButton)
         headerCluster.setVisibilityPriority(keepAll ? .mustHold : .notVisible, for: groupByButton)
         headerCluster.setVisibilityPriority(keepAll ? .mustHold : .notVisible, for: viewModeButton)
         // 「更多」任何时候都在 —— 它是窄卡唯一出口。
         headerCluster.setVisibilityPriority(.mustHold, for: moreButton)
-        terminalButton.isHidden = !(keepAll && terminalEnabled)
+        terminalButton.isHidden = true
         groupByButton.isHidden = !keepAll
         viewModeButton.isHidden = !keepAll
         moreButton.isHidden = false
-        // 插件药丸：宽卡完整展开，中/窄卡只留拼图钮；窄卡连拼图钮也收进「更多」菜单。
-        // **W9B-5.2**：只在「整簇折进 ⋯」（窄档）时隐藏；中档必须保留单一插件钮。
-        // 旧写法用 `!expandsPluginPill`（中档也 false）→ 中档整个插件簇消失，与 1209 不符。
-        headerTrailingControls.isHidden = tier.foldsEverythingIntoMore
+        // 06：目录工具从更多菜单进入，旧的两组操作不再常驻卡头。
+        headerTrailingControls.isHidden = true
         headerTrailingControls.setCompact(!tier.expandsPluginPill)
         // **W9-5.1（P0）**：把**整卡真实宽度**注入插件槽。
         //
@@ -1583,8 +1649,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // M6（Plan 09.1）· 文件夹操作簇：宽卡三钮 / 中卡单钮 / 窄卡整簇退场（功能并进「更多」）。
         // 退场必须走 setSuppressed：isHidden 不传播到子视图，只设本层时胶囊里那 3 枚
         // 按钮仍算「可见」，窄卡的可见按钮计数会从 1 变成 4~5 枚（实测 5 枚）。
-        folderOpsCluster.setSuppressed(tier.foldsEverythingIntoMore)
-        folderOpsCluster.setExpanded(tier == .wide)
+        folderOpsCluster.setSuppressed(true)
         needsLayout = true
         guard tierChanged else { return }
         if animated, window?.isVisible == true {
@@ -1619,18 +1684,17 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         }
         // 面包屑只在「目录卡 + 展开态」出现：紧凑态要按计划把空间还给列表；
         // 特殊卡没有路径可走，恒隐。
-        let breadcrumbShown = showsBreadcrumb && !compact && !special
 
         let apply = {
             self.headerHeightConstraint.constant = height
             // **W9B-5.2**：展开态 `.bold`、紧凑态 `.semibold`（1209：18pt Bold / 13.5pt Semibold）。
             let titleWeight: NSFont.Weight = (!special && !compact) ? .bold : .semibold
             self.titleLabel.font = FFDesign.Font.system(size, weight: titleWeight)
-            self.titleTopConstraint.isActive = !compact && !special
+            self.titleTopConstraint.isActive = false
             self.iconWidthConstraint.constant = iconSide
             self.iconHeightConstraint.constant = iconSide
-            self.titleCenterConstraint.isActive = compact || special
-            self.breadcrumbBar.isHidden = !breadcrumbShown
+            self.titleCenterConstraint.isActive = true
+            self.breadcrumbBar.isHidden = true
             self.subtitleLabel.isHidden = self.subtitleLabel.stringValue.isEmpty
             // E00：目录卡的项数**恒为内联**（贴标题右侧），只有非目录工具卡在展开态
             // 还允许把副标题放到第二行 —— 真缺陷就是「项数压到面包屑上」。
@@ -1642,8 +1706,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             self.subtitleInlineCenter.isActive = !columnLayout
             // Q01：标题 / 副标题的右边界跟着卡头态切换 —— 特殊卡让位给关闭钮，
             // 目录卡让位给最左的终端钮（四钮那一簇）。
-            self.titleTrailingToFolderButtons.isActive = !special
-            self.subtitleTrailingToFolderButtons.isActive = !special
+            self.titleTrailingToFolderButtons.isActive = !special && !self.pathVisible
+            self.subtitleTrailingToFolderButtons.isActive = !special && !self.pathVisible
             self.titleTrailingToCloseButton.isActive = special
             self.subtitleTrailingToCloseButton.isActive = special
             // R02：连体玻璃胶囊只服务目录四钮；特殊卡用关闭钮，胶囊必须退场。
@@ -1659,7 +1723,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             // 注意这里必须把**档位**也并进判据：applyHeaderTier 已经按宽度收过一次，
             // 若 applyHeaderState 只用「特殊 / 紧凑」两个条件重写 isHidden，就会把窄卡
             // 刚刚收掉的药丸又放回屏幕（两处所有权争夺同一属性，后写者赢）。
-            let tierFoldsExtras = self.headerTier.foldsEverythingIntoMore
+            let tierFoldsExtras = true
             // Plan 10C · T6：同上 —— 紧凑态 42pt 里插件拼图钮（26pt）仍有 8pt 净空，
             // 不再整簇退场；折叠成「只留拼图钮」仍由 setCompact 表达。
             self.headerTrailingControls.isHidden = special || tierFoldsExtras
@@ -1672,7 +1736,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             // 42pt 头里 26pt 按钮组上下仍有 8pt 净空，完全放得下；而旧写法在滚动收起后
             // 把「新建/详情/分享」整簇抹掉，用户滚一下列表就发现卡头按钮凭空消失。
             // 按钮形态唯一由**卡片宽度档位**决定（`tierFoldsExtras`）。
-            self.folderOpsCluster.setSuppressed(special || tierFoldsExtras)
+            self.folderOpsCluster.setSuppressed(true)
             // T00c（Plan 07）：几何一改就**当场**重排装饰层，不等下一个 layout 周期。
             // 收起动画是 0.16s 级的隐式动画，期间 layout() 未必被调用（宽度没变、只有高度约束变），
             // 装饰层就会带着 58pt 的旧 frame 停在屏幕上越界露边。
@@ -1697,16 +1761,20 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 用 NSStackView 的 visibilityPriority 而不是 isHidden：停用终端插件后终端钮必须
     /// 真正退出布局，否则容器仍留 24pt + 4pt 间距的空洞，标题右边界跟着缩进一格。
     private func applyHeaderButtonVisibility(isFolderCard: Bool) {
-        let terminalEnabled = FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.terminalID)
         for button in [terminalButton, groupByButton, viewModeButton, moreButton] {
             button.isHidden = !isFolderCard
         }
         headerCluster.setVisibilityPriority(isFolderCard ? .mustHold : .notVisible, for: groupByButton)
         headerCluster.setVisibilityPriority(isFolderCard ? .mustHold : .notVisible, for: viewModeButton)
         headerCluster.setVisibilityPriority(isFolderCard ? .mustHold : .notVisible, for: moreButton)
-        let showTerminal = isFolderCard && terminalEnabled
-        headerCluster.setVisibilityPriority(showTerminal ? .mustHold : .notVisible, for: terminalButton)
-        if !showTerminal { terminalButton.isHidden = true }
+        if !isFolderCard {
+            for tool in [sortTool, displayTool, inspectTool] {
+                headerCluster.setVisibilityPriority(.notVisible, for: tool)
+                tool.isHidden = true
+            }
+        }
+        headerCluster.setVisibilityPriority(.notVisible, for: terminalButton)
+        terminalButton.isHidden = true
         needsLayout = true
     }
 
@@ -1844,6 +1912,95 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     @objc private func handleViewMode() { onToggleViewMode?() }
 
     @objc private func handleMoreMenu() { onShowMoreMenu?(moreButton) }
+
+    /// 06-T05 / 06-2：按住 Option 或起拖时，右侧工具按钮平稳退场为祖先路径让位，
+    /// 保持卡头高度严格不变（不挤压列表或底坞）。
+    func setOptionPathPreviewVisible(_ visible: Bool, animated: Bool = true) {
+        optionHeld = visible
+        updatePathReveal(animated: animated)
+    }
+
+    static func fileDrag(in window: NSWindow?, active: Bool) {
+        func visit(_ view: NSView) {
+            if let card = view as? FFWorkspaceCardView {
+                guard !card.isHiddenOrHasHiddenAncestor || !active else { return }
+                card.draggingFiles = active
+                card.updatePathReveal(animated: true)
+                return
+            }
+            view.subviews.forEach(visit)
+        }
+        if let content = window?.contentView { visit(content) }
+    }
+
+    @objc private func copyDirectoryPath() {
+        guard case .folder(let url) = cardKind else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
+    }
+
+    @objc private func openHeaderTool(_ sender: NSButton) {
+        if sender === inspectTool { onRequestShowInfo?() }
+        else { onHeaderTool?(sender, sender === sortTool) }
+    }
+
+    private func updatePathReveal(animated: Bool) {
+        guard case .folder(let url) = cardKind else { return }
+        let show = draggingFiles || optionHeld
+        guard pathVisible != show else { return }
+        let segments = FFBreadcrumbSegments.make(for: url.path) {
+            FileManager.default.displayName(atPath: $0)
+        }.dropLast()
+        guard !show || !segments.isEmpty else { return }
+        pathVisible = show
+        if show {
+            let row = NSView()
+            var x: CGFloat = 0
+            for segment in segments {
+                let button = FFAncestorButton(frame: .zero)
+                button.path = segment.path
+                button.toolTip = segment.path
+                button.title = segment.name + "  ›"
+                button.isBordered = false
+                button.font = FFDesign.Font.system(13, weight: .medium)
+                button.contentTintColor = .secondaryLabelColor
+                button.cell?.lineBreakMode = .byTruncatingMiddle
+                button.onOpen = { [weak self] path in self?.onBreadcrumbSelect?(path) }
+                button.onDrop = { [weak self] urls, path, command in
+                    self?.onPathDrop?(urls, path, command) ?? false
+                }
+                button.frame = NSRect(x: x, y: 0, width: min(152, max(34, button.fittingSize.width + 8)), height: 30)
+                row.addSubview(button)
+                x = button.frame.maxX
+            }
+            row.frame = NSRect(x: 0, y: 0, width: x, height: 30)
+            pathViewport.documentView = row
+            pathViewport.isHidden = false
+        }
+        let available = max(0, bounds.width - min(bounds.width * 0.38, 180, max(72, titleLabel.intrinsicContentSize.width)) - 84)
+        let reveal = show ? min(available, pathViewport.documentView?.frame.width ?? 0) : 0
+        layoutHeaderDecorations()
+        titleTrailingToFolderButtons.isActive = !show
+        subtitleTrailingToFolderButtons.isActive = !show
+        pathTitleLimit.isActive = show
+        headerBar.layoutSubtreeIfNeeded()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.21 : 0
+            context.allowsImplicitAnimation = context.duration > 0
+            iconLeading.constant = FFCardHeaderMetrics.horizontalInset + reveal
+            headerCluster.alphaValue = show ? 0 : 1
+            subtitleLabel.alphaValue = show ? 0 : 1
+            pathViewport.alphaValue = show ? 1 : 0
+            headerBar.layoutSubtreeIfNeeded()
+            if show, let row = pathViewport.documentView {
+                row.scroll(NSPoint(x: max(0, row.frame.width - reveal), y: 0))
+            }
+        } completionHandler: { [weak self] in
+            guard let self, !self.pathVisible else { return }
+            self.pathViewport.isHidden = true
+            self.pathViewport.documentView = nil
+        }
+    }
 
     /// M4（Plan 09）：单击标题 → 原地重命名。
     ///
@@ -2237,7 +2394,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         defer { CATransaction.commit() }
         updateHeaderDivider(scrolled: isCompactHeader)
         iconBadgeLayer.isHidden = hide || iconFrame.width < 1
-        subtitlePillLayer.isHidden = hide || !subtitleShown
+        subtitlePillLayer.isHidden = pathVisible || hide || !subtitleShown
         // S03（2026-12-04，Plan 06）：第 3 层（激活态微胶囊）也必须在 hide 时先关掉。
         // 旧代码把它放在 guard !hide 之后，收起态（36pt）/ 特殊卡在这行提前 return，
         // 于是 headerActivePillLayer 保留上一次的 frame 与颜色 —— 真机就是「收起后
@@ -2268,8 +2425,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // 激活态微胶囊：终端开着 → 落在终端钮；分组依据非「无」→ 落在分组钮（终端优先）。
         // 与按钮 contentTintColor 的强调色是同一语义的两层表达（底 + 图标），
         // 24×24 的钮塞进 18pt 高的胶囊仍留 3pt 边，不会糊住图标。
-        let activeButton: NSButton? = isTerminalOpen ? terminalButton : (groupBy != "none" ? groupByButton : nil)
-        if let activeButton, !activeButton.isHidden, activeButton.frame.width > 1 {
+        let activeButton: NSButton? = groupBy != "none" ? groupByButton : nil
+        if !pathVisible, let activeButton, !activeButton.isHidden, activeButton.frame.width > 1 {
             let f = activeButton.convert(activeButton.bounds, to: headerBar)
             let rect = CGRect(x: f.minX - 2, y: f.midY - 11, width: f.width + 4, height: 22)
             headerActivePillLayer.isHidden = false
@@ -2327,12 +2484,32 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         specularRimMask.path = paths.rim
         specularRimMask.lineWidth = 1
 
-        // z 序铁律：sheen < 业务内容 < rim。重新 addSublayer 是唯一能保证 rim
-        // 永远在业务内容（后加的子视图 layer）之上的做法 —— 容器换绑、底坞插入
-        // 都会往 clipContainer 里加新 layer，一次性 insert 会被后来者盖住。
+        // z 序铁律：sheen < 业务内容 < cardstockBottomEdge < rim。
+        // clipContainer.isFlipped == false，y=0 才是视觉底缘。
+        let edgeHeight: CGFloat = traits.isDark ? 4.5 : 4
+        cardstockBottomEdgeLayer.frame = CGRect(
+            x: 0,
+            y: 0,
+            width: clipContainer.bounds.width,
+            height: edgeHeight
+        )
+        cardstockBottomEdgeLayer.startPoint = CGPoint(x: 0.5, y: 1)
+        cardstockBottomEdgeLayer.endPoint = CGPoint(x: 0.5, y: 0)
+        // 给描边内侧留出可见的纸芯，靠近纸面的一线反光与底部暗边分开。
+        let ink = traits.isDark ? NSColor.black : FFCardOptics.inkColor(isDark: false)
+        cardstockBottomEdgeLayer.locations = [0, 0.16, 0.32, 1]
+        cardstockBottomEdgeLayer.colors = [
+            NSColor.clear, NSColor.white.withAlphaComponent(traits.isDark ? 0.09 : 0.38),
+            ink.withAlphaComponent(traits.isDark ? 0.28 : 0.10),
+            ink.withAlphaComponent(traits.isDark ? 0.48 : 0.23)
+        ].map { ffResolvedCGColor($0, in: effectiveAppearance) }
+
         if let host = clipContainer.layer {
             if surfaceSheenLayer.superlayer !== host {
                 host.insertSublayer(surfaceSheenLayer, at: 0)
+            }
+            if cardstockBottomEdgeLayer.superlayer !== host {
+                host.addSublayer(cardstockBottomEdgeLayer)
             }
             if specularRimLayer.superlayer !== host || host.sublayers?.last !== specularRimLayer {
                 host.addSublayer(specularRimLayer)
@@ -2832,5 +3009,38 @@ final class FFUnderCardView: NSView {
     var hasPerspective: Bool {
         guard let t = layer?.transform else { return false }
         return FFCardStackVisual.hasPerspective(t)
+    }
+}
+
+private final class FFAncestorButton: NSButton {
+    var path = ""
+    var onOpen: ((String) -> Void)?
+    var onDrop: (([URL], String, Bool) -> Bool)?
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        target = self
+        action = #selector(openFolder)
+        registerForDraggedTypes([.fileURL])
+    }
+    required init?(coder: NSCoder) { nil }
+    @objc private func openFolder() { onOpen?(path) }
+    private func sources(_ info: NSDraggingInfo) -> [URL] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { !FFFileDropPolicy.isNoOp(source: $0.path, destination: path) }
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let plan = FFDragBehaviorPolicy.plan(paths: sources(sender).map(\.path), destPath: path,
+            behavior: FFAppSettings.dragBehavior(), commandPressed: NSEvent.modifierFlags.contains(.command))
+        let operation = plan.dragOperation.intersection(sender.draggingSourceOperationMask)
+        highlight(!operation.isEmpty)
+        return operation
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { highlight(false) }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { highlight(false) }
+        guard !draggingUpdated(sender).isEmpty else { return false }
+        return onDrop?(sources(sender), path, NSEvent.modifierFlags.contains(.command)) ?? false
     }
 }

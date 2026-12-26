@@ -22,12 +22,12 @@ final class FFGlassPopoverPanel: NSPanel {
     /// 01-R2：点在此屏幕矩形内时不自动关闭浮层（用于顶栏编辑态点击 `−` 收纳角标或拖拽排序）。
     var dismissExclusionRect: NSRect?
 
-    /// **W6-0A.3**：阴影安全边（每边 18pt）。
+    /// **W6-0A.3**：阴影安全边（每边 30pt）。
     ///
     /// 无边框 `NSPanel` 会硬切超出自身的绘制内容 —— `.ffElevationShadow(.floating)`
-    /// 那圈 16–24pt 的弥散投影会被四边直接切掉，浮层看起来像一张贴纸。
-    /// 因此窗口比玻璃壳每边大 18pt，玻璃居中，投影有地方铺开。
-    static let shadowInset: CGFloat = 18
+    /// （ambient radius 16 + y 6）的高斯拖尾可达 ~28pt，18pt 仍会在底边切出硬矩形边。
+    /// 扩到 30pt 让阴影自然衰减到完全透明，零硬边。
+    static let shadowInset: CGFloat = 30
 
     /// **W6-0A.3**：面板已打开时同步刷新**外观**。
     ///
@@ -44,16 +44,29 @@ final class FFGlassPopoverPanel: NSPanel {
     }
 
     /// 按新锚点重新定位（不重置内容、不重新安装监视器）。
-    func refreshPosition(side: FFGlassPopoverAnchorSide, gap: CGFloat) {
+    func refreshPosition(side: FFGlassPopoverAnchorSide,
+                         gap: CGFloat,
+                         constrainToBounds: NSRect? = nil,
+                         alignBottomToAnchor: Bool = false) {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchorRect) } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? .zero
+        let screenVisible = screen?.visibleFrame ?? .zero
+        let visible: NSRect
+        if let constrainToBounds {
+            let intersected = screenVisible.intersection(constrainToBounds)
+            visible = (!intersected.isNull && intersected.width > 40 && intersected.height > 40)
+                ? intersected
+                : constrainToBounds
+        } else {
+            visible = screenVisible
+        }
         let glassSize = NSSize(width: max(1, frame.size.width - Self.shadowInset * 2),
                                height: max(1, frame.size.height - Self.shadowInset * 2))
         let glassOrigin = FFGlassPopoverGeometry.origin(anchor: anchorRect,
                                                         size: glassSize,
                                                         side: side,
                                                         gap: gap,
-                                                        within: visible)
+                                                        within: visible,
+                                                        alignBottomToAnchor: alignBottomToAnchor)
         setFrameOrigin(NSPoint(x: glassOrigin.x - Self.shadowInset,
                                y: glassOrigin.y - Self.shadowInset))
     }
@@ -103,9 +116,10 @@ final class FFGlassPopoverPanel: NSPanel {
                    backing: .buffered,
                    defer: false)
         isOpaque = false
-        backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.001)
+        backgroundColor = .clear
         hasShadow = false   // 阴影由 SwiftUI 侧 `.ffElevationShadow` 画（避免双份）
         level = .popUpMenu
+        becomesKeyOnlyIfNeeded = true
         isMovableByWindowBackground = false
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
 
@@ -158,9 +172,14 @@ final class FFGlassPopoverPanel: NSPanel {
     ///   - gap: 与锚点的间隙（普通 6pt / 底坞 8pt）。
     func show(anchoredTo anchorRect: NSRect,
               side: FFGlassPopoverAnchorSide,
-              gap: CGFloat) {
+              gap: CGFloat,
+              constrainToBounds: NSRect? = nil,
+              alignBottomToAnchor: Bool = false) {
         self.anchorRect = anchorRect
-        refreshPosition(side: side, gap: gap)
+        refreshPosition(side: side,
+                        gap: gap,
+                        constrainToBounds: constrainToBounds,
+                        alignBottomToAnchor: alignBottomToAnchor)
         if let parent = NSApp.keyWindow ?? NSApp.mainWindow,
            parent !== self, parent.isVisible, parent.isOnActiveSpace {
             parent.addChildWindow(self, ordered: .above)
@@ -313,7 +332,8 @@ enum FFGlassPopoverGeometry {
                        size: NSSize,
                        side: FFGlassPopoverAnchorSide,
                        gap: CGFloat,
-                       within visible: NSRect) -> NSPoint {
+                       within visible: NSRect,
+                       alignBottomToAnchor: Bool = false) -> NSPoint {
         var x: CGFloat
         var y: CGFloat
         switch side {
@@ -327,7 +347,7 @@ enum FFGlassPopoverGeometry {
             if y + size.height > visible.maxY { y = anchor.minY - gap - size.height }
         case .trailing:
             x = anchor.maxX + gap
-            y = anchor.midY - size.height / 2
+            y = alignBottomToAnchor ? anchor.minY : (anchor.midY - size.height / 2)
             if x + size.width > visible.maxX { x = anchor.minX - gap - size.width }
         }
         x = min(max(x, visible.minX), max(visible.minX, visible.maxX - size.width))

@@ -256,7 +256,7 @@ enum FFIconResolver {
         // 读不出「扩展」语义；叠层图标（3D 方片摞叠）在同样字号下轮廓清楚，
         // 且与「插件中心」这种「多个扩展叠在一起」的语义更贴。
         // 语义名 `puzzlepieceExtension` **不改**（全仓 8 处引用靠它寻址），只换底层 SF 名。
-        .puzzlepieceExtension: "square.3.layers.3d",
+        .puzzlepieceExtension: "puzzlepiece.extension",
         .redo2: "arrow.uturn.forward",
         .refreshCw: "arrow.clockwise",
         .replace: "arrow.left.arrow.right",

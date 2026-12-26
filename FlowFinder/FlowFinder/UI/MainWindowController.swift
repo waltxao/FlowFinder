@@ -398,6 +398,23 @@ final class FFWindowCanvasGradientView: NSView {
 /// - 侧栏展开时，仅覆盖 `x = sidebarWidth ... width`（右侧顶栏 + 卡片舞台），
 ///   让侧栏区域（`0 ... sidebarWidth`）透出底层 `.hudWindow` / `.sidebar` 磨砂玻璃。
 /// - 侧栏收起时，覆盖全窗（`x = 0 ... width`），保持整体 99% 不透明工作区观感。
+/// 左侧侧边栏专用深度磨砂背板：使用 `.underWindowBackground` + `.behindWindow` 提供大半径高斯模糊，
+/// 充分虚化窗口下方的文字与高对比度界面元素，避免干扰当前窗口侧边栏阅读；hitTest 恒返 nil 不截获任何鼠标事件。
+final class FFSidebarDeepBlurBackingView: NSVisualEffectView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        material = .underWindowBackground
+        blendingMode = .behindWindow
+        state = .followsWindowActiveState
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("FFSidebarDeepBlurBackingView 不支持 IB 初始化") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// - 开启系统「降低透明度」时自动回退到 1.0 实底。
 final class FFWindowRightOpaqueBackingView: NSView {
     static let opaqueAlpha: CGFloat = 0.99
@@ -502,6 +519,7 @@ public class MainWindowController: NSWindowController {
         guard width >= MainWindowController.sidebarMinWidth,
               width <= MainWindowController.sidebarMaxWidth else { return }
         sidebarWidthPreference = width
+        sidebarWidthConstraint?.constant = width
         Defaults[.sidebarWidth] = Double(width)
     }
 
@@ -533,6 +551,7 @@ public class MainWindowController: NSWindowController {
             // R2：移除每像素两次整窗同步 layout；仅在侧栏实际宽度偏离偏好时更新分隔条一次。
             let currentSidebarWidth = main.arrangedSubviews.first?.frame.width ?? 0
             if abs(currentSidebarWidth - preferred) > 0.5 {
+                sidebarWidthConstraint?.constant = preferred
                 main.setPosition(preferred, ofDividerAt: 0)
             }
         }
@@ -1116,6 +1135,8 @@ public class MainWindowController: NSWindowController {
     /// 已退役的旧版全窗 `NSVisualEffectView(.sidebar)`（保留可选属性供兼容读取，恒为 nil；
     /// WWDC25 Session 310 明确要求移除旧 `NSVisualEffectView(.sidebar)`，改由 `NSSplitViewItem(sidebarWithViewController:)` 原生渲染液态玻璃）。
     var windowBackdropView: NSVisualEffectView?
+    /// 左侧侧边栏深度高斯模糊背板（仅覆盖 `0 ... sidebarWidth`，侧栏收起时隐藏）。
+    var leftSidebarBlurView: FFSidebarDeepBlurBackingView!
     /// 侧栏右侧 99% 不透明背板（侧栏展开时从侧栏右缘铺到窗口右缘；侧栏收起时铺满全窗）。
     var rightOpaqueBackingView: FFWindowRightOpaqueBackingView!
     /// 拖动分栏时显示的宽度浮标（挂在 mainContainer，不能放进 NSSplitView）
@@ -1124,6 +1145,8 @@ public class MainWindowController: NSWindowController {
      var mouseEventMonitor: Any?
     /// 全局键盘拦截（空格/Enter/Del 统一处理，见 setup 中注释）
      var keyEventMonitor: Any?
+     /// 06-T05：全局修饰键监视器（静止单按 ⌥ 时让焦点目录卡平滑退场右侧控件以露出祖先路径）。
+     var flagsEventMonitor: Any?
 
     // Wave2：以下面板控件引用改为 internal——MainWindowController+MenuActions 跨文件扩展
     // 需要（menuSearch 聚焦工具栏、menuRename 调用面板 actionsController 等）
@@ -1270,11 +1293,14 @@ public class MainWindowController: NSWindowController {
         isPerformingStageCommit = true
         defer { isPerformingStageCommit = false }
         if flag.contains(.deckCards) { syncDeckCards() }
-        if flag.contains(.deckTakeover) { applyDeckTakeover() }
+        if flag.contains(.deckTakeover) {
+            applyDeckTakeover()
+            // 合批中先聚焦再换绑，换绑后才能截到新卡正文。
+            refreshCardOverviewIfVisible()
+        }
         if flag.contains(.newCardFocus), let id = pendingNewCardFocusIDs.last {
             pendingNewCardFocusIDs.removeAll()
             focusNewCardAfterBatch(id)
-            refreshCardOverviewIfVisible()
         }
         if flag.contains(.pillRail) { refreshPillRail() }
         if flag.contains(.topBar) { updateGlobalTopBarLayout() }
@@ -1510,10 +1536,15 @@ public class MainWindowController: NSWindowController {
         // 使用官方 `NSSplitViewController` + `NSSplitViewItem(sidebarWithViewController:)`，
         // 由 AppKit 原生渲染 macOS 26/27 Liquid Glass 侧边栏与桌面环境着色（Desktop Tinting）。
         let sidebarVC = NSViewController()
-        let sidebarHost = NSView(frame: NSRect(x: 0, y: 0, width: MainWindowController.sidebarDefaultWidth, height: 900))
+        let restoredSidebar = MainWindowController.restoredSidebarWidth()
+        let sidebarHost = NSView(frame: NSRect(x: 0, y: 0, width: restoredSidebar, height: 900))
         sidebarHost.wantsLayer = true
         sidebarHost.layer?.backgroundColor = NSColor.clear.cgColor
         sidebarHost.addSubview(sidebarView)
+        let widthConstraint = sidebarHost.widthAnchor.constraint(equalToConstant: restoredSidebar)
+        widthConstraint.priority = NSLayoutConstraint.Priority(990)
+        widthConstraint.isActive = !Defaults[.sidebarHidden]
+        sidebarWidthConstraint = widthConstraint
         NSLayoutConstraint.activate([
             sidebarView.topAnchor.constraint(equalTo: sidebarHost.topAnchor),
             sidebarView.leadingAnchor.constraint(equalTo: sidebarHost.leadingAnchor),
@@ -1617,6 +1648,9 @@ public class MainWindowController: NSWindowController {
         topBar.onSidebarWidth = { [weak self] in
             guard let self, self.isSidebarVisible else { return 0 }
             return self.layoutSidebarWidth
+        }
+        topBar.onNeedsTrafficLightAlignment = { [weak self] in
+            self?.alignTrafficLightsToTopBar()
         }
         topBar.onThemeToggle = { [weak self] in
             self?.toggleThemeFromTopBar()
@@ -1864,7 +1898,13 @@ public class MainWindowController: NSWindowController {
             canvas.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
         ])
 
-        // 左侧侧栏保持纯磨砂透明，右侧工作区（及侧栏折叠后的全窗）使用 99% 不透明背板。
+        // 左侧侧栏使用深度高斯模糊背板（.underWindowBackground）虚化下层窗口元素，
+        // 右侧工作区（及侧栏折叠后的全窗）使用 99% 不透明背板。
+        let leftBlur = FFSidebarDeepBlurBackingView(frame: .zero)
+        leftBlur.appearance = NSApp.appearance
+        containerView.addSubview(leftBlur)
+        leftSidebarBlurView = leftBlur
+
         let rightBacking = FFWindowRightOpaqueBackingView(frame: .zero)
         rightBacking.appearance = NSApp.appearance
         containerView.addSubview(rightBacking)
@@ -2017,6 +2057,7 @@ public class MainWindowController: NSWindowController {
                 // `.system` ↔ 显式深/浅切换后它会把旧外观的磨砂色一直留在窗口底，
                 // 于是画布色罩（已按新外观重算）与背板（旧外观）叠出一层脏色。
                 self?.windowBackdropView?.appearance = targetAppearance
+                self?.leftSidebarBlurView?.appearance = targetAppearance
                 self?.rightOpaqueBackingView?.refreshAppearance(in: targetAppearance)
                 // P9：卡片栈不保证收到 viewDidChangeEffectiveAppearance（真机实测 0 回调），
                 // 主题切换必须点名刷新，否则卡头停在浅色白带、下面列表却是深色。
@@ -2187,6 +2228,23 @@ public class MainWindowController: NSWindowController {
             return event
         }
         FFDebug.log("KeyEvent monitor installed: \(keyEventMonitor != nil)")
+
+        flagsEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self = self, let window = self.window else { return event }
+            let showOptionPreview: Bool
+            if window.isKeyWindow, self.cardOverview == nil {
+                let fr = window.firstResponder
+                let isEditingText = (fr is NSTextView) || ((fr as? NSTextField)?.isEditable == true)
+                let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                showOptionPreview = !isEditingText && mods == .option
+            } else {
+                showOptionPreview = false
+            }
+            if let cardView = self.cardDeck.focusedCardViewForHandoff {
+                cardView.setOptionPathPreviewVisible(showOptionPreview, animated: true)
+            }
+            return event
+        }
 
         // Holding priorities
         // 2026-10-18 三次修订：侧栏改为「保住宽度」，操作区吸收窗口缩放。
@@ -2583,6 +2641,10 @@ public class MainWindowController: NSWindowController {
         if let keyEventMonitor {
             NSEvent.removeMonitor(keyEventMonitor)
             self.keyEventMonitor = nil
+        }
+        if let flagsEventMonitor {
+            NSEvent.removeMonitor(flagsEventMonitor)
+            self.flagsEventMonitor = nil
         }
         if let topBarSearchOutsideMonitor {
             NSEvent.removeMonitor(topBarSearchOutsideMonitor)

@@ -354,12 +354,12 @@ struct FFCardOverviewSwiftUIView: View {
                 Rectangle().fill(.ultraThickMaterial)
                 (scheme == .dark ? Color(red: 0.115, green: 0.128, blue: 0.15) :
                     Color(red: 0.90, green: 0.915, blue: 0.94)).opacity(0.96)
-                LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.04 : 0.34), .clear],
+                LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.02 : 0.12), .clear],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.29 : 0.19), .clear],
-                               center: UnitPoint(x: 0.22, y: -0.08), startRadius: 0, endRadius: geo.size.width * 0.61)
-                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.22 : 0.13), .clear],
-                               center: UnitPoint(x: 0.94, y: 0.97), startRadius: 0, endRadius: geo.size.width * 0.49)
+                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.075 : 0.045), .clear],
+                               center: UnitPoint(x: 0.22, y: -0.08), startRadius: 0, endRadius: geo.size.width * 0.56)
+                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.05 : 0.03), .clear],
+                               center: UnitPoint(x: 0.94, y: 0.97), startRadius: 0, endRadius: geo.size.width * 0.44)
                 grid(geo.size).padding(.top, headerHeight).padding(.bottom, 166)
                 if tray != nil || library || editing != nil {
                     Color.black.opacity(tray == nil ? 0.055 : 0.055 * unfold).contentShape(Rectangle()).onTapGesture { cancel() }
@@ -459,8 +459,8 @@ struct FFCardOverviewSwiftUIView: View {
             .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.12)],
                                                             startPoint: .top, endPoint: .bottom)))
             .overlay(Capsule().strokeBorder(tint.opacity(focus == .query ? 0.66 : 0.11), lineWidth: 1.2))
-            .shadow(color: .black.opacity(0.07), radius: 2, y: 1)
-            .shadow(color: tint.opacity(focus == .query ? 0.23 : 0.09), radius: 12, y: 4)
+            .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+            .shadow(color: tint.opacity(focus == .query ? 0.14 : 0.035), radius: 10, y: 3)
             .animation(.easeOut(duration: 0.18), value: focus == .query)
             .padding(.horizontal, 88)
             HStack {
@@ -607,7 +607,7 @@ struct FFCardOverviewSwiftUIView: View {
         let force = min(1, hypot(offset.width, offset.height) / FFCardLockPolicy.releaseDistance)
         return paper(tile)
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(active || marked ? tint : .primary.opacity(tile.visible ? 0.32 : 0.07), lineWidth: active || marked ? 1.5 : 1))
-            .shadow(color: tint.opacity(active || marked ? 0.18 : (hot ? 0.1 : 0)), radius: hot ? 14 : 10, y: 2)
+            .shadow(color: tint.opacity(active || marked ? 0.10 : (hot ? 0.045 : 0)), radius: hot ? 10 : 8, y: 2)
             .overlay(alignment: .bottom) {
                 if tile.snapshot != nil || (frames[tile.id]?.width ?? 0) < 227 {
                     Text(tile.title).font(.caption).lineLimit(1).truncationMode(.middle).offset(y: 19)
@@ -773,7 +773,7 @@ struct FFCardOverviewSwiftUIView: View {
             abs(offset.height) >= 18 && (0...size.width).contains(point.x) &&
             distance >= 0 && (active || approaching || directed) && dropGroup(point) == nil {
             ZStack(alignment: .topLeading) {
-                Circle().fill(RadialGradient(colors: [color.opacity(0.85), color.opacity(0.44), .clear],
+                Circle().fill(RadialGradient(colors: [color.opacity(0.45), color.opacity(0.18), .clear],
                                              center: .center, startRadius: 0, endRadius: radius))
                     .frame(width: radius * 2, height: radius * 2)
                     .position(x: x, y: bottom ? size.height : 0)

@@ -52,8 +52,11 @@ enum FFFolderMenuFactory {
     /// 分组维度（顺序即菜单顺序，键值与 `PaneState.computeGroupedFiles()` 严格一致）。
     static let groupByOptions: [(key: String, title: String)] = [
         ("none", "无"),
+        ("name", "名称"),
         ("kind", "类型"),
+        ("app", "应用程序"),
         ("date", "修改日期"),
+        ("created", "创建日期"),
         ("size", "大小"),
         ("tag", "标签"),
     ]

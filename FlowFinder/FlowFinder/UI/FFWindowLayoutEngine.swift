@@ -59,10 +59,10 @@ struct FFWindowLayoutEngine {
             ? min(max(0, input.sidebarWidth), max(0, contentW - windowEdgeInset * 2))
             : 0
         let paneHeight = max(0, contentH - topInset - bottomInset)
-        let sidebarFrame = NSRect(x: bounds.minX + windowEdgeInset,
-                                  y: bounds.minY + bottomInset,
+        let sidebarFrame = NSRect(x: bounds.minX,
+                                  y: bounds.minY,
                                   width: sideWidth,
-                                  height: paneHeight)
+                                  height: contentH)
         let stageX = input.sidebarVisible
             ? sidebarFrame.maxX + cardGap
             : bounds.minX + windowEdgeInset

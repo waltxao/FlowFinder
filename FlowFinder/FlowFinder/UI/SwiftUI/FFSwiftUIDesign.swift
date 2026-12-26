@@ -56,11 +56,13 @@ extension View {
 
 // MARK: - Finder 顶栏圆钮
 
-/// macOS 26 Finder 顶栏的独立玻璃圆钮（侧栏开关 / 撤销 / 设置都是这一款）。
+/// macOS 26 Finder 顶栏的独立玻璃圆钮（轻拟物高光边 + 液态玻璃 + 柔和微交互）。
 struct FFFinderGlassCircleButton: View {
 
     /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
     @ObservedObject private var accentStore = FFAccentStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
     let systemName: String
     let tooltip: String
     var isActive: Bool = false
@@ -68,30 +70,141 @@ struct FFFinderGlassCircleButton: View {
     var diameter: CGFloat = FFGlassMetrics.toolbarControlHeight
     let action: () -> Void
 
+    private var bevelGradient: LinearGradient {
+        let isDark = colorScheme == .dark
+        return LinearGradient(
+            colors: [
+                Color.white.opacity(isDark ? 0.28 : 0.72),
+                Color.white.opacity(isDark ? 0.06 : 0.14),
+                Color.black.opacity(isDark ? 0.24 : 0.09),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: FFGlassMetrics.toolbarGlyphSize, weight: .medium))
                 .foregroundStyle(isActive ? Color(nsColor: accentStore.color) : Color.primary)
                 .frame(width: diameter, height: diameter)
+                .background(
+                    Circle()
+                        .fill(isActive
+                              ? Color(nsColor: accentStore.color).opacity(colorScheme == .dark ? 0.18 : 0.12)
+                              : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045) : Color.clear))
+                )
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.35 : 1.0)
         .glassEffect(FFGlassTone.interactive(), in: .circle)
+        .overlay(
+            Circle()
+                .strokeBorder(bevelGradient, lineWidth: FFGlassMetrics.hairlineWidth)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08),
+                radius: isHovered && !isDisabled ? 3.5 : 2,
+                x: 0,
+                y: isHovered && !isDisabled ? 1.5 : 1)
+        .scaleEffect(isHovered && !isDisabled ? 1.03 : 1.0)
+        .animation(.easeOut(duration: 0.13), value: isHovered)
+        .onHover { isHovered = $0 }
         .help(tooltip)
     }
 }
 
-/// Finder 顶栏的连体玻璃胶囊（`[ ‹ | › ]`、`[ ⊞ | 🔧 ]` 都是这一款）。
+/// 全局字号图标：一大一小两个拉丁字母 `A`，避免中文系统下 `textformat.size` 渲染为汉字。
+struct FFFontSizeGlyph: View {
+    var baseSize: CGFloat = FFGlassMetrics.toolbarGlyphSize
+    var weight: Font.Weight = .medium
+
+    var body: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 0.5) {
+            Text("A")
+                .font(.system(size: max(8.5, baseSize * 0.68), weight: weight))
+            Text("A")
+                .font(.system(size: baseSize * 0.98, weight: weight))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// 顶栏字号玻璃圆钮：视觉风格与 `FFFinderGlassCircleButton` 完全同源，图标为一大一小两个 `A`。
+struct FFTopBarFontSizeCircleButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    let tooltip: String
+    var diameter: CGFloat = FFGlassMetrics.toolbarControlHeight
+    let action: () -> Void
+
+    private var bevelGradient: LinearGradient {
+        let isDark = colorScheme == .dark
+        return LinearGradient(
+            colors: [
+                Color.white.opacity(isDark ? 0.28 : 0.72),
+                Color.white.opacity(isDark ? 0.06 : 0.14),
+                Color.black.opacity(isDark ? 0.24 : 0.09),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    var body: some View {
+        Button(action: action) {
+            FFFontSizeGlyph(baseSize: FFGlassMetrics.toolbarGlyphSize, weight: .medium)
+                .foregroundStyle(Color.primary)
+                .frame(width: diameter, height: diameter)
+                .background(
+                    Circle()
+                        .fill(isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045) : Color.clear)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(FFGlassTone.interactive(), in: .circle)
+        .overlay(
+            Circle()
+                .strokeBorder(bevelGradient, lineWidth: FFGlassMetrics.hairlineWidth)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08),
+                radius: isHovered ? 3.5 : 2,
+                x: 0,
+                y: isHovered ? 1.5 : 1)
+        .scaleEffect(isHovered ? 1.03 : 1.0)
+        .animation(.easeOut(duration: 0.13), value: isHovered)
+        .onHover { isHovered = $0 }
+        .help(tooltip)
+    }
+}
+
+/// Finder 顶栏的连体玻璃胶囊（`[ ‹ | › ]`、`[ ⊞ | 🔧 ]` 都是这一款；轻拟物顶缘高光 + 接触阴影）。
 ///
 /// 内部相邻项之间由调用方放 `FFGlassCapsuleDivider`，与 Finder 那根极细竖线一致。
 struct FFFinderGlassCapsuleGroup<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ViewBuilder let content: () -> Content
 
     init(@ViewBuilder content: @escaping () -> Content) {
         self.content = content
+    }
+
+    private var bevelGradient: LinearGradient {
+        let isDark = colorScheme == .dark
+        return LinearGradient(
+            colors: [
+                Color.white.opacity(isDark ? 0.26 : 0.70),
+                Color.white.opacity(isDark ? 0.06 : 0.14),
+                Color.black.opacity(isDark ? 0.24 : 0.09),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 
     var body: some View {
@@ -101,6 +214,13 @@ struct FFFinderGlassCapsuleGroup<Content: View>: View {
         .frame(height: FFGlassMetrics.toolbarControlHeight)
         .padding(.horizontal, 4)
         .glassEffect(FFGlassTone.interactive(), in: .capsule)
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(bevelGradient, lineWidth: FFGlassMetrics.hairlineWidth)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.07),
+                radius: 2, x: 0, y: 1)
     }
 }
 

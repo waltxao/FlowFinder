@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 // MARK: - 设置读取（批次 1）
 
@@ -58,7 +59,138 @@ enum FFAppSettings {
 
 // MARK: - 拖拽语义
 
+/// 06-T01：逐项拖放操作计划，确保混卷多选时预览光标、实际执行与撤销严格一致。
+struct FFDragOperationPlan: Equatable {
+    let movePaths: [String]
+    let copyPaths: [String]
+
+    var isEmpty: Bool { movePaths.isEmpty && copyPaths.isEmpty }
+    var hasMove: Bool { !movePaths.isEmpty }
+    var hasCopy: Bool { !copyPaths.isEmpty }
+    var isMixed: Bool { hasMove && hasCopy }
+
+    /// 光标操作反馈：全移返回 .move，全拷或混卷返回 .copy（避免对跨卷复制项误示为移动）。
+    var dragOperation: NSDragOperation {
+        if isEmpty { return [] }
+        if hasMove && !hasCopy { return .move }
+        return .copy
+    }
+
+    /// 进度条与文案标签。
+    var operationLabel: String {
+        if isMixed { return "移动 \(movePaths.count)、复制 \(copyPaths.count)" }
+        if hasMove { return "移动" }
+        if hasCopy { return "复制" }
+        return "操作"
+    }
+
+    /// 06-T01：按冲突处理后实际存活的源路径重算计划，确保确认框、进度条、文案与执行严格一致。
+    func filtered(to allowedPaths: Set<String>) -> FFDragOperationPlan {
+        FFDragOperationPlan(
+            movePaths: movePaths.filter { allowedPaths.contains($0) },
+            copyPaths: copyPaths.filter { allowedPaths.contains($0) }
+        )
+    }
+
+    /// 撤销/重做动作名称。
+    static func undoActionName(movedCount: Int, copiedCount: Int) -> String {
+        if movedCount > 0 && copiedCount > 0 {
+            return "移动 \(movedCount) 个、复制 \(copiedCount) 个项目"
+        }
+        if movedCount > 0 { return "移动 \(movedCount) 个项目" }
+        return "复制 \(copiedCount) 个项目"
+    }
+}
+
+/// 06-T01：逐批隔离执行的混卷传输结果（即使某一批抛出异常，已成功子批仍完整保留）。
+struct FFDragBatchExecutionResult {
+    var movedUndoPairs: [(src: String, dst: String)] = []
+    var copiedUndoPairs: [(src: String, dst: String)] = []
+    var successCount: Int = 0
+    var totalCount: Int = 0
+    var failureMessages: [String] = []
+    var fatalError: Error?
+}
+
+enum FFDragTransferExecutor {
+    /// 执行拆分后的移动与复制批次：moveBatch 与 copyBatch 各自独立捕获异常，
+    /// 避免一批成功、下一批抛错时丢失已成功项的撤销/重做、缓存失效与 UI 刷新。
+    static func execute(
+        moveNormalSrcs: [String],
+        copyNormalSrcs: [String],
+        keepBoth: [(src: String, dstName: String)],
+        movePathSet: Set<String>,
+        destPath: String,
+        moveBatch: ([String], String) throws -> [String],
+        copyBatch: ([String], String) throws -> [String],
+        moveSingle: (String, String) throws -> Void,
+        copySingle: (String, String) throws -> Void,
+        batchFailureDetail: () -> String = { "" }
+    ) -> FFDragBatchExecutionResult {
+        var result = FFDragBatchExecutionResult()
+        result.totalCount = moveNormalSrcs.count + copyNormalSrcs.count + keepBoth.count
+
+        if !moveNormalSrcs.isEmpty {
+            do {
+                let completed = try moveBatch(moveNormalSrcs, destPath)
+                let pairs = completed.map { src in
+                    (src: src, dst: (destPath as NSString).appendingPathComponent((src as NSString).lastPathComponent))
+                }
+                result.movedUndoPairs.append(contentsOf: pairs)
+                result.successCount += completed.count
+                if completed.count < moveNormalSrcs.count {
+                    let detail = batchFailureDetail()
+                    result.failureMessages.append(detail.isEmpty ? "部分移动项失败" : detail)
+                }
+            } catch {
+                result.failureMessages.append("移动批次异常：\(error.localizedDescription)")
+                result.fatalError = error
+            }
+        }
+
+        if !copyNormalSrcs.isEmpty {
+            do {
+                let completed = try copyBatch(copyNormalSrcs, destPath)
+                let pairs = completed.map { src in
+                    (src: src, dst: (destPath as NSString).appendingPathComponent((src as NSString).lastPathComponent))
+                }
+                result.copiedUndoPairs.append(contentsOf: pairs)
+                result.successCount += completed.count
+                if completed.count < copyNormalSrcs.count {
+                    let detail = batchFailureDetail()
+                    result.failureMessages.append(detail.isEmpty ? "部分复制项失败" : detail)
+                }
+            } catch {
+                result.failureMessages.append("复制批次异常：\(error.localizedDescription)")
+                result.fatalError = error
+            }
+        }
+
+        for pair in keepBoth {
+            let dstFull = (destPath as NSString).appendingPathComponent(pair.dstName)
+            let itemIsMove = movePathSet.contains(pair.src)
+            do {
+                if itemIsMove {
+                    try moveSingle(pair.src, dstFull)
+                    result.movedUndoPairs.append((src: pair.src, dst: dstFull))
+                } else {
+                    try copySingle(pair.src, dstFull)
+                    result.copiedUndoPairs.append((src: pair.src, dst: dstFull))
+                }
+                result.successCount += 1
+            } catch {
+                result.failureMessages.append("保留两者失败(\((pair.src as NSString).lastPathComponent))：\(error.localizedDescription)")
+            }
+        }
+
+        return result
+    }
+}
+
 enum FFDragBehaviorPolicy {
+
+    /// 06-14：悬停文件夹临时展开/进入的默认驻留时长（试调参数 560 ms，列表与网格单源共用）。
+    static let springLoadDelay: TimeInterval = 0.56
 
     /// - finder：同盘移动 / 跨盘复制，⌘ 反转
     /// - alwaysCopy：默认复制，⌘ 反转成移动
@@ -74,6 +206,29 @@ enum FFDragBehaviorPolicy {
         case .alwaysMove:
             return !commandPressed
         }
+    }
+
+    /// 06-T01：逐项按源卷与目标卷生成移动/复制计划（禁止仅凭首项决定整组）。
+    /// Option 单独按下不改变操作。
+    static func plan(paths: [String],
+                     destPath: String,
+                     behavior: FFDragBehavior,
+                     commandPressed: Bool,
+                     isSameVolume: (String, String) -> Bool = FFVolumeIdentity.isSameVolume) -> FFDragOperationPlan {
+        guard !destPath.isEmpty else {
+            return FFDragOperationPlan(movePaths: [], copyPaths: [])
+        }
+        var movePaths: [String] = []
+        var copyPaths: [String] = []
+        for path in paths {
+            let same = isSameVolume(path, destPath)
+            if shouldMove(behavior: behavior, commandPressed: commandPressed, sameVolume: same) {
+                movePaths.append(path)
+            } else {
+                copyPaths.append(path)
+            }
+        }
+        return FFDragOperationPlan(movePaths: movePaths, copyPaths: copyPaths)
     }
 }
 

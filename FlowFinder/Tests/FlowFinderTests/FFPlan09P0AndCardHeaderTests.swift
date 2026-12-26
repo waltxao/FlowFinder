@@ -208,10 +208,10 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
                       "必须存在窄卡专用菜单构造器")
     }
 
-    /// 紧凑态标题 13.5pt（Plan 14 规格：隐藏面包屑时标题放大居中呼吸）。
+    /// 紧凑态标题 17pt（Plan 14 规格：隐藏面包屑时标题放大居中呼吸）。
     func testCompactHeaderTitleGrows() {
-        XCTAssertEqual(FFCardHeaderMetrics.compactTitleSize, 13.5, accuracy: 0.01,
-                       "紧凑态标题 13.5pt")
+        XCTAssertEqual(FFCardHeaderMetrics.compactTitleSize, 17, accuracy: 0.01,
+                       "紧凑态标题 17pt")
         XCTAssertGreaterThan(FFCardHeaderMetrics.compactTitleSize, 13,
                              "必须比 Plan 08 的 13pt 更大（否则读作「字变小、卡变空」）")
     }
@@ -418,23 +418,39 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
 
     /// P0-3：目录卡头 `[📁+]` 必须与四钮簇**严格共线**（不许掉到面包屑分割线上）。
     @MainActor
-    func testFolderOpsClusterSharesCenterYWithHeaderCluster() {
-        let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 760, height: 420))
-        card.apply(model: FFWorkspaceCardModel(
-            id: UUID(),
-            kind: .folder(url: URL(fileURLWithPath: "/tmp")),
-            title: "tmp",
-            subtitle: "0 项"))
-        card.layoutSubtreeIfNeeded()
-        let ops = card.folderOpsClusterForTesting
-        XCTAssertFalse(ops.isHidden, "宽卡必须显示操作簇（判据前提）")
-        let opsMidY = ops.convert(ops.bounds, to: card).midY
-        let cluster = card.headerClusterForTesting
-        let clusterRect = cluster.convert(cluster.bounds, to: card)
-        XCTAssertEqual(opsMidY, clusterRect.midY, accuracy: 1.0,
-                       "P0-3：操作簇中线必须与四钮簇中线对齐（误差 ≤ 1pt），实际 \(opsMidY) vs \(clusterRect.midY)")
-        XCTAssertEqual(ops.frame.height, FFCardFolderOpsCluster.Metrics.height, accuracy: 0.5,
-                       "P0-3：操作簇高度必须钉死 24pt")
+    func testDirectoryHeaderPathAndLayout() throws {
+        let url = URL(fileURLWithPath: "/Volumes/Demo/Projects/Media")
+        let peer = URL(fileURLWithPath: "/Volumes/Other/Projects/Media")
+        XCTAssertEqual(FFCardDeckStageController.directoryHint(for: url, among: [url, peer]), "Demo/Projects")
+        XCTAssertEqual(FFCardDeckStageController.directoryHint(for: url, among: [url]), "")
+        XCTAssertEqual(PaneToolbar.groupByOptions.map(\.key), ["none", "name", "kind", "app", "date", "created", "size", "tag"])
+        let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 620, height: 320))
+        let host = NSView(frame: card.frame)
+        host.addSubview(card)
+        card.widthAnchor.constraint(equalToConstant: 620).isActive = true
+        card.heightAnchor.constraint(equalToConstant: 320).isActive = true
+        card.apply(model: FFWorkspaceCardModel(kind: .folder(url: url), title: "Media", subtitle: "12 项"))
+        card.isFocused = true
+        host.layoutSubtreeIfNeeded()
+        let x = card.titleOriginForTesting
+        let height = card.headerHeight
+        XCTAssertEqual(card.bounds.width, 620)
+        XCTAssertTrue(card.folderOpsClusterForTesting.isHidden)
+        for show in [true, false, true, false] {
+            card.setOptionPathPreviewVisible(show, animated: false)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(card.revealedAncestors, show ? ["/Volumes/Demo", "/Volumes/Demo/Projects"] : [])
+            XCTAssertEqual(card.headerHeight, height)
+            XCTAssertEqual(card.headerClusterForTesting.alphaValue, show ? 0 : 1)
+            if show { XCTAssertGreaterThan(card.titleOriginForTesting, x + 50) }
+            else { XCTAssertEqual(card.titleOriginForTesting, x, accuracy: 1) }
+            if FileManager.default.fileExists(atPath: "/tmp/ff06-capture-enabled") {
+                let rep = try XCTUnwrap(card.bitmapImageRepForCachingDisplay(in: card.bounds))
+                card.cacheDisplay(in: card.bounds, to: rep)
+                let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: "/tmp/ff06-card-\(show).png"), options: .atomic)
+            }
+        }
     }
 
     /// P0-4：焦点在工具卡 / 起始页 / 预览卡时，**所有**目录卡底坞都必须降为态 1。

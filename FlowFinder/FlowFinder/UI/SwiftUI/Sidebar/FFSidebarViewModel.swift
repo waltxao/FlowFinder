@@ -139,6 +139,8 @@ final class FFSidebarViewModel: ObservableObject {
     /// 与 hostHeight 同理：从构造入参降级为可观察状态，recomputeLayout() 只写这里，
     /// 绝不再替换 NSHostingView.rootView。
     @Published var layout = FFSidebarLayout()
+    /// 窗口是否处于激活/焦点态（失活时侧边栏强调色与彩色元素去色，对齐原生 Finder）。
+    @Published var isWindowActive: Bool = true
 
     /// 逐字段比较后再写，避免 SwiftUI 每帧重绘（@Published 无条件触发 body 重算）。
     func apply(favorites newFavorites: [FFSidebarFavoriteRow],
@@ -250,6 +252,12 @@ final class FFSidebarViewModel: ObservableObject {
         layout = next
     }
 
+    /// 写入窗口激活态（等值守卫，避免重复重绘）。
+    func setWindowActive(_ active: Bool) {
+        guard isWindowActive != active else { return }
+        isWindowActive = active
+    }
+
     /// E04：分区标题右侧 + 新建钮的两个出口（由 SidebarView 接到既有新建流程）。
     ///
     /// 用普通闭包而不是发布属性：它是动作、不是状态，放进 `@Published`
@@ -270,6 +278,10 @@ final class FFSidebarViewModel: ObservableObject {
     var onDropStackClear: (() -> Void)?
     var onDropStackMoveOne: ((String) -> Void)?
     var onDropStackRemove: ((String) -> Void)?
+    /// 04-3：分节目标选择器回调（全部移动到指定目录 / 单项移动到指定目录 / 拖出完成自动移出）。
+    var onDropStackMoveAllTo: ((String) -> Void)?
+    var onDropStackMoveOneTo: ((String, String) -> Void)?
+    var onDropStackDragCompleted: ((String, NSDragOperation) -> Void)?
     /// **W7-6**：`⌘+单击` / 中键 → 在当前窗口新开一张目录卡。
     var onOpenInNewCard: ((String) -> Void)?
     /// **W7-6**：`⌘+单击` 的新窗口变体（右键菜单「在新窗口打开」）。

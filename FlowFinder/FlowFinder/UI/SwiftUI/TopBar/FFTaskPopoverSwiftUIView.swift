@@ -10,14 +10,38 @@ struct FFTaskPopoverSwiftUIView: View {
 
     /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
     @ObservedObject private var accentStore = FFAccentStore.shared
-    static let width: CGFloat = 344
-    static let maxHeight: CGFloat = 460
+    @Environment(\.colorScheme) private var colorScheme
+    static let width: CGFloat = 340
+    static let maxHeight: CGFloat = 448
 
     @ObservedObject private var service = FFTaskService.shared
     @ObservedObject private var scheduler = TaskSchedulerManager.shared
 
     /// 展开详情的内联抽屉：一次只开一条，避免面板被撑爆。
     @State private var expandedTaskID: String?
+    @State private var hoveredTaskID: String?
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var accent: Color { Color(nsColor: accentStore.color) }
+
+    /// 06-4 B 轻隔行斑马底色与低反光描边
+    private var zebraFill: Color {
+        isDark
+            ? Color.white.opacity(0.045)
+            : Color(red: 0.475, green: 0.549, blue: 0.667).opacity(0.075)
+    }
+
+    private var hoverFill: Color {
+        isDark
+            ? Color.white.opacity(0.09)
+            : Color(red: 0.475, green: 0.549, blue: 0.667).opacity(0.13)
+    }
+
+    private var subtleBorder: Color {
+        isDark
+            ? Color.white.opacity(0.09)
+            : Color(red: 0.133, green: 0.216, blue: 0.322).opacity(0.10)
+    }
 
     private var activeTasks: [FFTask] { service.tasks.filter(\.isActive) }
     private var finishedTasks: [FFTask] {
@@ -26,6 +50,7 @@ struct FFTaskPopoverSwiftUIView: View {
         }
     }
     private var systemTasks: [TaskInfo] { scheduler.allTasks }
+    private var totalActiveCount: Int { activeTasks.count + systemTasks.count }
 
     private var hasAnything: Bool {
         !service.tasks.isEmpty || !systemTasks.isEmpty
@@ -34,12 +59,15 @@ struct FFTaskPopoverSwiftUIView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Divider()
+            Rectangle()
+                .fill(subtleBorder)
+                .frame(height: 0.5)
+                .padding(.horizontal, 12)
             if hasAnything {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 4) {
                         if !activeTasks.isEmpty || !systemTasks.isEmpty {
-                            sectionTitle("进行中")
+                            sectionTitle("进行中", count: totalActiveCount)
                             ForEach(activeTasks) { task in
                                 activeRow(task)
                             }
@@ -48,148 +76,239 @@ struct FFTaskPopoverSwiftUIView: View {
                             }
                         }
                         if !finishedTasks.isEmpty {
-                            sectionTitle("最近任务")
-                            ForEach(finishedTasks) { task in
-                                finishedRow(task)
+                            sectionTitle("最近任务", count: finishedTasks.count)
+                                .padding(.top, (!activeTasks.isEmpty || !systemTasks.isEmpty) ? 6 : 0)
+                            ForEach(Array(finishedTasks.enumerated()), id: \.element.id) { idx, task in
+                                finishedRow(task, index: idx)
                             }
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
                 }
-                .frame(maxHeight: Self.maxHeight - 52)
+                .frame(maxHeight: Self.maxHeight - 46)
             } else {
                 emptyState
             }
         }
         .frame(width: Self.width)
-        // W5-0.5：**删除内层材质**。
-        //
-        // 外层 `FFGlassPopover` 已是 16pt 连续圆角液态玻璃；这里再铺一层 `.regularMaterial`
-        // 会在圆角壳里长出一个**直角实心方框**（实拍图里最刺眼的一处）。
     }
 
-    // MARK: - 顶栏
+    // MARK: - 顶栏（Codex 06 轻平单层）
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Text("文件任务")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundStyle(.primary)
+
+            if totalActiveCount > 0 {
+                Text("\(totalActiveCount) 进行中")
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(nsColor: accentStore.readableForeground()))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule(style: .continuous).fill(accent.opacity(isDark ? 0.20 : 0.11)))
+            } else if !finishedTasks.isEmpty {
+                Text("\(finishedTasks.count) 条")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
             Spacer(minLength: 4)
+
             if !finishedTasks.isEmpty {
-                Button("清除历史") { service.removeFinished() }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11))
-                    .help("清除全部已结束的任务记录")
-                    .accessibilityLabel("清除任务历史")
+                Button {
+                    service.removeFinished()
+                } label: {
+                    Text("清除历史")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("清除全部已结束的任务记录")
+                .accessibilityLabel("清除任务历史")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .frame(height: 40)
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+    private func sectionTitle(_ text: String, count: Int) -> some View {
+        HStack(spacing: 5) {
+            Text(text)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary.opacity(0.8))
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 2)
+        .padding(.bottom, 2)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 6) {
-            // **W7-3**：空态图标从 `.tertiary` 提到可读次级色 —— `.tertiary` 在浅色下
-            // 大约只有 1.6:1，实拍里是一个「几乎看不见的影子」。
-            Image(systemName: "tray")
-                .font(.system(size: 22, weight: .light))
+        VStack(spacing: 7) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(zebraFill)
+                )
             Text("暂无文件任务")
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.primary)
-            Text("复制、移动、压缩与查重都会出现在这里")
+            Text("复制、移动、压缩与查重进度都会汇总在这里")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        .padding(.vertical, 32)
     }
 
-    // MARK: - 进行中
+    // MARK: - Codex 06 低反光进度条
+
+    private func progressBar(value: Double) -> some View {
+        let clamped = max(0.02, min(1, value))
+        return GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(isDark ? Color.white.opacity(0.10) : Color(red: 0.133, green: 0.216, blue: 0.322).opacity(0.09))
+                Capsule(style: .continuous)
+                    .fill(accent.opacity(isDark ? 0.92 : 0.88))
+                    .frame(width: max(8, proxy.size.width * clamped))
+                    .animation(.easeOut(duration: 0.18), value: clamped)
+            }
+        }
+        .frame(height: 5)
+    }
+
+    // MARK: - 进行中任务（8pt 轻斑马底色）
 
     private func activeRow(_ task: FFTask) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let percent = Int(task.progress * 100)
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 Image(systemName: Self.icon(for: task.operationKind))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: accentStore.color))
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(task.title)
-                        .font(.system(size: 12))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    .foregroundStyle(Color(nsColor: accentStore.readableForeground()))
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(accent.opacity(isDark ? 0.20 : 0.11))
+                    )
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 6) {
+                        Text(task.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Text("\(percent)%")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color(nsColor: accentStore.readableForeground()))
+                    }
                     Text(Self.activeSubtitle(task))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer(minLength: 4)
-                if service.canPause(task.id) {
-                    rowButton("pause.fill", help: "暂停") { service.pause(task.id) }
-                }
-                if service.canResume(task.id) {
-                    rowButton("play.fill", help: "继续") { service.resume(task.id) }
-                }
-                if service.canCancel(task.id) {
-                    rowButton("xmark", help: "取消") { service.cancel(task.id) }
+
+                HStack(spacing: 2) {
+                    if service.canPause(task.id) {
+                        rowButton("pause.fill", help: "暂停") { service.pause(task.id) }
+                    }
+                    if service.canResume(task.id) {
+                        rowButton("play.fill", help: "继续") { service.resume(task.id) }
+                    }
+                    if service.canCancel(task.id) {
+                        rowButton("xmark", help: "取消") { service.cancel(task.id) }
+                    }
                 }
             }
-            ProgressView(value: task.progress)
-                .progressViewStyle(.linear)
-                .tint(Color(nsColor: accentStore.color))
-                .frame(height: 3)
+            progressBar(value: task.progress)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(zebraFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(subtleBorder, lineWidth: 0.5)
+                )
+        )
     }
 
     private func systemRow(_ task: TaskInfo) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "gearshape.2")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(task.name).font(.system(size: 12)).lineLimit(1)
-                Text(task.description.isEmpty ? task.statusDescription : task.description)
-                    .font(.system(size: 10.5))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "gearshape.2")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
+                    )
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(task.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                    Text(task.description.isEmpty ? task.statusDescription : task.description)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Text("\(Int(task.progress * 100))%")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 4)
-            Text("\(Int(task.progress * 100))%")
-                .font(.system(size: 10.5).monospacedDigit())
-                .foregroundStyle(.secondary)
+            progressBar(value: task.progress)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(zebraFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(subtleBorder, lineWidth: 0.5)
+                )
+        )
     }
 
-    // MARK: - 最近任务
+    // MARK: - 最近任务（06-4 B 轻隔行 6pt 小圆角）
 
-    private func finishedRow(_ task: FFTask) -> some View {
+    private func finishedRow(_ task: FFTask, index: Int) -> some View {
         let expanded = expandedTaskID == task.id
+        let hovered = hoveredTaskID == task.id
+        let statusTint = Self.stateColor(task)
+        let rowBg: Color = {
+            if hovered || expanded { return hoverFill }
+            return index % 2 == 1 ? zebraFill : Color.clear
+        }()
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: Self.stateIcon(task))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Self.stateColor(task))
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
+                    .foregroundStyle(statusTint)
+                    .frame(width: 18)
+
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(task.title)
-                        .font(.system(size: 12))
+                        .font(.system(size: 12, weight: .medium))
                         .strikethrough(task.isUndone)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -206,12 +325,25 @@ struct FFTaskPopoverSwiftUIView: View {
                     }
                 }
                 rowButton(expanded ? "chevron.up" : "chevron.down", help: "详情") {
-                    expandedTaskID = expanded ? nil : task.id
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        expandedTaskID = expanded ? nil : task.id
+                    }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             if expanded { detail(task) }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(rowBg)
+        )
+        .onHover { inside in
+            if inside {
+                hoveredTaskID = task.id
+            } else if hoveredTaskID == task.id {
+                hoveredTaskID = nil
+            }
         }
     }
 
@@ -233,6 +365,7 @@ struct FFTaskPopoverSwiftUIView: View {
                 Text("条目")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .padding(.top, 2)
                 ForEach(Array(task.items.prefix(5).enumerated()), id: \.offset) { _, item in
                     Text(item)
                         .font(.system(size: 10.5, design: .monospaced))
@@ -253,9 +386,19 @@ struct FFTaskPopoverSwiftUIView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.035))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06), lineWidth: 0.5)
+                )
+        )
+        .padding(.horizontal, 8)
         .padding(.bottom, 8)
-        .padding(.leading, 24)
     }
 
     private func detailLine(_ label: String, value: String, path: String?) -> some View {
@@ -270,12 +413,14 @@ struct FFTaskPopoverSwiftUIView: View {
                 .lineLimit(1)
                 .truncationMode(.head)
                 .help(value)
+            Spacer(minLength: 2)
             if let path {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 } label: {
                     Image(systemName: "arrow.up.forward.app")
                         .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 .help("在访达中显示")
@@ -290,8 +435,9 @@ struct FFTaskPopoverSwiftUIView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 10.5, weight: .semibold))
-                .frame(width: 18, height: 18)
-                .contentShape(Rectangle())
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(Color.primary.opacity(isDark ? 0.08 : 0.05)))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)

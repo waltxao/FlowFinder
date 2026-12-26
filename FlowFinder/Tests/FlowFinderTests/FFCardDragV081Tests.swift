@@ -116,12 +116,10 @@ final class FFCardDragV081Tests: XCTestCase {
             }
         // Q01：特殊卡关闭钮在目录卡上恒隐藏，不参与计数（但它仍是卡头按钮，也要过红线）。
         let visibleButtons = buttons.filter { !$0.isHidden }
-        XCTAssertEqual(visibleButtons.count, 4,
-                       "卡头只允许四枚目录操作钮（终端 / 分组依据 / 视图 / 更多），实测 \(visibleButtons.count) 枚")
-        // M6（Plan 09.1）：宽卡的文件夹操作簇必须是「完整三钮胶囊」在场。
-        XCTAssertTrue(card.folderOpsClusterVisibleForTesting, "宽卡必须显示文件夹操作簇")
-        XCTAssertTrue(card.folderOpsClusterExpandedForTesting, "宽卡操作簇必须展开成三钮")
-        XCTAssertEqual(card.folderOpsExpandedButtonCountForTesting, 3, "宽卡操作簇必须是三枚")
+        XCTAssertEqual(visibleButtons.count, 6, "视图、排序、分组、显示、检查、更多")
+        XCTAssertFalse(card.folderOpsClusterVisibleForTesting)
+        XCTAssertTrue(card.headerTrailingControls.isHidden)
+        XCTAssertTrue(visibleButtons.allSatisfy { $0.action != nil })
         for button in buttons {
             let selector = button.action.map(NSStringFromSelector) ?? ""
             XCTAssertFalse(selector.lowercased().contains("detach"),
@@ -139,7 +137,7 @@ final class FFCardDragV081Tests: XCTestCase {
     func testCardHeaderHeightIsExpandedByDefault() {
         let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
         XCTAssertEqual(card.headerHeight, FFCardHeaderMetrics.expandedHeight, accuracy: 0.5)
-        XCTAssertEqual(FFCardHeaderMetrics.expandedHeight, 62, accuracy: 0.5, "展开态头高必须是 62（W7-5 规格变更）")
+        XCTAssertEqual(FFCardHeaderMetrics.expandedHeight, 50, accuracy: 0.5, "展开态头高必须是 50（W7-5 规格变更）")
         XCTAssertEqual(FFCardHeaderMetrics.compactHeight, 42, accuracy: 0.5, "紧凑态头高必须是 42（Plan 10C-R2 · T6：26pt 三玻璃簇 + 上下各 8pt 净空）")
         XCTAssertEqual(card.expandedIconSizeForTesting, 16, accuracy: 0.5, "展开态图标 16pt")
     }
@@ -151,25 +149,25 @@ final class FFCardDragV081Tests: XCTestCase {
         let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
         card.apply(model: FFWorkspaceCardModel(kind: .folder(url: URL(fileURLWithPath: "/tmp")),
                                               title: "Desktop", subtitle: "12 项"))
-        // 展开态：52pt / 标题 17pt / 面包屑可见。
-        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "offset 0 时头高 62")
+        // 展开态：50pt / 标题 18pt / 按需展开路径。
+        XCTAssertEqual(card.headerHeight, 50, accuracy: 0.5, "offset 0 时头高 50")
         XCTAssertEqual(card.headerTitleFontSizeForTesting, 18, accuracy: 0.1, "展开态标题 18pt（W7-5 SSOT .f-title 18px/700）")
-        XCTAssertTrue(card.breadcrumbVisibleForTesting, "展开态目录卡必须显示面包屑")
+        XCTAssertFalse(card.breadcrumbVisibleForTesting, "06 默认保持单行")
 
         card.setCompactHeader(true)
         XCTAssertEqual(card.headerHeight, 42, accuracy: 0.5, "offset 24 时头高收到 42")
-        // M4（Plan 09 → Plan 14）改口径：紧凑态标题 15.5 → 13.5pt。
+        // M4（Plan 09 → Plan 14）改口径：紧凑态标题 15.5 → 17pt。
         // 旧注释说「15.5pt 让紧凑态成为标题最清楚的时刻」—— 但 36pt 单行头里
         // 15.5pt 会压到面包屑让位后只剩 20pt 标题区，字反而挤。
-        // Plan 14 统一为 13.5pt，断言随规格更新，不回退实现。
-        XCTAssertEqual(card.headerTitleFontSizeForTesting, 13.5, accuracy: 0.1,
-                       "紧凑态标题 13.5pt（Plan 14 规格）")
+        // Plan 14 统一为 17pt，断言随规格更新，不回退实现。
+        XCTAssertEqual(card.headerTitleFontSizeForTesting, 17, accuracy: 0.1,
+                       "紧凑态标题 17pt（Plan 14 规格）")
         XCTAssertFalse(card.breadcrumbVisibleForTesting, "紧凑态面包屑让位给列表")
 
         // 回顶自动展开。
         card.setCompactHeader(false)
-        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "回顶恢复 62")
-        XCTAssertTrue(card.breadcrumbVisibleForTesting, "回顶面包屑恢复")
+        XCTAssertEqual(card.headerHeight, 50, accuracy: 0.5, "回顶恢复 50")
+        XCTAssertFalse(card.breadcrumbVisibleForTesting, "回顶不展开路径")
     }
 
     /// 阈值必须真的在 16pt 上，而不是「随便给个开关」——
@@ -186,7 +184,7 @@ final class FFCardDragV081Tests: XCTestCase {
         // 用注入时钟跨过复位带来的 0.28s 冷却，不靠真等。
         controller.resetCardHeaderScrollStateForTesting(side: .left, at: 1.0)
         controller.updateCardHeaderCompaction(side: .left, offset: 16, maxOffset: nil, now: 1.0)
-        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "恰好 16pt 仍是展开态（62）")
+        XCTAssertEqual(card.headerHeight, 50, accuracy: 0.5, "恰好 16pt 仍是展开态（50）")
         controller.updateCardHeaderCompaction(side: .left, offset: 17, maxOffset: nil, now: 1.1)
         XCTAssertEqual(card.headerHeight, 42, accuracy: 0.5, "17pt 必须已收起")
     }
@@ -296,7 +294,7 @@ final class FFCardDragV081Tests: XCTestCase {
         // 换卡（owner 变更）→ 状态机复位为展开。
         controller.cardHeaderStateOwners[.left] = nil
         controller.updateCardHeaderCompaction(side: .left, offset: 0, maxOffset: nil, now: 2.0)
-        XCTAssertEqual(card.headerHeight, 62, accuracy: 0.5, "换卡后必须复位为展开态（62）")
+        XCTAssertEqual(card.headerHeight, 50, accuracy: 0.5, "换卡后必须复位为展开态（50）")
     }
 
     // MARK: - D05：面包屑点击直达

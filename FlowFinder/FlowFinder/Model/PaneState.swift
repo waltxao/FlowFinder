@@ -310,6 +310,7 @@ public class PaneViewModel: ObservableObject {
         }
         state.historyIndex = state.history.count - 1
         state.path = path
+        applySavedDirectoryPreferences(for: path)
         state.selectedFiles.removeAll()
         state.searchQuery = ""
         state.tagFilter = nil  // 任务 F11-8: 导航时清除标签筛选（与 searchQuery 一致）
@@ -599,21 +600,79 @@ public class PaneViewModel: ObservableObject {
         selectFile(entry, multi: multi, shiftKey: shiftKey)
     }
 
+    // MARK: - 06-T03 目录视图三层状态存储（可注入，测试完全隔离）
+    var directoryPreferenceStore: FFDirectoryViewPreferenceStore? = .shared
+
+    /// 06-T03：读取指定目录的「全局默认 + 目录覆盖」并应用到本实例（不影响同目录其他已打开卡片）。
+    func applySavedDirectoryPreferences(for path: String) {
+        guard !path.isEmpty, state.smartFolder == nil,
+              let store = directoryPreferenceStore else { return }
+        let config = store.resolvedConfig(for: path)
+        switch config.viewMode {
+        case .list, .columns:
+            state.viewMode = .list
+        case .grid:
+            state.viewMode = .grid
+        }
+        if let field = SortField.allCases.first(where: { $0.key == config.sortFieldKey }) {
+            state.sortField = field
+        }
+        state.sortAscending = config.sortAscending
+        state.groupBy = config.groupBy
+    }
+
+    /// 06-T03：「应用为默认」只更新全局默认，绝不覆盖任何已定制的目录覆盖项。
+    func applyCurrentViewAsGlobalDefault() {
+        guard let store = directoryPreferenceStore else { return }
+        var config = FFDirectoryViewConfig()
+        config.viewMode = state.viewMode == .grid ? .grid : .list
+        config.sortFieldKey = state.sortField.key
+        config.sortAscending = state.sortAscending
+        config.groupBy = state.groupBy
+        store.applyAsGlobalDefault(config)
+    }
+
+    /// 06-T03：「恢复默认」仅清除当前目录的覆盖记录，并按最新全局默认刷新本实例。
+    func resetCurrentDirectoryViewToDefault() {
+        guard !state.path.isEmpty, let store = directoryPreferenceStore else { return }
+        store.resetDirectoryToDefault(path: state.path)
+        applySavedDirectoryPreferences(for: state.path)
+        applySort()
+    }
+
     // MARK: - Sorting & Filtering
 
     func setSortField(_ field: SortField, ascending: Bool? = nil) {
         state.sortField = field
         if let asc = ascending { state.sortAscending = asc }
+        if !state.path.isEmpty, state.smartFolder == nil {
+            directoryPreferenceStore?.recordChange(
+                for: state.path,
+                patch: FFDirectoryViewPatch(sortFieldKey: field.key, sortAscending: state.sortAscending)
+            )
+        }
         applySort()
     }
 
     func toggleSortDirection() {
         state.sortAscending.toggle()
+        if !state.path.isEmpty, state.smartFolder == nil {
+            directoryPreferenceStore?.recordChange(
+                for: state.path,
+                patch: FFDirectoryViewPatch(sortAscending: state.sortAscending)
+            )
+        }
         applySort()
     }
 
     func setGroupBy(_ groupBy: String) {
         state.groupBy = groupBy
+        if !state.path.isEmpty, state.smartFolder == nil {
+            directoryPreferenceStore?.recordChange(
+                for: state.path,
+                patch: FFDirectoryViewPatch(groupBy: groupBy)
+            )
+        }
         applySort()
     }
 
@@ -641,12 +700,97 @@ public class PaneViewModel: ObservableObject {
             return [(key: "全部", entries: state.files)]
         }
         switch state.groupBy {
+        case "name": return groupByName()
         case "kind": return groupByKind()
+        case "app": return groupByApp()
         case "date": return groupByDate()
+        case "created": return groupByCreatedDate()
         case "size": return groupBySize()
         case "tag": return groupByTag()
         default: return [(key: "全部", entries: state.files)]
         }
+    }
+
+    /// 06-T06：按名称首字符分组（文件夹/字母 A-Z/数字/其他，保持组内已排序顺序）。
+    private func groupByName() -> [(key: String, entries: [FileEntry])] {
+        var buckets: [String: [FileEntry]] = [:]
+        var orderedKeys: [String] = []
+        for entry in state.files {
+            let trimmed = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key: String
+            if let first = trimmed.uppercased().first {
+                if first.isASCII && first.isLetter {
+                    key = String(first)
+                } else if first.isNumber {
+                    key = "0–9"
+                } else if first.isLetter {
+                    key = String(first)
+                } else {
+                    key = "其他"
+                }
+            } else {
+                key = "其他"
+            }
+            if buckets[key] == nil { orderedKeys.append(key) }
+            buckets[key, default: []].append(entry)
+        }
+        return orderedKeys.sorted { lhs, rhs in
+            if lhs == "其他" { return false }
+            if rhs == "其他" { return true }
+            return lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }.compactMap { key in buckets[key].map { (key, $0) } }
+    }
+
+    /// 06-T06：按默认打开应用分组（文件夹与未知类型独立成组）。
+    private func groupByApp() -> [(key: String, entries: [FileEntry])] {
+        var buckets: [String: [FileEntry]] = [:]
+        for entry in state.files {
+            let key: String
+            if entry.isDirectory {
+                key = "文件夹"
+            } else {
+                let url = URL(fileURLWithPath: entry.path)
+                if let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) {
+                    key = appURL.deletingPathExtension().lastPathComponent
+                } else {
+                    key = "其他"
+                }
+            }
+            buckets[key, default: []].append(entry)
+        }
+        return buckets.keys.sorted { lhs, rhs in
+            if lhs == "文件夹" { return true }
+            if rhs == "文件夹" { return false }
+            if lhs == "其他" { return false }
+            if rhs == "其他" { return true }
+            return lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }.compactMap { key in buckets[key].map { (key, $0) } }
+    }
+
+    /// 06-T06：按创建日期分组（今天 → 昨天 → 本周 → 本月 → 更早）。
+    private func groupByCreatedDate() -> [(key: String, entries: [FileEntry])] {
+        let calendar = Calendar.current
+        let now = Date()
+        let startOfToday = calendar.startOfDay(for: now)
+        let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday
+        let startOfWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? startOfToday
+        let startOfMonth = calendar.dateInterval(of: .month, for: now)?.start ?? startOfToday
+        let order: [(key: String, test: (Date) -> Bool)] = [
+            ("今天", { $0 >= startOfToday }),
+            ("昨天", { $0 >= startOfYesterday && $0 < startOfToday }),
+            ("本周", { $0 >= startOfWeek && $0 < startOfYesterday }),
+            ("本月", { $0 >= startOfMonth && $0 < startOfWeek }),
+            ("更早", { _ in true }),
+        ]
+        var buckets: [String: [FileEntry]] = [:]
+        for entry in state.files {
+            let date = entry.creationDate
+            for (key, test) in order where test(date) {
+                buckets[key, default: []].append(entry)
+                break
+            }
+        }
+        return order.compactMap { (key, _) in buckets[key].map { (key, $0) } }
     }
 
     /// 按种类分组（仿访达）。
@@ -836,6 +980,12 @@ public class PaneViewModel: ObservableObject {
 
     func setViewMode(_ mode: ViewMode) {
         state.viewMode = mode
+        if !state.path.isEmpty, state.smartFolder == nil {
+            directoryPreferenceStore?.recordChange(
+                for: state.path,
+                patch: FFDirectoryViewPatch(viewMode: mode == .grid ? .grid : .list)
+            )
+        }
     }
 
     // MARK: - File Operations

@@ -29,7 +29,12 @@ enum FFSidebarDevicePolicy {
         canEject(traits(for: device))
     }
 
-    /// 以 URLResourceKey 为真源读取卷属性；内置 APFS 卷会被 isRemovable/isEjectable=false 过滤。
+    /// 以 URLResourceKey 为真源读取卷属性；内置 APFS 卷会被 `volumeIsInternal == true` 过滤。
+    ///
+    /// 注意：macOS 对雷电 / USB-C 外接 NVMe SSD（如 `/Volumes/Iris-Data`）常把
+    /// `volumeIsRemovable` 和 `volumeIsEjectable` 都报成 `false`，仅把
+    /// `volumeIsInternal` 明确报成 `false`（区别于路径不存在时的 `nil`）。
+    /// 因此只要系统明确标记 `volumeIsInternal == false` 且非根卷 `/`，即视为可推出外置卷。
     static func traits(for url: URL, isNetwork: Bool = false) -> FFSidebarVolumeTraits {
         let keys: Set<URLResourceKey> = [
             .volumeIsRemovableKey, .volumeIsEjectableKey,
@@ -37,13 +42,15 @@ enum FFSidebarDevicePolicy {
         ]
         let values = try? url.resourceValues(forKeys: keys)
         let path = url.standardizedFileURL.path
+        let isRoot = path == "/"
+        let isExplicitExternal = (values?.volumeIsInternal == false) && !isRoot
         return FFSidebarVolumeTraits(
             isRemovable: values?.volumeIsRemovable ?? false,
-            isEjectable: values?.volumeIsEjectable ?? false,
+            isEjectable: (values?.volumeIsEjectable ?? false) || isExplicitExternal,
             isNetwork: isNetwork,
-            isInternal: values?.volumeIsInternal ?? false,
+            isInternal: values?.volumeIsInternal ?? true,
             isLocal: values?.volumeIsLocal ?? true,
-            isRootVolume: path == "/")
+            isRootVolume: isRoot)
     }
 
     static func canEject(path: String, isNetwork: Bool = false) -> Bool {

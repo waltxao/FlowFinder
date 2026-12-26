@@ -476,18 +476,30 @@ final class FFPillItemView: NSView, FFRegionAware {
                                         height: CGFloat.greatestFiniteMagnitude))
     }
 
-    private func refreshVisualState() {
+    func refreshVisualState() {
         let focused = spec.isFocused
         let accent = FFAccent.current
         let isDark = FFCardSurface.isDark(effectiveAppearance)
-        // 图 A：叠边卡（不在完整前景窗口里）的药丸自然淡化，让「谁在台面上」一眼可读。
-        let offstage = !spec.isVisibleCard && !spec.isLocked
-        iconView.contentTintColor = focused
-            ? FFAccent.readableForeground()
-            : (offstage ? .tertiaryLabelColor : .secondaryLabelColor)
-        // 叠边状态只淡化图标，保留标题对比度及入场动画对 alphaValue 的控制。
-        titleField.textColor = focused ? .labelColor : .secondaryLabelColor
+        // 单层药丸三态层级：焦点 > 当前显示（非焦点）> 后台叠边。
+        let isVisible = spec.isVisibleCard || spec.isLocked
+        let offstage = !isVisible && !focused
         let hasTransientHover = isHovered || isExternallyHovered
+        if focused {
+            iconView.contentTintColor = FFAccent.readableForeground()
+            titleField.textColor = .labelColor
+            iconView.alphaValue = 1
+            titleField.alphaValue = 1
+        } else if isVisible {
+            iconView.contentTintColor = spec.isLocked ? .systemOrange : .labelColor
+            titleField.textColor = .labelColor
+            iconView.alphaValue = 0.88
+            titleField.alphaValue = 0.90
+        } else {
+            iconView.contentTintColor = .tertiaryLabelColor
+            titleField.textColor = hasTransientHover ? .secondaryLabelColor : .tertiaryLabelColor
+            iconView.alphaValue = hasTransientHover ? 0.90 : 0.72
+            titleField.alphaValue = hasTransientHover ? 0.92 : 0.72
+        }
         let showAction = isActionVisible
         actionButton.isHidden = !showAction
         if showAction {
@@ -507,28 +519,36 @@ final class FFPillItemView: NSView, FFRegionAware {
         guard let layer else { actions.commit(); return }
         let radius = compact ? bounds.width / 2 : bounds.height / 2
         layer.ff_applyContinuousCorner(max(0, radius))
-        layer.borderWidth = focused ? 1.2 : 0.6
+        layer.borderWidth = focused ? 1.25 : (isVisible ? 0.95 : 0.6)
         let border: NSColor
-        if isDropHovered { border = spec.acceptsFileDrop ? NSColor.systemGreen : NSColor.systemRed }
-        else if focused { border = accent.withAlphaComponent(0.72) }
-        else if hasTransientHover {
+        if isDropHovered {
+            border = spec.acceptsFileDrop ? NSColor.systemGreen : NSColor.systemRed
+        } else if focused {
+            border = accent.withAlphaComponent(0.76)
+        } else if isVisible {
+            if spec.isLocked {
+                border = NSColor.systemOrange.withAlphaComponent(0.46)
+            } else {
+                border = isDark ? NSColor.white.withAlphaComponent(0.24) : NSColor.black.withAlphaComponent(0.18)
+            }
+        } else if hasTransientHover {
             border = isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)
         } else {
-            border = isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.08)
+            border = isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.06)
         }
         layer.borderColor = ffLayerColor(border, in: effectiveAppearance)
         if glassView == nil {
+            let bgAlpha: CGFloat = focused ? 0.94 : (isVisible ? 0.88 : (hasTransientHover ? 0.82 : 0.70))
             layer.backgroundColor = ffLayerColor(
-                (isDark ? NSColor.white : NSColor.windowBackgroundColor)
-                    .withAlphaComponent(focused ? 0.92 : (hasTransientHover ? 0.86 : 0.78)),
+                (isDark ? NSColor.white : NSColor.windowBackgroundColor).withAlphaComponent(bgAlpha),
                 in: effectiveAppearance)
         } else {
             layer.backgroundColor = ffLayerColor(NSColor.windowBackgroundColor.withAlphaComponent(0.001),
                                                  in: effectiveAppearance)
         }
         layer.shadowColor = ffLayerColor(NSColor.black, in: effectiveAppearance)
-        layer.shadowOpacity = focused ? 0.16 : 0.06
-        layer.shadowRadius = focused ? 6 : 3
+        layer.shadowOpacity = focused ? 0.16 : (isVisible ? 0.09 : (offstage ? 0.03 : 0.06))
+        layer.shadowRadius = focused ? 6 : (isVisible ? 4 : 2)
         layer.shadowOffset = CGSize(width: 0, height: -2)
         layer.transform = isPressed ? CATransform3DMakeScale(0.97, 0.97, 1) : CATransform3DIdentity
         if let glassView {
@@ -942,12 +962,12 @@ final class FFPillRailView: NSView, FFRegionAware {
         layer?.masksToBounds = false
         layer?.backgroundColor = ffLayerColor(NSColor.windowBackgroundColor.withAlphaComponent(0.001),
                                               in: effectiveAppearance)
-        viewportLayer.fillColor = ffLayerColor(FFAccent.current.withAlphaComponent(0.06), in: effectiveAppearance)
-        viewportLayer.strokeColor = ffLayerColor(FFAccent.current.withAlphaComponent(0.34), in: effectiveAppearance)
-        viewportLayer.lineWidth = FFPillRailMath.viewportBorderWidth
-        lockedLayer.fillColor = ffLayerColor(NSColor.systemOrange.withAlphaComponent(0.08), in: effectiveAppearance)
-        lockedLayer.strokeColor = ffLayerColor(NSColor.systemOrange.withAlphaComponent(0.42), in: effectiveAppearance)
-        lockedLayer.lineWidth = FFPillRailMath.viewportBorderWidth
+        viewportLayer.isHidden = true
+        viewportLayer.opacity = 0
+        viewportLayer.path = nil
+        lockedLayer.isHidden = true
+        lockedLayer.opacity = 0
+        lockedLayer.path = nil
         layer?.addSublayer(viewportLayer)
         layer?.addSublayer(lockedLayer)
         viewportFrame.isHidden = true
@@ -964,6 +984,23 @@ final class FFPillRailView: NSView, FFRegionAware {
     }
 
     @objc private func handleAddCard() { onAddCard?() }
+
+    /// 强调色或深浅外观变更时同步视口外框与全部药丸的描边/填充色，
+    /// 避免外框停留在旧强调色、与新焦点药丸叠出双色包裹。
+    func refreshAppearance() {
+        let actions = ScopedCAActionDisabler()
+        viewportLayer.fillColor = ffLayerColor(FFAccent.current.withAlphaComponent(0.06), in: effectiveAppearance)
+        viewportLayer.strokeColor = ffLayerColor(FFAccent.current.withAlphaComponent(0.34), in: effectiveAppearance)
+        lockedLayer.fillColor = ffLayerColor(NSColor.systemOrange.withAlphaComponent(0.08), in: effectiveAppearance)
+        lockedLayer.strokeColor = ffLayerColor(NSColor.systemOrange.withAlphaComponent(0.42), in: effectiveAppearance)
+        actions.commit()
+        for view in pillViews { view.refreshVisualState() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
 
     var pillFramesForTesting: [NSRect] { layoutModel.pillFrames }
     var viewportFrameRectForTesting: NSRect? { layoutModel.viewportFrames.first }
@@ -1458,21 +1495,14 @@ final class FFPillRailView: NSView, FFRegionAware {
         let actions = ScopedCAActionDisabler()
         viewportLayer.frame = bounds
         lockedLayer.frame = bounds
-        let vpPath = CGMutablePath()
-        for frame in layoutModel.viewportFrames {
-            vpPath.addPath(FFContinuousCornerPath.cgPath(in: frame, cornerRadius: frame.height / 2))
-        }
-        viewportLayer.path = vpPath
-        let lkPath = CGMutablePath()
-        for frame in layoutModel.lockedGroupFrames {
-            lkPath.addPath(FFContinuousCornerPath.cgPath(in: frame, cornerRadius: frame.height / 2))
-        }
-        lockedLayer.path = lkPath
+        viewportLayer.path = nil
+        lockedLayer.path = nil
+        viewportLayer.isHidden = true
+        lockedLayer.isHidden = true
+        viewportLayer.opacity = 0
+        lockedLayer.opacity = 0
         // 超量时裁掉两端越界内容，拖动时允许标签越出轨道。
         layer?.masksToBounds = isScrollable && !dragActive
-        let frameOpacity: Float = dragActive ? 0 : 1
-        viewportLayer.opacity = frameOpacity
-        lockedLayer.opacity = frameOpacity
         actions.commit()
         for (offset, view) in pillViews.enumerated() {
             guard layoutModel.pillFrames.indices.contains(offset) else { continue }

@@ -415,8 +415,15 @@ final class TagCatalog {
 
     var tags: [Tag] { store.tags }
 
-    /// 显式引导：仅在标签库文件不存在时迁移旧 UserDefaults / 补种默认标签。
-    func reload() { store.migrateLegacyDefaultsIfNeeded() }
+    /// 显式引导：先完成旧数据迁移，再同步 macOS Finder 标签清单并开启监听（非测试环境）。
+    func reload() {
+        store.migrateLegacyDefaultsIfNeeded()
+        if !TagLibraryStore.isRunningTests && storeOverride == nil {
+            FinderTagSyncService.shared.syncFastNow(into: store)
+            FinderTagSyncService.shared.syncNow(into: store)
+            FinderTagSyncService.shared.startMonitoring(store: store)
+        }
+    }
 
     func tag(named name: String) -> Tag? { store.tag(named: name) }
 

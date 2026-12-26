@@ -33,7 +33,7 @@ final class FFCardPluginPillSlot: NSView {
     /// 固定清单变化（本视图内部已落盘，这里只通知宿主刷新其他可见卡头）。
     var onPinnedListChanged: (([String]) -> Void)?
 
-    private let capsule = FFGlassPillCapsule()
+    private let capsule = FFGlassPillCapsule(height: Metrics.slotHeight)
     private(set) var puzzleButton: NSButton = FFCapsuleIconButton(frame: .zero)
     private var pluginButtons: [FFPillPluginButton] = []
     private var popover: FFGlassPopoverPanel?
@@ -76,7 +76,7 @@ final class FFCardPluginPillSlot: NSView {
         // 旧 `puzzlepieceExtension` 表达的是「扩展」语义，而这里实际是「更多插件」。
         // **W9B-5.1 / P14-B1**：经全仓统一图标出口 `clusterIcon(.layers)` 取 `13pt semibold` 叠层图标，
         // 消除裸取系统符号的静态门禁报错。
-        puzzleButton.image = FFCardHeaderMetrics.Cluster.clusterIcon(.layers)
+        puzzleButton.image = FFCardHeaderMetrics.Cluster.clusterIcon(.puzzlepieceExtension)
         puzzleButton.contentTintColor = .secondaryLabelColor
         puzzleButton.toolTip = "卡头插件"
         puzzleButton.target = self

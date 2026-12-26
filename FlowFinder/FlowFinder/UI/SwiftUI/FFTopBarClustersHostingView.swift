@@ -153,6 +153,11 @@ class FFGlassHostingView<Content: View>: NSView, FFRegionAware {
     /// SwiftUI 玻璃簇的真实固有宽度（向上取整，避免 0.3pt 的累积缝隙）。
     /// 布局唯一入口：宿主宽度必须 >= 这个值，否则内容会被 SwiftUI 压缩变形。
     var fittingWidth: CGFloat {
+        // 切出目录后导航簇可完全为空，不能沿用最后一次非零量宽。
+        if let nav = currentContent as? FFTopBarLeftClusterView, !nav.showsSidebarToggle,
+           FFTopBarLeftClusterLayout.plannedItems(for: nav.descriptor).dropFirst().isEmpty {
+            return 0
+        }
         guard reportsIntrinsicSize else { return bounds.width }
         if let cachedMeasuredSize, cachedMeasuredSize.width > 0 {
             return cachedMeasuredSize.width
@@ -377,8 +382,20 @@ struct FFMoreColumnSwitcherRow: View {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(FFSettingsQuickPopover.readableIconColor(isDark: colorScheme == .dark).opacity(isHovered ? 0.95 : 0.55))
-                    .frame(width: 18, height: 18)
-                    .help("拖到顶栏恢复为独立按钮，或右键放回顶栏")
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+                    .draggable(FFTopBarCustomItem.columns.dragToken) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "rectangle.split.3x1")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("视图栏数")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule(style: .continuous).fill(.regularMaterial))
+                    }
+                    .help("按住把手拖到顶栏恢复为独立按钮，或右键放回顶栏")
                     .accessibilityLabel("拖动 视图栏数")
                     .animation(.easeOut(duration: 0.14), value: isHovered)
             }
@@ -388,7 +405,6 @@ struct FFMoreColumnSwitcherRow: View {
         .animation(.easeOut(duration: 0.14), value: isHovered)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .draggable(FFTopBarCustomItem.columns.dragToken)
         .contextMenu {
             if !isAutoFolded {
                 Button("放回顶栏", action: onRestoreToTopBar)

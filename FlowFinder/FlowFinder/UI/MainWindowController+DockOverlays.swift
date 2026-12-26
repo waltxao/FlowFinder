@@ -41,27 +41,39 @@ extension MainWindowController {
     /// ① `setPosition` 改分栏；② 立即重算舞台尺寸（卡片按新宽度重排，不等下一次 layout）；
     /// ③ 记住偏好（松手时由 `saveSidebarWidthOnly` 落盘）。
     func applySidebarWidthDelta(_ delta: CGFloat) {
-        guard mainSplitView != nil, isSidebarVisible else { return }
-        let current = layoutSidebarWidth
-        let target = max(MainWindowController.sidebarMinWidth,
-                         min(MainWindowController.sidebarMaxWidth, current + delta))
-        guard abs(target - current) > 0.5 else { return }
+        guard let split = mainSplitView, isSidebarVisible else { return }
+        let measured = split.arrangedSubviews.first?.frame.width ?? sidebarView.frame.width
+        let current = (measured >= MainWindowController.sidebarMinWidth
+                       && measured <= MainWindowController.sidebarMaxWidth)
+            ? measured
+            : layoutSidebarWidth
+        let rawTarget = max(MainWindowController.sidebarMinWidth,
+                            min(MainWindowController.sidebarMaxWidth, current + delta))
+        let target = rawTarget.rounded()
+        guard abs(target - current) >= 1 else { return }
         isAdjustingPaneMode = true
-        sidebarWidthPreference = target
         let actions = ScopedCAActionDisabler()
-        if let split = mainSplitView {
-            split.setPosition(target, ofDividerAt: 0)
-            split.adjustSubviews()
-        }
-        // `NSSplitViewController` 的侧栏宿主视图由分栏驱动，sidebarView 四边钉在宿主上；
-        // 局部求解 mainContainerView 即可让 sidebarView、舞台（deck.leading）与右侧背板一次同步。
+        sidebarWidthConstraint?.constant = target
+        sidebarWidthConstraint?.isActive = true
+        split.setPosition(target, ofDividerAt: 0)
+        split.layoutSubtreeIfNeeded()
         mainContainerView?.needsLayout = true
         mainContainerView?.layoutSubtreeIfNeeded()
-        globalTopBar?.needsLayout = true
+        let actualWidth = split.arrangedSubviews.first?.frame.width ?? target
+        if actualWidth >= MainWindowController.sidebarMinWidth,
+           actualWidth <= MainWindowController.sidebarMaxWidth {
+            sidebarWidthPreference = actualWidth
+        } else {
+            sidebarWidthPreference = target
+        }
         applyWindowLayoutGeometry(updateConstraint: false)
-        let output = currentWindowLayoutOutput()
-        if output.stageFrame.width > 1, output.stageFrame.height > 1 {
-            cardDeck.layout(in: output.stageFrame.size)
+        updateGlobalTopBarLayout()
+        let stageBoundsSize = cardDeck.stageView.bounds.size
+        let stageSize = (stageBoundsSize.width > 1 && stageBoundsSize.height > 1)
+            ? stageBoundsSize
+            : currentWindowLayoutOutput().stageFrame.size
+        if stageSize.width > 1, stageSize.height > 1 {
+            cardDeck.layout(in: stageSize)
         }
         actions.commit()
         isAdjustingPaneMode = false
@@ -73,7 +85,10 @@ extension MainWindowController {
         globalTopBar?.needsLayout = true
         window?.contentView?.layoutSubtreeIfNeeded()
         applyWindowLayoutGeometry()
-        let size = currentWindowLayoutOutput().stageFrame.size
+        let stageBoundsSize = cardDeck.stageView.bounds.size
+        let size = (stageBoundsSize.width > 1 && stageBoundsSize.height > 1)
+            ? stageBoundsSize
+            : currentWindowLayoutOutput().stageFrame.size
         if size.width > 1, size.height > 1 { cardDeck.layout(in: size) }
     }
 
@@ -1143,6 +1158,7 @@ extension MainWindowController {
         // 底坞的 isDark / 文字 / 描边在窗口级 model 里，切色后必须重算一次。
         refreshWindowDock()
         globalTopBar?.refreshGlassTone()
+        globalTopBar?.pillRail.refreshAppearance()
         refreshPillRail()
         updateActivePaneVisual()
         syncAllBottomDockFocusStates()
@@ -1288,16 +1304,14 @@ extension MainWindowController {
         // object 为 nil 时兼容旧 poster）。避免 A 窗口点击标签筛选 B 窗口面板。
         guard isOwnSidebarNotification(notification) || (notification.object is Tag) else { return }
         guard let tag = (notification.userInfo?["tag"] as? Tag) ?? (notification.object as? Tag) else { return }
-        let additive = notification.userInfo?["additive"] as? Bool ?? false
-        let vm = activePane == .left ? leftPaneViewModel : rightPaneViewModel
-        vm.toggleTagFilter(tag, additive: additive)
+        // 点击侧边栏标签 → 自动打开（或聚焦）全盘搜索卡片并按该标签筛选文件。
+        _ = openSearchCard(query: "", scopePath: nil, tagFilter: tag)
         // 发布通知让侧边栏更新标签高亮。观察方（SidebarView）按 object as? NSWindow
-        // 过滤他窗口，必须携带本窗口对象（round-2 复核：object: self 对 NSWindow
-        // 转型失败会被观察方跳过过滤，跨窗口高亮串扰依旧）
+        // 过滤他窗口，必须携带本窗口对象。
         NotificationCenter.default.post(
             name: .paneTagFilterChanged, object: window,
-            userInfo: ["tagFilter": vm.state.tagFilter as Any,
-                       "tagFilters": vm.state.tagFilters]
+            userInfo: ["tagFilter": tag,
+                       "tagFilters": [tag]]
         )
     }
 }

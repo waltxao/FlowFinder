@@ -70,3 +70,57 @@ struct FFAsyncIconView: View {
         }
     }
 }
+
+/// 异步文件/图片缩略图（SwiftUI）：优先使用 `ThumbnailManager` 的 QuickLook 真实缩略图
+/// （图片显示真实照片缩略图，文档显示首页微缩预览，文件夹显示系统图标），未命中时平滑回退到工作区图标。
+struct FFAsyncThumbnailView: View {
+    let path: String
+    let size: CGSize
+    var cornerRadius: CGFloat = 5
+
+    var inStack = false
+    @State private var loaded: (path: String, image: NSImage)?
+
+    var body: some View {
+        Group {
+            if let loaded, loaded.path == path {
+                let image = loaded.image
+                let fitted = FFThumbnailGeometry.fit(image.size, in: CGRect(origin: .zero, size: size))
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: fitted.width, height: fitted.height)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.secondary.opacity(0.14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Color.secondary.opacity(0.18), lineWidth: 0.5)
+                    )
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: inStack ? .bottom : .center)
+        .task(id: path) {
+            let side = max(64, max(size.width, size.height))
+            let request = CGSize(width: side, height: side)
+            let thumb: NSImage? = await withCheckedContinuation { cont in
+                ThumbnailManager.shared.generateStackThumbnail(path: path, size: request) {
+                    cont.resume(returning: $0)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            if let thumb {
+                loaded = (path, thumb)
+                return
+            }
+            let icon: NSImage? = await withCheckedContinuation { cont in
+                ThumbnailManager.shared.fetchWorkspaceIcon(for: path, pointSize: side) {
+                    cont.resume(returning: $0)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            loaded = icon.map { (path, $0) }
+        }
+    }
+}

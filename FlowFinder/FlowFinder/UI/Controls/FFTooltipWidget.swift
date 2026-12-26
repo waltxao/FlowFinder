@@ -8,14 +8,14 @@ final class FFTooltipWidget: NSPanel {
     static let shared = FFTooltipWidget()
     static let verticalTolerance: CGFloat = 40
     static let cornerRadius: CGFloat = 10
-    static let notchHeight: CGFloat = 6
-    static let anchorGap: CGFloat = 8
-    static let minCardWidth: CGFloat = 64
+    static let notchHeight: CGFloat = 5
+    static let anchorGap: CGFloat = 6
+    static let minCardWidth: CGFloat = 56
     static let maxCardWidthRatio: CGFloat = 0.6
-    static let horizontalPadding: CGFloat = 12
-    static let iconSize: CGFloat = 14
-    static let iconTitleGap: CGFloat = 6
-    static let titleSafety: CGFloat = 12
+    static let horizontalPadding: CGFloat = 9
+    static let iconSize: CGFloat = 12
+    static let iconTitleGap: CGFloat = 5
+    static let titleSafety: CGFloat = 8
 
     enum State: Equatable { case hidden, pendingShow, visible }
     private(set) var state: State = .hidden
@@ -211,41 +211,68 @@ final class FFTooltipWidget: NSPanel {
                                         height: CGFloat.greatestFiniteMagnitude))
     }
 
+    /// 从完整路径提取「上级目录名」：只保留紧邻上级，避免长路径撑大浮窗。
+    private static func parentDirectoryName(from subtitle: String, currentTitle: String) -> String? {
+        let trimmed = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let normalized = (trimmed as NSString).standardizingPath
+        guard normalized != "/" else { return nil }
+        let parentPath = (normalized as NSString).deletingLastPathComponent
+        guard !parentPath.isEmpty, parentPath != "/", parentPath != "/Volumes" else { return nil }
+        let parentName = (parentPath as NSString).lastPathComponent
+        guard !parentName.isEmpty, parentName != currentTitle else { return nil }
+        return parentName
+    }
+
+    private func buildCompactAttributedTitle(title: String, parent: String?) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let parentFont = FFDesign.Font.system(11.5, weight: .regular)
+        let currentFont = FFDesign.Font.system(11.5, weight: .semibold)
+        if let parent, !parent.isEmpty {
+            result.append(NSAttributedString(string: parent, attributes: [
+                .font: parentFont,
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+            result.append(NSAttributedString(string: " / ", attributes: [
+                .font: parentFont,
+                .foregroundColor: NSColor.tertiaryLabelColor,
+            ]))
+        }
+        result.append(NSAttributedString(string: title, attributes: [
+            .font: currentFont,
+            .foregroundColor: NSColor.labelColor,
+        ]))
+        return result
+    }
+
     private func configureContent(title: String, subtitle: String, icon: FFIconName,
                                   visibleFrame: NSRect?, windowFrame: NSRect?) {
         let visible = visibleFrame ?? parentWindowScreenVisibleFrame()
-        let titleFont = FFDesign.Font.system(13, weight: .semibold)
-        let titleSize = measure(title, font: titleFont)
-        titleTextSize = titleSize
-        let titleWidth = ceil(titleSize.width)
-        let subFont = FFDesign.Font.system(11, weight: .regular)
-        let subSize = subtitle.isEmpty ? .zero : measure(subtitle, font: subFont)
-        subtitleTextSize = subSize
-        let subWidth = ceil(subSize.width)
+        let parentName = Self.parentDirectoryName(from: subtitle, currentTitle: title)
+        let attributed = buildCompactAttributedTitle(title: title, parent: parentName)
+        let probe = NSTextField(labelWithAttributedString: attributed)
+        probe.lineBreakMode = .byTruncatingMiddle
+        probe.maximumNumberOfLines = 1
+        let measuredSize = probe.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                                     height: CGFloat.greatestFiniteMagnitude))
+        titleTextSize = measuredSize
+        subtitleTextSize = .zero
+
         let naturalWidth = Self.horizontalPadding * 2 + Self.iconSize
-            + Self.iconTitleGap + max(titleWidth, subWidth) + Self.titleSafety
+            + Self.iconTitleGap + ceil(measuredSize.width) + Self.titleSafety
         let usable = visible.flatMap { screen in windowFrame.map { screen.intersection($0) } ?? screen } ?? windowFrame
-        let limit = max(Self.minCardWidth, (usable?.width ?? naturalWidth + 8) - 8)
+        let maxCompactWidth: CGFloat = 280
+        let limit = min(maxCompactWidth, max(Self.minCardWidth, (usable?.width ?? naturalWidth + 8) - 8))
         cardWidth = min(limit, max(Self.minCardWidth, naturalWidth))
         let textW = max(1, cardWidth - Self.horizontalPadding * 2 - Self.iconSize - Self.iconTitleGap)
-        func height(_ label: NSTextField, text: String, font: NSFont, size: NSSize) -> CGFloat {
-            label.stringValue = text
-            label.font = font
-            let wrap = size.width > textW
-            label.usesSingleLineMode = !wrap
-            label.maximumNumberOfLines = wrap ? 0 : 1
-            label.lineBreakMode = wrap ? .byCharWrapping : .byClipping
-            guard wrap else { return ceil(size.height) }
-            label.preferredMaxLayoutWidth = textW
-            return ceil(label.sizeThatFits(NSSize(width: textW, height: .greatestFiniteMagnitude)).height)
-        }
-        let titleH = height(titleLabel, text: title, font: titleFont, size: titleSize)
-        let subH = height(subtitleLabel, text: subtitle, font: subFont, size: subSize)
-        if subtitle.isEmpty {
-            cardHeight = max(36, titleH + 16)
-        } else {
-            cardHeight = max(44, titleH + 2 + subH + 16)
-        }
+
+        titleLabel.attributedStringValue = attributed
+        titleLabel.usesSingleLineMode = true
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingHead
+        let titleH = ceil(measuredSize.height)
+
+        cardHeight = max(28, titleH + 10)
         let panelSize = NSSize(width: cardWidth, height: cardHeight + Self.notchHeight)
         effectView.frame = NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight + Self.notchHeight)
         let iconY = floor((cardHeight - Self.iconSize) / 2)
@@ -253,18 +280,12 @@ final class FFTooltipWidget: NSPanel {
         iconView.contentTintColor = .secondaryLabelColor
         iconView.frame = NSRect(x: Self.horizontalPadding, y: iconY,
                                 width: Self.iconSize, height: Self.iconSize)
-        subtitleLabel.isHidden = subtitle.isEmpty
+        subtitleLabel.isHidden = true
+        subtitleLabel.frame = .zero
         let textX = Self.horizontalPadding + Self.iconSize + Self.iconTitleGap
-        if subtitle.isEmpty {
-            let titleY = floor((cardHeight - titleH) / 2)
-            titleLabel.frame = NSRect(x: textX, y: titleY, width: textW, height: titleH)
-            subtitleLabel.frame = .zero
-        } else {
-            let titleY = cardHeight - 8 - titleH
-            let subY = titleY - 2 - subH
-            titleLabel.frame = NSRect(x: textX, y: titleY, width: textW, height: titleH)
-            subtitleLabel.frame = NSRect(x: textX, y: subY, width: textW, height: subH)
-        }
+        let titleY = floor((cardHeight - titleH) / 2)
+        titleLabel.frame = NSRect(x: textX, y: titleY, width: textW, height: titleH)
+
         let target = Self.frame(anchorRect: anchorScreenRect, panelSize: panelSize,
                                 visibleFrame: visible, windowFrame: windowFrame)
         root.frame = NSRect(origin: .zero, size: panelSize)
@@ -275,9 +296,9 @@ final class FFTooltipWidget: NSPanel {
         let cardRect = CGRect(x: 0, y: 0, width: cardWidth, height: cardHeight)
         let maskPath = CGMutablePath()
         maskPath.addPath(FFContinuousCornerPath.cgPath(in: cardRect, cornerRadius: Self.cornerRadius))
-        maskPath.move(to: CGPoint(x: notchX - 6, y: cardHeight))
+        maskPath.move(to: CGPoint(x: notchX - 5, y: cardHeight))
         maskPath.addLine(to: CGPoint(x: notchX, y: cardHeight + Self.notchHeight))
-        maskPath.addLine(to: CGPoint(x: notchX + 6, y: cardHeight))
+        maskPath.addLine(to: CGPoint(x: notchX + 5, y: cardHeight))
         maskPath.closeSubpath()
         maskLayer.frame = effectView.bounds
         maskLayer.path = maskPath

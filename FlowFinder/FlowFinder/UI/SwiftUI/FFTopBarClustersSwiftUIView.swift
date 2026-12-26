@@ -43,8 +43,36 @@ enum FFTopBarClusterMetrics {
 /// 现在整簇由控制器下发的 `FFTopBarContextDescriptor` 驱动：本视图只按
 /// `FFTopBarLeftClusterLayout.plannedItems(for:)` 的顺序渲染，永远不认识任何具体
 /// 卡片种类。加一种卡片类型只需在控制器侧多算一个分支。
+/// 独立固定的侧边栏开关宿主视图（与左导航簇完全解耦，切卡时永不重绘、永不改 frame，彻底消除 `◧` 抖动位移）。
+struct FFTopBarSidebarToggleHostView: View {
+    var sidebarActive: Bool = false
+    var sidebarExpanded: Bool = false
+    var onSidebar: () -> Void = {}
+
+    var body: some View {
+        Group {
+            if sidebarExpanded {
+                FFFinderSidebarToggleButton(
+                    tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
+                    action: onSidebar
+                )
+            } else {
+                FFFinderGlassCircleButton(
+                    systemName: "sidebar.left",
+                    tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
+                    isActive: sidebarActive,
+                    action: onSidebar
+                )
+            }
+        }
+        .transaction { $0.animation = nil }
+    }
+}
+
 struct FFTopBarLeftClusterView: View {
     var sidebarActive: Bool = false
+    /// 顶栏已将 `◧` 抽离到独立固定宿主时传 false，本视图仅渲染右侧导航按钮，默认 true 兼容既有单测。
+    var showsSidebarToggle: Bool = true
     /// 02-A Stage 2：目录卡窄窗仅留 `[◧]` + 单独 `[‹]` 后退。
     var backOnlyCompact: Bool = false
     /// 现代访达顶栏联动：侧边栏可见宽度（0 = 折叠）与左簇起点 X（红绿灯右侧）。
@@ -63,14 +91,21 @@ struct FFTopBarLeftClusterView: View {
     /// 卡片场景扩展动作点击：回宿主按 `id` 分发。
     var onContextAction: (String) -> Void = { _ in }
 
+    private var trailingItemKeys: [String] {
+        if backOnlyCompact && descriptor.showsNavigation { return ["backOnly"] }
+        return FFTopBarLeftClusterLayout.plannedItems(for: descriptor).dropFirst().map(\.key)
+    }
+
     private var hasTrailingNavItems: Bool {
-        if backOnlyCompact && descriptor.showsNavigation { return true }
-        return FFTopBarLeftClusterLayout.plannedItems(for: descriptor).count > 1
+        !trailingItemKeys.isEmpty
+    }
+
+    private var navTransitionAnimation: Animation? {
+        FFAccessibilityDisplay.reduceMotion ? nil : .easeInOut(duration: 0.22)
     }
 
     var body: some View {
-        content.animation(FFAccessibilityDisplay.reduceMotion ? nil : .easeInOut(duration: 0.23),
-                          value: FFTopBarLeftClusterLayout.plannedItems(for: descriptor).map(\.key))
+        content
     }
 
     /// 侧边栏展开时左簇的几何真源：SwiftUI 排布与 AppKit 命中穿透共用同一份计算，
@@ -110,11 +145,25 @@ struct FFTopBarLeftClusterView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if sidebarWidth > 0 {
+        if !showsSidebarToggle {
+            ZStack(alignment: .leading) {
+                if hasTrailingNavItems {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 4) {
+                            trailingNavItems
+                        }
+                    }
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)),
+                        removal: .opacity.combined(with: .scale(scale: 0.92, anchor: .leading))
+                    ))
+                }
+            }
+            .animation(navTransitionAnimation, value: trailingItemKeys)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if sidebarWidth > 0 {
             let metrics = SidebarExpandedLayoutMetrics(sidebarWidth: sidebarWidth,
                                                        contentStartX: contentStartX)
-            // 无导航钮（起始页/设置卡）时仍把左簇尾沿推至 sidebarWidth - 2，
-            // 使药丸轨（leftHost.maxX + 12）恒从 sidebarWidth + 10 起步，不侵入侧边栏顶部。
             HStack(spacing: 0) {
                 if metrics.leadingSpacer > 0 {
                     Color.clear.frame(width: metrics.leadingSpacer, height: 1)
@@ -123,31 +172,45 @@ struct FFTopBarLeftClusterView: View {
                     tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
                     action: onSidebar
                 )
-                if hasTrailingNavItems {
-                    Color.clear.frame(width: metrics.gapToNav, height: 1)
-                    GlassEffectContainer(spacing: 8) {
-                        HStack(spacing: 4) {
-                            trailingNavItems
+                .transaction { $0.animation = nil }
+
+                ZStack(alignment: .leading) {
+                    if hasTrailingNavItems {
+                        HStack(spacing: 0) {
+                            Color.clear.frame(width: metrics.gapToNav, height: 1)
+                            GlassEffectContainer(spacing: 8) {
+                                HStack(spacing: 4) {
+                                    trailingNavItems
+                                }
+                            }
                         }
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)),
+                            removal: .opacity.combined(with: .scale(scale: 0.92, anchor: .leading))
+                        ))
+                    } else if metrics.trailingGapWithoutNav > 0 {
+                        Color.clear.frame(width: metrics.trailingGapWithoutNav, height: 1)
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
-                } else if metrics.trailingGapWithoutNav > 0 {
-                    Color.clear.frame(width: metrics.trailingGapWithoutNav, height: 1)
                 }
+                .animation(navTransitionAnimation, value: trailingItemKeys)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 4) {
-                    // 侧边栏折叠时：`◧` 紧邻红绿灯以玻璃圆钮呈现，便于一键唤回侧栏。
-                    FFFinderGlassCircleButton(systemName: "sidebar.left",
-                                              tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
-                                              isActive: sidebarActive,
-                                              action: onSidebar)
-                    trailingNavItems
+            HStack(spacing: 4) {
+                FFFinderGlassCircleButton(systemName: "sidebar.left",
+                                          tooltip: "折叠 / 展开空间侧边栏 (⌘⌥S)",
+                                          isActive: sidebarActive,
+                                          action: onSidebar)
+                    .transaction { $0.animation = nil }
+
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 4) {
+                        trailingNavItems
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(navTransitionAnimation, value: trailingItemKeys)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -158,10 +221,12 @@ struct FFTopBarLeftClusterView: View {
                                       tooltip: "后退 — 焦点卡片历史 (⌘[)",
                                       isDisabled: !descriptor.canGoBack,
                                       action: onBack)
+                .transition(.opacity.combined(with: .scale(scale: 0.90, anchor: .leading)))
         } else {
             ForEach(FFTopBarLeftClusterLayout.plannedItems(for: descriptor).dropFirst(),
                     id: \.key) { item in
-                itemView(for: item).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
+                itemView(for: item)
+                    .transition(.opacity.combined(with: .scale(scale: 0.90, anchor: .leading)))
             }
         }
     }
@@ -240,6 +305,8 @@ struct FFTopBarRightClusterView: View {
     var onSelectColumns: (Int) -> Void = { _ in }
     /// 顶栏自定义项增删或任务环显隐导致固有宽度变化时，通知 AppKit 宿主重算宽度并重新布局。
     var onIntrinsicWidthChanged: () -> Void = {}
+    /// 「更多」弹窗开合时通知宿主，以便顶栏全空时在 ⋯ 左侧留出可拖放落点区。
+    var onMorePopoverOpenChanged: (Bool) -> Void = { _ in }
     /// 01 顶栏右侧统一自定义有序列表（互斥真源）。
     @Default(.topBarCustomOrder) private var topBarCustomOrder
     /// 01 「更多 (⋯)」面板统一自定义有序列表（互斥真源）。
@@ -262,9 +329,14 @@ struct FFTopBarRightClusterView: View {
     /// N06：任务面板开合态。
     @State private var taskPanelShown = false
 
-    /// Plan 14+：任务环仅在有任务（进行中或历史）或面板已展开时显示。
-    private var shouldShowTaskRing: Bool {
-        !taskService.tasks.isEmpty || !taskScheduler.allTasks.isEmpty || taskPanelShown
+    /// 当前是否有进行中的文件任务。
+    private var hasActiveTasks: Bool {
+        FFTaskPresence.summary(appTasks: taskService.tasks, systemTasks: taskScheduler.allTasks).activeCount > 0
+    }
+
+    /// 当「文件任务」已收进「更多」时，仅在当前有进行中任务或任务面板展开时临时在顶栏出现。
+    private var shouldShowTemporaryTaskRing: Bool {
+        !resolvedTopBarItems.contains(.tasks) && (hasActiveTasks || taskPanelShown)
     }
 
     private var resolvedTopBarItems: [FFTopBarCustomItem] {
@@ -309,13 +381,16 @@ struct FFTopBarRightClusterView: View {
                     customSlotView(item: item, index: index)
                 }
 
-                // 01-R3：拖到顶栏空白 / 尾部（未命中具体按钮）时，在任务环与 ⋯ 之前显示末尾虚位。
-                if isTrailingSlotDropTargeted {
+                // 顶栏已全空且「更多」面板打开或编辑态时，提供明确的拖放落点区，支持把图标重新拖回顶栏。
+                if showsEmptyTopBarDropSlot {
+                    emptyTopBarDropSlot
+                } else if isTrailingSlotDropTargeted {
+                    // 01-R3：拖到顶栏空白 / 尾部（未命中具体按钮）时，在任务环与 ⋯ 之前显示末尾虚位。
                     topBarDropPlaceholder
                 }
 
-                // 条件显固定锚点：任务进度环（仅在有任务或面板展开时显示，不抖动）
-                if shouldShowTaskRing {
+                // 当「文件任务」已收进「更多」时，仅在当前有进行中任务或用户点开任务面板时自动出现在顶栏。
+                if shouldShowTemporaryTaskRing {
                     FFTaskRingButton(isPanelOpen: taskPanelShown) {
                         taskPanelShown.toggle()
                     }
@@ -325,13 +400,13 @@ struct FFTopBarRightClusterView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
 
-                // 固定锚点：更多 (⋯)（编辑态拖入此钮收进更多，不抖动）
+                // 固定锚点：更多 (⋯)（从顶栏拖入收进更多；从更多拖到此处则拉出到顶栏）
                 moreAnchorButton
                     .scaleEffect(isMoreDropTargeted ? 1.08 : 1.0)
                     .animation(.easeOut(duration: 0.14), value: isMoreDropTargeted)
                     .dropDestination(for: String.self) { dropped, _ in
                         guard let token = dropped.first else { return false }
-                        return stashIntoMore(token)
+                        return handleDropOnMoreAnchor(token)
                     } isTargeted: { isMoreDropTargeted = $0 }
                     .ffGlassPopover(isPresented: $quickSettingsShown,
                                     anchorSide: .below,
@@ -353,6 +428,12 @@ struct FFTopBarRightClusterView: View {
                             onPlugins: {
                                 quickSettingsShown = false
                                 onPlugins()
+                            },
+                            onOpenTasks: {
+                                quickSettingsShown = false
+                                DispatchQueue.main.async {
+                                    taskPanelShown = true
+                                }
                             },
                             autoFoldedRightIDs: autoFoldedRightIDs,
                             onSearch: {
@@ -388,6 +469,7 @@ struct FFTopBarRightClusterView: View {
             }
         }
         .onChange(of: quickSettingsShown) { _, isOpen in
+            onMorePopoverOpenChanged(isOpen)
             if !isOpen && isEditingTopBar {
                 exitEditMode()
             }
@@ -395,7 +477,7 @@ struct FFTopBarRightClusterView: View {
         .onChange(of: topBarCustomOrder) { _, _ in
             onIntrinsicWidthChanged()
         }
-        .onChange(of: shouldShowTaskRing) { _, _ in
+        .onChange(of: shouldShowTemporaryTaskRing) { _, _ in
             onIntrinsicWidthChanged()
         }
         .onChange(of: dropTargetedItemID) { _, _ in
@@ -458,6 +540,47 @@ extension FFTopBarRightClusterView {
                                           quickSettingsShown.toggle()
                                       }
                                   })
+    }
+
+    private var showsEmptyTopBarDropSlot: Bool {
+        resolvedTopBarItems.isEmpty && (quickSettingsShown || isEditingTopBar || isTrailingSlotDropTargeted)
+    }
+
+    /// 顶栏所有自定义项均已收进「更多」时，在 ⋯ 左侧提供可拖回顶栏的明确落点胶囊。
+    private var emptyTopBarDropSlot: some View {
+        Text("拖到此处")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(isTrailingSlotDropTargeted
+                             ? Color(nsColor: accentStore.readableForeground())
+                             : Color.secondary)
+            .frame(width: 68, height: FFGlassMetrics.toolbarControlHeight)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isTrailingSlotDropTargeted
+                          ? Color(nsColor: accentStore.color).opacity(0.14)
+                          : Color.primary.opacity(0.04))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        isTrailingSlotDropTargeted
+                            ? Color(nsColor: accentStore.color).opacity(0.82)
+                            : Color.primary.opacity(0.22),
+                        style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                    )
+            )
+            .contentShape(Capsule(style: .continuous))
+            .dropDestination(for: String.self) { dropped, _ in
+                isTrailingSlotDropTargeted = false
+                guard let token = dropped.first else { return false }
+                return moveTokenToTopBar(token, before: nil)
+            } isTargeted: { targeted in
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isTrailingSlotDropTargeted = targeted
+                }
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
+            .help("将「更多」中的按钮拖到此处即可恢复到顶栏")
     }
 
     /// 01-R3：拖拽落点的虚位占位（28pt 虚线圆环 + 强调色竖线）。
@@ -539,6 +662,24 @@ extension FFTopBarRightClusterView {
         case .search:
             inlineSearchControl
                 .accessibilityLabel(item.title)
+        case .tasks:
+            FFTaskRingButton(isPanelOpen: taskPanelShown) {
+                guard !isEditingTopBar else { return }
+                taskPanelShown.toggle()
+            }
+            .ffGlassPopover(isPresented: $taskPanelShown, anchorSide: .below) {
+                FFTaskPopoverSwiftUIView()
+            }
+            .accessibilityLabel(item.title)
+        case .uiSizeLevel:
+            FFTopBarFontSizeCircleButton(
+                tooltip: itemTooltip(item),
+                action: {
+                    guard !isEditingTopBar else { return }
+                    performCustomItemAction(item)
+                }
+            )
+            .accessibilityLabel(item.title)
         default:
             FFFinderGlassCircleButton(
                 systemName: item.symbol,
@@ -559,6 +700,7 @@ extension FFTopBarRightClusterView {
         case .overview: return "全部卡片拉远总览 (⌘⇧E / ⌃↑)"
         case .plugins: return "插件中心"
         case .search: return "全局搜索 (⌘⇧F)"
+        case .tasks: return "文件任务"
         case .appearance: return "切换外观模式（浅色 / 深色 / 自动）"
         case .uiSizeLevel: return "切换全局字号档位"
         }
@@ -570,6 +712,7 @@ extension FFTopBarRightClusterView {
         case .overview: return isOverviewActive
         case .plugins: return false
         case .search: return isSearchExpanded
+        case .tasks: return taskPanelShown
         case .appearance: return isAppearanceExpanded
         case .uiSizeLevel: return false
         }
@@ -585,6 +728,8 @@ extension FFTopBarRightClusterView {
             onPlugins()
         case .search:
             onSearch()
+        case .tasks:
+            taskPanelShown.toggle()
         case .appearance:
             onAppearanceToggle()
         case .uiSizeLevel:
@@ -632,8 +777,13 @@ extension FFTopBarRightClusterView {
         }
     }
 
-    private func stashIntoMore(_ token: String) -> Bool {
+    private func handleDropOnMoreAnchor(_ token: String) -> Bool {
         guard let item = FFTopBarCustomItem.fromDragToken(token) else { return false }
+        let pair = FFTopBarCustomItem.normalized(topBar: topBarCustomOrder, more: topBarMoreOrder)
+        // 从「更多」面板拖出时即使落点擦到 ⋯，也自动拉出到顶栏；从顶栏拖到 ⋯ 则收进「更多」。
+        if pair.more.contains(item.rawValue) {
+            return moveTokenToTopBar(token, before: nil)
+        }
         stashCustomItem(item)
         return true
     }
@@ -663,35 +813,31 @@ extension FFTopBarRightClusterView {
         }
     }
 
-    /// 常驻在右侧图标簇内的原地展开搜索控件：收起态为 30pt 圆钮，展开态丝滑向左撑开为胶囊。
+    /// 常驻在右侧图标簇内的原地展开搜索控件：收起态复用统一玻璃圆钮，展开态向左撑开为输入胶囊。
     fileprivate var inlineSearchControl: some View {
-        ZStack(alignment: .trailing) {
+        Group {
             if isSearchExpanded {
                 searchCapsuleContent
-                    .transition(.opacity)
+                    .frame(width: searchFieldWidth,
+                           height: FFGlassMetrics.toolbarControlHeight,
+                           alignment: .trailing)
+                    .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+                    .clipShape(Capsule(style: .continuous))
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
             } else {
-                Button(action: {
-                    guard !isEditingTopBar else { return }
-                    onSearch()
-                }) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: FFGlassMetrics.toolbarControlHeight,
-                               height: FFGlassMetrics.toolbarControlHeight)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("全局搜索 (⌘⇧F)")
+                FFFinderGlassCircleButton(
+                    systemName: "magnifyingglass",
+                    tooltip: "全局搜索 (⌘⇧F)",
+                    isActive: false,
+                    action: {
+                        guard !isEditingTopBar else { return }
+                        onSearch()
+                    }
+                )
                 .transition(.opacity)
             }
         }
-        .frame(width: isSearchExpanded ? searchFieldWidth : FFGlassMetrics.toolbarControlHeight,
-               height: FFGlassMetrics.toolbarControlHeight,
-               alignment: .trailing)
-        .glassEffect(FFGlassTone.interactive(), in: Capsule(style: .continuous))
-        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(isSearchExpanded ? 0.10 : 0.0), lineWidth: 0.5))
-        .clipShape(Capsule(style: .continuous))
         .animation(FFAccessibilityDisplay.reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86),
                    value: isSearchExpanded)
         .onChange(of: isSearchExpanded) { _, expanded in

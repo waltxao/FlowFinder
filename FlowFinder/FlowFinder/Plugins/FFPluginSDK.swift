@@ -24,7 +24,7 @@ enum FFPluginRuntime: String, Codable, CaseIterable {
     }
 }
 
-/// 四大 UI 挂载点（架构 §5.3）。
+/// UI 挂载点（架构 §5.3 + 06-T04 新增目录工具栏槽位）。
 enum FFPluginSlot: String, Codable, CaseIterable {
     /// 1. 底坞动作：最多 2 个轻量按钮。
     case dockActionProvider = "DockActionProvider"
@@ -34,6 +34,8 @@ enum FFPluginSlot: String, Codable, CaseIterable {
     case workspaceToolCard = "WorkspaceToolCard"
     /// 4. 规则与 AI 技能：注册条件判断函数与原子动作节点。
     case ruleAISkillProvider = "RuleAndAISkillProvider"
+    /// 5. 目录工具栏动作（06-3 / T04）：默认收入「更多」菜单，作用于触发卡。
+    case directoryToolbar = "DirectoryToolbar"
 
     var displayName: String {
         switch self {
@@ -41,6 +43,7 @@ enum FFPluginSlot: String, Codable, CaseIterable {
         case .dockInspectorWidget: return "详情检查器"
         case .workspaceToolCard: return "工作区工具卡"
         case .ruleAISkillProvider: return "规则与 AI 技能"
+        case .directoryToolbar: return "目录工具栏"
         }
     }
 }
@@ -324,4 +327,54 @@ protocol FFWorkspaceToolCardProviding {
 
 protocol FFRuleAISkillProviding {
     func ruleNodes() -> [FFRuleNodeDescriptor]
+}
+
+// MARK: - 06-T04 目录工具栏插件契约
+
+/// 目录工具栏插件动作可访问的上下文范围（最小权限原则）。
+enum FFDirectoryToolbarScope: String, Codable, Equatable {
+    /// 仅传入触发卡的当前目录路径（如内置终端）。
+    case currentDirectory
+    /// 仅传入用户已选中的条目（需插件声明 `fs.read.selected` 权限，不可借入口获取未授权范围）。
+    case selectedItems
+}
+
+/// 目录工具栏动作描述。默认放入「更多」菜单，可经用户拖排到卡头。
+struct FFDirectoryToolbarActionDescriptor: Equatable {
+    /// 所属插件反向域名 ID。
+    let pluginID: String
+    /// 插件内稳定动作 ID（跨版本排序持久化使用 `stableID`）。
+    let actionID: String
+    let title: String
+    /// SF Symbol 名称（主程序统一渲染）。
+    let symbolName: String
+    /// 执行所需最小上下文范围。
+    let scope: FFDirectoryToolbarScope
+    /// 最低选中项数（0 表示无选择时也可触发）。
+    let minSelection: Int
+    /// 默认收纳在「更多」菜单中（用户可主动拖到卡头常驻）。
+    let defaultInOverflow: Bool
+
+    /// 全局稳定键：`"<pluginID>.<actionID>"`。
+    var stableID: String { "\(pluginID).\(actionID)" }
+
+    init(pluginID: String,
+         actionID: String,
+         title: String,
+         symbolName: String,
+         scope: FFDirectoryToolbarScope = .currentDirectory,
+         minSelection: Int = 0,
+         defaultInOverflow: Bool = true) {
+        self.pluginID = pluginID
+        self.actionID = actionID
+        self.title = title
+        self.symbolName = symbolName
+        self.scope = scope
+        self.minSelection = max(0, minSelection)
+        self.defaultInOverflow = defaultInOverflow
+    }
+}
+
+protocol FFDirectoryToolbarProviding {
+    func directoryToolbarActions(for context: FFSelectionContext) -> [FFDirectoryToolbarActionDescriptor]
 }

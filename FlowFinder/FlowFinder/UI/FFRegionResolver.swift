@@ -33,6 +33,9 @@ enum FFAreaResolver {
         var view: NSView? = hit
         var interactive = false
         while let current = view {
+            // 滚动条永远由 AppKit 自己消费按下与拖拽，不归属窗口/面板区域，
+            // 避免 FFPaneDragController 拦截底部/右侧滚动条拖动。
+            if current is NSScroller { return nil }
             if current is NSControl { interactive = true }
             if current.gestureRecognizers.contains(where: { $0 is NSClickGestureRecognizer }) {
                 interactive = true
