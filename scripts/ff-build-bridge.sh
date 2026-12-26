@@ -141,6 +141,7 @@ while true; do
       desktop-copy) MAKE_TARGET="desktop-copy" ;;
       clean)        MAKE_TARGET="clean" ;;
       git-push)     ACTION_KIND="git-push" ;;
+      gh-triage)    ACTION_KIND="gh-triage" ;;
       release-alpha:*)
         RELEASE_LABEL="${CMD#release-alpha:}"
         if [[ ! "$RELEASE_LABEL" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]]; then
@@ -182,6 +183,17 @@ while true; do
     if [ "$ACTION_KIND" = "git-push" ]; then
       (
         cd "$REPO_DIR" && git push origin HEAD && git status -sb
+      ) 2>&1 | tee "$LOG_FILE"
+    elif [ "$ACTION_KIND" = "gh-triage" ]; then
+      (
+        GH_BIN="$(command -v gh 2>/dev/null || echo /opt/homebrew/bin/gh)"
+        cd "$REPO_DIR"
+        echo "=== PAGES ==="
+        "$GH_BIN" api repos/waltxao/FlowFinder/pages --jq '{source: .source, html_url: .html_url, status: .status}' 2>&1 || true
+        echo "=== OPEN ISSUES ==="
+        "$GH_BIN" issue list --state open --limit 50 --json number,title,author,labels,createdAt,updatedAt,body 2>&1 || true
+        echo "=== OPEN PRS ==="
+        "$GH_BIN" pr list --state open --limit 50 --json number,title,author,headRefName,baseRefName,labels,createdAt,updatedAt,body 2>&1 || true
       ) 2>&1 | tee "$LOG_FILE"
     elif [ "$ACTION_KIND" = "release-alpha" ]; then
       (

@@ -12,7 +12,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2021+-DEA584)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha5](https://github.com/waltxao/FlowFinder/releases) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📝 [变更日志](CHANGELOG.md)
+🌐 [官方网站](https://waltxao.github.io/FlowFinder/) · 📦 [下载 V0.8.1-Alpha5](https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha5) · 🧩 [插件适配指南](docs/PLUGIN-GUIDE.md) · 📝 [变更日志](CHANGELOG.md)
 
 **当前状态：** **`V0.8.1-Alpha5` 技术预览** · 开源协议 **`GPL-3.0`** · **插件系统 SDK v1 已公开**
 
