@@ -85,3 +85,21 @@ final class ContentIndexBridgeTests: XCTestCase {
         XCTAssertTrue(a === b)
     }
 }
+
+final class FFTextExtractionEncodingTests: XCTestCase {
+    func testExtractBOMTextBeforeBinarySniffing() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let message = "Project 中文 123"
+        for (bom, encoding) in [(Data([0xff, 0xfe]), String.Encoding.utf16LittleEndian),
+                                (Data([0xfe, 0xff]), String.Encoding.utf16BigEndian)] {
+            let input = try XCTUnwrap(message.data(using: encoding))
+            try (bom + input).write(to: file)
+            XCTAssertEqual(try FFContentExtractor.extract(at: file).get().text, message)
+        }
+        for bytes in [Data([65, 0, 66, 0]), Data([255, 254, 65]), Data([255, 254, 0, 0, 0, 0])] {
+            try bytes.write(to: file)
+            XCTAssertThrowsError(try FFContentExtractor.extract(at: file).get())
+        }
+    }
+}

@@ -1575,6 +1575,35 @@ mod tests {
     }
 
     #[test]
+    fn bom_text_reaches_index_and_binary_stays_excluded() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("bom");
+        let units = "project 中文".encode_utf16();
+        let mut le = vec![0xff, 0xfe];
+        let mut be = vec![0xfe, 0xff];
+        for unit in units {
+            le.extend(unit.to_le_bytes());
+            be.extend(unit.to_be_bytes());
+        }
+        write_file(dir.path(), "le.txt", &le);
+        write_file(dir.path(), "be.txt", &be);
+        for (name, bytes) in [
+            ("binary.txt", &[65, 0, 66, 0][..]),
+            ("odd.txt", &[255, 254, 65][..]),
+            ("nul.txt", &[255, 254, 0, 0, 0, 0][..]),
+        ] {
+            let path = write_file(dir.path(), name, bytes);
+            assert!(read_body(&path, bytes.len() as u64).is_none());
+        }
+        init(&db).unwrap();
+        let flag = TestBool::new(false);
+        build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &flag, &flag);
+        assert_eq!(run_query(&db, "project").len(), 2);
+    }
+
+    #[test]
     fn test_decode_utf16_le_bom() {
         let mut v = vec![0xFF, 0xFE];
         for u in "hi".encode_utf16() {
