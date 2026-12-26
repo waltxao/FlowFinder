@@ -1206,6 +1206,9 @@ fn commit_docs(
                         "INSERT INTO content_fts(content_fts, rowid, body) VALUES('delete', ?1, ?2)",
                         params![id, old_body],
                     )?;
+                    // The replacement gets a new AUTOINCREMENT id, so replace_chunks
+                    // on that id cannot remove the previous document's rows.
+                    tx.execute("DELETE FROM chunks WHERE doc_id = ?1", params![id])?;
                     tx.execute("DELETE FROM documents WHERE id = ?1", params![id])?;
                 } else {
                     delta += 1;
@@ -1723,8 +1726,11 @@ mod tests {
         let conn = Connection::open(&db).unwrap();
         let body: String = conn.query_row("SELECT body FROM documents", [], |row| row.get(0)).unwrap();
         assert_eq!(body, "bravo");
-        let chunk: String = conn.query_row("SELECT text FROM chunks", [], |row| row.get(0)).unwrap();
-        assert_eq!(chunk, "bravo");
+        let (count, text): (i64, String) = conn.query_row(
+            "SELECT COUNT(*), MIN(text) FROM chunks", [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(count, 1, "old document chunks must not be orphaned");
+        assert_eq!(text, "bravo");
     }
 
     #[test]
