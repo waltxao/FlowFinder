@@ -524,6 +524,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_dispatch_respects_pool_limit() {
+        let s = TaskScheduler::new();
+        *s.inner.max_concurrent.lock() = 0;
+        let ids: Vec<_> = (0..8).map(|_| {
+            s.submit(TaskType::Scan, TaskPriority::Normal, HashMap::new())
+        }).collect();
+        *s.inner.max_concurrent.lock() = 3;
+        let queue = s.inner.queue.lock();
+        let barrier = std::sync::Barrier::new(ids.len() + 1);
+        thread::scope(|scope| {
+            for _ in &ids {
+                scope.spawn(|| {
+                    barrier.wait();
+                    s.process_queue();
+                });
+            }
+            barrier.wait();
+            // Force competing dispatchers to contend at the dequeue boundary.
+            thread::sleep(Duration::from_millis(30));
+            drop(queue);
+        });
+        let running = s.list_tasks().iter().filter(|t| t.status == TaskStatus::Running).count();
+        for id in ids { s.cancel(id); }
+        assert_eq!(running, 3);
+    }
+
+    #[test]
     fn test_task_type_from_str() {
         assert_eq!(TaskType::from_str("copy"), Some(TaskType::Copy));
         assert_eq!(TaskType::from_str("Move"), Some(TaskType::Move));
