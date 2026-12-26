@@ -275,15 +275,14 @@ impl TaskScheduler {
     }
 
     fn process_queue(&self) {
-        let max = *self.inner.max_concurrent.lock();
-        let active = self.inner.active_count.load(Ordering::SeqCst);
-        
-        if active >= max {
-            return;
-        }
-
-        let mut queue = self.inner.queue.lock();
-        while let Some(id) = queue.pop_front() {
+        // Serialize admission and reservation with dequeue. A worker may free a slot
+        // concurrently, but only the owner of the queue lock may claim one.
+        loop {
+            let mut queue = self.inner.queue.lock();
+            if self.inner.active_count.load(Ordering::SeqCst) >= *self.inner.max_concurrent.lock() {
+                return;
+            }
+            let Some(id) = queue.pop_front() else { return };
             let tasks = self.inner.tasks.lock();
             if let Some(task_arc) = tasks.get(&id) {
                 let task_clone = task_arc.clone();
@@ -296,36 +295,44 @@ impl TaskScheduler {
                             .unwrap_or_default()
                             .as_secs()
                     );
+                    self.inner.active_count.fetch_add(1, Ordering::SeqCst);
                     drop(task);
                     drop(tasks);
                     drop(queue);
 
-                    self.inner.active_count.fetch_add(1, Ordering::SeqCst);
-
-                    // Spawn a worker that operates on *this* scheduler
-                    // instance (a clone of the handle), so its history and
-                    // `active_count` stay with the instance that submitted
-                    // the task. Previously the worker captured the process-
-                    // global singleton: a `TaskScheduler::new()` instance's
-                    // workers then wrote into the singleton's history and
-                    // decremented its `active_count` (wrapping it and
-                    // stalling the singleton forever).
-                    //
-                    // P1-7 修复：用 catch_unwind 包装 execute_task，
-                    // 确保即使任务执行过程中 panic，active_count 也一定递减
-                    // 且 process_queue 被调用，避免计数器泄漏导致调度器卡死。
-                    let self_clone = self.clone();
-                    thread::spawn(move || {
-                        let _ = catch_unwind(AssertUnwindSafe(|| {
-                            self_clone.execute_task(task_clone);
-                        }));
-                        self_clone.inner.active_count.fetch_sub(1, Ordering::SeqCst);
-                        self_clone.process_queue();
+                    let scheduler = self.clone();
+                    let worker = task_clone.clone();
+                    let started = thread::Builder::new().spawn(move || {
+                        let task = worker.clone();
+                        if catch_unwind(AssertUnwindSafe(|| scheduler.execute_task(task))).is_err() {
+                            scheduler.fail_worker(&worker, "worker panicked".into());
+                        }
+                        scheduler.inner.active_count.fetch_sub(1, Ordering::SeqCst);
+                        scheduler.process_queue();
                     });
-                    return;
+                    match started {
+                        Ok(_) => return,
+                        Err(error) => {
+                            self.inner.active_count.fetch_sub(1, Ordering::SeqCst);
+                            self.fail_worker(&task_clone, error.to_string());
+                            // Continue with the next queued item without recursive retries.
+                        }
+                    }
                 }
             }
         }
+    }
+
+    fn fail_worker(&self, handle: &Mutex<Task>, message: String) {
+        let mut task = handle.lock();
+        if task.status == TaskStatus::Running {
+            task.status = TaskStatus::Failed;
+            task.error_message = Some(message);
+            task.completed_at = Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs());
+        }
+        let snapshot = task.clone();
+        drop(task);
+        self.move_to_history(&snapshot);
     }
 
     fn execute_task(&self, task_arc: Arc<Mutex<Task>>) {
