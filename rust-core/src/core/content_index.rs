@@ -1589,6 +1589,15 @@ mod tests {
         }
         write_file(dir.path(), "le.txt", &le);
         write_file(dir.path(), "be.txt", &be);
+        init(&db).unwrap();
+        let flag = TestBool::new(false);
+        build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &flag, &flag);
+        assert_eq!(run_query(&db, "project").len(), 2);
+    }
+
+    #[test]
+    fn binary_or_partial_utf16_is_not_indexed() {
+        let dir = scratch_dir("invalid-bom");
         for (name, bytes) in [
             ("binary.txt", &[65, 0, 66, 0][..]),
             ("odd.txt", &[255, 254, 65][..]),
@@ -1597,10 +1606,6 @@ mod tests {
             let path = write_file(dir.path(), name, bytes);
             assert!(read_body(&path, bytes.len() as u64).is_none());
         }
-        init(&db).unwrap();
-        let flag = TestBool::new(false);
-        build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &flag, &flag);
-        assert_eq!(run_query(&db, "project").len(), 2);
     }
 
     #[test]
