@@ -1385,17 +1385,27 @@ done</pre>
 
       // Copy buttons
       document.querySelectorAll('.copy-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
+        var label = btn.textContent;
+        var resetTimer;
+        var request = 0;
+        btn.setAttribute('aria-live', 'polite');
+        btn.addEventListener('click', async function () {
           var el = document.getElementById(btn.getAttribute('data-copy'));
           if (!el) return;
-          var text = el.innerText;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () {
-              var prev = btn.textContent;
-              btn.textContent = '已复制 ✓';
-              setTimeout(function () { btn.textContent = prev; }, 1500);
-            });
+          var current = ++request;
+          clearTimeout(resetTimer);
+          btn.textContent = label;
+          try {
+            await navigator.clipboard.writeText(el.innerText);
+            if (current !== request) return;
+            btn.textContent = '已复制 ✓';
+          } catch (error) {
+            if (current !== request) return;
+            btn.textContent = '复制失败，请手动复制';
+            var selection = window.getSelection();
+            if (selection && document.activeElement === btn) selection.selectAllChildren(el);
           }
+          resetTimer = setTimeout(function () { btn.textContent = label; }, 1800);
         });
       });
 
