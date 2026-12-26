@@ -13,6 +13,7 @@ STATUS_FILE="$BRIDGE_DIR/status"
 LOG_FILE="$BRIDGE_DIR/response.log"
 HEARTBEAT_FILE="$BRIDGE_DIR/heartbeat"
 RELEASE_NOTES_FILE="$BRIDGE_DIR/release-notes.md"
+GH_COMMENT_FILE="$BRIDGE_DIR/gh-comment.md"
 
 mkdir -p "$BRIDGE_DIR"
 rm -f "$REQUEST_FILE" "$STATUS_FILE"
@@ -142,6 +143,16 @@ while true; do
       clean)        MAKE_TARGET="clean" ;;
       git-push)     ACTION_KIND="git-push" ;;
       gh-triage)    ACTION_KIND="gh-triage" ;;
+      gh-close-issue:*|gh-close-pr:*|gh-comment-issue:*)
+        ACTION_KIND="${CMD%%:*}"
+        RELEASE_LABEL="${CMD#*:}"
+        if [[ ! "$RELEASE_LABEL" =~ ^[0-9]+$ ]]; then
+          echo "[$(date '+%H:%M:%S')] ✗ 拒绝非法编号: $RELEASE_LABEL"
+          printf '拒绝非法编号: %s\n' "$RELEASE_LABEL" > "$LOG_FILE"
+          write_status "done|${REQ_ID}|126"
+          continue
+        fi
+        ;;
       release-alpha:*)
         RELEASE_LABEL="${CMD#release-alpha:}"
         if [[ ! "$RELEASE_LABEL" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]]; then
@@ -194,6 +205,24 @@ while true; do
         "$GH_BIN" issue list --state open --limit 50 --json number,title,author,labels,createdAt,updatedAt,body 2>&1 || true
         echo "=== OPEN PRS ==="
         "$GH_BIN" pr list --state open --limit 50 --json number,title,author,headRefName,baseRefName,labels,createdAt,updatedAt,body 2>&1 || true
+      ) 2>&1 | tee "$LOG_FILE"
+    elif [ "$ACTION_KIND" = "gh-close-issue" ]; then
+      (
+        GH_BIN="$(command -v gh 2>/dev/null || echo /opt/homebrew/bin/gh)"
+        cd "$REPO_DIR"
+        "$GH_BIN" issue close "$RELEASE_LABEL" --reason completed --comment "$(cat "$GH_COMMENT_FILE")"
+      ) 2>&1 | tee "$LOG_FILE"
+    elif [ "$ACTION_KIND" = "gh-close-pr" ]; then
+      (
+        GH_BIN="$(command -v gh 2>/dev/null || echo /opt/homebrew/bin/gh)"
+        cd "$REPO_DIR"
+        "$GH_BIN" pr close "$RELEASE_LABEL" --comment "$(cat "$GH_COMMENT_FILE")"
+      ) 2>&1 | tee "$LOG_FILE"
+    elif [ "$ACTION_KIND" = "gh-comment-issue" ]; then
+      (
+        GH_BIN="$(command -v gh 2>/dev/null || echo /opt/homebrew/bin/gh)"
+        cd "$REPO_DIR"
+        "$GH_BIN" issue comment "$RELEASE_LABEL" --body-file "$GH_COMMENT_FILE"
       ) 2>&1 | tee "$LOG_FILE"
     elif [ "$ACTION_KIND" = "release-alpha" ]; then
       (
