@@ -1397,3 +1397,23 @@ final class FFCardEditingV081Tests: XCTestCase {
         XCTAssertEqual(closed.fileCount, 0, "关窗后不得把旧目录文件列表带进下一个窗口")
     }
 }
+
+final class FFPreviewBoundaryTests: XCTestCase {
+    func testOnlyIncompleteTrailingUTF8IsDropped() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: file) }
+        for suffix in ["é", "汉", "🙂"] {
+            for cut in 1..<suffix.utf8.count {
+                let prefix = "中文" + String(repeating: "x", count: FFTextFilePolicy.readonlyPrefixBytes - cut - 6)
+                var bytes = Data((prefix + suffix).utf8)
+                bytes.append(Data(repeating: 65, count: FFTextFilePolicy.maxEditableBytes))
+                try bytes.write(to: file)
+                guard case let .readonlyPreview(text, size) = FFTextFilePolicy.load(url: file) else {
+                    return XCTFail("Expected read-only preview")
+                }
+                XCTAssertTrue(text == prefix, "UTF-8 split after \(cut) bytes of \(suffix)")
+                XCTAssertEqual(size, bytes.count)
+            }
+        }
+    }
+}
