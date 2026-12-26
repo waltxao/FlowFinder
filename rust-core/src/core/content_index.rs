@@ -1012,7 +1012,7 @@ fn index_tree(
             return Ok(BuildResult::Cancelled);
         }
 
-        if let Some(op) = prepare_doc(conn, &cand.path, cand.mtime, cand.size)? {
+        if let Some(op) = prepare_doc(conn, &cand.path, cand.mtime, cand.size, false)? {
             batch.push(op);
         }
         processed += 1;
@@ -1066,7 +1066,8 @@ fn process_dirty(
                 let mtime = mtime_secs(&m);
                 let size = m.len();
                 if size <= MAX_FILE_SIZE && is_indexable_path(path) {
-                    if let Some(op) = prepare_doc(conn, path, mtime, size)? {
+                    // An explicit filesystem notification overrides the coarse mtime/size shortcut.
+                    if let Some(op) = prepare_doc(conn, path, mtime, size, true)? {
                         ops.push(op);
                     }
                 } else if let Some((id, body)) = existing_doc(conn, path)? {
@@ -1119,6 +1120,7 @@ fn prepare_doc(
     path: &str,
     mtime: i64,
     size: u64,
+    explicitly_dirty: bool,
 ) -> Result<Option<DocOp>, ContentIndexError> {
     let existing = conn
         .query_row(
@@ -1136,7 +1138,7 @@ fn prepare_doc(
         .optional()?;
 
     match existing {
-        Some((id, dm, ds, body)) if dm == mtime && ds == size as i64 => {
+        Some((id, dm, ds, body)) if !explicitly_dirty && dm == mtime && ds == size as i64 => {
             // Up-to-date text, but an index built by schema v1 has no vectors
             // for this document. Re-emit it so the vector arm gets populated
             // without forcing a full rebuild on upgrade (§9 additive migration).
@@ -1204,6 +1206,9 @@ fn commit_docs(
                         "INSERT INTO content_fts(content_fts, rowid, body) VALUES('delete', ?1, ?2)",
                         params![id, old_body],
                     )?;
+                    // The replacement gets a new AUTOINCREMENT id, so replace_chunks
+                    // on that id cannot remove the previous document's rows.
+                    tx.execute("DELETE FROM chunks WHERE doc_id = ?1", params![id])?;
                     tx.execute("DELETE FROM documents WHERE id = ?1", params![id])?;
                 } else {
                     delta += 1;
@@ -1696,6 +1701,36 @@ mod tests {
         let conn = Connection::open(&db).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn dirty_same_size_same_mtime_refreshes_body_and_chunks() {
+        let _g = lock();
+        reset_for_test();
+        let (_d, db) = tmp_db();
+        let dir = scratch_dir("dirty");
+        let path = write_file(dir.path(), "same.txt", b"alpha");
+        let original = std::fs::metadata(&path).unwrap().modified().unwrap();
+        init(&db).unwrap();
+        let flag = TestBool::new(false);
+        let build = || build_for_test(&db, dir.path().to_str().unwrap(), Mode::Incremental, &flag, &flag);
+        assert_eq!(build(), BuildOutcome::Completed);
+        assert_eq!(run_query(&db, "alpha").len(), 1);
+        std::fs::write(&path, b"bravo").unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap()
+            .set_modified(original).unwrap();
+        mark_dirty(&path);
+        assert_eq!(build(), BuildOutcome::Completed);
+        assert_eq!(run_query(&db, "bravo").len(), 1);
+        assert!(run_query(&db, "alpha").is_empty());
+        let conn = Connection::open(&db).unwrap();
+        let body: String = conn.query_row("SELECT body FROM documents", [], |row| row.get(0)).unwrap();
+        assert_eq!(body, "bravo");
+        let (count, text): (i64, String) = conn.query_row(
+            "SELECT COUNT(*), MIN(text) FROM chunks", [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(count, 1, "old document chunks must not be orphaned");
+        assert_eq!(text, "bravo");
     }
 
     #[test]
