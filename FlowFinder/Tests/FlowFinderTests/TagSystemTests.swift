@@ -242,15 +242,15 @@ final class TagSystemTests: XCTestCase {
     /// SMB/只读失败文案必须区分「不支持」与「只读」（spec §5.3）。
     func testSessionPromptPolicyDistinguishesUnsupportedAndReadOnly() {
         XCTAssertEqual(TagSessionPromptPolicy.message(for: .unsupported),
-                       "此卷不支持标签同步，标签仅本会话可见，Finder 不显示。")
+                       "这个磁盘不支持同步标签。标签仅在本次打开 FlowFinder 期间可见，访达中不会显示。")
         XCTAssertEqual(TagSessionPromptPolicy.message(for: .readOnly),
-                       "只读卷，标签仅本会话可见。")
+                       "这个磁盘只能读取。退出 FlowFinder 后，本次添加的标签不会保留。")
         XCTAssertNotEqual(TagSessionPromptPolicy.title(for: .unsupported),
                           TagSessionPromptPolicy.title(for: .readOnly))
         XCTAssertEqual(TagSessionPromptPolicy.bannerText(for: .readOnly, volume: "/Volumes/x"),
-                       "只读卷，标签仅本会话可见。（卷：/Volumes/x）")
+                       "这个磁盘只能读取。退出 FlowFinder 后，本次添加的标签不会保留。（磁盘：/Volumes/x）")
         XCTAssertEqual(TagSessionPromptPolicy.bannerText(for: .readOnly, volume: ""),
-                       "只读卷，标签仅本会话可见。")
+                       "这个磁盘只能读取。退出 FlowFinder 后，本次添加的标签不会保留。")
     }
 
     /// 每卷每会话只提示一次：同一卷重复失败不再排队，其它卷仍可提示。

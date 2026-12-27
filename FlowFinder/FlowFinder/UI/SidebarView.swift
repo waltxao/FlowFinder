@@ -285,8 +285,6 @@ class SidebarView: NSView, FFRegionAware {
     /// 当前高亮的标签 id（来自活动面板 tagFilters）。
     private var highlightedTagIds: Set<String> = []
     private var sidebarHost: FFSidebarHostingView?
-    /// 暂存篮玻璃浮层面板（点击侧栏底部暂存篮卡片展开/收起）。
-    private var dropStackPopover: FFGlassPopoverPanel?
     /// v0.8.1 Task 3.1：底部 Drop Stack 暂存篮（设计系统 .drop-stack-box）。
     private(set) var dropStackView: FFDropStackView!
     /// 智能文件夹行容器（标题下方，随 `.smartFoldersDidChange` 重建）
@@ -700,10 +698,7 @@ class SidebarView: NSView, FFRegionAware {
                 }
             }
             guard count > 0 else { return nil }
-            let raw = NSColor(srgbRed: CGFloat(rSum / count),
-                              green: CGFloat(gSum / count),
-                              blue: CGFloat(bSum / count),
-                              alpha: 1.0)
+            let raw = FFDesign.Color.srgb(CGFloat(rSum / count), CGFloat(gSum / count), CGFloat(bSum / count))
             var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             raw.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
             let boostedS = min(0.75, s * 1.25)
@@ -908,7 +903,7 @@ class SidebarView: NSView, FFRegionAware {
             let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             let gradientColors: [CGColor]
             if reduceTransparency {
-                let solid = NSColor.windowBackgroundColor.cgColor
+                let solid = ffResolvedCGColor(.windowBackgroundColor, in: effectiveAppearance)
                 gradientColors = [solid, solid, solid, solid]
                 currentFrostAlphaForTesting = 1.0
             } else if !isWindowActive {
@@ -1017,7 +1012,7 @@ class SidebarView: NSView, FFRegionAware {
             guard !self.favoritesStore.isMissing(id: fav.id) else {
                 FFGlassToast.show(kind: .info,
                                   title: "目录不可用",
-                                  message: "所在卷未挂载或已删除",
+                                  message: "文件夹可能已被移走，或所在磁盘尚未连接。",
                                   scope: .window)
                 return
             }
@@ -1091,20 +1086,23 @@ class SidebarView: NSView, FFRegionAware {
             self.requestOpenSmartFolder(readable[index])
         }
         host.onDropStackActivate = { [weak self] in
-            self?.toggleDropStackPopover()
+            self?.toggleInlineBasket()
         }
-        sidebarModel.onOpenDropStackPopover = { [weak self] in
-            self?.toggleDropStackPopover()
+        sidebarModel.onToggleBasket = { [weak self] in
+            self?.toggleInlineBasket()
+        }
+        sidebarModel.onBasketResize = { [weak self] height in
+            guard let self else { return }
+            self.sidebarModel.basketHeight = height
+            self.sidebarHost?.refresh()
         }
         sidebarModel.onDropStackArchive = { [weak self] in
             guard let self else { return }
-            self.dropStackPopover?.dismiss()
-            NotificationCenter.default.post(name: .dropStackRequestZip, object: self.dropStackView)
+            (self.window?.windowController as? MainWindowController)?.zipDropStack(self.dropStackView)
         }
         sidebarModel.onDropStackMoveAll = { [weak self] in
             guard let self else { return }
-            self.dropStackPopover?.dismiss()
-            NotificationCenter.default.post(name: .dropStackRequestFlush, object: self.dropStackView)
+            (self.window?.windowController as? MainWindowController)?.flushDropStack(self.dropStackView)
         }
         sidebarModel.onDropStackMoveAllTo = { [weak self] destination in
             self?.flushDropStack(singlePath: nil, into: destination)
@@ -1119,36 +1117,33 @@ class SidebarView: NSView, FFRegionAware {
             self.registerDropStackUndo(restoring: snapshot)
             self.dropStackView.refresh()
             self.syncSidebarModel()
-            self.dropStackPopover?.dismiss()
         }
-        sidebarModel.onDropStackRemove = { [weak self] name in
+        sidebarModel.onDropStackRemove = { [weak self] id in
             guard let self,
-                  let item = self.dropStackView.store.items.first(where: { $0.name == name }) else { return }
-            _ = self.dropStackView.store.remove(path: item.path)
+                  let item = self.dropStackView.store.remove(id: id) else { return }
             self.registerDropStackUndo(restoring: [item])
             self.dropStackView.refresh()
             self.syncSidebarModel()
         }
-        sidebarModel.onDropStackDragCompleted = { [weak self] path, operation in
+        sidebarModel.dropStackDragURL = { [weak self] id in
+            self?.dropStackView.store.dragURL(for: id)
+        }
+        sidebarModel.onDropStackDragCompleted = { [weak self] id, operation in
             guard let self, operation.contains(.move) || operation.contains(.delete) else { return }
-            guard let item = self.dropStackView.store.items.first(where: { $0.path == path }) else { return }
-            _ = self.dropStackView.store.remove(path: path)
+            guard let item = self.dropStackView.store.remove(id: id) else { return }
             self.registerDropStackUndo(restoring: [item])
             self.dropStackView.refresh()
             self.syncSidebarModel()
         }
-        sidebarModel.onDropStackMoveOne = { [weak self] name in
+        sidebarModel.onDropStackMoveOne = { [weak self] path in
             guard let self else { return }
-            self.dropStackPopover?.dismiss()
-            NotificationCenter.default.post(name: .dropStackRequestFlush,
-                                            object: self.dropStackView,
-                                            userInfo: ["name": name])
+            (self.window?.windowController as? MainWindowController)?.flushDropStack(self.dropStackView, singlePath: path)
         }
         // F04 真缺陷修复：宿主此前只有点击，没有任何 NSDraggingDestination 业务出口 ——
         // 往收藏 / 位置 / 标签 / Drop Stack 拖文件 100% 无反应。
         // 这里按落点行分发到既有实现，不新开文件操作路径。
-        host.onDropFiles = { [weak self] urls, kind, index in
-            self?.handleSidebarDrop(urls: urls, kind: kind, index: index)
+        host.onDropFiles = { [weak self] urls, kind, index, mask in
+            self?.handleSidebarDrop(urls: urls, kind: kind, index: index, sourceMask: mask) ?? false
         }
         // H05：落在收藏区**行间**插入线上 = 在该位置插入收藏（不移动文件）。
         host.onDropFavoritesAtInsertion = { [weak self] urls, insertionIndex in
@@ -1163,34 +1158,33 @@ class SidebarView: NSView, FFRegionAware {
     /// F04：侧栏落点分发（四条落点各自复用既有入口）。
     ///
     /// 口径（与旧 AppKit 侧栏一致）：
-    /// - 收藏行：拖入**文件夹** = 加收藏（不移动文件，防误操作）；
-    /// - 位置行：移动 / 复制到该卷根目录（同卷移动、跨卷复制，⌘ 反转）；
+    /// - 收藏行 / 普通位置行：同卷移动、跨卷或 ⌘ 复制；行间插入只加收藏。
     /// - 标签行：批量追加该标签（后台写 xattr）；
     /// - Drop Stack：收入暂存篮。
-    func handleSidebarDrop(urls: [URL], kind: FFSidebarRowKind, index: Int) {
-        guard !urls.isEmpty else { return }
+    @discardableResult
+    func handleSidebarDrop(urls: [URL], kind: FFSidebarRowKind, index: Int,
+                           sourceMask: NSDragOperation = [.copy, .move]) -> Bool {
+        guard !urls.isEmpty else { return false }
         switch kind {
         case .favorite:
             // 04-1：拖到收藏行上 = 移动/复制到该目录（行间 8pt 插入带负责把文件夹加入收藏）。
             let items = favoritesStore.items
-            guard items.indices.contains(index) else { return }
+            guard items.indices.contains(index) else { return false }
             let fav = items[index]
-            guard !favoritesStore.isMissing(id: fav.id) else { return }
-            moveOrCopy(urls: urls, toDirectory: fav.path)
+            guard !favoritesStore.isMissing(id: fav.id) else { return false }
+            return moveOrCopy(urls: urls, toDirectory: fav.path, sourceMask: sourceMask)
         case .place:
             let places = sidebarModel.places
-            guard places.indices.contains(index) else { return }
-            moveOrCopy(urls: urls, toDirectory: places[index].path)
+            guard places.indices.contains(index) else { return false }
+            return moveOrCopy(urls: urls, toDirectory: places[index].path, sourceMask: sourceMask)
         case .tag:
             let tags = tagsDataSource.allTags()
-            guard tags.indices.contains(index) else { return }
+            guard tags.indices.contains(index) else { return false }
             applyDroppedFilesToTag(urls, tag: tags[index])
         case .smartFolder:
-            let folders = smartFolderService.folders
-            guard folders.indices.contains(index) else { return }
-            moveOrCopy(urls: urls, toDirectory: folders[index].url.path)
+            return false
         case .dropStack:
-            guard let stack = dropStackView else { return }
+            guard let stack = dropStackView else { return false }
             let entries = urls.map { url -> FFDropStackItem in
                 var isDir: ObjCBool = false
                 FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
@@ -1200,6 +1194,7 @@ class SidebarView: NSView, FFRegionAware {
             stack.refresh()
             syncSidebarModel()
         }
+        return true
     }
 
     /// H05：拖到收藏区行间插入线 = 在该位置插入收藏（只收目录，不移动文件）。
@@ -1247,40 +1242,56 @@ class SidebarView: NSView, FFRegionAware {
         }
     }
 
-    /// F04：拖到位置 / 智能文件夹 = 搬文件（同卷移动、跨卷复制；⌘ 反转）。
-    /// 走 `CoreBridge` 的既有 FFI，不新造 IO 路径；完成后广播文件系统变更让面板刷新。
-    private func moveOrCopy(urls: [URL], toDirectory destination: String) {
-        // 智能文件夹的 .savedSearch 是配置文件而非目录：绝不允许把用户文件搬进该路径。
-        if (destination as NSString).pathExtension.lowercased() == "savedsearch" { return }
-        let forceCopy = NSEvent.modifierFlags.contains(.command)
-        var moved = 0
-        // volumeIdentifier 是 Any 类型（NSUUID / NSString 都可能），不能直接 ==；
-        // 取 description 比字符串，同卷判定足够（只用于「移动还是复制」的选择）。
-        func volumeKey(_ path: String) -> String {
-            let value = (try? URL(fileURLWithPath: path)
-                .resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier).flatMap { $0 }
-            return value.map { String(describing: $0) } ?? ""
+    private func moveOrCopy(urls: [URL], toDirectory destination: String,
+                            sourceMask: NSDragOperation) -> Bool {
+        let operations = FFSidebarTransfer.operations(urls, into: destination, sourceMask: sourceMask,
+                                                      command: NSEvent.modifierFlags.contains(.command))
+        guard !operations.isEmpty else { return false }
+        let active = Set(operations.movePaths + operations.copyPaths)
+        let plan = ConflictResolver.resolveConflicts(srcPaths: urls.map(\.path).filter(active.contains),
+                                                    destDir: destination, window: window, allowReplace: false)
+        guard !plan.isEmpty else { return false }
+        let moving = Set(operations.movePaths).intersection(plan.normalSrcs + plan.keepBoth.map { $0.src })
+        if MoveConfirmation.shouldAsk(enabled: FFAppSettings.confirmMove(), isMove: !moving.isEmpty),
+           !MoveConfirmation.confirmSynchronously(count: moving.count, destination: destination, window: window) {
+            return false
         }
-        let destinationVolume = volumeKey(destination)
-        for url in urls {
-            let target = (destination as NSString).appendingPathComponent(url.lastPathComponent)
-            guard target != url.path else { continue }
-            let sameVolume = !destinationVolume.isEmpty && volumeKey(url.path) == destinationVolume
-            let shouldMove = sameVolume && !forceCopy
-            do {
-                if shouldMove {
-                    try CoreBridge.shared.moveFile(src: url.path, dst: target)
-                } else {
-                    try CoreBridge.shared.copyFile(src: url.path, dst: target)
+        let owner = window?.windowController as? MainWindowController
+        MainWindowController.undoRedoQueue.async { [weak self, weak owner] in
+            let result = FFSidebarTransfer.execute(plan, into: destination, moving: moving)
+            let receipts = FFCopyReceiptBox(FFCopyReceipt.readAll(paths: result.copies.map { $0.dst }))
+            DispatchQueue.main.async {
+                let name = FFDragOperationPlan.undoActionName(movedCount: result.moves.count,
+                                                              copiedCount: result.copies.count)
+                if !result.moves.isEmpty || !result.copies.isEmpty {
+                    if let owner {
+                        owner.ffUndoManager.registerUndo(withTarget: owner) { controller in
+                            if !result.moves.isEmpty {
+                                controller.undoMoveBack(pairs: result.moves, actionName: name)
+                            }
+                            if !result.copies.isEmpty {
+                                controller.undoDeleteCopied(pairs: result.copies, receipts: receipts, actionName: name)
+                            }
+                        }
+                        owner.ffUndoManager.setActionName(name)
+                    }
+                    // 与 FSEvents 共用单路径协议，由接收窗口按批次合并刷新。
+                    var paths = Set(result.moves.map { $0.src })
+                    paths.formUnion(result.moves.map { $0.dst })
+                    paths.formUnion(result.copies.map { $0.dst })
+                    paths.insert(destination)
+                    for path in paths {
+                        NotificationCenter.default.post(name: .fileSystemDidChange, object: self,
+                                                        userInfo: ["path": path])
+                    }
                 }
-                moved += 1
-            } catch {
-                FFLog.debug("[F04] sidebar drop failed \(url.path) -> \(target): \(error)", log: FFLog.ui)
+                if !result.errors.isEmpty {
+                    FFGlassToast.show(kind: .warning, title: "\(result.errors.count) 项未能完成",
+                                      message: result.errors.prefix(3).joined(separator: "\n"), scope: .window)
+                }
             }
         }
-        guard moved > 0 else { return }
-        NotificationCenter.default.post(name: .fileSystemDidChange, object: self,
-                                        userInfo: ["paths": urls.map(\.path)])
+        return true
     }
 
     /// T10（Plan 07）· 侧栏「位置」分组末尾的废纸篓固定行。
@@ -1337,9 +1348,9 @@ class SidebarView: NSView, FFRegionAware {
                                     isReadable: false)
         }
         let stackItems = dropStackView?.store.items ?? []
-        let missingNames = stackItems.filter(\.isMissing).map(\.name)
-        if sidebarModel.dropStackMissingNames != missingNames {
-            sidebarModel.dropStackMissingNames = missingNames
+        sidebarModel.dropStackMissingPaths = Set(stackItems.filter(\.isMissing).map(\.path))
+        if sidebarModel.dropStackItems != stackItems {
+            sidebarModel.dropStackItems = stackItems
         }
         sidebarModel.apply(favorites: favorites,
                            places: places,
@@ -1369,7 +1380,6 @@ class SidebarView: NSView, FFRegionAware {
     }
 
     private func flushDropStack(singlePath: String?, into destination: String) {
-        dropStackPopover?.dismiss()
         let mover: FFDropStackMover = { src, dst in
             let srcVol = (try? URL(fileURLWithPath: src).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier)
                 .flatMap { $0 }.map { String(describing: $0) } ?? ""
@@ -1413,45 +1423,14 @@ class SidebarView: NSView, FFRegionAware {
         }
     }
 
-    /// 展开或收起暂存篮玻璃浮层（点击侧栏底部暂存篮卡片触发）。
-    private func toggleDropStackPopover() {
-        if let existing = dropStackPopover {
-            existing.dismiss()
-            dropStackPopover = nil
-            return
+    private func toggleInlineBasket() {
+        if !sidebarModel.basketExpanded {
+            _ = dropStackView?.store.resolveItems()
+            syncSidebarModel()
+            guard sidebarModel.dropStackCount > 0 else { return }
         }
-        _ = dropStackView?.store.resolveItems()
-        syncSidebarModel()
-        // FFGlassPopoverPanel 四边各内缩 shadowInset(18pt)，内层 FFGlassPopover 再加 padding(8pt)，
-        // 壳层总开销宽/高各 52pt，必须计入面板尺寸，否则 1~2 项时中间列表会被压成 0pt。
-        let shellInset: CGFloat = (FFGlassPopoverPanel.shadowInset + 8) * 2
-        let windowClamp = window?.frame.insetBy(dx: 8, dy: 8)
-        let maxAllowedInnerHeight = windowClamp.map { max(180, $0.height - shellInset - 12) } ?? 420
-        let rawInnerHeight: CGFloat
-        if sidebarModel.dropStackNames.isEmpty {
-            rawInnerHeight = 192
-        } else {
-            let listHeight = min(256, max(44, CGFloat(sidebarModel.dropStackNames.count) * 36 + 6))
-            rawInnerHeight = 96 + listHeight
-        }
-        let innerHeight = min(rawInnerHeight, maxAllowedInnerHeight)
-        let panel = FFGlassPopoverPanel(
-            content: AnyView(FFDropStackPopoverView(model: sidebarModel)),
-            size: NSSize(width: 320 + shellInset, height: innerHeight + shellInset)
-        )
-        panel.onDismiss = { [weak self] in self?.dropStackPopover = nil }
-        let anchorView: NSView = sidebarHost ?? self
-        let localRect = sidebarModel.layout.dropStackFrame.isEmpty
-            ? anchorView.bounds
-            : sidebarModel.layout.dropStackFrame
-        let windowRect = anchorView.convert(localRect, to: nil)
-        let screenRect = window?.convertToScreen(windowRect) ?? windowRect
-        panel.show(anchoredTo: screenRect,
-                   side: .trailing,
-                   gap: FFGlassPopoverGeometry.gap(overDock: false),
-                   constrainToBounds: windowClamp,
-                   alignBottomToAnchor: true)
-        dropStackPopover = panel
+        sidebarModel.basketExpanded.toggle()
+        sidebarHost?.refresh()
     }
 
     /// 「可用 24.3 GB / 245 GB」——H05 精简口径。
@@ -2468,6 +2447,7 @@ class SidebarView: NSView, FFRegionAware {
     @objc private func handlePluginsDidChange(_ notification: Notification) {
         let enabled = FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.dropStackID)
         guard sidebarModel.dropStackPluginEnabled != enabled else { return }
+        if !enabled { sidebarModel.basketExpanded = false }
         sidebarModel.dropStackPluginEnabled = enabled
         sidebarHost?.refresh()
         syncSidebarModel()

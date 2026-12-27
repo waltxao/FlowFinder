@@ -57,11 +57,18 @@ extension MainWindowController {
             isSinglePaneMode = true
             Defaults[.singlePaneMode] = true
         } else {
+            if isSinglePaneMode {
+                let visibleIDs = Set(trackStore.cards.map(\.id))
+                for slot in 0...1 where slot != activePaneSlot {
+                    guard let store = tabsStore(slot: slot), store.tabs.count == 1,
+                          store.active.isAutoCreatedDefault, store.active.isFileTab,
+                          !visibleIDs.contains(store.active.id) else { continue }
+                    store.resetToPlaceholder(placeholderSession())
+                }
+            }
             isSinglePaneMode = false
             Defaults[.singlePaneMode] = false
-            if totalLiveCardCount < clamped {
-                ensureCardCount(atLeast: clamped)
-            }
+            ensureCardCount(atLeast: clamped)
         }
         applyPaneMode()
         relayoutCardDeck()
@@ -79,31 +86,18 @@ extension MainWindowController {
         trackStore.dropSuspendedPinnedRegion()
     }
 
-    /// **W9-2.1.3**：为升栏补一张**新目录卡**。
-    ///
-    /// 命名沿用施工单的 `appendNewPlaceholderCardForColumnExpansion`，但它**不是占位壳**：
-    /// 真实走 `openNewCardTarget(folderURL:)` 建一张可用的默认目录卡（用户主目录）。
-    /// W8-1 明令禁止「凭空往空槽塞主目录占位」—— 这里补的是能正常浏览的真卡。
-    ///
-    /// - Returns: 是否真的补出了一张卡（失败时 `false`，调用方据此停止补卡）。
-    @discardableResult
-    func appendNewPlaceholderCardForColumnExpansion() -> Bool {
-        let before = trackStore.cards.count
-        openNewCardTarget(folderURL: FileManager.default.homeDirectoryForCurrentUser)
-        return trackStore.cards.count > before
-    }
-
-    /// **W8-2**：补齐卡片数量到 `atLeast`（仅用于用户主动升栏）。
-    ///
-    /// W8-1 明令禁止「凭空往空槽塞主目录占位卡」——这里补的是**默认新目录卡**
-    /// （`openNewCardTarget(folderURL:)` 走新建卡片页工厂）。
-    func ensureCardCount(atLeast atLeast: Int) {
-        var guardRounds = 0
-        while trackStore.cards.count < atLeast, guardRounds < 4 {
-            guardRounds += 1
-            // 复用同一入口（防御：补不出卡就立刻停手，绝不空转）。
-            if !appendNewPlaceholderCardForColumnExpansion() { break }
+    /// Count participating sessions, not spare pane stores or a deferred rail snapshot.
+    func ensureCardCount(atLeast count: Int) {
+        let live = activeSlots.reduce(0) { n, slot in
+            n + (tabsStore(slot: slot)?.tabs.filter { !$0.isPlaceholder }.count ?? 0)
         }
+        let missing = min(4, count) - live
+        guard missing > 0, let store = tabsStore(slot: activePaneSlot) else { return }
+        for _ in 0..<missing {
+            store.insert(.startCard(), at: store.tabs.count, activate: store.active.isPlaceholder)
+        }
+        refreshTabStrip(slot: activePaneSlot)
+        syncDeckCards()
     }
 
     // MARK: - W8-3.1 中缝拖动同步缩放整个窗口

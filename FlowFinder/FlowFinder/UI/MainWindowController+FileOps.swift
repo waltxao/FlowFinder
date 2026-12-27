@@ -117,8 +117,8 @@ extension MainWindowController {
         tagRuleToastRunID = nil
         FFGlassToast.show(
             kind: .warning,
-            title: "超过 \(count) 项，本轮未自动运行",
-            message: "可手动前往规则页运行",
+            title: "项目较多，这次已跳过自动打标签",
+            message: "这次有 \(count) 项，你可以在规则页面手动运行。",
             scope: toastScope(for: side),
             actionTitle: "查看规则"
         ) { [weak self] in
@@ -691,12 +691,20 @@ extension MainWindowController {
         guard let firstSelected = selected.first else { return }
         let previewableFiles = viewModel(slot: slot).files.filter { !$0.isDirectory }
         var paths = previewableFiles.map(\.path)
-        if paths.isEmpty { paths = [firstSelected.path] }
+        if firstSelected.isDirectory || !paths.contains(firstSelected.path) { paths = selected.map(\.path) }
         let currentIndex = paths.firstIndex(of: firstSelected.path) ?? 0
         guard let window else { return }
         overlay.show(in: window, paths: paths, startingAt: currentIndex) { [weak self] path in
             guard let self else { return }
-            self.openPreviewCardForDoubleClick(url: URL(fileURLWithPath: path))
+            if let directory = selected.first(where: { $0.path == path && $0.isDirectory }) {
+                self.previewPlaylist = [directory]
+                FFPreviewToolPage.shared.pendingFiles = [path]
+                FFPreviewToolPage.shared.pendingIndex = 0
+                self.previewSourceSide = self.activePane
+                _ = AppCoordinator.shared.openTool(.preview, in: self)
+            } else {
+                self.openPreviewCardForDoubleClick(url: URL(fileURLWithPath: path))
+            }
         }
     }
 

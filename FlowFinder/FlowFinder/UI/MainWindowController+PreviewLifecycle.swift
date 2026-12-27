@@ -190,7 +190,7 @@ final class FFQuickLookOverlayPanel: NSPanel {
     private let titleLabel = NSTextField(labelWithString: "")
     private let convertButton = NSButton(title: "转为预览卡片", target: nil, action: nil)
     private let closeButton = NSButton(title: "×", target: nil, action: nil)
-    private var previewView: QLPreviewView?
+    private var previewView: FFItemPreviewSurface?
     private(set) var paths: [String] = []
     private(set) var currentIndex: Int = 0
     private(set) var isShown: Bool = false
@@ -229,8 +229,9 @@ final class FFQuickLookOverlayPanel: NSPanel {
             attachedParentWindow = window
         }
         if previewView == nil {
-            let ql = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView(frame: .zero, style: .compact)!
-            ql.shouldCloseWithWindow = false; previewView = ql; surface.addSubview(ql)
+            let view = FFItemPreviewSurface(frame: .zero)
+            previewView = view
+            surface.addSubview(view)
         }
         let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
         let w = min(760, max(420, window.frame.width * 0.62)), h = min(560, max(320, window.frame.height * 0.66))
@@ -253,7 +254,7 @@ final class FFQuickLookOverlayPanel: NSPanel {
     private func updateCurrent() {
         guard let path = currentPath else { return }
         titleLabel.stringValue = (path as NSString).lastPathComponent
-        previewView?.previewItem = URL(fileURLWithPath: path) as NSURL
+        previewView?.show(URL(fileURLWithPath: path))
     }
     func step(_ delta: Int) {
         guard paths.count > 1 else { return }
@@ -265,6 +266,7 @@ final class FFQuickLookOverlayPanel: NSPanel {
         orderOut(nil)
         isShown = false
     }
+    override func cancelOperation(_ sender: Any?) { dismiss() }
     @objc private func convertClicked() { guard let path = currentPath else { return }; let cb = onConvert; dismiss(); cb?(path) }
     @objc private func closeClicked() { dismiss() }
 }
@@ -308,5 +310,70 @@ extension MainWindowController {
               !tab.state.path.isEmpty else { return false }
         NSWorkspace.shared.open(URL(fileURLWithPath: tab.state.path))
         return true
+    }
+}
+
+
+/// Shared by the space-bar panel and its promoted card.
+final class FFItemPreviewSurface: NSView {
+    private let artwork = NSImageView()
+    private var quickLook: QLPreviewView?
+    private(set) var directoryURL: URL?
+    private var revision = 0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        artwork.imageScaling = .scaleProportionallyUpOrDown
+        addSubview(artwork)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshArtwork),
+            name: ThumbnailManager.workspaceIconsChanged, object: nil)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        quickLook?.frame = bounds
+        let side = min(256, min(bounds.width, bounds.height) * 0.72)
+        artwork.frame = NSRect(x: bounds.midX - side/2, y: bounds.midY - side/2, width: side, height: side)
+    }
+
+    func show(_ url: URL) {
+        revision += 1
+        artwork.image = nil
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        if values?.isDirectory == true && values?.isPackage != true {
+            quickLook?.removeFromSuperview()
+            quickLook = nil
+            directoryURL = url
+            artwork.isHidden = false
+            artwork.setAccessibilityLabel(url.lastPathComponent)
+            refreshArtwork()
+        } else {
+            directoryURL = nil
+            artwork.isHidden = true
+            if quickLook == nil {
+                guard let view = QLPreviewView(frame: bounds, style: .normal) ?? QLPreviewView(frame: bounds, style: .compact) else { return }
+                view.shouldCloseWithWindow = false
+                addSubview(view)
+                quickLook = view
+            }
+            quickLook?.previewItem = url as NSURL
+        }
+        needsLayout = true
+    }
+
+    @objc private func refreshArtwork() {
+        guard let url = directoryURL else { return }
+        revision += 1
+        let token = revision
+        let manager = ThumbnailManager.shared
+        if let cached = manager.cachedWorkspaceIcon(for: url.path, pointSize: 256, directoryCard: true) {
+            artwork.image = cached
+        } else {
+            manager.fetchWorkspaceIcon(for: url.path, pointSize: 256, directoryCard: true) { [weak self] image in
+                guard let self, self.revision == token else { return }
+                self.artwork.image = image ?? FFIcon.directoryArtwork(folder: true, side: 256, filled: false)
+            }
+        }
     }
 }

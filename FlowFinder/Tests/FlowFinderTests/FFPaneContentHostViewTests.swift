@@ -4,6 +4,29 @@ import XCTest
 @testable import FlowFinder
 
 final class FFPaneContentHostViewTests: XCTestCase {
+    @MainActor func testEdgeScrollRestartsAfterWindowDetaches() {
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 180)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = NSScrollView(frame: frame)
+        view.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 180))
+        let edge = FFDirectoryEdgeScroll()
+        defer { edge.stop(); window.close() }
+        window.contentView = view
+        let point = NSPoint(x: 237, y: 80)
+        edge.update(view, location: point, paused: false)
+        window.contentView = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        window.contentView = view
+        edge.update(view, location: point, paused: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        let position = view.contentView.bounds.minX
+        XCTAssertGreaterThan(position, 0)
+        edge.update(view, location: point, paused: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(view.contentView.bounds.minX, position)
+    }
+
     func testToolModeHidesFileViewsAndRestoresOriginalHiddenState() {
         let host = FFPaneContentHostView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         let visible = NSView()

@@ -400,13 +400,15 @@ extension MainWindowController {
         return store.active.id
     }
 
-    /// 槽位版双击（目录 → 该槽 viewModel 导航；文件 → 系统打开）。
+    /// 槽位版双击（普通目录 → 该槽 viewModel 导航；包/应用/文件 → 预览或系统打开）。
     func handleDoubleClick(_ entry: FileEntry, slot: Int) {
-        if entry.isDirectory {
+        let isPackage = NSWorkspace.shared.isFilePackage(atPath: entry.path)
+        FFDebug.log("[OPEN] handleDoubleClick slot=\(slot) name=\(entry.name) path=\(entry.path) isDir=\(entry.isDirectory) isPackage=\(isPackage)")
+        if entry.isDirectory && !isPackage {
             viewModel(slot: slot).navigate(to: entry.path)
         } else {
             let url = URL(fileURLWithPath: entry.path)
-            if FFPreviewCapability.canPreviewInApp(url: url) {
+            if !isPackage && FFPreviewCapability.canPreviewInApp(url: url) {
                 activePaneSlot = slot
                 _ = openPreviewCardForDoubleClick(url: url)
             } else {

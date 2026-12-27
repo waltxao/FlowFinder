@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 
 /// v0.8.1 Task 1.2 · 工作区卡片视图与平面阴影分层堆叠视觉（架构文档 §7.2 / 设计系统 3. MULTI-CARD DECK）。
 ///
@@ -124,7 +125,7 @@ enum FFCardSurface {
     /// 第二道 0.65 alpha 的描边，合成一条 2px 高饱和紫线；该重复描边已退役
     /// （`FFActivePaneBorderView.drawsStroke = false`），焦点描边自此只由本函数承担，
     /// 故直接取设计稿真值：浅色 0.40 / 深色 0.48。
-    static func focusBorderAlpha(isDark: Bool) -> CGFloat { isDark ? 0.48 : 0.40 }
+    static func focusBorderAlpha(isDark: Bool) -> CGFloat { FFDesignTokens.Light.outline(isDark) }
 
     static func border(focused: Bool, isDark: Bool, accent: NSColor) -> NSColor {
         if focused { return accent.withAlphaComponent(focusBorderAlpha(isDark: isDark)) }
@@ -324,7 +325,7 @@ public struct FFWorkspaceCardModel: Equatable {
 /// `CGColor` 是死值：`NSColor.windowBackgroundColor.cgColor` 在深色外观下拿到的仍是
 /// 调用那一刻的解析结果。卡片要把 layer 颜色与 `.labelColor` 这类动态文字色混用，
 /// 就必须显式在目标外观下解析，否则真机会出现「白底白字」。
-private func ffResolvedCGColor(_ color: NSColor, in appearance: NSAppearance?) -> CGColor {
+func ffResolvedCGColor(_ color: NSColor, in appearance: NSAppearance?) -> CGColor {
     var out = color.cgColor
     guard let appearance else { return out }
     appearance.performAsCurrentDrawingAppearance {
@@ -335,39 +336,11 @@ private func ffResolvedCGColor(_ color: NSColor, in appearance: NSAppearance?) -
 
 /// D05（2026-11-27）· 卡头双态度量（计划原文：展开 52pt，滚动过 16pt 收起为 36pt）。
 enum FFCardHeaderMetrics {
-    /// 展开态头高。
-    /// **W7-5（SSOT `.card-header`）**：58 → **62**。
-    /// SSOT 的口径是 `padding: 10 12 9` + 标题行 28（含 18pt 标题）+ 行间 5 + 面包屑行 20
-    /// = 10 + 28 + 5 + 20 + 9 ≈ **62**。
-    /// 58pt 是为旧的「17pt 标题 + 18pt 面包屑」算的；本轮标题与面包屑都变大，
-    /// 不跟着涨会让两行贴在一起（58 里只剩 1pt 缝）。
-    static let expandedHeight: CGFloat = 50
-    /// 紧凑态头高 —— **Plan 10C · T6 由 36 提到 42**。
-    ///
-    /// 为什么必须跟着簇高一起涨：滚屏收起后卡头里仍然占着 26pt 的三组玻璃簇
-    /// （`Cluster.height`）。36pt 头里 26pt 的钮上下只剩 (36−26)/2 = **5pt**，
-    /// 小于四边净空区 8pt（`FFCardStackVisual.safeVerticalInset`）—— 真机上收起态
-    /// 的圆钮会贴住卡片上下沿，与展开态「到处留 8pt」的节奏断裂。
-    /// 42pt 给出 (42−26)/2 = 8pt，恰好回到同一条净空线，且与工具卡单行头
-    /// （`specialHeight = 42`）同高 —— 双栏并排时两种卡头的顶线一致。
-    ///
-    /// 既有断言影响：`FFCardDragV081Tests` 有 5 处「紧凑态 36pt」的硬断言。
-    /// 本条属于**规格变更**而非回退，主控统一改断言（见报告 ④）。
+    /// 06-2 单行标题区，54pt 内容和 8pt 顶部留白。
+    static let expandedHeight: CGFloat = 62
     static let compactHeight: CGFloat = 42
-    /// 展开态大号标题字号。
-    /// **W7-5（SSOT `.f-title` 18px / 700）**：17 semibold → **18 bold**。
-    /// 终稿的卡头标题是这一屏里最强的一层信息，17 semibold 与正文层级拉不开。
-    static let expandedTitleSize: CGFloat = 18
-    /// 紧凑态标题字号。
-    ///
-    /// M4（Plan 09）：13 → **15.5**。设计稿要求「滚动进入紧凑态隐藏面包屑时，
-    /// 标题由 13.5pt → 15.5pt 丝滑放大居中呼吸」—— 36pt 单行头里 13pt 标题四周
-    /// 全是空档，读作「字变小了、卡变空了」；改成 15.5 后紧凑态反而是标题最清楚的
-    /// **W9-5.7**：13.5（原 15.5）—— 与工具卡的 13.5pt 齐平，紧凑态不再比工具卡大一号。
-    static let compactTitleSize: CGFloat = 17
-    /// 面包屑行高。
-    /// **W7-5（SSOT `.bc-wrap` height 20px）**：18 → **20**。
-    /// 18pt 时 11.5pt 路径文字上下只剩 3pt，与标题行贴得过紧，读作「两行挤在一起」。
+    static let expandedTitleSize: CGFloat = 20
+    static let compactTitleSize: CGFloat = 16
     static let breadcrumbHeight: CGFloat = 20
     /// 展开态标题距顶 —— **与四边净空区同源**（Plan 09.4 · P0-7）。
     ///
@@ -416,27 +389,15 @@ enum FFCardHeaderMetrics {
     /// 拼在一起」。T6 只做**收敛**：一组图标字号、一组簇高、一组内距。
     enum Cluster {
         /// 三簇内图标统一 13pt（旧实现 12 / 15 混用）。
-        static let iconPointSize: CGFloat = 13
-        /// 三簇图标的**局部**字重 .semibold（Plan 10C · T6 原文）。
-        ///
-        /// 为什么是「局部」而不是改全局：`FFIcon.defaultSymbolWeight`（.medium）是全仓
-        /// 唯一真源，被 `FFPlan10BBottomDockAndPolishTests.testIconWeightContractIsMedium`
-        /// 钉死。卡头这三簇只画 13pt、且叠在玻璃材质上，笔画需要更实一档 ——
-        /// 这属于**这一处**的表现需求，不该把顶栏 / 侧栏 / 列表图标一起加粗。
-        /// 因此由 `clusterIcon(_:)` 在已解析的图标上再套一层 symbol configuration。
-        /// **P14-B2（新需求 #2）**：移除卡头液态玻璃壳后，图标升级为 `.bold` 粗线性图标，
-        /// 保证在无玻璃背板的纯卡片纸面上拥有清晰扎实的笔画存在感。
-        static let iconWeight: NSFont.Weight = .bold
+        static let iconPointSize: CGFloat = 14
+        static let iconWeight: NSFont.Weight = .semibold
+        static let ink = NSColor.labelColor.withAlphaComponent(0.82)
 
-        /// 三簇统一图标：13pt + .semibold + 模板图（自动跟随 tint / 深浅色）。
-        ///
-        /// 实现说明：`FFIcon.template` 固定用全局 .medium 字重，所以这里在它产出的
-        /// 模板图上再套一层 `NSImage.SymbolConfiguration` 覆盖字重 —— 模板标志与
-        /// 语义映射（`FFIconResolver`）仍走唯一真源，只有本处的字重被局部覆盖。
         static func clusterIcon(_ name: FFIconName) -> NSImage {
+            if name == .arrowUpDown { return FFIcon.headerSort(size: iconPointSize + 3) }
             let base = FFIcon.template(name, size: iconPointSize)
             let config = NSImage.SymbolConfiguration(pointSize: iconPointSize, weight: iconWeight)
-            guard let weighted = base.withSymbolConfiguration(config) else { return base }
+            guard name != .groupBy, let weighted = base.withSymbolConfiguration(config) else { return base }
             weighted.isTemplate = true
             return weighted
         }
@@ -445,7 +406,7 @@ enum FFCardHeaderMetrics {
         /// 簇内按钮边长（= 簇高，图标在正圆钮里居中）。
         static let buttonSide: CGFloat = 26
         /// 簇内按钮间距。
-        static let spacing: CGFloat = 2
+        static let spacing: CGFloat = 4
         /// 玻璃胶囊相对按钮组左右各外扩的量（胶囊端头留出呼吸）。
         ///
         /// 必须保持 4：簇的右锚是 `headerBar.trailing − 14`，减掉这 4pt 后玻璃右沿
@@ -549,20 +510,215 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 设计稿要求：分割线两端渐隐（不是一条等宽的实线），且列表滚动时自然浮出
     /// 一层极轻的顶部微投影，表达「内容从卡头下方滑过」。这里用 CAGradientLayer
     /// 从中段不透明渐变到两端透明，再叠一条 2pt 高的极淡顶部阴影层。
+    private let headerLight = CAGradientLayer()
     private let headerDividerLayer = CAGradientLayer()
     private let headerTopShadowLayer = CAGradientLayer()
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let pathViewport = NSScrollView()
+    private let directoryArrow = NSButton()
+    private var directoryOrder = FFDirectoryToolOrder.load()
+    private var editorPopover: FFGlassPopoverPanel?
+    private var editHost: NSHostingView<FFDirectoryEditingStrip>?
+    private var editSession: FFDirectoryEditSession?
+    private var extraTools = [String:NSButton]()
+    private var toolSequence = [String]()
+    private var directoryButtonMap: [String:NSView] {
+        var map: [String:NSView] = ["view":viewSelector, "sort":sortTool, "group":groupByButton,
+            "display":displayTool, "inspect":inspectTool, "terminal":terminalButton]
+        for (key, button) in extraTools { map[key] = button }
+        return map
+    }
+    private var toolTitles: [String:String] {
+        var result = FFDirectoryToolOrder.titles
+        for (key, id) in FFDirectoryToolOrder.plugins where !FFPluginRegistry.shared.isEnabled(id) {
+            result[key] = nil
+        }
+        for (key, button) in extraTools where FFDirectoryToolOrder.titles[key] == nil { result[key] = button.toolTip }
+        return result
+    }
+
+    private func addToolPress(_ view: NSView) {
+        let press = NSPressGestureRecognizer(target: self, action: #selector(beginToolEditing(_:)))
+        press.minimumPressDuration = 0.5
+        press.allowableMovement = 5
+        view.addGestureRecognizer(press)
+    }
+
+    private func addExtraTool(_ key: String, title: String, icon: FFIconName) {
+        let button = FFCapsuleIconButton(frame: .zero)
+        button.identifier = NSUserInterfaceItemIdentifier(key)
+        button.toolTip = title
+        button.image = FFCardHeaderMetrics.Cluster.clusterIcon(icon)
+        button.target = self
+        button.action = #selector(extraToolPressed(_:))
+        button.imagePosition = .imageOnly
+        button.isBordered = false
+        button.contentTintColor = FFCardHeaderMetrics.Cluster.ink
+        button.translatesAutoresizingMaskIntoConstraints = false
+        let side = FFCardHeaderMetrics.Cluster.buttonSide
+        NSLayoutConstraint.activate([button.widthAnchor.constraint(equalToConstant: side),
+                                     button.heightAnchor.constraint(equalToConstant: side)])
+        extraTools[key] = button
+        button.isHidden = true
+        headerCluster.addArrangedSubview(button)
+        addToolPress(button)
+    }
+
+    @objc private func extraToolPressed(_ button: NSButton) {
+        guard let key = button.identifier?.rawValue else { return }
+        runExtraTool(key)
+    }
+
+    func runExtraTool(_ key: String) {
+        if let id = FFDirectoryToolOrder.plugins[key], FFPluginRegistry.shared.isEnabled(id) {
+            handleHeaderPluginAction(id)
+        } else { onHeaderPluginAction?(key) }
+    }
+
+    @objc private func beginToolEditing(_ sender: NSPressGestureRecognizer) {
+        guard sender.state == .began else { return }
+        presentToolEditor()
+    }
+
+    func presentToolEditor() { beginDirectoryEditing(showPanel: true) }
+
+    func endDirectoryEditing() { editorPopover?.dismiss() }
+
+    func beginDirectoryEditing(showPanel: Bool) {
+        guard editorPopover == nil, let window, case .folder = cardKind else { return }
+        let model = FFDirectoryEditSession(order: directoryOrder, titles: toolTitles,
+            images: directoryButtonMap.compactMapValues { ($0 as? NSButton)?.image },
+            segments: (0..<viewSelector.segmentCount).compactMap { viewSelector.image(forSegment: $0) })
+        titlePathOpen = false
+        setOptionPathPreviewVisible(false, animated: false)
+        editSession = model
+        let host = NSHostingView(rootView: FFDirectoryEditingStrip(session: model))
+        editHost = host
+        host.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.addSubview(host, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            host.trailingAnchor.constraint(equalTo: headerCluster.trailingAnchor, constant: -30),
+            host.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 10),
+            host.centerYAnchor.constraint(equalTo: headerCluster.centerYAnchor),
+            host.heightAnchor.constraint(equalToConstant: 40)
+        ])
+        for v in [titleLabel, subtitleLabel, directoryArrow, iconView] as [NSView] { v.alphaValue = 0 }
+        for v in directoryButtonMap.values { v.alphaValue = 0 }
+        headerBar.layoutSubtreeIfNeeded()
+        let panel = FFGlassPopoverPanel(content: FFDirectoryToolEditor(session: model) { [weak self] in
+            self?.editorPopover?.dismiss()
+        }, size: NSSize(width: 316, height: 342))
+        editorPopover = panel
+        panel.onDismiss = { [weak self] in
+            guard let self else { return }
+            self.editorPopover = nil
+            self.editHost?.removeFromSuperview()
+            self.editHost = nil
+            self.editSession = nil
+            for v in [self.titleLabel, self.subtitleLabel, self.directoryArrow, self.iconView] as [NSView] { v.alphaValue = 1 }
+            for v in self.directoryButtonMap.values { v.alphaValue = 1 }
+            self.applyHeaderTier(forWidth: self.bounds.width)
+        }
+        panel.dismissExclusionRect = window.convertToScreen(headerBar.convert(headerBar.bounds, to: nil))
+        guard showPanel else { return }
+        panel.show(anchoredTo: window.convertToScreen(moreButton.convert(moreButton.bounds, to: nil)),
+                   side: .below, gap: FFGlassPopoverGeometry.gap(overDock: false))
+    }
+
+    private func syncDirectoryTools() {
+        let tools = FFPluginHostManager.shared.directoryTools
+        let keys = Set(tools.map(\.stableID))
+        for key in Array(extraTools.keys) where FFDirectoryToolOrder.titles[key] == nil && !keys.contains(key) {
+            if let button = extraTools.removeValue(forKey: key) {
+                headerCluster.removeArrangedSubview(button)
+                button.removeFromSuperview()
+            }
+        }
+        for action in tools {
+            let key = action.stableID
+            if extraTools[key] == nil { addExtraTool(key, title: action.title, icon: .copy) }
+            extraTools[key]?.toolTip = action.title
+            extraTools[key]?.image = FFIcon.directoryPluginSymbol(action.symbolName)
+            if !(directoryOrder.bar + directoryOrder.more).contains(key) { directoryOrder.more.append(key) }
+        }
+    }
+
+    @objc private func directoryOrderChanged() {
+        applyDirectoryToolOrder(FFDirectoryToolOrder.load())
+    }
+
+    func applyDirectoryToolOrder(_ order: FFDirectoryToolOrder) {
+        directoryOrder = order
+        syncDirectoryTools()
+        applyHeaderTier(forWidth: bounds.width)
+    }
+
+    func directoryTitle(for key: String) -> String? { toolTitles[key] }
+    var overflowDirectoryTools: [String] {
+        let map = directoryButtonMap
+        let titles = toolTitles
+        return (directoryOrder.bar + directoryOrder.more).filter { titles[$0] != nil && map[$0]?.isHidden == true }
+    }
+
+    private func arrangeDirectoryTools(width: CGFloat, allow: Bool) {
+        let map = directoryButtonMap
+        let titles = toolTitles
+        let sequence = (directoryOrder.bar + directoryOrder.more).filter { map[$0] != nil }
+        if sequence != toolSequence {
+            toolSequence = sequence
+            for view in headerCluster.arrangedSubviews { headerCluster.removeArrangedSubview(view); view.removeFromSuperview() }
+            for key in sequence { if let view = map[key] { headerCluster.addArrangedSubview(view) } }
+            headerCluster.addArrangedSubview(moreButton)
+        }
+        var remaining = max(0, width - 210)
+        for key in sequence {
+            guard let view = map[key] else { continue }
+            let cost = (key == "view" ? selectorWidth.constant : FFCardHeaderMetrics.Cluster.buttonSide) + headerCluster.spacing
+            let show = allow && directoryOrder.bar.contains(key) && titles[key] != nil && cost <= remaining && (key != "inspect" || width >= 530)
+            if show { remaining -= cost }
+            headerCluster.setVisibilityPriority(show ? .mustHold : .notVisible, for: view)
+            view.isHidden = !show
+        }
+        headerCluster.setVisibilityPriority(.mustHold, for: moreButton)
+        moreButton.isHidden = false
+    }
+
+    private let viewSelector = FFCardViewSelector()
+    private lazy var selectorWidth = viewSelector.widthAnchor.constraint(equalToConstant: 66)
+    var onChooseDirectoryView: ((FFDirectoryViewMode) -> Void)?
+    private var showingColumns = false
+    func setColumnChoice(allowed: Bool, selected: Bool) {
+        showingColumns = allowed && selected
+        let count = allowed ? 3 : 2
+        if viewSelector.segmentCount != count {
+            viewSelector.segmentCount = count
+            selectorWidth.constant = allowed ? 95 : 66
+            if allowed {
+                viewSelector.setImage(FFCardHeaderMetrics.Cluster.clusterIcon(.columns3), forSegment: 2)
+                viewSelector.setWidth(29, forSegment: 2)
+                viewSelector.setToolTip("分栏视图", forSegment: 2)
+            }
+        }
+        updateViewModeIcon()
+    }
+    private var titleStart: NSLayoutConstraint!
+    private var directoryArrowWidth: NSLayoutConstraint!
+    private let paperEdge = CALayer()
+
     private var iconLeading: NSLayoutConstraint!
     private var pathTitleLimit: NSLayoutConstraint!
     var revealedAncestors: [String] {
         guard pathVisible else { return [] }
         return pathViewport.documentView?.subviews.compactMap { ($0 as? FFAncestorButton)?.path } ?? []
     }
+    var ancestorButtonsForTesting: [NSButton] {
+        pathViewport.documentView?.subviews.compactMap { $0 as? FFAncestorButton } ?? []
+    }
     var titleOriginForTesting: CGFloat { titleLabel.frame.minX }
     private var pathVisible = false
     private var draggingFiles = false
+    private var titlePathOpen = false
     private var optionHeld = false
     var onPathDrop: (([URL], String, Bool) -> Bool)?
     var onHeaderTool: ((NSView, Bool) -> Void)?
@@ -593,7 +749,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     ///
     /// **Plan 10B-Fix · T2 起恒为关闭**（`FFCardOptics.aura` 返回 nil）：浅色白纸上那圈
     /// 主色外散射读作「脏黄 / 脏蓝雾」。图层保留是因为 `shadowPathsForTesting` 仍按三层
-    /// 逐条断言 shadowPath 同形（结构契约），但 `shadowOpacity` 恒为 0，不占任何像素。
+    /// 仅活动焦点卡显示，辅助功能降级时关闭。
     private let focusAuraLayer = CALayer()
     /// Layer 0：方向 A 微冷磨砂背板（R01，2026-12-03，Plan 05）。
     ///
@@ -793,7 +949,10 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     var dockOverlayContentView: NSView { overlayContentView }
 
     var isFocused: Bool = false { didSet {
-        if !isFocused && optionHeld { setOptionPathPreviewVisible(false, animated: false) }
+        if !isFocused && (optionHeld || titlePathOpen) {
+            titlePathOpen = false
+            setOptionPathPreviewVisible(false, animated: false)
+        }
         applyAppearance()
     } }
     var isLocked: Bool = false { didSet { applyAppearance() } }
@@ -814,6 +973,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     }
 
     private func updateViewModeIcon() {
+        viewSelector.selectedSegment = showingColumns ? 2 : (viewMode == .list ? 0 : 1)
         let name: FFIconName = viewMode == .list ? .grid2x2 : .list
         // Plan 10C · T6：视图切换钮与同簇其它钮同字号、同字重（13pt / .semibold）。
         viewModeButton.image = FFCardHeaderMetrics.Cluster.clusterIcon(name)
@@ -950,6 +1110,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         contactShadowLayer.masksToBounds = false
         contactShadowLayer.shadowPath = FFCardOptics.shadowPath(in: bounds)
         layer?.insertSublayer(contactShadowLayer, at: 0)
+        layer?.insertSublayer(paperEdge, above: contactShadowLayer)
+        paperEdge.ff_applyContinuousCorner(FFCardSurface.cornerRadius)
         focusAuraLayer.masksToBounds = false
         focusAuraLayer.shadowPath = FFCardOptics.shadowPath(in: bounds)
         layer?.insertSublayer(focusAuraLayer, at: 0)
@@ -1003,6 +1165,9 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // 以及 headerBar 高度约束先变、布局后到的中间帧，都会漏出去。从容器处裁掉最稳。
         headerBar.layer?.masksToBounds = true
         // R02：两枚装饰层压到 headerBar 最底层（at: 0），永远在图标 / 标题 / 按钮之下。
+        headerLight.startPoint = CGPoint(x: 0.5, y: 1)
+        headerLight.endPoint = CGPoint(x: 0.5, y: 0)
+        headerBar.layer?.insertSublayer(headerLight, at: 0)
         headerBar.layer?.insertSublayer(iconBadgeLayer, at: 0)
         headerBar.layer?.insertSublayer(subtitlePillLayer, at: 0)
         headerBar.layer?.insertSublayer(headerActivePillLayer, at: 0)
@@ -1036,6 +1201,24 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         let titleClick = NSClickGestureRecognizer(target: self, action: #selector(handleTitleClick))
         titleLabel.addGestureRecognizer(titleClick)
         headerBar.addSubview(titleLabel)
+        titleStart = titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6)
+        directoryArrow.translatesAutoresizingMaskIntoConstraints = false
+        directoryArrow.isBordered = false
+        directoryArrow.title = ""
+        directoryArrow.image = FFIcon.template(.chevronDown, size: 12)
+        directoryArrow.contentTintColor = FFCardHeaderMetrics.Cluster.ink
+        directoryArrow.toolTip = "上级目录"
+        directoryArrow.target = self
+        directoryArrow.action = #selector(showAncestors)
+        headerBar.addSubview(directoryArrow)
+        directoryArrowWidth = directoryArrow.widthAnchor.constraint(equalToConstant: 20)
+        NSLayoutConstraint.activate([
+            directoryArrow.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 4),
+            directoryArrow.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            directoryArrow.heightAnchor.constraint(equalToConstant: 26),
+            directoryArrowWidth
+        ])
+
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = FFDesign.Text.xs
@@ -1087,7 +1270,19 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         headerClusterCapsule.isHidden = true
         headerClusterGlass = nil
 
-        for (button, icon, tip) in [(viewModeButton, FFIconName("view-grid"), "切换图标 / 列表视图"),
+        viewSelector.segmentCount = 2
+        viewSelector.trackingMode = .selectOne
+        viewSelector.translatesAutoresizingMaskIntoConstraints = false
+        for (index, icon) in [FFIconName.list, .grid2x2].enumerated() {
+            viewSelector.setImage(FFCardHeaderMetrics.Cluster.clusterIcon(icon), forSegment: index)
+            viewSelector.setWidth(29, forSegment: index)
+            viewSelector.setToolTip(index == 0 ? "列表视图" : "图标视图", forSegment: index)
+        }
+        viewSelector.toolTip = "列表 / 图标视图"
+        viewSelector.target = self
+        viewSelector.action = #selector(selectDirectoryView)
+        headerCluster.addArrangedSubview(viewSelector)
+        for (button, icon, tip) in [
                                     (sortTool, FFIconName.arrowUpDown, "排序方式"),
                                     (groupByButton, FFIconName.groupBy, "分组依据"),
                                     (displayTool, FFIconName.displaySettings, "显示选项"),
@@ -1102,7 +1297,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             // 的 15 混用，同一行里图标大小不一）。字重只在**这三簇**局部覆盖，
             // 全局唯一真源 FFIcon.defaultSymbolWeight 不动。
             button.image = FFCardHeaderMetrics.Cluster.clusterIcon(icon)
-            button.contentTintColor = .secondaryLabelColor
+            button.contentTintColor = FFCardHeaderMetrics.Cluster.ink
             button.toolTip = tip
             button.target = self
             button.translatesAutoresizingMaskIntoConstraints = false
@@ -1171,7 +1366,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         closeButton.setButtonType(.momentaryPushIn)
         // Plan 10C · T6：特殊卡关闭钮与目录卡三簇同字号、同字重（13pt / .semibold）。
         closeButton.image = FFCardHeaderMetrics.Cluster.clusterIcon(.x)
-        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.contentTintColor = FFCardHeaderMetrics.Cluster.ink
         closeButton.toolTip = "关闭卡片"
         closeButton.target = self
         closeButton.action = #selector(handleClose)
@@ -1186,6 +1381,14 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             tool.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide).isActive = true
             tool.action = #selector(openHeaderTool(_:))
         }
+        headerCluster.arrangedSubviews.forEach { addToolPress($0) }
+        addExtraTool("sync", title: "文件夹同步", icon: .refreshCw)
+        addExtraTool("duplicates", title: "文件查重", icon: .copy)
+        NotificationCenter.default.addObserver(self, selector: #selector(directoryOrderChanged),
+                                               name: FFDirectoryToolOrder.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(directoryOrderChanged),
+                                               name: FFPluginHostManager.toolbarChanged, object: nil)
+        syncDirectoryTools()
         terminalButton.action = #selector(handleTerminal)
         groupByButton.action = #selector(handleGroupBy)
         viewModeButton.action = #selector(handleViewMode)
@@ -1257,7 +1460,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // 真机上 `Documents空` 直接粘成一串。12 让胶囊左沿距标题右沿留 6pt 呼吸，
         // 同时守住两条既有断言：subtitleGapForTesting > 0 与长标题用例的 gap > 7.4。
         subtitleInlineLeading = subtitleLabel.leadingAnchor.constraint(
-            equalTo: titleLabel.trailingAnchor, constant: 12)
+            equalTo: directoryArrow.trailingAnchor, constant: 12)
         subtitleInlineCenter = subtitleLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor)
         subtitleColumnLeading = subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor)
         subtitleColumnTop = subtitleLabel.topAnchor.constraint(
@@ -1277,7 +1480,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         titleTrailingToCloseButton = titleLabel.trailingAnchor.constraint(
             lessThanOrEqualTo: closeButton.leadingAnchor, constant: -6)
         subtitleTrailingToFolderButtons = subtitleLabel.trailingAnchor.constraint(
-            lessThanOrEqualTo: headerCluster.leadingAnchor, constant: -8)
+            lessThanOrEqualTo: headerCluster.leadingAnchor, constant: -12)
         subtitleTrailingToCloseButton = subtitleLabel.trailingAnchor.constraint(
             lessThanOrEqualTo: closeButton.leadingAnchor, constant: -8)
         iconWidthConstraint = iconView.widthAnchor.constraint(
@@ -1312,7 +1515,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             iconWidthConstraint,
             iconHeightConstraint,
 
-            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
+            titleStart,
 
             // G03B 真缺陷：副标题（`2 项`）原来锚在 lockBadge 上，长目录名把项数顶进
             // `⊞` 按钮里变成 `2⊞`。改为让位给**最左那枚按钮**（viewModeButton），
@@ -1347,8 +1550,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             terminalButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
             groupByButton.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
             groupByButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
-            viewModeButton.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
-            viewModeButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
+            selectorWidth,
             moreButton.widthAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
             moreButton.heightAnchor.constraint(equalToConstant: FFCardHeaderMetrics.Cluster.buttonSide),
 
@@ -1399,7 +1601,9 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             cardDialogHostedCardID = nil
         }
         if cardID != model.id || cardKind != model.kind {
+            endDirectoryEditing()
             draggingFiles = false
+            titlePathOpen = false
             setOptionPathPreviewVisible(false, animated: false)
         }
         cardKind = model.kind
@@ -1428,8 +1632,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         titleLabel.menu = nil
         if isFolderCard {
             let menu = NSMenu()
-            let item = menu.addItem(withTitle: "复制当前路径", action: #selector(copyDirectoryPath), keyEquivalent: "")
-            item.target = self
+            appendDirectoryPathActions(to: menu)
+            menu.addItem(withTitle: "重命名…", action: #selector(renameCurrentDirectory), keyEquivalent: "").target = self
             titleLabel.menu = menu
         }
         if case .preview = model.kind {
@@ -1454,7 +1658,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // Q01：目录卡 / 特殊卡两套卡头。特殊卡固定 42pt 单行，面包屑与四枚目录钮全隐。
         headerMode = isFolderCard ? .folder : .special
         closeButton.isHidden = isFolderCard
-        subtitleLabel.font = FFDesign.Text.xs
+        subtitleLabel.font = FFDesign.Font.system(11, weight: .regular)
         if !isFolderCard {
             // 特殊卡副状态走 11.5pt 轻量灰字（单行塞得下就塞，塞不下截断）。
             subtitleLabel.font = FFDesign.Font.system(FFCardHeaderMetrics.specialSubtitleSize)
@@ -1619,23 +1823,12 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         let isFolderCard: Bool
         if case .folder = cardKind { isFolderCard = true } else { isFolderCard = false }
         guard isFolderCard else { return }
+        let fontSize: CGFloat = isCompactHeader || width <= 400 ? 16 : (width <= 530 ? 18 : 20)
+        if titleLabel.font?.pointSize != fontSize { titleLabel.font = FFDesign.Font.system(fontSize, weight: .bold) }
+        let hideCount = width <= 530 || subtitleLabel.stringValue.isEmpty
+        if subtitleLabel.isHidden != hideCount { subtitleLabel.isHidden = hideCount }
         let keepAll = tier.showsFolderOrbs
-        for tool in [sortTool, displayTool, inspectTool] {
-            let visible = keepAll && (tool !== inspectTool || width >= 530)
-            headerCluster.setVisibilityPriority(visible ? .mustHold : .notVisible, for: tool)
-            tool.isHidden = !visible
-        }
-        headerCluster.setVisibilityPriority(.notVisible,
-                                            for: terminalButton)
-        headerCluster.setVisibilityPriority(keepAll ? .mustHold : .notVisible, for: groupByButton)
-        headerCluster.setVisibilityPriority(keepAll ? .mustHold : .notVisible, for: viewModeButton)
-        // 「更多」任何时候都在 —— 它是窄卡唯一出口。
-        headerCluster.setVisibilityPriority(.mustHold, for: moreButton)
-        terminalButton.isHidden = true
-        groupByButton.isHidden = !keepAll
-        viewModeButton.isHidden = !keepAll
-        moreButton.isHidden = false
-        // 06：目录工具从更多菜单进入，旧的两组操作不再常驻卡头。
+        arrangeDirectoryTools(width: width, allow: keepAll)
         headerTrailingControls.isHidden = true
         headerTrailingControls.setCompact(!tier.expandsPluginPill)
         // **W9-5.1（P0）**：把**整卡真实宽度**注入插件槽。
@@ -1680,7 +1873,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         } else {
             height = compact ? FFCardHeaderMetrics.compactHeight : FFCardHeaderMetrics.expandedHeight
             size = compact ? FFCardHeaderMetrics.compactTitleSize : FFCardHeaderMetrics.expandedTitleSize
-            iconSide = compact ? FFCardHeaderMetrics.compactIconSize : FFCardHeaderMetrics.expandedIconSize
+            iconSide = 0
         }
         // 面包屑只在「目录卡 + 展开态」出现：紧凑态要按计划把空间还给列表；
         // 特殊卡没有路径可走，恒隐。
@@ -1691,6 +1884,12 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
             let titleWeight: NSFont.Weight = (!special && !compact) ? .bold : .semibold
             self.titleLabel.font = FFDesign.Font.system(size, weight: titleWeight)
             self.titleTopConstraint.isActive = false
+            self.iconView.isHidden = !special
+            self.directoryArrow.isHidden = special
+            self.directoryArrowWidth.constant = special ? 0 : 20
+            self.titleStart.constant = special ? 6 : 0
+            self.iconLeading.constant = self.pathVisible ? self.iconLeading.constant : (special ? 12 : 16)
+            self.titleCenterConstraint.constant = special || compact ? 0 : 3
             self.iconWidthConstraint.constant = iconSide
             self.iconHeightConstraint.constant = iconSide
             self.titleCenterConstraint.isActive = true
@@ -1761,13 +1960,15 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 用 NSStackView 的 visibilityPriority 而不是 isHidden：停用终端插件后终端钮必须
     /// 真正退出布局，否则容器仍留 24pt + 4pt 间距的空洞，标题右边界跟着缩进一格。
     private func applyHeaderButtonVisibility(isFolderCard: Bool) {
-        for button in [terminalButton, groupByButton, viewModeButton, moreButton] {
+        viewSelector.isHidden = !isFolderCard
+        for button in [terminalButton, groupByButton, moreButton] {
             button.isHidden = !isFolderCard
         }
         headerCluster.setVisibilityPriority(isFolderCard ? .mustHold : .notVisible, for: groupByButton)
-        headerCluster.setVisibilityPriority(isFolderCard ? .mustHold : .notVisible, for: viewModeButton)
+        headerCluster.setVisibilityPriority(isFolderCard ? .mustHold : .notVisible, for: viewSelector)
         headerCluster.setVisibilityPriority(isFolderCard ? .mustHold : .notVisible, for: moreButton)
         if !isFolderCard {
+            for tool in extraTools.values { tool.isHidden = true }
             for tool in [sortTool, displayTool, inspectTool] {
                 headerCluster.setVisibilityPriority(.notVisible, for: tool)
                 tool.isHidden = true
@@ -1845,14 +2046,14 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 供测试：卡头按钮当前是否可见。
     /// Q01 起卡头为四钮（终端 / 分组依据 / 视图 / 更多），顺序与视觉从左到右一致。
     var headerButtonFramesForTesting: [CGRect] {
-        [terminalButton, groupByButton, viewModeButton, moreButton]
+        [viewSelector, sortTool, groupByButton, displayTool, inspectTool, moreButton]
             .map { $0.convert($0.bounds, to: headerBar) }
     }
     /// G03B 测试钩子：副标题在 headerBar 坐标系里的 frame。
     var subtitleFrameForTesting: CGRect { subtitleLabel.convert(subtitleLabel.bounds, to: headerBar) }
     /// G03B 测试钩子：四枚按钮各自的 tooltip（语义对齐的判据）。
     var headerButtonToolTipsForTesting: [String] {
-        [terminalButton, groupByButton, viewModeButton, moreButton].map { $0.toolTip ?? "" }
+        [viewSelector, sortTool, groupByButton, displayTool, inspectTool, moreButton].map { $0.toolTip ?? "" }
     }
 
     /// M4（Plan 09）：**仅可见**按钮的 tooltip 列表（三档折叠的判别性探针）。
@@ -1860,7 +2061,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 上面那个不带过滤的版本会把已折叠的钮也算进来 —— 用它断言窄卡「只剩一枚」
     /// 永远不可能成立（数组恒长 4）。折叠语义必须按 `isHidden` 过滤后才可断言。
     var headerVisibleButtonToolTipsForTesting: [String] {
-        [terminalButton, groupByButton, viewModeButton, moreButton]
+        [viewSelector, sortTool, groupByButton, displayTool, inspectTool, moreButton]
             .filter { !$0.isHidden }
             .map { $0.toolTip ?? "" }
     }
@@ -1874,8 +2075,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     var headerClusterForTesting: NSStackView { headerCluster }
 
     var headerActionButtonsVisible: Bool {
-        !terminalButton.isHidden && !groupByButton.isHidden
-            && !viewModeButton.isHidden && !moreButton.isHidden
+        !groupByButton.isHidden && !viewSelector.isHidden && !moreButton.isHidden
     }
 
     /// Q01 测试钩子：特殊卡右上角关闭钮是否可见（目录卡必须为 false）。
@@ -1884,7 +2084,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// Q01：分组依据钮的激活态 —— 非「无」时染强调色，一眼看出当前开着分组。
     private func updateGroupByIcon() {
         let active = groupBy != "none"
-        groupByButton.contentTintColor = active ? FFAccent.current : .secondaryLabelColor
+        groupByButton.contentTintColor = active ? FFAccent.current : FFCardHeaderMetrics.Cluster.ink
         let title = PaneToolbar.groupByOptions.first { $0.key == groupBy }?.title ?? "无"
         groupByButton.toolTip = active ? "分组依据：" + title : "分组依据"
         // R02：激活微胶囊的位置/显隐跟着状态走，必须重排一次。
@@ -1897,7 +2097,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     /// H04：终端钮的激活态（强调色）与常态（次要灰）。
     private func updateTerminalIcon() {
-        terminalButton.contentTintColor = isTerminalOpen ? FFAccent.current : .secondaryLabelColor
+        terminalButton.contentTintColor = isTerminalOpen ? FFAccent.current : FFCardHeaderMetrics.Cluster.ink
         terminalButton.toolTip = isTerminalOpen ? "关闭内置终端 (⌘')" : "内置终端 (⌘')"
         // R02：终端开合会改变激活微胶囊的落点。
         needsLayout = true
@@ -1907,6 +2107,65 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         // Q04：终端插件被停用时入口已经隐藏；这里再守一道，避免快捷键/旧引用把它叫起来。
         guard FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.terminalID) else { return }
         onToggleTerminal?()
+    }
+
+    @objc private func selectDirectoryView() {
+        if let onChooseDirectoryView {
+            let index = viewSelector.selectedSegment
+            guard (0..<viewSelector.segmentCount).contains(index) else { return }
+            showingColumns = index == 2
+            onChooseDirectoryView(index == 2 ? .columns : (index == 1 ? .grid : .list))
+            return
+        }
+        let requested: ViewMode = viewSelector.selectedSegment == 0 ? .list : .grid
+        if requested != viewMode { onToggleViewMode?() }
+        updateViewModeIcon()
+    }
+
+    @objc private func showAncestors() {
+        makeAncestorMenu()?.popUp(positioning: nil, at: .zero, in: directoryArrow)
+    }
+
+    func makeAncestorMenu() -> NSMenu? {
+        guard case .folder(let url) = cardKind else { return nil }
+        let menu = NSMenu()
+        let volume = FFBreadcrumbSegments.volumeRoot(of: url.path)
+        for part in FFBreadcrumbSegments.make(for: url.path, volumeName: { FileManager.default.displayName(atPath: $0) }).dropLast().reversed() {
+            let item = menu.addItem(withTitle: part.name, action: #selector(openAncestor(_:)), keyEquivalent: "")
+            item.target = self
+            // Keep the icon in the title even when AppKit omits the menu image column.
+            let icon: NSImage
+            if part.path == volume {
+                icon = FFIcon.image(.hardDrive, size: 16, color: .labelColor)
+            } else {
+                icon = FFStandardLocationIcon.tintedIcon(forPath: part.path, side: 16, tint: .labelColor)
+                    ?? FFIcon.image(.folder, size: 16, color: .labelColor)
+            }
+            let attachment = NSTextAttachment()
+            attachment.image = icon
+            attachment.bounds = NSRect(x: 0, y: -3, width: 16, height: 16)
+            let label = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
+            label.append(NSAttributedString(string: "  " + part.name))
+            item.attributedTitle = label
+            item.setAccessibilityLabel(part.name)
+            item.representedObject = part.path
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        appendDirectoryPathActions(to: menu)
+        return menu
+    }
+
+    private func appendDirectoryPathActions(to menu: NSMenu) {
+        let go = menu.addItem(withTitle: "前往文件夹…", action: #selector(requestDirectoryPath), keyEquivalent: "g")
+        go.keyEquivalentModifierMask = [.command, .shift]
+        go.target = self
+        menu.addItem(withTitle: "复制当前路径", action: #selector(copyDirectoryPath), keyEquivalent: "").target = self
+    }
+
+    @objc private func requestDirectoryPath() { onRequestPathEdit?() }
+
+    @objc private func openAncestor(_ sender: NSMenuItem) {
+        if let path = sender.representedObject as? String { onBreadcrumbSelect?(path) }
     }
 
     @objc private func handleViewMode() { onToggleViewMode?() }
@@ -1946,7 +2205,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
     private func updatePathReveal(animated: Bool) {
         guard case .folder(let url) = cardKind else { return }
-        let show = draggingFiles || optionHeld
+        let show = draggingFiles || optionHeld || titlePathOpen
         guard pathVisible != show else { return }
         let segments = FFBreadcrumbSegments.make(for: url.path) {
             FileManager.default.displayName(atPath: $0)
@@ -1961,6 +2220,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
                 button.path = segment.path
                 button.toolTip = segment.path
                 button.title = segment.name + "  ›"
+                button.imagePosition = .noImage
                 button.isBordered = false
                 button.font = FFDesign.Font.system(13, weight: .medium)
                 button.contentTintColor = .secondaryLabelColor
@@ -1987,7 +2247,8 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.21 : 0
             context.allowsImplicitAnimation = context.duration > 0
-            iconLeading.constant = FFCardHeaderMetrics.horizontalInset + reveal
+            iconLeading.constant = 16 + reveal
+            directoryArrow.alphaValue = show ? 0 : 1
             headerCluster.alphaValue = show ? 0 : 1
             subtitleLabel.alphaValue = show ? 0 : 1
             pathViewport.alphaValue = show ? 1 : 0
@@ -2002,17 +2263,14 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         }
     }
 
-    /// M4（Plan 09）：单击标题 → 原地重命名。
-    ///
-    /// 拦住两类目录不上抛：① 系统保护目录（`isSystemProtected`，改了也写不进去）；
-    /// ② 非目录卡（工具卡没有「文件夹名」这个概念）。两者都只是不动作，不弹任何提示 ——
-    /// 标题本身不呈现可编辑态，用户不会误以为能改。
-    @objc private func handleTitleClick() {
-        guard case .folder(let url) = cardKind else { return }
-        let entry = FileEntry(path: url.path,
-                              name: url.lastPathComponent,
-                              isDirectory: true)
-        guard !entry.isSystemProtected else { return }
+    @objc func handleTitleClick() {
+        guard case .folder = cardKind else { return }
+        titlePathOpen.toggle()
+        updatePathReveal(animated: true)
+    }
+
+    @objc private func renameCurrentDirectory() {
+        guard case .folder(let url) = cardKind, url.path != "/" else { return }
         onRenameTitle?(url.lastPathComponent)
     }
 
@@ -2132,12 +2390,13 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 三枚目录钮 + 面包屑：命中即让子控件自己吃事件，绝不启动卡头拖拽。
     /// F07：探针测试直接调它验右卡卡头命中（不再是 private，唯二调用方是本类与测试）。
     func headerControlHit(windowPoint: NSPoint) -> Bool {
+        if let editHost, editHost.bounds.contains(editHost.convert(windowPoint, from: nil)) { return true }
         // **W8-5**：白名单必须覆盖**全部**卡头可点控件，否则点它们会误触发卡头拖拽。
         //
         // 旧清单漏了两簇：`folderOpsCluster`（新建 / 简介 / 分享）与
         // `headerTrailingControls`（视图切换 / 分组 / 更多）—— 点击这些按钮时
         // `mouseDown` 判不出「这是控件」，于是进了拖拽分支，按钮既没响应、卡还被抬起。
-        let controls: [NSView] = [titleLabel, terminalButton, groupByButton, viewModeButton, moreButton,
+        let controls: [NSView] = [titleLabel, directoryArrow, pathViewport, headerCluster,
                                   closeButton, breadcrumbBar,
                                   folderOpsCluster, headerTrailingControls]
         for control in controls where !control.isHidden {
@@ -2388,13 +2647,12 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         let hide = headerMode == .special || isCompactHeader || traits.reduceTransparency
         let iconFrame = iconView.frame
         let subtitleFrame = subtitleLabel.frame
-        let subtitleShown = !subtitleLabel.isHidden && subtitleFrame.width > 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         updateHeaderDivider(scrolled: isCompactHeader)
-        iconBadgeLayer.isHidden = hide || iconFrame.width < 1
-        subtitlePillLayer.isHidden = pathVisible || hide || !subtitleShown
+        iconBadgeLayer.isHidden = true
+        subtitlePillLayer.isHidden = true
         // S03（2026-12-04，Plan 06）：第 3 层（激活态微胶囊）也必须在 hide 时先关掉。
         // 旧代码把它放在 guard !hide 之后，收起态（36pt）/ 特殊卡在这行提前 return，
         // 于是 headerActivePillLayer 保留上一次的 frame 与颜色 —— 真机就是「收起后
@@ -2428,7 +2686,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         let activeButton: NSButton? = groupBy != "none" ? groupByButton : nil
         if !pathVisible, let activeButton, !activeButton.isHidden, activeButton.frame.width > 1 {
             let f = activeButton.convert(activeButton.bounds, to: headerBar)
-            let rect = CGRect(x: f.minX - 2, y: f.midY - 11, width: f.width + 4, height: 22)
+            let rect = CGRect(x: f.midX - 13, y: f.midY - 13, width: 26, height: 26)
             headerActivePillLayer.isHidden = false
             headerActivePillLayer.frame = rect
             headerActivePillLayer.ff_applyContinuousCorner(rect.height / 2)
@@ -2456,6 +2714,12 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        headerLight.frame = headerBar.bounds
+        headerLight.isHidden = !FFCardOptics.allowsLight(traits)
+        let light = FFAccent.current
+        headerLight.colors = [FFDesignTokens.Light.cardHeader.alpha(isDark), 0].map {
+            ffResolvedCGColor(light.withAlphaComponent($0), in: effectiveAppearance)
+        }
         defer { CATransaction.commit() }
 
         // R01：无障碍「降低透明度」时磨砂背板必须退场 —— 玻璃/磨砂在半透明语义下是空的，
@@ -2464,7 +2728,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         let paths = refreshOpticsPathsIfNeeded()
         let shadowPath = paths.shadow
-        contactShadowLayer.frame = bounds
+        let thickness: CGFloat = headerMode == .folder ? 4 : 0
+        paperEdge.isHidden = thickness == 0
+        paperEdge.frame = bounds.insetBy(dx: 0.5, dy: 0.5).offsetBy(dx: 0, dy: -thickness)
+        paperEdge.backgroundColor = ffResolvedCGColor(NSColor(white: traits.isDark ? 0.08 : 0.72, alpha: 1), in: effectiveAppearance)
+        contactShadowLayer.frame = bounds.offsetBy(dx: 0, dy: -thickness)
         contactShadowLayer.shadowPath = shadowPath
         focusAuraLayer.frame = bounds
         focusAuraLayer.shadowPath = shadowPath
@@ -2486,7 +2754,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
 
         // z 序铁律：sheen < 业务内容 < cardstockBottomEdge < rim。
         // clipContainer.isFlipped == false，y=0 才是视觉底缘。
-        let edgeHeight: CGFloat = traits.isDark ? 4.5 : 4
+        let edgeHeight: CGFloat = headerMode == .folder ? 1.5 : 3
         cardstockBottomEdgeLayer.frame = CGRect(
             x: 0,
             y: 0,
@@ -2547,6 +2815,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
     /// 这样多窗口并排时才看得出哪一扇是当前在操作的。
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { editorPopover?.dismiss() }
         if hoverTrackingArea == nil {
             let area = NSTrackingArea(rect: .zero,
                                       options: [.inVisibleRect, .activeInActiveApp,
@@ -2689,7 +2958,7 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
                                                 from: accent,
                                                 for: effectiveAppearance,
                                                 minContrast: 3.0))
-        layer.borderWidth = borderSpec.width
+        layer.borderWidth = headerMode == .folder && !traits.increaseContrast ? min(1, borderSpec.width) : borderSpec.width
         layer.borderColor = ffResolvedCGColor(borderSpec.color, in: effectiveAppearance)
 
         // 底色落在内层（外层 masksToBounds == false，画不上圆角底色）。
@@ -2724,7 +2993,11 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         contactShadowLayer.shadowRadius = contact.radius
         contactShadowLayer.shadowOffset = contact.offset
         contactShadowLayer.shadowPath = shadowPath
-        contactShadowLayer.frame = bounds
+        let thickness: CGFloat = headerMode == .folder ? 4 : 0
+        paperEdge.isHidden = thickness == 0
+        paperEdge.frame = bounds.insetBy(dx: 0.5, dy: 0.5).offsetBy(dx: 0, dy: -thickness)
+        paperEdge.backgroundColor = ffResolvedCGColor(NSColor(white: traits.isDark ? 0.08 : 0.72, alpha: 1), in: effectiveAppearance)
+        contactShadowLayer.frame = bounds.offsetBy(dx: 0, dy: -thickness)
 
         if let aura = FFCardOptics.aura(traits, accent: accent) {
             focusAuraLayer.shadowColor = ffResolvedCGColor(aura.color, in: effectiveAppearance)
@@ -2761,18 +3034,9 @@ final class FFWorkspaceCardView: NSView, FFRegionAware {
         }
         // Plan 10B · T4：同上 —— 卡头图标一律走可读前景版本。
         iconView.contentTintColor = isFocused ? FFAccent.readableForeground() : .secondaryLabelColor
-        titleLabel.textColor = isFocused ? .labelColor : .secondaryLabelColor
+        titleLabel.textColor = .labelColor
 
-        // H02 执行③（2026-12-01）：卡头恒为纯净纸面底色 —— 焦点区分只靠 1pt 强调描边、
-        // 图标着色与底部光晕，卡头本身不得再出现任何浅蓝矩形底。
-        //
-        // H07 残留②（2026-12-01，真机 lldb 二分坐实）：把卡头钉成 nil 还不够 ——
-        // 面板 container 的 `FFPaneGlow` 阴影 shadowPath 会把强调蓝**整块填满**
-        // 卡片内矩形（≈sRGB(41,99,194) @0.31），卡片纸面底只有 0.90–0.96 alpha，
-        // 于是卡头（卡片里唯一没有不透明子视图的区域）透出一条自上而下加深的淡蓝
-        // 渐变带。清掉全窗阴影后同一区域 b−r 从 18 归零，根因确凿。
-        // 修法与 `FFPaneContentHostView.surfaceBackground` 同范式：卡头铺**不透明**
-        // 卡片表面色，从结构上挡住下层光晕，而不是去关掉面板柔光（那是对画布的预期效果）。
+        // Opaque paper isolates the header gradient from the external shadow.
         headerBar.wantsLayer = true
         headerBar.layer?.backgroundColor = ffResolvedCGColor(
             FFCardOptics.headerColor(traits), in: effectiveAppearance)
@@ -3042,5 +3306,257 @@ private final class FFAncestorButton: NSButton {
         defer { highlight(false) }
         guard !draggingUpdated(sender).isEmpty else { return false }
         return onDrop?(sources(sender), path, NSEvent.modifierFlags.contains(.command)) ?? false
+    }
+}
+
+struct FFDirectoryToolOrder: Codable, Equatable {
+    static let key = "directory.tools.order.v1"
+    static let changed = Notification.Name("FFDirectoryToolOrderChanged")
+    static let defaults = ["view", "sort", "group", "display", "inspect"]
+    static let titles = ["view":"视图模式", "sort":"排序方式", "group":"分组依据", "display":"显示选项",
+                         "inspect":"显示简介", "terminal":"内置终端", "sync":"文件夹同步", "duplicates":"文件查重"]
+    static let plugins = ["terminal":FFBuiltinPlugins.terminalID, "sync":FFBuiltinPlugins.folderSyncID, "duplicates":FFBuiltinPlugins.dedupID]
+    var bar = defaults
+    var more = ["terminal", "sync", "duplicates"]
+    static func load(_ store: UserDefaults = .standard) -> Self {
+        guard let data = store.data(forKey: key), let result = try? JSONDecoder().decode(Self.self, from: data),
+              Set(result.bar + result.more).count == result.bar.count + result.more.count,
+              Set(defaults).isSubset(of: result.bar + result.more) else { return Self() }
+        return result
+    }
+    mutating func move(_ item: String, toBar: Bool, before target: String?) {
+        guard (bar + more).contains(item), target != item else { return }
+        bar.removeAll { $0 == item }
+        more.removeAll { $0 == item }
+        var list = toBar ? bar : more
+        list.insert(item, at: target.flatMap { list.firstIndex(of: $0) } ?? list.count)
+        if toBar { bar = list } else { more = list }
+    }
+    func save(_ store: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            store.set(data, forKey: Self.key)
+            if store === UserDefaults.standard { NotificationCenter.default.post(name: Self.changed, object: nil) }
+        }
+    }
+}
+
+@MainActor
+final class FFDirectoryEditSession: ObservableObject {
+    @Published var order: FFDirectoryToolOrder
+    @Published var width: CGFloat = 0
+    let titles: [String:String]
+    let images: [String:NSImage]
+    let segments: [NSImage]
+    let store: UserDefaults
+    let prefix = "ff-directory-tool:" + UUID().uuidString + ":"
+
+    init(order: FFDirectoryToolOrder, titles: [String:String], images: [String:NSImage], segments: [NSImage], store: UserDefaults = .standard) {
+        self.store = store
+        self.order = order
+        self.titles = titles
+        self.images = images
+        self.segments = segments
+    }
+
+    var visible: [String] {
+        var available = width - 70
+        return order.bar.filter { key in
+            let cost: CGFloat = key == "view" ? CGFloat(segments.count * 26 + 10) : 36
+            guard titles[key] != nil, available >= cost else { return false }
+            available -= cost
+            return true
+        }
+    }
+    var overflow: [String] { order.bar.filter { titles[$0] != nil && !visible.contains($0) } }
+    func move(_ key: String, bar: Bool, before: String? = nil) {
+        guard titles[key] != nil else { return }
+        var next = order
+        next.move(key, toBar: bar, before: before)
+        guard next != order else { return }
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) { order = next }
+        next.save(store)
+    }
+    func drop(_ tokens: [String], bar: Bool, before: String?) -> Bool {
+        guard let token = tokens.first, token.hasPrefix(prefix) else { return false }
+        let key = String(token.dropFirst(prefix.count))
+        guard titles[key] != nil, key != before else { return false }
+        move(key, bar: bar, before: before)
+        return true
+    }
+}
+
+private struct FFDirectoryEditingStrip: View {
+    @ObservedObject var session: FFDirectoryEditSession
+    @State private var target: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private func slot(_ key: String, index: Int) -> some View {
+        let title = session.titles[key] ?? key
+        return HStack(spacing: 6) {
+            if target == key { FFClusterDropPlaceholder() }
+            HStack(spacing: 0) {
+                if key == "view" {
+                    ForEach(session.segments.indices, id: \.self) { i in
+                        Image(nsImage: session.segments[i]).frame(width: 26, height: 26)
+                    }
+                } else if let image = session.images[key] {
+                    Image(nsImage: image).frame(width: 30, height: 26)
+                }
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, key == "view" ? 2 : 0)
+            .background(.primary.opacity(0.055), in: Capsule())
+            .contentShape(Rectangle())
+            .draggable(session.prefix + key)
+            .overlay(alignment: .topTrailing) {
+                FFTopBarStashBadgeButton(title: title) { session.move(key, bar: false) }
+                    .offset(x: 3, y: -5)
+            }
+            .modifier(FFIOSJiggleModifier(isActive: !reduceMotion, index: index, isWideCapsule: key == "view"))
+            .help(title)
+        }
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { values, _ in
+            target = nil
+            return session.drop(values, bar: true, before: key)
+        } isTargeted: { on in
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                if on { target = key } else if target == key { target = nil }
+            }
+        }
+    }
+    var body: some View {
+        GeometryReader { proxy in
+            HStack(spacing: 6) {
+                if proxy.size.width > 380 {
+                    Text("自定义工具栏").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .frame(minWidth: 0).clipped()
+                }
+                Spacer(minLength: 0)
+                ForEach(Array(session.visible.enumerated()), id: \.element) { i, key in slot(key, index: i) }
+                FFClusterDropPlaceholder()
+                    .opacity(target == "" ? 1 : 0.38)
+                    .frame(width: 30, height: 34)
+                    .contentShape(Rectangle())
+                    .dropDestination(for: String.self) { items, _ in
+                        target = nil
+                        return session.drop(items, bar: true, before: session.overflow.first)
+                    } isTargeted: { on in
+                        if on { target = "" } else if target == "" { target = nil }
+                    }
+                    .help("拖到卡头末尾")
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .onAppear { session.width = proxy.size.width }
+            .onChange(of: proxy.size.width) { _, width in session.width = width }
+        }
+    }
+}
+
+private struct FFDirectoryToolEditor: View {
+    @ObservedObject var session: FFDirectoryEditSession
+    let done: () -> Void
+    @State private var hovered: String?
+    @State private var target: String?
+    private func row(_ key: String, overflow: Bool) -> some View {
+        let title = session.titles[key] ?? key
+        return VStack(spacing: 0) {
+            if target == key {
+                Capsule().fill(Color(nsColor: FFAccent.current)).frame(height: 2).padding(.vertical, 5)
+            }
+            HStack(spacing: 8) {
+                if let icon = session.images[key] { Image(nsImage: icon).frame(width: 20) }
+                else { Image(systemName: "square.grid.2x2").font(.system(size: 13, weight: .medium)) }
+                Text(title).lineLimit(1)
+                Spacer()
+                Button {
+                    session.move(key, bar: !overflow, before: overflow ? nil : session.overflow.first)
+                } label: {
+                    Image(systemName: overflow ? "minus.circle" : "plus.circle").font(.system(size: 14, weight: .medium))
+                }.buttonStyle(.plain).help(overflow ? "收进更多" : "放到卡头")
+                FFClusterDragHandle(token: session.prefix + key, title: title, symbol: "line.3.horizontal", hovered: hovered == key)
+            }
+            .padding(.horizontal, 6).frame(height: 34)
+            .background(.primary.opacity(hovered == key ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .onHover { on in hovered = on ? key : nil }
+        }
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { values, _ in
+            target = nil
+            return session.drop(values, bar: overflow, before: key)
+        } isTargeted: { on in
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                if on { target = key } else if target == key { target = nil }
+            }
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack { Text("自定义目录工具栏").font(.headline); Spacer(); Button("完成", action: done).buttonStyle(.link) }
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if !session.overflow.isEmpty {
+                        Text("卡头空间不足").font(.caption).foregroundStyle(.secondary)
+                        ForEach(session.overflow, id: \.self) { row($0, overflow: true) }
+                    }
+                    Text("更多").font(.caption).foregroundStyle(.secondary)
+                    ForEach(session.order.more.filter { session.titles[$0] != nil }, id: \.self) { row($0, overflow: false) }
+                    Text("拖到这里收进更多").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(Color(nsColor: FFAccent.current).opacity(target == "" ? 0.14 : 0.04), in: Capsule())
+                        .contentShape(Rectangle())
+                        .dropDestination(for: String.self) { values, _ in
+                            target = nil
+                            return session.drop(values, bar: false, before: nil)
+                        } isTargeted: { on in
+                            if on { target = "" } else if target == "" { target = nil }
+                        }
+                }
+            }
+            Divider()
+            Button("恢复默认") {
+                var next = FFDirectoryToolOrder()
+                next.more += session.order.more.filter { FFDirectoryToolOrder.titles[$0] == nil }
+                next.more += session.order.bar.filter { FFDirectoryToolOrder.titles[$0] == nil }
+                session.order = next
+                next.save(session.store)
+            }.buttonStyle(.plain)
+        }.padding(8)
+    }
+}
+
+
+/// Keep native segment tracking, keyboard navigation and accessibility.
+private final class FFCardViewSelector: NSSegmentedControl {
+    override func draw(_ dirtyRect: NSRect) {
+        guard segmentCount > 0 else { return }
+        let track = bounds.insetBy(dx: 1, dy: 1)
+        let isDark = FFCardSurface.isDark(effectiveAppearance)
+        let trackPath = FFContinuousCornerPath.roundedRectPath(in: track, cornerRadius: track.height / 2)
+        (isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.095)).setFill()
+        trackPath.fill()
+        (isDark ? NSColor.white.withAlphaComponent(0.20) : NSColor.black.withAlphaComponent(0.14)).setStroke()
+        trackPath.lineWidth = 0.5
+        trackPath.stroke()
+        let width = track.width / CGFloat(segmentCount)
+        for index in 0..<segmentCount {
+            let slot = NSRect(x: track.minX + CGFloat(index)*width, y: track.minY, width: width, height: track.height)
+            let selected = index == selectedSegment
+            if selected {
+                FFAccent.current.setFill()
+                FFContinuousCornerPath.roundedRectPath(in: slot, cornerRadius: slot.height/2).fill()
+            }
+            guard let icon = image(forSegment: index) else { continue }
+            let color = selected ? FFAccent.onAccentForeground() : FFCardHeaderMetrics.Cluster.ink
+            let tinted = NSImage(size: icon.size, flipped: false) { rect in
+                icon.draw(in: rect)
+                color.setFill()
+                rect.fill(using: .sourceIn)
+                return true
+            }
+            let size = tinted.size
+            tinted.draw(in: NSRect(x: slot.midX-size.width/2, y: slot.midY-size.height/2, width: size.width, height: size.height),
+                        from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.45, respectFlipped: true, hints: nil)
+        }
     }
 }

@@ -277,7 +277,7 @@ struct FFWindowDockView: View {
         return FFBottomDockInspectorView(
             model: model,
             content: model.inspectorContent,
-            thumbnail: model.inspectorThumbnail,
+            thumbnail: model.previewPin?.image ?? model.inspectorThumbnail,
             thumbEdge: Binding(
                 get: { model.inspectorThumbEdge },
                 set: { callbacks.thumbEdgeChange($0) }
@@ -289,7 +289,7 @@ struct FFWindowDockView: View {
             onCollapse: { callbacks.collapse() },
             onToggleTag: { callbacks.toggleTag($0) },
             onCommitComment: { callbacks.commitComment($0) },
-            onQuickLook: { callbacks.openPreviewCard([], 0) },
+            onQuickLook: { callbacks.openPreviewCard(model.previewPin.map { [$0.path] } ?? [], 0) },
             onLocateResult: { callbacks.locateResult() },
             onRename: { callbacks.rename($0) },
             onAction: { callbacks.action($0) },

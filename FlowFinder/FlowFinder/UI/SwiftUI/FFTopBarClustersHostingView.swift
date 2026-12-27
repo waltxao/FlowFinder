@@ -315,12 +315,12 @@ struct FFTopBarColumnSwitcherCapsule: View {
                             if count == 4 {
                                 HStack(spacing: 1) {
                                     ForEach(0..<4, id: \.self) { _ in
-                                        RoundedRectangle(cornerRadius: 0.8).stroke(lineWidth: 0.9)
+                                        RoundedRectangle(cornerRadius: 0.8, style: .continuous).stroke(lineWidth: 0.9)
                                             .frame(width: 3, height: 10)
                                     }
                                 }
                             } else {
-                                Image(systemName: symbol)
+                                Image(systemName: symbol).fontWeight(.semibold)
                             }
                         }
                             .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
@@ -425,10 +425,10 @@ struct FFMoreColumnSwitcherRow: View {
                         if count == 4 {
                             HStack(spacing: 1) {
                                 ForEach(0..<4, id: \.self) { _ in
-                                    RoundedRectangle(cornerRadius: 0.8).stroke(lineWidth: 0.9).frame(width: 3, height: 10)
+                                    RoundedRectangle(cornerRadius: 0.8, style: .continuous).stroke(lineWidth: 0.9).frame(width: 3, height: 10)
                                 }
                             }
-                        } else { Image(systemName: symbol) }
+                        } else { Image(systemName: symbol).fontWeight(.semibold) }
                     }
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 22, height: 22)

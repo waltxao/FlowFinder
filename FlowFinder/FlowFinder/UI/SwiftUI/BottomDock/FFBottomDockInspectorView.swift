@@ -633,8 +633,7 @@ struct FFBottomDockInspectorView: View {
                 .frame(width: 32, height: 32)
                 // M01B：渐变实底只在「降低透明度」时铺（玻璃空掉的兜底）；正常态由
                 // .glassEffect(.regular.tint(...)) 自己合成紫调，手绘层一律不进正常态。
-                .modifier(FFInspectorAIOrbFallback(enabled: model.localAIEnabled,
-                                                   isDark: isDark,
+                .modifier(FFAIOrbFallbackSurface(isDark: isDark, enabled: model.localAIEnabled,
                                                    reduceTransparency: reduceTransparency))
                 .contentShape(Circle())
         }
@@ -696,7 +695,19 @@ struct FFBottomDockInspectorView: View {
             }
             .buttonStyle(.plain)
             // L04：单击缩略图 = **用 FlowFinder 自己的预览卡片**打开（不再调系统 QuickLook）。
-            .help("单击用预览卡片打开（可在旁边再开一张对比）")
+            .help(model.previewPin.map { "已固定 " + ($0.path as NSString).lastPathComponent + "，单击在新卡片打开" } ?? "在新卡片打开预览")
+            .overlay(alignment: .topTrailing) {
+                if model.previewPin != nil || model.payload.hasSelection {
+                    Button(action: { model.togglePreviewPin() }) {
+                        Image(systemName: model.previewPin == nil ? "pin" : "pin.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 24, height: 24)
+                            .background(.regularMaterial, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(model.previewPin == nil ? "固定预览，操作仍跟随焦点" : "解除固定预览")
+                }
+            }
 
             // L04（Plan 09 · M2）：右下角换成 iPadOS 风格贴边圆弧缩放手柄。
             //
@@ -740,17 +751,6 @@ struct FFBottomDockInspectorView: View {
                         dragStartEdge = nil
                     }
             )
-            .overlay(alignment: .topLeading) {
-                if isDraggingThumb {
-                    Text("\(Int(clampedEdge))pt")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.black.opacity(0.45)))
-                        .offset(x: -30, y: -20)
-                }
-            }
         }
     }
 
@@ -972,34 +972,6 @@ struct FFInspectorOrbSurface: ViewModifier {
             content
                 .background(Circle().fill(Color.primary.opacity(0.06)))
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-        }
-    }
-}
-
-/// 态 4 ✦ AI 圆钮的降透明回退底（正常态为空）。
-struct FFInspectorAIOrbFallback: ViewModifier {
-    let enabled: Bool
-    let isDark: Bool
-    let reduceTransparency: Bool
-
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .background(
-                    Circle().fill(RadialGradient(
-                        colors: enabled
-                            ? [FFBottomDockInspectorView.aiPurple.opacity(0.28),
-                               FFBottomDockInspectorView.aiBlue.opacity(0.12),
-                               FFBottomDockInspectorView.orbFill(isDark: isDark)]
-                            : [FFBottomDockInspectorView.orbFill(isDark: isDark),
-                               FFBottomDockInspectorView.orbFill(isDark: isDark)],
-                        center: .init(x: 0.28, y: 0.22),
-                        startRadius: 1,
-                        endRadius: 24))
-                )
-                .overlay(Circle().strokeBorder(FFBottomDockInspectorView.aiOrbBorder, lineWidth: 0.5))
-        } else {
-            content
         }
     }
 }

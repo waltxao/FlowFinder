@@ -3,6 +3,66 @@ import SwiftUI
 import XCTest
 @testable import FlowFinder
 
+final class FFSidebarTransferTests: XCTestCase {
+    @MainActor
+    func testSkipAndKeepBothAndNeverTreatTrashAsOrdinaryFolder() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dest = root.appendingPathComponent("dest")
+        defer { try? fm.removeItem(at: root) }
+        for name in ["a", "b", "dest"] {
+            let folder = root.appendingPathComponent(name)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(name.utf8).write(to: folder.appendingPathComponent("same.txt"))
+        }
+        let paths = ["a", "b"].map { root.appendingPathComponent($0 + "/same.txt").path }
+        let presenter = FFGlassDialogPresenter.shared
+        let old = presenter.testInterceptor
+        defer { presenter.testInterceptor = old }
+        presenter.testInterceptor = { dialog, _ in
+            XCTAssertEqual(dialog.buttons.count, 2)
+            return 0
+        }
+        XCTAssertTrue(ConflictResolver.resolveConflicts(srcPaths: paths, destDir: dest.path,
+                                                        window: nil, allowReplace: false).isEmpty)
+        presenter.testInterceptor = { _, _ in 1 }
+        let plan = ConflictResolver.resolveConflicts(srcPaths: paths, destDir: dest.path,
+                                                     window: nil, allowReplace: false)
+        let result = FFSidebarTransfer.execute(plan, into: dest.path, moving: [paths[0]])
+        XCTAssertTrue(result.errors.isEmpty)
+        XCTAssertEqual(result.moves.map { $0.src }, [paths[0]])
+        XCTAssertEqual(result.copies.map { $0.src }, [paths[1]])
+        XCTAssertFalse(fm.fileExists(atPath: paths[0]))
+        XCTAssertTrue(fm.fileExists(atPath: paths[1]))
+        let data = try fm.contentsOfDirectory(at: dest, includingPropertiesForKeys: nil).map { try Data(contentsOf: $0) }
+        XCTAssertEqual(Set(data), Set(["a", "b", "dest"].map { Data($0.utf8) }))
+        XCTAssertFalse(FFSidebarTransfer.accepts(FFAliasHelper.trashPath))
+        XCTAssertFalse(FFSidebarTransfer.accepts("/tmp/find.savedSearch"))
+    }
+
+    func testLateCollisionCannotReplaceTargetOnMoveOrCopy() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dest = root.appendingPathComponent("destination")
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let src = root.appendingPathComponent("note.txt")
+        let dst = dest.appendingPathComponent("note.txt")
+        try Data("source".utf8).write(to: src)
+        let plan = ConflictResolver.resolveConflicts(srcPaths: [src.path], destDir: dest.path,
+                                                     window: nil, allowReplace: false)
+        try Data("new".utf8).write(to: dst)
+        for moving in [true, false] {
+            let result = FFSidebarTransfer.execute(plan, into: dest.path, moving: moving ? [src.path] : [])
+            XCTAssertEqual(result.errors.count, 1)
+            XCTAssertTrue(result.moves.isEmpty && result.copies.isEmpty)
+            XCTAssertEqual(try Data(contentsOf: src), Data("source".utf8))
+            XCTAssertEqual(try Data(contentsOf: dst), Data("new".utf8))
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: dest.path), ["note.txt"])
+        }
+    }
+}
+
 /// T09 · 侧栏 SwiftUI 薄壳的守护测试。
 ///
 /// 与纯值测试的区别：这里实例化真实 `NSView` / `NSHostingView` 并布局，
@@ -414,5 +474,199 @@ final class FFSidebarSwiftUITests: XCTestCase {
                        "失效收藏行必须拒收（返回空操作）")
         XCTAssertNil(model.dropTargetRowID,
                      "失效收藏行不得亮落点高亮（否则用户以为能放进去）")
+    }
+}
+
+extension FFSidebarSwiftUITests {
+    func testInlineBasketKeepsBottomAndNavigationSeparate() {
+        let model = FFSidebarViewModel()
+        let names = (1...12).map { "海岸-\($0).jpg" }
+        model.apply(favorites: [FFSidebarFavoriteRow(id: "f", name: "文稿", path: "/tmp/docs")],
+                    places: [], tags: [], smartFolders: [], dropStackCount: 12,
+                    dropStackNames: names, showsToolPage: false)
+        let host = FFSidebarHostingView(model: model)
+        host.frame = NSRect(x: 0, y: 0, width: 220, height: 480)
+        host.layoutSubtreeIfNeeded()
+        host.refresh()
+        let closed = host.layoutForTesting.dropStackFrame
+        XCTAssertTrue(host.hitTest(CGPoint(x: closed.midX, y: closed.midY)) === host)
+        model.basketExpanded = true
+        host.refresh()
+        let open = host.layoutForTesting.dropStackFrame
+        XCTAssertEqual(open.height, 240)
+        XCTAssertEqual(open.minY, closed.minY)
+        XCTAssertGreaterThanOrEqual(host.layoutForTesting.contentViewport.minY, open.maxY)
+        let center = CGPoint(x: open.midX, y: open.midY)
+        XCTAssertEqual(host.row(at: center)?.kind, .dropStack)
+        XCTAssertFalse(host.hitTest(center) === host)
+        model.basketHeight = 1000
+        host.refresh()
+        XCTAssertGreaterThan(host.layoutForTesting.dropStackFrame.height, open.height)
+        XCTAssertLessThan(host.layoutForTesting.dropStackFrame.height, 360)
+        model.basketHeight = nil
+        model.apply(favorites: [], places: [], tags: [], smartFolders: [], dropStackCount: 1,
+                    dropStackNames: ["一项"], showsToolPage: false)
+        host.refresh()
+        XCTAssertEqual(host.layoutForTesting.dropStackFrame.height, 174)
+        model.apply(favorites: [], places: [], tags: [], smartFolders: [], dropStackCount: 0,
+                    dropStackNames: [], showsToolPage: false)
+        host.refresh()
+        XCTAssertFalse(model.basketExpanded)
+        XCTAssertEqual(host.layoutForTesting.dropStackFrame.height, FFSidebarMetrics.dropStackCompactHeight)
+    }
+
+    func testInlineBasketSameNameMovesOnlyRequestedPath() {
+        let a = FFDropStackItem(path: "/tmp/first/report.txt")
+        let b = FFDropStackItem(path: "/tmp/second/report.txt")
+        let store = FFDropStackStore(items: [a,b])
+        let result = store.flushSingle(path: b.path, into: "/tmp/out", mover: { _, _ in nil },
+                                      fileExists: { _ in false }, sourceMatches: { _ in true })
+        XCTAssertEqual(result.pairs.map { $0.src }, [b.path])
+        XCTAssertEqual(store.items.map { $0.path }, [a.path])
+    }
+}
+
+extension FFSidebarSwiftUITests {
+    @MainActor func testInlineBasketPreviewWithoutPopover() throws {
+        let model = FFSidebarViewModel()
+        let host = FFSidebarHostingView(model: model)
+        let window = NSWindow(contentRect: NSRect(x: 60, y: 80, width: 180, height: 420),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        let preview = FFDropStackHoverPreviewController()
+        defer { preview.dismissImmediately(); window.close() }
+        XCTAssertTrue(model.basketAnchor === host)
+        let path = FileManager.default.temporaryDirectory.path
+        preview.scheduleShow(path: path, anchor: model.basketAnchor)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNil(preview.panel)
+        window.orderBack(nil)
+        preview.scheduleShow(path: path, anchor: model.basketAnchor)
+        XCTAssertNil(preview.panel)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        let panel = try XCTUnwrap(preview.panel)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        preview.cancelOrDismiss()
+        XCTAssertFalse(panel.isVisible)
+        preview.scheduleShow(path: path, anchor: host)
+        preview.cancelOrDismiss()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNil(preview.panel)
+    }
+
+    @MainActor func testBasketFolderArtwork() throws {
+        guard #available(macOS 26, *) else { throw XCTSkip() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["旅行手册", "项目资料", "归档"]
+        let files = names.map { root.appendingPathComponent($0) }
+        for url in files {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data([65]).write(to: url.appendingPathComponent("demo.txt"))
+        }
+        try FFFolderCustomization.apply(.color("橙色", .orange), to: files[0])
+        try FFFolderCustomization.apply(.emoji("😊"), to: files[0])
+        for width in [262] {
+            let model = FFSidebarViewModel()
+            model.apply(favorites: [FFSidebarFavoriteRow(id: "demo", name: "文稿", path: "/tmp/docs")],
+                        places: [], tags: [], smartFolders: [], dropStackCount: names.count,
+                        dropStackNames: names, dropStackPaths: files.map(\.path), showsToolPage: false)
+            let host = FFSidebarHostingView(model: model)
+            let frame = NSRect(x: 0, y: 0, width: width, height: 520)
+            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            host.frame = frame
+            host.refresh()
+            host.layoutSubtreeIfNeeded()
+            window.setFrameOrigin(NSPoint(x: -16000, y: -16000))
+            window.orderBack(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            do {
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let capture = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
+                capture.name = "BasketFolders"
+                capture.lifetime = .keepAlways
+                add(capture)
+            }
+        }
+    }
+
+    @MainActor func testInlineBasketRendersAtNarrowAndRegularWidths() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["海岸日记.png", "项目计划.txt", "晚霞记录.txt", "设计说明.txt"]
+        let files = names.map { root.appendingPathComponent($0) }
+        for url in files { try Data("sample".utf8).write(to: url) }
+        let cover = NSImage(size: NSSize(width: 180, height: 120))
+        cover.lockFocus()
+        NSColor.systemTeal.setFill()
+        NSRect(x: 0, y: 0, width: 180, height: 120).fill()
+        NSColor.systemOrange.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 118, y: 72, width: 34, height: 34)).fill()
+        cover.unlockFocus()
+        let png = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(cover.tiffRepresentation)))
+        try XCTUnwrap(png.representation(using: .png, properties: [:])).write(to: files[0])
+        for width in [180, 262] {
+            let model = FFSidebarViewModel()
+            model.apply(favorites: [FFSidebarFavoriteRow(id: "demo", name: "文稿", path: "/tmp/docs")],
+                        places: [], tags: [], smartFolders: [], dropStackCount: names.count,
+                        dropStackNames: names, dropStackPaths: files.map(\.path), showsToolPage: false)
+            let host = FFSidebarHostingView(model: model)
+            let frame = NSRect(x: 0, y: 0, width: width, height: 520)
+            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            host.frame = frame
+            host.refresh()
+            host.layoutSubtreeIfNeeded()
+            window.setFrameOrigin(NSPoint(x: -16000, y: -16000))
+            window.orderBack(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            if width == 262 {
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let capture = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
+                capture.name = "BasketClosed"
+                capture.lifetime = .keepAlways
+                add(capture)
+            }
+            for expanded in [true, false, true] {
+                model.basketExpanded = expanded
+                host.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            }
+            host.layoutSubtreeIfNeeded()
+            let rect = host.layoutForTesting.dropStackFrame
+            XCTAssertEqual(rect.height, 258)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let image = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            let attachment = XCTAttachment(data: image, uniformTypeIdentifier: "public.png")
+            attachment.name = "InlineBasket-\(width)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            // Check the filename band, excluding icons, zebra stripes and trailing labels.
+            let pixels = try XCTUnwrap(NSBitmapImageRep(data: image))
+            let scale = CGFloat(pixels.pixelsWide) / CGFloat(width)
+            for row in names.indices {
+                let center = 314 + row * 33
+                var levels: [CGFloat] = []
+                for y in (center - 6)...(center + 6) {
+                    for x in 56...112 {
+                        if let color = pixels.colorAt(x: Int(CGFloat(x) * scale), y: Int(CGFloat(y) * scale))?.usingColorSpace(.deviceRGB) {
+                            levels.append(color.brightnessComponent)
+                        }
+                    }
+                }
+                XCTAssertGreaterThan((levels.max() ?? 0) - (levels.min() ?? 0), 0.2, "Blank filename at width \(width), row \(row)")
+            }
+        }
     }
 }

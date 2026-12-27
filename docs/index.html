@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FlowFinder（流方达）· 原生 macOS 卡片式文件工作台</title>
-  <meta name="description" content="FlowFinder（流方达）是一款原生 macOS 文件管理器，采用 Swift / AppKit 与 Rust Core 构建。当前为 V0.8.1-Alpha5 技术预览，GPL-3.0 开源，插件系统 SDK v1 已公开。" />
+  <meta name="description" content="FlowFinder（流方达）是一款原生 macOS 文件管理器，采用 Swift / AppKit 与 Rust Core 构建。当前为 V0.8.1-Alpha6 技术预览，GPL-3.0 开源，插件系统 SDK v1 已公开。" />
   <link rel="icon" type="image/png" href="images/app-icon.png" />
   <style>
     :root {
@@ -894,7 +894,7 @@
           <span id="theme-icon">◐</span>
           <span id="theme-label">深浅色</span>
         </button>
-        <a class="nav-cta" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha5" target="_blank" rel="noreferrer">V0.8.1-Alpha5</a>
+        <a class="nav-cta" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha6" target="_blank" rel="noreferrer">V0.8.1-Alpha6</a>
       </div>
     </header>
   </div>
@@ -902,10 +902,10 @@
   <main class="container">
     <div class="alpha-banner" role="alert">
       <div class="alpha-left">
-        <span class="alpha-pill">V0.8.1-Alpha5 技术预览</span>
+        <span class="alpha-pill">V0.8.1-Alpha6 技术预览</span>
         <div>
           <strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件操作。</strong>
-          测试前请做好备份；本版本新增菜单栏快捷浮窗，整理了暂存篮和单行目录卡头。
+          测试前请做好备份；本版本新增列表原位展开、单栏分栏视图与统一磨砂文件夹外观，并合入 10 项社区安全修复。
         </div>
       </div>
       <a class="alpha-link" href="#download">下载与校验 →</a>
@@ -921,8 +921,8 @@
         菜单栏常驻快捷浮窗随时存取文件，关掉主窗口也能待命；按 ⌘ ⇧ E 打开总览，整组切换常用目录和工具。
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha5" target="_blank" rel="noreferrer">
-          下载 V0.8.1-Alpha5 预览版
+        <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha6" target="_blank" rel="noreferrer">
+          下载 V0.8.1-Alpha6 预览版
         </a>
         <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">
           插件适配指南 (SDK v1) →
@@ -969,28 +969,28 @@
       </div>
     </section>
 
-    <section id="alpha5">
+    <section id="alpha6">
       <div class="section-head">
-        <div class="section-kicker">Alpha5 · 26122607</div>
-        <h2>菜单栏快捷浮窗、暂存篮与单行卡头</h2>
-        <p>关掉主窗口也能在菜单栏存取文件，拖拽和目录视图也做了整理。</p>
+        <div class="section-kicker">Alpha6 · 26122721</div>
+        <h2>目录深层体验、统一磨砂文件夹与社区安全修复</h2>
+        <p>列表支持原位展开与单栏分栏视图，合入 10 项社区安全修复，并完成一轮深浅色视觉打磨。</p>
       </div>
       <div class="bento-grid">
         <article class="bento-card">
-          <h3>菜单栏快捷浮窗</h3>
-          <p>顶部菜单栏常驻入口，打开不抢当前应用焦点。支持点击固定、悬停展开和拖文件自动弹出，内置暂存篮与快捷目录两个标签。</p>
+          <h3>列表展开与单栏分栏视图</h3>
+          <p>列表支持原位多级展开、三档行距、列冻结与窄卡防裁切；单栏新增分栏视图与末栏文件预览，简介窗重构为可折叠分区并支持权限编辑。</p>
         </article>
         <article class="bento-card">
-          <h3>口袋暂存篮</h3>
-          <p>侧边栏暂存篮改为口袋样式和玻璃浮层，支持悬停预览、打包 ZIP 和分组移动。移动或删除后自动移出（⌘Z 可撤销），复制或拖进外部应用时保留。</p>
+          <h3>统一磨砂夹层文件夹</h3>
+          <p>列表、网格、分栏、预览、简介与暂存篮共用 FF 磨砂夹层图标，支持访达颜色、符号与 Emoji 写回；侧栏暂存篮改为原位向上展开。</p>
         </article>
         <article class="bento-card">
-          <h3>单行卡头与路径预览</h3>
-          <p>目录卡头收成单行，按住 ⌥ 或开始拖拽时展开上级路径，可直接点击或拖入文件。同时加入三层视图偏好、七项分组和按文件逐项判断的混卷拖拽。</p>
+          <h3>安全加固与深色打磨</h3>
+          <p>合入侧栏防覆盖、退出草稿守护、暂存篮原件校验与任务并发修复；查重跳过 .app 包内资源，优化深色顶栏、强调色环与空格 Esc 退出。</p>
         </article>
       </div>
       <div class="section-head" style="margin-top:24px">
-        <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha5" target="_blank" rel="noreferrer">查看 V0.8.1-Alpha5 完整更新日志 →</a>
+        <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha6" target="_blank" rel="noreferrer">查看 V0.8.1-Alpha6 完整更新日志 →</a>
       </div>
     </section>
 
@@ -1188,8 +1188,8 @@
     <section id="download">
       <div class="download-shell">
         <div>
-          <div class="section-kicker" style="margin-bottom:6px">Pre-release · V0.8.1-Alpha5</div>
-          <h3>下载 V0.8.1-Alpha5 技术预览</h3>
+          <div class="section-kicker" style="margin-bottom:6px">Pre-release · V0.8.1-Alpha6</div>
+          <h3>下载 V0.8.1-Alpha6 技术预览</h3>
           <p>
             适用于 macOS 26.0 及以上版本，提供 Apple Silicon 原生 <code>.dmg</code> 镜像、<code>.zip</code> 压缩包与 <code>.sha256</code> 校验文件。
           </p>
@@ -1197,12 +1197,12 @@
             <strong>⚠ 重要提示：</strong>当前为早期技术预览版，<strong>使用过程中可能存在大量 bug，请勿用于唯一重要的生产文件</strong>。本版本尚未进行苹果官方 Developer ID 公证，请先校验安装包。如遇系统警告，请阅读 <a href="https://support.apple.com/zh-cn/102445">Apple 安全打开说明</a>。
           </div>
           <div class="artifact-pills">
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha5.dmg</span>
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha5.zip</span>
-            <span class="artifact-pill">FlowFinder-0.8.1-Alpha5.sha256</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha6.dmg</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha6.zip</span>
+            <span class="artifact-pill">FlowFinder-0.8.1-Alpha6.sha256</span>
           </div>
           <div class="hero-actions" style="justify-content:flex-start;margin-top:0">
-            <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha5" target="_blank" rel="noreferrer">
+            <a class="btn btn-primary" href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha6" target="_blank" rel="noreferrer">
               前往 GitHub Releases 下载
             </a>
             <a class="btn btn-secondary" href="https://github.com/waltxao/FlowFinder/issues" target="_blank" rel="noreferrer">
@@ -1220,8 +1220,8 @@
           <div class="code-body">
             <pre id="checksum-cmd"><span class="tok-c"># 在下载目录执行，核对结果与 .sha256 文件</span>
 for ext in dmg zip; do
-  if [ -f "FlowFinder-0.8.1-Alpha5.$ext" ]; then
-    grep -F ".$ext" FlowFinder-0.8.1-Alpha5.sha256 | shasum -a 256 -c -
+  if [ -f "FlowFinder-0.8.1-Alpha6.$ext" ]; then
+    grep -F ".$ext" FlowFinder-0.8.1-Alpha6.sha256 | shasum -a 256 -c -
   fi
 done</pre>
           </div>
@@ -1232,10 +1232,10 @@ done</pre>
 
   <footer>
     <div class="container footer-inner">
-      <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha5 技术预览（可能存在大量 bug）</div>
+      <div>© 2026 FlowFinder Contributors · 开源协议 <strong>GPL-3.0</strong> · 当前为 V0.8.1-Alpha6 技术预览（可能存在大量 bug）</div>
       <div class="footer-links">
         <a href="https://github.com/waltxao/FlowFinder/blob/main/docs/PLUGIN-GUIDE.md">插件适配指南</a>
-        <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha5" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/waltxao/FlowFinder/releases/tag/V0.8.1-Alpha6" target="_blank" rel="noreferrer">Releases</a>
         <a href="https://github.com/waltxao/FlowFinder/blob/main/LICENSE" target="_blank" rel="noreferrer">GPL-3.0</a>
         <a href="https://github.com/waltxao/FlowFinder" target="_blank" rel="noreferrer">GitHub</a>
       </div>
@@ -1385,17 +1385,27 @@ done</pre>
 
       // Copy buttons
       document.querySelectorAll('.copy-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
+        var label = btn.textContent;
+        var resetTimer;
+        var request = 0;
+        btn.setAttribute('aria-live', 'polite');
+        btn.addEventListener('click', async function () {
           var el = document.getElementById(btn.getAttribute('data-copy'));
           if (!el) return;
-          var text = el.innerText;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () {
-              var prev = btn.textContent;
-              btn.textContent = '已复制 ✓';
-              setTimeout(function () { btn.textContent = prev; }, 1500);
-            });
+          var current = ++request;
+          clearTimeout(resetTimer);
+          btn.textContent = label;
+          try {
+            await navigator.clipboard.writeText(el.innerText);
+            if (current !== request) return;
+            btn.textContent = '已复制 ✓';
+          } catch (error) {
+            if (current !== request) return;
+            btn.textContent = '复制失败，请手动复制';
+            var selection = window.getSelection();
+            if (selection && document.activeElement === btn) selection.selectAllChildren(el);
           }
+          resetTimer = setTimeout(function () { btn.textContent = label; }, 1800);
         });
       });
 

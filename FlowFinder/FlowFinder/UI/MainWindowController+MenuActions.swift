@@ -1020,7 +1020,12 @@ extension MainWindowController: NSMenuItemValidation {
         // selectAll:（会拦截并按显示行选中，与分组展示/视图模型选中态不同步），
         // 故文本分流在该方法内部完成，文件列表行为与历史完全一致。
         if dispatchToTextEditing(action: #selector(NSText.selectAll(_:))) { return }
-        activePaneViewModel.selectAll()
+        let slot = cardDeck.focusedCardIDForQA.flatMap { cardActionSlot($0) } ?? activePaneSlot
+        if viewModel(slot: slot).state.viewMode == .grid, let grid = fileGridView(slot: slot) {
+            grid.selectDisplayedFiles()
+        } else {
+            fileListView(slot: slot)?.selectDisplayedFiles()
+        }
     }
 
     @objc func menuRename(_ sender: Any?) {
@@ -1652,7 +1657,7 @@ extension MainWindowController: NSMenuItemValidation {
     /// 1. 只把**成功**的配对写进撤销闭包——失败项绝不进，否则 ⌘Z 会去移一个没迁成功的路径；
     /// 2. 走与普通移动完全一致的 `undoMoveBack` / `redoMove` 链路，不引入第二套撤销语义；
     /// 3. 迁完刷新两栏 + 暂存篮（失败项留在篮里，由用户处置）。
-    func flushDropStack(_ stackView: FFDropStackView) {
+    func flushDropStack(_ stackView: FFDropStackView, singlePath: String? = nil) {
         guard !stackView.store.isEmpty else { return }
         let destination = activePaneViewModel.currentPath
         guard !destination.isEmpty else { return }
@@ -1667,7 +1672,12 @@ extension MainWindowController: NSMenuItemValidation {
 
         Self.undoRedoQueue.async { [weak self, weak stackView] in
             guard let stackView else { return }
-            let result = stackView.store.flush(into: destination, mover: mover)
+            let result: FFDropStackFlushResult
+            if let singlePath {
+                result = stackView.store.flushSingle(path: singlePath, into: destination, mover: mover)
+            } else {
+                result = stackView.store.flush(into: destination, mover: mover)
+            }
             DispatchQueue.main.async { [weak self, weak stackView] in
                 guard let self, let stackView else { return }
                 stackView.refresh()

@@ -91,9 +91,9 @@ final class FFLiftedCardOverlayPanel: NSPanel {
 
     private static func statusCopy(_ status: FFLinkedDropStatus) -> String {
         switch status {
-        case .mergeWindow: return "松手并入目标窗口"
-        case .tearOff: return "松手拆成独立窗口"
-        default: return "松手落入此槽位"
+        case .mergeWindow: return "松开并入这个窗口"
+        case .tearOff: return "松开移到新窗口"
+        default: return "松开放在这里"
         }
     }
 

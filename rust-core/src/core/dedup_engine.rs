@@ -153,6 +153,34 @@ fn build_file(path: &str, size: u64) -> DuplicateFile {
     }
 }
 
+/// macOS 包目录扩展名（.app / .framework / .bundle / .photoslibrary 等）。
+/// 查重时不应钻入已签名应用或包内部，避免误删 _CodeSignature / PkgInfo 等内部资源导致应用损坏。
+fn is_macos_bundle_dir(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        ".app",
+        ".framework",
+        ".kext",
+        ".bundle",
+        ".plugin",
+        ".xpc",
+        ".appex",
+        ".xcframework",
+        ".photoslibrary",
+        ".pkg",
+        ".mpkg",
+        ".xcodeproj",
+        ".xcworkspace",
+        ".rtfd",
+        ".pages",
+        ".numbers",
+        ".key",
+        ".scptd",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
+}
+
 /// Run a full deduplication scan across `paths` using the three-phase
 /// strategy.
 ///
@@ -182,8 +210,17 @@ pub fn run_scan(
     let mut files: Vec<(String, u64)> = Vec::new();
     'collect: for root in &paths {
         // jwalk：目录读取走 rayon 并行（查重最耗时的一步是海量 readdir + stat）。
-        // skip_hidden(false) 保持与旧 walkdir 一致——旧实现也没跳过隐藏文件。
-        let walker = WalkDir::new(root).skip_hidden(false);
+        // skip_hidden(false) 保持与旧 walkdir 一致——旧实现也没跳过隐藏文件；
+        // 但跳过 .app/.framework/.bundle 等 macOS 包内部，防止误报并误删签名资源。
+        let walker = WalkDir::new(root)
+            .skip_hidden(false)
+            .process_read_dir(|_depth, _path, _state, children| {
+                children.retain(|entry| match entry {
+                    Ok(child) => !(child.file_type.is_dir()
+                        && is_macos_bundle_dir(&child.file_name.to_string_lossy())),
+                    Err(_) => true,
+                });
+            });
         for entry in walker.into_iter().filter_map(|e| e.ok()) {
             if is_cancelled() {
                 break 'collect;
@@ -439,5 +476,43 @@ mod tests {
         assert_eq!(hash1, hash2);
         std::fs::remove_file(&path1).ok();
         std::fs::remove_file(&path2).ok();
+    }
+
+    #[test]
+    fn run_scan_skips_macos_bundle_internals() {
+        let unique = format!(
+            "ff_dedup_bundle_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        let sig_dir = root.join("Sample.app/Contents/_CodeSignature");
+        std::fs::create_dir_all(&sig_dir).unwrap();
+        // 包内重复文件：应被跳过
+        std::fs::write(sig_dir.join("CodeResources"), b"signed-bundle-payload").unwrap();
+        std::fs::write(sig_dir.join("CodeResourcesCopy"), b"signed-bundle-payload").unwrap();
+        // 包外普通重复文件：应被检出
+        std::fs::write(root.join("normal_a.txt"), b"normal-duplicate-payload").unwrap();
+        std::fs::write(root.join("normal_b.txt"), b"normal-duplicate-payload").unwrap();
+
+        let emitter = MockEmitter::new();
+        let cancel = AtomicBool::new(false);
+        let groups = run_scan(
+            vec![root.to_string_lossy().to_string()],
+            &emitter,
+            &cancel,
+        );
+
+        std::fs::remove_dir_all(&root).ok();
+
+        assert_eq!(groups.len(), 1, "only normal duplicates outside .app should be reported");
+        assert_eq!(groups[0].files.len(), 2);
+        assert!(
+            groups[0].files.iter().all(|f| !f.path.contains("Sample.app")),
+            "bundle internals must not appear in dedup results"
+        );
     }
 }

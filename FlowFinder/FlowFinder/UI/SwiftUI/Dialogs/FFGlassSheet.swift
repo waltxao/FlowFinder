@@ -109,8 +109,8 @@ struct FFAccentAmbientWashModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let topAlpha: Double = isDark ? 0.05 : 0.035
-        let midAlpha: Double = isDark ? 0.018 : 0.012
+        let topAlpha: Double = FFDesignTokens.Light.ambient.alpha(isDark)
+        let midAlpha: Double = topAlpha * 0.35
         let botAlpha: Double = 0.0
 
         content
@@ -144,7 +144,7 @@ struct FFAccentAmbientRimAndGlowModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let rimTopAlpha: Double = isDark ? 0.17 : 0.13
         let rimBotAlpha: Double = isDark ? 0.06 : 0.05
-        let glowAlpha: Double = isDark ? 0.075 : 0.045
+        let glowAlpha: Double = FFDesignTokens.Light.header.alpha(isDark)
 
         content
             .overlay(
@@ -200,7 +200,7 @@ struct FFUnifiedFloatingSurface: View {
                 : Color.white.opacity(0.72))
             RadialGradient(
                 stops: [
-                    .init(color: accent.opacity(isDark ? 0.09 : 0.065), location: 0.0),
+                    .init(color: accent.opacity(FFDesignTokens.Light.header.alpha(isDark)), location: 0.0),
                     .init(color: accent.opacity(isDark ? 0.032 : 0.024), location: 0.50),
                     .init(color: accent.opacity(isDark ? 0.01 : 0.008), location: 1.0),
                 ],

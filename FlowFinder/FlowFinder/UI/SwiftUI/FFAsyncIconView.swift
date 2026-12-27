@@ -28,6 +28,7 @@ struct FFAsyncIconView: View {
     var placeholderColor: Color = .secondary
 
     @State private var image: NSImage?
+    @State private var revision = 0
 
     var body: some View {
         Group {
@@ -53,7 +54,11 @@ struct FFAsyncIconView: View {
         .frame(width: size, height: size)
         // 首帧就取缓存（同步、只查内存表），避免已知图标也先闪一下占位。
         .onAppear { image = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: size) }
-        .task(id: path) {
+        .onReceive(NotificationCenter.default.publisher(for: ThumbnailManager.workspaceIconsChanged)) { note in
+            if let changed = note.userInfo?["path"] as? String, changed != path { return }
+            revision &+= 1
+        }
+        .task(id: "\(revision)-\(size)-\(path)") {
             if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: size) {
                 image = cached
                 return
@@ -66,7 +71,7 @@ struct FFAsyncIconView: View {
                 }
             }
             guard !Task.isCancelled else { return }
-            if let fetched { image = fetched }
+            image = fetched
         }
     }
 }
@@ -79,6 +84,7 @@ struct FFAsyncThumbnailView: View {
     var cornerRadius: CGFloat = 5
 
     var inStack = false
+    @State private var revision = 0
     @State private var loaded: (path: String, image: NSImage)?
 
     var body: some View {
@@ -101,8 +107,12 @@ struct FFAsyncThumbnailView: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: inStack ? .bottom : .center)
-        .task(id: path) {
-            let side = max(64, max(size.width, size.height))
+        .onReceive(NotificationCenter.default.publisher(for: ThumbnailManager.workspaceIconsChanged)) { note in
+            if let changed = note.userInfo?["path"] as? String, changed != path { return }
+            revision &+= 1
+        }
+        .task(id: "\(revision)-\(size)-\(path)") {
+            let side = max(size.width, size.height)
             let request = CGSize(width: side, height: side)
             let thumb: NSImage? = await withCheckedContinuation { cont in
                 ThumbnailManager.shared.generateStackThumbnail(path: path, size: request) {

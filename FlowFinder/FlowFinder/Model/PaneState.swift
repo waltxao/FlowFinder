@@ -69,12 +69,18 @@ struct PaneState: Equatable {
     var smartFolderStatusNote: String?
     var selectedFiles: [FileEntry] = []  // 有序数组，支持 Shift/Cmd 选择
     var isLoading: Bool = false
+    var directoryRevision: UInt64 = 0
     var error: String?
     var searchQuery: String = ""
     var searchScope: FFSearchScope = .current
     var sortField: SortField = .name
     var sortAscending: Bool = true
     var viewMode: ViewMode = .list
+    var directory = FFDirectoryViewConfig()
+    var rowDensity: FFDirectoryRowDensity {
+        get { directory.rowDensity }
+        set { directory.rowDensity = newValue }
+    }
     var groupBy: String = "none"
     /// 2026-10-21 Phase 5：多标签 AND 筛选（⌘ 点选累加）。
     var tagFilters: [Tag] = []
@@ -248,6 +254,7 @@ public class PaneViewModel: ObservableObject {
         state.path = path
         state.history = [path]
         state.historyIndex = 0
+        applySavedDirectoryPreferences(for: path)
         loadDirectory()
     }
 
@@ -619,16 +626,38 @@ public class PaneViewModel: ObservableObject {
         }
         state.sortAscending = config.sortAscending
         state.groupBy = config.groupBy
+        state.directory = config
+    }
+
+    func changeDirectory(_ patch: FFDirectoryViewPatch) {
+        guard !state.path.isEmpty, state.smartFolder == nil else { return }
+        state.directory = patch.applying(to: state.directory)
+        directoryPreferenceStore?.recordChange(for: state.path, patch: patch)
+        if patch.folderFirst != nil { applySort() }
+        else if patch.showHiddenFiles != nil { applyFilter() }
+    }
+
+    func setColumnsView() {
+        changeDirectory(FFDirectoryViewPatch(viewMode: .columns))
+        state.viewMode = .list
+    }
+
+    func setDirectoryRowDensity(_ value: FFDirectoryRowDensity) {
+        guard state.rowDensity != value else { return }
+        state.rowDensity = value
+        guard !state.path.isEmpty, state.smartFolder == nil else { return }
+        directoryPreferenceStore?.recordChange(for: state.path, patch: FFDirectoryViewPatch(rowDensity: value))
     }
 
     /// 06-T03：「应用为默认」只更新全局默认，绝不覆盖任何已定制的目录覆盖项。
     func applyCurrentViewAsGlobalDefault() {
         guard let store = directoryPreferenceStore else { return }
-        var config = FFDirectoryViewConfig()
-        config.viewMode = state.viewMode == .grid ? .grid : .list
+        var config = state.directory
+        if state.viewMode == .grid { config.viewMode = .grid }
         config.sortFieldKey = state.sortField.key
         config.sortAscending = state.sortAscending
         config.groupBy = state.groupBy
+        config.rowDensity = state.rowDensity
         store.applyAsGlobalDefault(config)
     }
 
@@ -979,6 +1008,7 @@ public class PaneViewModel: ObservableObject {
     }
 
     func setViewMode(_ mode: ViewMode) {
+        state.directory.viewMode = mode == .grid ? .grid : .list
         state.viewMode = mode
         if !state.path.isEmpty, state.smartFolder == nil {
             directoryPreferenceStore?.recordChange(
@@ -991,7 +1021,7 @@ public class PaneViewModel: ObservableObject {
     // MARK: - File Operations
 
     func deleteSelected() {
-        let toDelete = state.selectedFiles
+        let toDelete = FileEntry.selectionRoots(state.selectedFiles)
         guard !toDelete.isEmpty else { return }
 
         // 任务 T10: 代次自增标记本次删除操作，后台完成回调按代次校验避免快速连续操作互相覆盖。
@@ -1756,7 +1786,7 @@ public class PaneViewModel: ObservableObject {
         // Task 4: 取消上一轮仍在进行的枚举，避免快速连续导航时积压慢目录请求
         loadTask?.cancel()
         let generation = { self.loadGeneration += 1; return self.loadGeneration }()
-        state.isLoading = true
+        state.isLoading = state.files.isEmpty
         state.error = nil
 
         // 在派发到后台队列前捕获 state 的不可变快照，避免后台线程读取 `state`
@@ -1803,14 +1833,14 @@ public class PaneViewModel: ObservableObject {
                     guard let self, self.loadGeneration == generation, self.state.path == path else { return }
                     let field = self.state.sortField
                     let ascending = self.state.sortAscending
-                    let foldersFirst = FFAppSettings.folderFirstSort()
+                    let foldersFirst = self.state.directory.folderFirst
                     let sorted = await Task.detached(priority: .userInitiated) {
                         FFSortPolicy.sorted(entries, field: field, ascending: ascending, folderFirst: foldersFirst)
                     }.value
                     try Task.checkCancellation()
                     guard self.loadGeneration == generation && self.state.path == path else { return }
                     if field == self.state.sortField && ascending == self.state.sortAscending
-                        && foldersFirst == FFAppSettings.folderFirstSort() {
+                        && foldersFirst == self.state.directory.folderFirst {
                         sortedEntries = sorted
                         break
                     }
@@ -1884,6 +1914,7 @@ public class PaneViewModel: ObservableObject {
                         self.performRecursiveSearch(query: self.state.searchQuery)
                     }
                     self.state.isLoading = false
+                    self.state.directoryRevision &+= 1
                     // B3 Task 8：目录加载完成（代次校验通过、allFiles 已就绪）后广播，
                     // 规则自动运行据此触发；携带原始文件列表，规则不依赖已过滤的 state.files。
                     ffNotify(name: .paneDidFinishLoading, object: nil,
@@ -1914,7 +1945,7 @@ public class PaneViewModel: ObservableObject {
     /// 排序（在 MainActor 上调用，不触发 @Published 变更）。
     /// 排序字段与方向通过参数传入（快照），避免读取 `state` 造成数据竞争。
     private func sortEntries(_ entries: [FileEntry], field: SortField, ascending: Bool) -> [FileEntry] {
-        let folderFirst = FFAppSettings.folderFirstSort()
+        let folderFirst = state.directory.folderFirst
         // 走批量入口：比较键只算一次，5,000 项从 65ms 降到 25ms（见 FFSortPolicy.sorted 注释）。
         return FFSortPolicy.sorted(entries, field: field,
                                    ascending: ascending, folderFirst: folderFirst)
@@ -1935,15 +1966,12 @@ public class PaneViewModel: ObservableObject {
 
     /// 根据 UserDefaults 中的显示配置过滤文件列表。
     /// - showHiddenFiles == false → 过滤掉 isHidden 的文件
-    /// - showSystemFiles == false → 过滤掉 isSystemProtected 的文件
     private func applyDisplayFilter(_ entries: [FileEntry]) -> [FileEntry] {
-        let showHidden = Defaults[.showHiddenFiles]
-        let showSystem = Defaults[.showSystemFiles]
-        return entries.filter { entry in
-            if !showHidden && entry.isHidden { return false }
-            if !showSystem && entry.isSystemProtected { return false }
-            return true
-        }
+        state.directory.showHiddenFiles ? entries : entries.filter { !$0.isHidden && !$0.isSystemProtected }
+    }
+
+    func visibleTreeChildren(_ entries: [FileEntry]) -> [FileEntry] {
+        sortEntries(applyDisplayFilter(entries), field: state.sortField, ascending: state.sortAscending)
     }
 
     private func applyFilter() {

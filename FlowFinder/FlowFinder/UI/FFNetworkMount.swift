@@ -292,7 +292,7 @@ final class FFNetworkMountService {
             case .invalidAddress:
                 return "服务器地址无效，请检查主机名与端口。"
             case .backendMissing(let proto):
-                return proto.unsupportedNotice ?? "\(proto.title) 后端未就绪。"
+                return proto.unsupportedNotice ?? "\(proto.title) 暂时无法连接。"
             case .mountFailed(let detail):
                 return detail
             }

@@ -25,6 +25,12 @@ struct PaneTabSession {
         self.state = state
     }
 
+    static func startCard() -> PaneTabSession {
+        var tab = PaneTabSession(state: PaneState())
+        tab.content = .newCard
+        return tab
+    }
+
     var isFileTab: Bool { content.isFiles }
 
     var toolID: FFToolTabID? { content.toolID }

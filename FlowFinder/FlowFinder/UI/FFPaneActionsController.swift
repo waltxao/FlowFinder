@@ -123,10 +123,10 @@ final class FFPaneActionsController: NSObject {
 
     @objc func openSelected(_ sender: Any?) {
         guard let entry = host?.clickedEntry else { return }
-        if entry.isDirectory {
+        if entry.isDirectory && !NSWorkspace.shared.isFilePackage(atPath: entry.path) {
             host?.doubleClickHandler?(entry)
         } else {
-            NSWorkspace.shared.openFile(entry.path)
+            NSWorkspace.shared.open(URL(fileURLWithPath: entry.path))
         }
     }
 
@@ -792,6 +792,7 @@ final class FFPaneActionsController: NSObject {
     /// 打开当前选中的条目（Cmd+O / Cmd+Down 触发，与双击行为一致）
     func openSelectedEntry() {
         guard let entry = host?.viewModel?.selectedFiles.first else { return }
+        FFDebug.log("[OPEN] openSelectedEntry side=\(sideString()) selectedCount=\(host?.viewModel?.selectedFiles.count ?? 0) entry=\(entry.name) path=\(entry.path) isDir=\(entry.isDirectory)")
         host?.doubleClickHandler?(entry)
     }
 
@@ -1041,7 +1042,7 @@ final class FFPaneActionsController: NSObject {
                 if successCount == totalCount {
                     var info = "共添加 \(totalTagsAdded) 个标签。"
                     if totalTagsAdded == 0 && xattrFailCount > 0 {
-                        info = "标签写入失败（权限不足或不支持扩展属性）。"
+                        info = "无法保存标签。请检查写入权限和磁盘是否支持标签。"
                     } else if totalTagsAdded == 0 {
                         info = "未识别到可分类的文件类型。"
                     } else if xattrFailCount > 0 {
@@ -1123,6 +1124,7 @@ extension FFPaneActionsController: NSMenuDelegate {
 
     /// 更新主右键菜单的动态项
     private func updateMainMenu(_ menu: NSMenu) {
+        if let old = menu.item(withTitle: "自定义文件夹") { menu.removeItem(old) }
         // v0.7.4 修订 3：判断是否"空白处右键"（未点击任何文件且无选中项）
         let isBlankArea = host?.clickedEntry == nil && (host?.selectedEntries.isEmpty ?? true)
         // B3 SF-4：智能文件夹是只读虚拟目录：粘贴/新建文件夹/用所选新建文件夹均不可用。
@@ -1267,6 +1269,10 @@ extension FFPaneActionsController: NSMenuDelegate {
         }) {
             let single = (host?.selectedEntries.count ?? 0) <= 1
             newTabItem.isHidden = !(single && (host?.clickedEntry?.isDirectory ?? false))
+            if #available(macOS 26, *), !isSmartFolder, single,
+               let entry = host?.clickedEntry ?? host?.selectedEntries.first, entry.isDirectory {
+                menu.insertItem(folderMenu(URL(fileURLWithPath: entry.path)), at: menu.index(of: newTabItem) + 1)
+            }
         }
 
         // v0.7.4 项 6："用所选 X 个项目新建文件夹" 动态标题与显隐
@@ -1651,4 +1657,84 @@ extension FFPaneActionsController {
         }
     }
 
+}
+
+extension FFPaneActionsController {
+    private struct FolderChoice {
+        let url: URL
+        let edit: FFFolderCustomization.Edit?
+    }
+
+    private func folderMenu(_ url: URL) -> NSMenuItem {
+        let root = NSMenuItem(title: "自定义文件夹", action: nil, keyEquivalent: "")
+        root.image = FFIcon.template(.palette, size: FFIcon.Metrics.menu)
+        let menu = NSMenu()
+        root.submenu = menu
+        func row(_ parent: NSMenu, _ title: String, _ edit: FFFolderCustomization.Edit?, _ image: NSImage? = nil) {
+            let item = parent.addItem(withTitle: title, action: #selector(changeFolderAppearance(_:)), keyEquivalent: "")
+            item.target = self
+            item.image = image
+            item.representedObject = FolderChoice(url: url, edit: edit)
+        }
+        func group(_ title: String, _ icon: FFIconName) -> NSMenu {
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            item.image = FFIcon.template(icon, size: FFIcon.Metrics.menu)
+            let submenu = NSMenu()
+            item.submenu = submenu
+            return submenu
+        }
+        let colors = group("颜色与标签", .tag)
+        for tag in TagCatalog.shared.tags where tag.colorIndex != .none {
+            row(colors, tag.name, .color(tag.name, tag.colorIndex), makeDotImage(colorHex: tag.color))
+        }
+        for color in TagColor.allCases where color != .none && !TagCatalog.shared.tags.contains(where: { $0.colorIndex == color }) {
+            let name = color.displayName + "色"
+            row(colors, name, .color(name, color), makeDotImage(colorHex: color.hex ?? ""))
+        }
+        let symbols = group("符号", .star)
+        for (name, title) in [("star.fill","星标"),("heart.fill","喜爱"),("music.note","音乐"),("film","影片"),
+                              ("photo","照片"),("briefcase.fill","工作"),("book.fill","阅读"),("person.fill","个人")] {
+            row(symbols, title, .symbol(name), FFIcon.finderFolderSymbol(name))
+        }
+        let emoji = group("Emoji", .sparkles)
+        for text in FFFolderCustomization.emojiChoices { row(emoji, text, .emoji(text)) }
+        row(menu, "输入 Emoji 或符号名称…", nil, FFIcon.template(.pencil, size: FFIcon.Metrics.menu))
+        row(menu, "恢复默认图标（保留标签）", .reset, FFIcon.template(.refreshCw, size: FFIcon.Metrics.menu))
+        menu.addItem(.separator())
+        let about = menu.addItem(withTitle: "关于访达同步…", action: #selector(aboutFolderSync), keyEquivalent: "")
+        about.target = self
+        return root
+    }
+
+    @objc private func aboutFolderSync() { FFFolderCustomization.about() }
+
+    @objc private func changeFolderAppearance(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? FolderChoice else { return }
+        if let edit = choice.edit { saveFolderAppearance(edit, url: choice.url); return }
+        let draft = FFGlassDialogDraft()
+        var dialog = FFGlassDialogModel(title: "自定义文件夹", message: "将同步到访达。按 Control + Command + 空格选取 Emoji，或输入 SF Symbols 名称。", iconSymbol: "folder")
+        dialog.well = .text(draft.textBinding, placeholder: "单个 Emoji 或 star.fill")
+        dialog.buttons = [.cancel {}, .primary("应用") {}]
+        FFGlassDialogHost.present(dialog, scope: cardScopeForDialog()) { [weak self] index in
+            guard index == 1 else { return }
+            let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            self?.saveFolderAppearance(text.count == 1 ? .emoji(text) : .symbol(text), url: choice.url)
+        }
+    }
+
+    private func saveFolderAppearance(_ edit: FFFolderCustomization.Edit, url: URL) {
+        FFFolderCustomization.queue.async { [weak self] in
+            let result = Result { try FFFolderCustomization.apply(edit, to: url) }
+            DispatchQueue.main.async {
+                if case .failure(let error) = result { self?.presentError(error.localizedDescription); return }
+                NSWorkspace.shared.noteFileSystemChanged(url.path)
+                if case .color = edit {
+                    TagService.shared.invalidate(path: url.path)
+                    TagService.shared.syncExternalChanges(paths: [url.path], folder: url.deletingLastPathComponent().path)
+                }
+                ThumbnailManager.shared.refreshWorkspaceIcons()
+                self?.host?.reloadPaneData()
+            }
+        }
+    }
 }

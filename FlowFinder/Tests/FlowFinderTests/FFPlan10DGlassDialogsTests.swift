@@ -165,10 +165,10 @@ final class FFPlan10DGlassDialogsTests: XCTestCase {
                       "同文件应含卡片级弹窗层（W4A-1.2）")
     }
 
-    func testFocusBorderWidthIsOnePointFive() {
-        XCTAssertEqual(FFCardOptics.focusedBorderWidth, 1.5, accuracy: 0.001,
-                       "焦点描边 SSOT 为 1.5pt")
-        XCTAssertEqual(FFGlassMetrics.focusBorderWidth, 1.5, accuracy: 0.001,
+    func testFocusBorderMatchesAppKit() {
+        XCTAssertEqual(FFCardOptics.focusedBorderWidth, 1.0, accuracy: 0.001,
+                       "焦点描边 SSOT 为 1pt")
+        XCTAssertEqual(FFGlassMetrics.focusBorderWidth, 1.0, accuracy: 0.001,
                        "SwiftUI 侧必须与 AppKit 侧同源同值（旧值 1.0 会读成「切焦点变细」）")
     }
 

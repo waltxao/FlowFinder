@@ -876,7 +876,7 @@ enum FFTagUndoConflictSheet {
         let lines = TagRuleUndoPresentation.conflictLines(skips)
         var model = FFGlassDialogModel(
             title: "撤销完成，部分条目已跳过",
-            message: "以下条目因已被后续修改或写入失败而跳过：",
+            message: "以下项目已被修改或无法保存，已跳过：",
             iconSymbol: "exclamationmark.triangle.fill")
         model.well = .list(Array(lines.prefix(20)))
         model.buttons = [.primary("知道了") { }]

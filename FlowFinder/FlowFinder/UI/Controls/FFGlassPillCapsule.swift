@@ -288,8 +288,7 @@ final class FFCapsuleIconButton: NSButton {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        let inner = bounds.insetBy(dx: 2, dy: 2)
-        let radius = min(inner.width, inner.height) / 2
+        let radius = min(bounds.width, bounds.height) / 2
         layer?.ff_applyContinuousCorner(radius)
         layer?.backgroundColor = ffLayerColor(
             NSColor.labelColor.withAlphaComponent(isPressedNow ? 0.15 : (isHovering ? 0.09 : 0.0)),

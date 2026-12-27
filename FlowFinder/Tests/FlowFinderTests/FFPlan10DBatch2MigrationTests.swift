@@ -228,7 +228,7 @@ final class FFPlan10DBatch2MigrationTests: XCTestCase {
     // MARK: - 9. W4B-0.8 preferredCardWidth 真实写入
 
     func testSeamDragRemembersPreferredCardWidth() {
-        // **W9B-2.2 规格对齐**：拖动中缝由宿主等比缩放窗口，松手只隐藏宽度气泡并清理拖拽基线，
+        // **W9B-2.2 规格对齐**：拖动中缝由宿主等比缩放窗口，松手清理拖拽基线，
         // 不再写回旧不等宽 `preferredCardWidth`（保持 0 = 自动等分）。
         let controller = MainWindowController(startsWithSinglePane: false,
                                               showImmediately: false,
@@ -243,14 +243,16 @@ final class FFPlan10DBatch2MigrationTests: XCTestCase {
 
         let stage = controller.cardDeck
         var dragDeltas: [(Int, CGFloat)] = []
-        stage.onSeamDragDelta = { idx, delta in dragDeltas.append((idx, delta)) }
+        stage.onSeamDragDelta = { [weak stage] idx, delta in
+            XCTAssertFalse(stage?.seamHandle.subviews.contains { $0 is NSTextField } ?? true)
+            dragDeltas.append((idx, delta))
+        }
         XCTAssertEqual(stage.preferredCardWidth, 0, "初始为自动等分")
         stage.simulateSeamDragForTesting(delta: 60)
         XCTAssertEqual(dragDeltas.count, 1, "中缝拖动必须触发一次 onSeamDragDelta")
         XCTAssertEqual(dragDeltas.first?.0, 0)
         XCTAssertEqual(dragDeltas.first?.1 ?? 0, 60, accuracy: 0.01)
-        XCTAssertFalse(stage.seamHandle.isWidthBubbleVisibleForTesting,
-                       "松手后必须隐藏实时宽度气泡")
+        XCTAssertFalse(stage.seamHandle.subviews.contains { $0 is NSTextField })
         XCTAssertEqual(stage.preferredCardWidth, 0,
                        "W9B-2.2：松手不得污染旧 preferredCardWidth，保持全卡自动等分")
         stage.resetPreferredCardWidthToAuto()

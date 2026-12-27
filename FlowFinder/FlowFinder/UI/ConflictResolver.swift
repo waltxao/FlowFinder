@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 // MARK: - ConflictResolver
 
@@ -38,7 +39,8 @@ enum ConflictResolver {
     /// **非** `@MainActor`：调用方（`PaneState` 的后台复制队列等）在全局队列上跑，
     /// 加隔离会把整条复制/移动链拖进主线程。弹窗呈现由 `FFGlassModalPanel`
     /// 在内部保证主线程（`NSApp.runModal` 本身要求主线程，调用方已在主线程路径上）。
-    static func resolveConflicts(srcPaths: [String], destDir: String, window: NSWindow?) -> Plan {
+    static func resolveConflicts(srcPaths: [String], destDir: String, window: NSWindow?,
+                                 allowReplace: Bool = true) -> Plan {
         var normal: [String] = []
         var keepBoth: [(src: String, dstName: String)] = []
         // 本批次内已占用的目标文件名（含其它源的原名与已生成的"副本"名），
@@ -74,7 +76,8 @@ enum ConflictResolver {
             if applyToAll, let g = globalChoice {
                 choice = g
             } else {
-                choice = presentConflictDialog(name: name, window: window, applyToAll: &applyToAll)
+                choice = presentConflictDialog(name: name, window: window, allowReplace: allowReplace,
+                                               applyToAll: &applyToAll)
                 if applyToAll {
                     globalChoice = choice
                 }
@@ -130,6 +133,7 @@ enum ConflictResolver {
     /// 这是同步签名的必然代价，已在汇报中列为已知取舍。
     private static func presentConflictDialog(name: String,
                                               window: NSWindow?,
+                                              allowReplace: Bool,
                                               applyToAll: inout Bool) -> ConflictResolution {
         let titles: [ConflictResolution: String] = [
             .skip: "跳过",
@@ -137,7 +141,7 @@ enum ConflictResolver {
             .replace: "替换…",
         ]
         // 按钮顺序沿用 `FFConflictPolicy.buttonOrder`：首个 = 默认 = 跳过、末个 = 危险 = 替换。
-        let resolutionList = FFConflictPolicy.buttonOrder
+        let resolutionList = FFConflictPolicy.buttonOrder.filter { allowReplace || $0 != .replace }
         let applyDraft = FFGlassToggleDraft(false)
 
         var model = FFGlassDialogModel(
@@ -189,4 +193,75 @@ enum ConflictResolver {
 
     /// 冲突弹窗的作用域（同步面板没有卡片宿主，恒为窗口级）。
     static func resolvedConflictScope() -> FFGlassDialogScope { .window }
+}
+
+/// 侧栏只允许跳过或保留两者；计划生成后，落盘仍必须拒绝新出现的目标。
+enum FFSidebarTransfer {
+    struct Result {
+        var moves: [FFMoveReplay.Pair] = []
+        var copies: [FFMoveReplay.Pair] = []
+        var errors: [String] = []
+    }
+
+    static func accepts(_ directory: String) -> Bool {
+        !directory.isEmpty && !FFAliasHelper.isTrash(directory)
+            && (directory as NSString).pathExtension.lowercased() != "savedsearch"
+    }
+
+    static func operations(_ urls: [URL], into directory: String,
+                           sourceMask: NSDragOperation, command: Bool) -> FFDragOperationPlan {
+        let paths = FFFileDropPolicy.validSources(urls.map(\.path), destination: directory)
+        let empty = FFDragOperationPlan(movePaths: [], copyPaths: [])
+        guard accepts(directory) else { return empty }
+        if command || !sourceMask.contains(.move) || FFAppSettings.dragBehavior() == .alwaysCopy {
+            return sourceMask.contains(.copy) ? FFDragOperationPlan(movePaths: [], copyPaths: paths) : empty
+        }
+        let plan = FFDragBehaviorPolicy.plan(paths: paths, destPath: directory,
+                                             behavior: .finder, commandPressed: false)
+        return plan.hasCopy && !sourceMask.contains(.copy) ? empty : plan
+    }
+
+    static func execute(_ plan: ConflictResolver.Plan, into directory: String,
+                        moving: Set<String>) -> Result {
+        let dest = URL(fileURLWithPath: directory, isDirectory: true).resolvingSymlinksInPath()
+        guard accepts(directory), accepts(dest.path) else {
+            return Result(errors: ["不能投放到此位置"])
+        }
+        var result = Result()
+        let entries = plan.normalSrcs.map { (src: $0, dstName: ($0 as NSString).lastPathComponent) }
+        for entry in entries + plan.keepBoth {
+            let source = URL(fileURLWithPath: entry.src)
+            let target = dest.appendingPathComponent(entry.dstName)
+            do {
+                guard !FFFileDropPolicy.isNoOp(source: source.resolvingSymlinksInPath().path,
+                                               destination: dest.path) else {
+                    throw CocoaError(.fileWriteInvalidFileName)
+                }
+                if moving.contains(entry.src) {
+                    try publish(source, to: target)
+                    result.moves.append((src: entry.src, dst: target.path))
+                } else {
+                    // 复制目录时也不向已有目录合并；只清理由本次调用成功创建的暂存区。
+                    let staging = dest.appendingPathComponent(".ff-copy-" + UUID().uuidString)
+                    let fm = FileManager.default
+                    try fm.createDirectory(at: staging, withIntermediateDirectories: false,
+                                           attributes: [.posixPermissions: 0o700])
+                    defer { try? fm.removeItem(at: staging) }
+                    let temporary = staging.appendingPathComponent("item")
+                    try fm.copyItem(at: source, to: temporary)
+                    try publish(temporary, to: target)
+                    result.copies.append((src: entry.src, dst: target.path))
+                }
+            } catch {
+                result.errors.append("\(entry.dstName)：\(error.localizedDescription)")
+            }
+        }
+        return result
+    }
+
+    private static func publish(_ source: URL, to destination: URL) throws {
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+    }
 }

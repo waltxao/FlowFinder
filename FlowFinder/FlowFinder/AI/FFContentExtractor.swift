@@ -217,11 +217,24 @@ public enum FFContentExtractor {
         let fileSize = (attributes?[.size] as? NSNumber)?.intValue ?? data.count
         let truncated = fileSize > maxSourceBytes
 
-        if data.prefix(sniffBytes).contains(0) {
-            return .failure(.binaryContent)
-        }
         let kind = FFContentExtractor.kind(forExtension: url.pathExtension)
-        let text = normalize(decode(data))
+        let text: String
+        let littleEndian = data.starts(with: [0xff, 0xfe])
+        if littleEndian || data.starts(with: [0xfe, 0xff]) {
+            // UTF-16 often contains zero bytes, but a decoded NUL is still binary.
+            guard data.count.isMultiple(of: 2) else { return .failure(.binaryContent) }
+            var payload = data.dropFirst(2)
+            if truncated, payload.count >= 2 {
+                let highByte = data[data.count - (littleEndian ? 1 : 2)]
+                if (0xd8...0xdb).contains(highByte) { payload = payload.dropLast(2) }
+            }
+            guard let decoded = String(data: payload, encoding: littleEndian ? .utf16LittleEndian : .utf16BigEndian),
+                  !decoded.utf8.contains(0) else { return .failure(.binaryContent) }
+            text = normalize(decoded)
+        } else {
+            guard !data.prefix(sniffBytes).contains(0) else { return .failure(.binaryContent) }
+            text = normalize(decode(data))
+        }
         return .success(FFExtractedContent(kind: kind, text: text, truncated: truncated))
     }
 

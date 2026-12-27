@@ -80,10 +80,14 @@ enum FFVolumeDisplayName {
 
     static let fallbackRoot = "Macintosh HD"
 
-    /// 任意路径的显示名：`/` 走根卷名，其余取末级目录名（与访达一致）。
+    /// 任意路径的显示名：`/` 走根卷名，`~/.Trash` 显示「废纸篓」，其余取末级目录名（与访达一致）。
     static func displayName(forPath path: String) -> String {
         if path == "/" { return root }
-        let name = (path as NSString).lastPathComponent
+        let normalized = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+        if normalized == FFAliasHelper.trashPath || normalized.hasSuffix("/.Trash") {
+            return FFNaming.trashDisplayName
+        }
+        let name = (normalized as NSString).lastPathComponent
         return name.isEmpty ? path : name
     }
 

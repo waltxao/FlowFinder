@@ -80,7 +80,7 @@ extension Defaults.Keys {
     static let listDensity = Key<String>(FFUserDefaultsKeys.listDensity) { "standard" }
     /// 网格图标边长（pt）。旧实现的出厂值 112 是在读取处用 clamp(0) 兜出来的，
     /// 这里把它变成声明里的默认值，读取方直接取值即可。
-    static let gridIconSize = Key<Double>(FFUserDefaultsKeys.gridIconSize) { 112 }
+    static let gridIconSize = Key<Double>(FFUserDefaultsKeys.gridIconSize) { 102 }
     /// 详情栏预览图标边长。真源默认值是 `FFDetailsLayoutPolicy.defaultIconSize` = 96，
     /// 这里必须同值 —— 两处口径不一致会让「没存过偏好」的用户看到两个尺寸。
     static let detailsPreviewSize = Key<Double>(FFUserDefaultsKeys.detailsPreviewSize) { 96 }
@@ -366,7 +366,6 @@ enum FFQuickPopoverItem: String, CaseIterable, Identifiable {
     case folderFirstSort
     case listDensity
     case showFileTags
-    case showSystemFiles
     case gridIconSize
     case uiSizeLevel
 
@@ -381,7 +380,6 @@ enum FFQuickPopoverItem: String, CaseIterable, Identifiable {
         case .folderFirstSort: return "文件夹优先排序"
         case .listDensity: return "列表行距密度"
         case .showFileTags: return "显示文件标签"
-        case .showSystemFiles: return "显示系统文件"
         case .gridIconSize: return "网格图标大小"
         case .uiSizeLevel: return "全局字号档位"
         }
@@ -397,7 +395,6 @@ enum FFQuickPopoverItem: String, CaseIterable, Identifiable {
         case .folderFirstSort: return "folder.badge.minus"
         case .listDensity: return "line.3.horizontal.decrease"
         case .showFileTags: return "tag"
-        case .showSystemFiles: return "gearshape.2"
         case .gridIconSize: return "square.grid.2x2"
         case .uiSizeLevel: return "textformat.size"
         }

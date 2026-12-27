@@ -77,8 +77,16 @@ enum FFSyncError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .ffiFailed(let msg): return "目录比对失败：\(msg)"
-        case .decodeFailed(let msg): return "目录比对结果无法解析：\(msg)"
+        case .ffiFailed(let msg):
+            if msg.contains("Operation not permitted")
+                || msg.contains("os error 1")
+                || msg.contains("Permission denied")
+                || msg.contains("os error 13") {
+                return "没有访问权限，请在「系统设置 → 隐私与安全性」中授予访问权限"
+            }
+            return "目录比对失败：\(msg)"
+        case .decodeFailed(let msg):
+            return "目录比对结果无法解析：\(msg)"
         }
     }
 }

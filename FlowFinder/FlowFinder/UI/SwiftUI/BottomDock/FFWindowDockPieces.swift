@@ -253,7 +253,6 @@ extension FFWindowDockView {
                 .frame(width: size, height: size)
                 .modifier(FFAIOrbFallbackSurface(isDark: isDark,
                                                  enabled: model.localAIEnabled,
-                                                 size: size,
                                                  reduceTransparency: reduceTransparency))
                 .contentShape(Circle())
         }

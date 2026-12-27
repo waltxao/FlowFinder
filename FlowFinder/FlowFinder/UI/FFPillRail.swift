@@ -495,10 +495,10 @@ final class FFPillItemView: NSView, FFRegionAware {
             iconView.alphaValue = 0.88
             titleField.alphaValue = 0.90
         } else {
-            iconView.contentTintColor = .tertiaryLabelColor
-            titleField.textColor = hasTransientHover ? .secondaryLabelColor : .tertiaryLabelColor
-            iconView.alphaValue = hasTransientHover ? 0.90 : 0.72
-            titleField.alphaValue = hasTransientHover ? 0.92 : 0.72
+            iconView.contentTintColor = hasTransientHover ? .labelColor : .secondaryLabelColor
+            titleField.textColor = hasTransientHover ? .labelColor : .secondaryLabelColor
+            iconView.alphaValue = hasTransientHover ? 0.96 : (isDark ? 0.92 : 0.86)
+            titleField.alphaValue = hasTransientHover ? 0.98 : (isDark ? 0.92 : 0.86)
         }
         let showAction = isActionVisible
         actionButton.isHidden = !showAction

@@ -8,9 +8,7 @@ import Defaults
 /// 在纯白卡片纸上会「隐身」——Finder 图标视图靠纸张边缘与轻投影把它托起来，
 /// 我们此前直接 `.scaleProportionallyDown` 铺图，白色 PNG 与白卡彻底融为一体。
 ///
-/// 现在给缩略图层加一层**沿图片外框的极细纸张描边 + 极轻投影**：
-/// 0.5pt `rgba(15,23,42,0.10)` 描边（与 dockBackingEdge / expandedEdge 同一个墨色），
-/// 阴影 `radius 2 / y 1 / alpha 0.10`。深色模式不施加（深底上白纸本来就有对比）。
+/// 详情卡保留纸张描边令牌。网格只沿非透明像素投影，避免给带透明留白的图标套方框。
 enum FFGridThumbnailPaperEdge {
     /// 描边墨色（浅色）：rgba(15,23,42,0.10)。
     static let strokeAlpha: CGFloat = 0.10
@@ -24,6 +22,22 @@ enum FFGridThumbnailPaperEdge {
     /// 是否该给这张图加纸张边界：浅色 + 图片确实存在。
     static func shouldApply(isDark: Bool, hasImage: Bool) -> Bool {
         !isDark && hasImage
+    }
+
+    static func applyGridShadow(to layer: CALayer, isDark: Bool, hasImage: Bool) {
+        // Quick Look 的方形画布可能包含透明边距，不能用图层的 bounds 描边。
+        layer.borderWidth = 0
+        layer.borderColor = nil
+        layer.shadowPath = nil
+        guard shouldApply(isDark: isDark, hasImage: hasImage) else {
+            layer.shadowOpacity = 0
+            return
+        }
+        layer.shadowColor = strokeColor.cgColor
+        layer.shadowOpacity = Float(shadowAlpha)
+        layer.shadowRadius = shadowRadius
+        layer.shadowOffset = CGSize(width: 0, height: -shadowY)
+        layer.masksToBounds = false
     }
 
     /// 描边色（浅色 rgba(15,23,42,0.10)）。
@@ -92,6 +106,17 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
     /// 名称标签：内联重命名时需设为可编辑并获取焦点（与 FileListView 一致）。
     /// 设为 internal 以便 FileGridView.beginInlineRename() 访问。
     var nameLabel: NSTextField!
+    var showsExtension = true
+    private var beneath = [NSLayoutConstraint]()
+    private var alongside = [NSLayoutConstraint]()
+    func setLabelOnRight(_ right: Bool) {
+        _ = view
+        guard beneath.first?.isActive == right else { return }
+        NSLayoutConstraint.deactivate(right ? beneath : alongside)
+        NSLayoutConstraint.activate(right ? alongside : beneath)
+        nameLabel.alignment = right ? .left : .center
+        view.needsLayout = true
+    }
     private var pathLabel: NSTextField!
     /// 标签药丸容器（横向排列，位于文件名下方）
     private var tagPillContainer: NSStackView!
@@ -101,7 +126,11 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
     private let hoverHighlightLayer = CALayer()
     private var hoverTrackingArea: NSTrackingArea?
     private var isPointerHovered = false {
-        didSet { updateHoverHighlight() }
+        didSet {
+            guard oldValue != isPointerHovered else { return }
+            updateHoverHighlight()
+            (thumbnailImageView as? FFDirectoryImageView)?.hover(isPointerHovered)
+        }
     }
 
     /// 标签移除回调（tagName, path），由 FileGridView 设置
@@ -125,7 +154,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
             isDropTarget = false
             guard let entry = entry else { return }
             // v0.6.9: 根据 showFileExtensions 设置决定是否显示文件后缀
-            let showExtensions = Defaults[.showFileExtensions]
+            let showExtensions = showsExtension
             nameLabel.stringValue = showExtensions ? entry.name : entry.displayName
             nameLabel.toolTip = entry.name
             pathLabel.stringValue = entry.path
@@ -140,14 +169,13 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
                 currentPath = nil
                 // 修复 Bug 2：图标生成尺寸使用 thumbnailMaxEdge（显示约束），避免 48pt 源图被拉伸到 88pt 导致模糊
                 let iconSize = max(thumbnailMaxEdge, 16)
-                // Wave 2 · W2-B1（遵守图标 SSOT）：目录正文区一律用 Finder 真实文件夹图标。
-                // 着色线性图标只属于侧栏个人收藏，混进正文区会让「桌面」读起来像侧栏条目。
-                if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: entry.path, pointSize: iconSize) {
+                // 读取完成前只画夹壳，避免空目录闪现文档。
+                if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: entry.path, pointSize: iconSize, directoryCard: true) {
                     setThumbnail(cached)
                 } else {
-                    setThumbnail(FFIcon.image(.folder, size: iconSize, color: .secondaryLabelColor))
-                    ThumbnailManager.shared.fetchWorkspaceIcon(for: entry.path, pointSize: iconSize) { [weak self] image in
-                        guard let self = self, self.currentPath == nil else { return }
+                    setThumbnail(FFIcon.directoryArtwork(folder: true, side: iconSize, filled: false))
+                    ThumbnailManager.shared.fetchWorkspaceIcon(for: entry.path, pointSize: iconSize, directoryCard: true) { [weak self] image in
+                        guard let self = self, self.currentPath == nil, self.entry?.path == entry.path, self.thumbnailMaxEdge == iconSize else { return }
                         if let image = image { self.setThumbnail(image) }
                     }
                 }
@@ -167,12 +195,12 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
                 // 这样即使缩略图生成慢，用户也能快速看到正确的文件类型图标而非通用 doc。
                 // 修复 Bug 2：占位图标尺寸使用 thumbnailMaxEdge（与显示约束一致）
                 let placeholderPointSize = max(thumbnailMaxEdge, 16)
-                if let cachedIcon = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: placeholderPointSize) {
+                if let cachedIcon = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: placeholderPointSize, directoryCard: true) {
                     setThumbnail(cachedIcon)
                 } else {
-                    setThumbnail(FFIcon.image(.file, size: placeholderPointSize, color: .secondaryLabelColor))
+                    setThumbnail(FFIcon.directoryArtwork(folder: false, side: placeholderPointSize))
                     // 后台异步获取真实工作区图标作为过渡（缩略图返回前先显示真实类型图标）
-                    ThumbnailManager.shared.fetchWorkspaceIcon(for: path, pointSize: placeholderPointSize) { [weak self] image in
+                    ThumbnailManager.shared.fetchWorkspaceIcon(for: path, pointSize: placeholderPointSize, directoryCard: true) { [weak self] image in
                         guard let self = self, self.currentPath == path else { return }
                         if let image = image {
                             // 缩略图优先级更高：若缩略图已返回则不覆盖
@@ -182,19 +210,12 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
                     }
                 }
 
-                // 使用 ThumbnailManager 获取缩略图
-                // 修复 Bug 2：缩略图像素尺寸按 thumbnailMaxEdge × 2（@2x）生成，避免 48pt 源图被拉伸到 88pt
-                let thumbnailPixelSize = max(thumbnailMaxEdge * 2, 96)
-                ThumbnailManager.shared.generateThumbnail(path: path, size: CGSize(width: thumbnailPixelSize, height: thumbnailPixelSize)) { [weak self] image in
-                    guard let self = self else { return }
-                    // 校验 item 仍显示同一文件（用完整路径而非文件名）
-                    guard self.currentPath == path else { return }
-                    // 任务 F11-7: 标记已收到缩略图，阻止后续工作区图标回调覆盖
-                    self.didReceiveThumbnail = true
-                    if let image = image {
+                if FFListTextDocumentIconPolicy.iconName(forPath: path) == nil && entry.fileExtension.lowercased() != "app" {
+                    let pixels = max(thumbnailMaxEdge * 2, 96)
+                    ThumbnailManager.shared.generateThumbnail(path: path, size: CGSize(width: pixels, height: pixels)) { [weak self] image in
+                        guard let self, self.currentPath == path, let image else { return }
+                        self.didReceiveThumbnail = true
                         self.setThumbnail(image)
-                    } else {
-                        self.setThumbnail(FFIcon.image(.file, size: max(self.thumbnailMaxEdge, 16), color: .secondaryLabelColor))
                     }
                 }
             }
@@ -237,33 +258,17 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         tagPillContainer?.arrangedSubviews.forEach { $0.removeFromSuperview() }
     }
 
-    /// Plan 09.4 · P1-2：浅色下给真实缩略图一层极细纸张边界（消灭 .txt/.md 纯白隐身）。
-    ///
-    /// 挂在缩略图**层**上（layer.border + layer.shadow），不额外加视图：
-    /// 图片按原图比例改宽高时边界自动跟随，也不会吃掉命中（NSImageView 仍在最上层）。
     private func applyPaperEdge(hasImage: Bool) {
         thumbnailImageView.wantsLayer = true
         guard let layer = thumbnailImageView.layer else { return }
-        let isDark = FFCardSurface.isDark(view.effectiveAppearance)
-        guard FFGridThumbnailPaperEdge.shouldApply(isDark: isDark, hasImage: hasImage) else {
-            layer.borderWidth = 0
-            layer.shadowOpacity = 0
-            return
-        }
-        layer.borderWidth = FFGridThumbnailPaperEdge.lineWidth
-        layer.borderColor = FFGridThumbnailPaperEdge.strokeColor.cgColor
-        layer.shadowColor = FFGridThumbnailPaperEdge.strokeColor.cgColor
-        layer.shadowOpacity = Float(FFGridThumbnailPaperEdge.shadowAlpha)
-        layer.shadowRadius = FFGridThumbnailPaperEdge.shadowRadius
-        layer.shadowOffset = CGSize(width: 0, height: -FFGridThumbnailPaperEdge.shadowY)
-        layer.masksToBounds = false
+        FFGridThumbnailPaperEdge.applyGridShadow(to: layer, isDark: FFCardSurface.isDark(view.effectiveAppearance), hasImage: hasImage)
     }
 
     /// 设置缩略图/图标并同步宽高比（Finder 风格：最长边随 thumbnailMaxEdge，保持原始比例）。
     /// 所有 image 赋值统一走此方法，替代直接改 thumbnailImageView.image。
     private func setThumbnail(_ image: NSImage?) {
         thumbnailImageView.image = image
-        applyPaperEdge(hasImage: image != nil)
+        applyPaperEdge(hasImage: image != nil && entry?.isDirectory != true && didReceiveThumbnail)
         // 移除旧尺寸约束
         thumbWidthConstraint?.isActive = false
         thumbHeightConstraint?.isActive = false
@@ -302,8 +307,11 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
     func applyThumbnailMaxEdge(_ newEdge: CGFloat) {
         guard newEdge != thumbnailMaxEdge else { return }
         thumbnailMaxEdge = newEdge
-        // 复用 setThumbnail 的比例逻辑：有图按比例，无图回退方形
-        setThumbnail(thumbnailImageView.image)
+        if let folder = entry, folder.isDirectory {
+            self.entry = folder
+        } else {
+            setThumbnail(thumbnailImageView.image)
+        }
     }
 
     override func loadView() {
@@ -324,12 +332,12 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         nameCapsuleView.layer?.ff_applyContinuousCorner(5)
         nameCapsuleView.translatesAutoresizingMaskIntoConstraints = false
 
-        thumbnailImageView = NSImageView()
+        thumbnailImageView = FFDirectoryImageView()
         thumbnailImageView.imageScaling = .scaleProportionallyDown
         thumbnailImageView.translatesAutoresizingMaskIntoConstraints = false
 
         nameLabel = NSTextField(labelWithString: "")
-        nameLabel.font = FFDesign.Text.base
+        nameLabel.font = FFDesign.Font.system(12)
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.alignment = .center
         nameLabel.maximumNumberOfLines = 2
@@ -359,14 +367,27 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
         dropBorderView.isHidden = true
         view.addSubview(dropBorderView)
 
-        NSLayoutConstraint.activate([
+        beneath = [
             thumbnailImageView.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
             thumbnailImageView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-
-            // 2026-10-19 #11：图标背板以缩略图为中心、四周各外扩 5pt。
-            // 用相对约束而不是固定尺寸，缩略图按原图比例重建宽高时背板自动跟随。
-            // 外扩量取 5 而不是更大值：缩略图框 88pt 时背板 98pt，与 item 112pt 之间
-            // 仍留 7pt 呼吸位；再大会变成「整块色板」，读不出是图标底色。
+            nameLabel.topAnchor.constraint(equalTo: thumbnailImageView.bottomAnchor, constant: 10),
+            nameLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+            tagPillContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            nameCapsuleView.centerXAnchor.constraint(equalTo: nameLabel.centerXAnchor)
+        ]
+        alongside = [
+            thumbnailImageView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            thumbnailImageView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            nameLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -5),
+            nameLabel.leadingAnchor.constraint(equalTo: thumbnailImageView.trailingAnchor, constant: 12),
+            tagPillContainer.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            nameCapsuleView.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor, constant: -4)
+        ]
+        NSLayoutConstraint.activate(beneath)
+        // 复用时容器可能已切换到右置高度，下置约束在配置完成前仍短暂有效。
+        let tagBottom = tagPillContainer.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -1)
+        tagBottom.priority = NSLayoutConstraint.Priority(999)
+        NSLayoutConstraint.activate([
             iconBackdropView.centerXAnchor.constraint(equalTo: thumbnailImageView.centerXAnchor),
             iconBackdropView.centerYAnchor.constraint(equalTo: thumbnailImageView.centerYAnchor),
             iconBackdropView.widthAnchor.constraint(equalTo: thumbnailImageView.widthAnchor, constant: 10),
@@ -375,14 +396,11 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
             // 2026-10-19 #11：文件名距缩略图 10pt（原 4pt）。
             // 图标背板向缩略图外扩 7pt，若保持 4pt 间距，文件名胶囊会压进背板下沿，
             // 两块色块黏成一片，与规格「两块分开」不符。10pt 留出 2pt 净间隙。
-            nameLabel.topAnchor.constraint(equalTo: thumbnailImageView.bottomAnchor, constant: 10),
-            nameLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             nameLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
 
             // 2026-10-19 #11：文件名胶囊跟随文件名垂直居中，高度=文字高度+2。
             // 宽度由 updateNameCapsuleWidth() 按文字实测宽度算（见 viewDidLayout），
             // 这里只给约束占位，避免胶囊在双行文件名下被撑成整条 item 宽。
-            nameCapsuleView.centerXAnchor.constraint(equalTo: nameLabel.centerXAnchor),
             nameCapsuleView.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
             nameCapsuleView.heightAnchor.constraint(equalTo: nameLabel.heightAnchor, constant: 2),
 
@@ -390,10 +408,9 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
             tagPillContainer.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
             tagPillContainer.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 4),
             tagPillContainer.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -4),
-            tagPillContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             // 双行文件名时名称下移了 6pt，标签行贴底余量相应收紧（-4 → -1），
             // 否则「双行名称 + 标签」组合会与 item 底边冲突、把标签挤掉。
-            tagPillContainer.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -1),
+            tagBottom,
 
             // Drop 高亮描边铺满整个 item
             dropBorderView.topAnchor.constraint(equalTo: view.topAnchor),
@@ -518,9 +535,7 @@ class FileGridCollectionViewItem: NSCollectionViewItem {
             pathLabel?.textColor = NSColor.white.withAlphaComponent(0.85)
             return
         }
-        if entry?.isHidden == true {
-            nameLabel.textColor = NSColor.tertiaryLabelColor
-        } else if entry?.isSystemProtected == true {
+        if entry?.isSystemProtected == true {
             nameLabel.textColor = NSColor.systemRed
         } else {
             nameLabel.textColor = NSColor.labelColor
@@ -689,8 +704,25 @@ private final class FFGridSectionHeaderView: NSView {
 /// 宽度恢复后 NSCollectionView 会再次触发 prepare，正常网格布局与拖拽全不受影响。
 final class DraggingGridFlowLayout: NSCollectionViewFlowLayout {
     /// 当前是否具备可安全求解 item 宽度的几何（过渡/隐藏帧可能 bounds、visibleRect、clip 之一为 0）。
+    weak var owner: NSCollectionView?
+    var manual: [IndexPath: CGPoint] = [:] {
+        didSet { if manual != oldValue { invalidateLayout() } }
+    }
+    override var collectionViewContentSize: NSSize {
+        guard hasValidItemWidth else { return .zero }
+        var size = super.collectionViewContentSize
+        for point in manual.values { size.height = max(size.height, point.y + itemSize.height + 12) }
+        return size
+    }
+    private func positioned(_ item: NSCollectionViewLayoutAttributes) -> NSCollectionViewLayoutAttributes {
+        guard let index = item.indexPath, let origin = manual[index],
+              let result = item.copy() as? NSCollectionViewLayoutAttributes else { return item }
+        result.frame = NSRect(origin: origin, size: itemSize)
+        result.zIndex = 1
+        return result
+    }
     var hasValidItemWidth: Bool {
-        guard let cv = collectionView else { return false }
+        guard let cv = collectionView ?? owner else { return false }
         let insets = cv.enclosingScrollView?.contentInsets ?? NSEdgeInsets()
         // 实测：卡片压缩动画中 cv.bounds.width=165 时，
         // 滚动裁剪区 / visibleRect 可能只有 34pt。AppKit 按实际可见宽度判定，
@@ -709,12 +741,18 @@ final class DraggingGridFlowLayout: NSCollectionViewFlowLayout {
 
     override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
         guard hasValidItemWidth else { return [] }
-        return super.layoutAttributesForElements(in: rect)
+        let automatic = super.layoutAttributesForElements(in: rect)
+        guard !manual.isEmpty else { return automatic }
+        var result = automatic.filter { item in item.indexPath.map { manual[$0] == nil } ?? true }
+        for (index, point) in manual where NSRect(origin: point, size: itemSize).intersects(rect) {
+            if let item = super.layoutAttributesForItem(at: index) { result.append(positioned(item)) }
+        }
+        return result
     }
 
     override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
         guard hasValidItemWidth else { return nil }
-        return super.layoutAttributesForItem(at: indexPath)
+        return super.layoutAttributesForItem(at: indexPath).map(positioned)
     }
 }
 
@@ -742,6 +780,7 @@ class DraggingCollectionView: NSCollectionView {
     /// Del 键触发删除（移到废纸篓，访达语义）
     var onDeleteKey: (() -> Void)?
     /// 左键按下时激活所在面板（覆盖空白处与已选中项的单击）。
+    var rangeClick: ((IndexPath, NSEvent.ModifierFlags) -> Bool)?
     var onMouseDown: (() -> Void)?
     /// 双击网格项时回传命中的 IndexPath（NSCollectionViewDelegate 无 doubleClickItemAt 协议方法）。
     var onDoubleClickItemAt: ((IndexPath) -> Void)?
@@ -804,6 +843,8 @@ class DraggingCollectionView: NSCollectionView {
         if !(window?.firstResponder is NSTextView) {
             window?.makeFirstResponder(self)
         }
+        if let index = indexPathForItem(at: convert(event.locationInWindow, from: nil)),
+           rangeClick?(index, event.modifierFlags) == true { return }
         super.mouseDown(with: event)
         if event.clickCount == 2 {
             let point = convert(event.locationInWindow, from: nil)
@@ -824,6 +865,7 @@ class DraggingCollectionView: NSCollectionView {
     /// （或其子视图）是 firstResponder 才拦截，否则双网格面板时空格 QuickLook 打到错误面板。
     /// Wave2 P0-3：判定键经 ShortcutCenter 读取 shortcut_quicklook 设置（默认空格）。
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder is NSTextView { return false }
         if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutQuicklook, event: event) {
             let fr = window?.firstResponder as? NSObject
             // N01：条件里已判 `fr is NSView`，用 as? 去掉强制转换。
@@ -895,6 +937,8 @@ public class FileGridView: NSView, FFRegionAware {
 
     /// 2026-10-20 #1：网格区不参与窗口拖动（列表空白处要保留框选）
     public override var mouseDownCanMoveWindow: Bool { false }
+    var collectionForTesting: NSCollectionView { collectionView }
+    var branchForTesting: String? { temporaryPath }
     private var collectionView: NSCollectionView!
     private var scrollView: NSScrollView!
     /// Wave 2 · W2-A6：底部 Scroll Edge 柔和过渡（完全穿透的纯视觉遮罩）。
@@ -1054,6 +1098,7 @@ public class FileGridView: NSView, FFRegionAware {
     /// 当前计时中的驻留展开目标文件夹
     private var springTargetPath: String? = nil
     /// 本次拖拽会话内已驻留展开过的文件夹（防重入：同文件夹只触发一次）
+    private let edgeScroll = FFDirectoryEdgeScroll()
     private var springFiredPaths: Set<String> = []
 
     /// Wave3 Task 5: 两指轻扫节流器（前进/后退动画期间忽略重复轻扫）
@@ -1066,6 +1111,94 @@ public class FileGridView: NSView, FFRegionAware {
 
     /// 当前网格图标大小（item 宽；item 高 = 宽 + 12 = 112×124，为标签药丸行预留）
     private var gridIconSize: CGFloat = FileGridView.currentGridIconSize()
+    private var gridConfig: FFDirectoryViewConfig?
+    private var gridPath = ""
+    private var rightLabel = false
+    private var positions: [String: CGPoint] = [:]
+    private var gridCollapsed = Set<String>()
+    private var collapseScope = ""
+    private var temporaryPath: String?
+    private var temporaryEntries: [FileEntry]?
+    private var springRead: Task<Void, Never>?
+    private var savedScroll: NSPoint?
+    private var gridLayout: DraggingGridFlowLayout? {
+        (collectionView as? DraggingCollectionView)?.preferredGridLayout as? DraggingGridFlowLayout
+    }
+
+    private func updateGridGeometry() {
+        guard let layout = gridLayout, let config = viewModel?.state.directory else { return }
+        let width = max(1, scrollView.contentSize.width)
+        let edge = min(160, max(36, config.iconSize))
+        gridIconSize = edge * 112 / 88
+        let right = config.labelPosition.resolved(cardWidth: width, iconSize: edge) == .right
+        let size = NSSize(width: min(max(1, width - 20), right ? edge + 156 : max(98, edge + 24)),
+                          height: right ? max(72, edge + 18) : edge + 68)
+        if size != layout.itemSize || right != rightLabel {
+            rightLabel = right
+            layout.itemSize = size
+            layout.invalidateLayout()
+            for case let item as FileGridCollectionViewItem in collectionView.visibleItems() {
+                item.setLabelOnRight(right)
+                item.applyThumbnailMaxEdge(edge)
+            }
+        }
+        var locations: [IndexPath: CGPoint] = [:]
+        if config.arrangeMode != .auto, viewModel?.state.groupBy == "none", temporaryPath == nil, !positions.isEmpty {
+            for (i, entry) in displayEntries.enumerated() {
+                guard let point = positions[entry.path] else { continue }
+                locations[IndexPath(item: i, section: 0)] = CGPoint(x: max(0, min(width - size.width, point.x)), y: point.y)
+            }
+        }
+        layout.manual = locations
+    }
+
+    func arrange(_ urls: [URL], point: NSPoint, commit: Bool) -> Bool {
+        guard let vm = viewModel, temporaryPath == nil, vm.state.groupBy == "none", !urls.isEmpty,
+              vm.state.directory.arrangeMode != .auto, let layout = gridLayout,
+              urls.allSatisfy({ $0.deletingLastPathComponent().standardizedFileURL.path == vm.currentPath }) else { return false }
+        guard commit else { return true }
+        let size = layout.itemSize
+        let dx = size.width + layout.minimumInteritemSpacing
+        let dy = size.height + layout.minimumLineSpacing
+        var changes = [String: CGPoint]()
+        for (i, url) in urls.enumerated() {
+            var pos = CGPoint(x: point.x - size.width / 2, y: point.y - size.height / 2 + CGFloat(i) * dy)
+            if vm.state.directory.arrangeMode == .snap {
+                pos.x = ((pos.x - 8) / dx).rounded() * dx + 8
+                pos.y = ((pos.y - 8) / dy).rounded() * dy + 8
+            }
+            changes[url.path] = CGPoint(x: max(0, pos.x), y: max(0, pos.y))
+        }
+        positions.merge(changes) { _, new in new }
+        vm.directoryPreferenceStore?.place(changes, in: vm.currentPath)
+        updateGridGeometry()
+        return true
+    }
+
+    func previewBranch(_ path: String) {
+        springRead?.cancel()
+        let root = viewModel?.currentPath
+        springRead = Task { @MainActor [weak self] in
+            guard let entries = try? await FFDirectoryService.shared.list(path: path),
+                  !Task.isCancelled, let self, let vm = self.viewModel, root == vm.currentPath else { return }
+            if self.savedScroll == nil { self.savedScroll = self.scrollView.contentView.bounds.origin }
+            self.temporaryPath = path
+            self.temporaryEntries = vm.visibleTreeChildren(entries)
+            self.reloadData()
+            self.scrollView.contentView.scroll(to: .zero)
+        }
+    }
+
+    func restoreBranch() {
+        springRead?.cancel()
+        springRead = nil
+        guard temporaryPath != nil else { return }
+        temporaryPath = nil
+        temporaryEntries = nil
+        reloadData()
+        if let savedScroll { scrollView.contentView.scroll(to: savedScroll) }
+        savedScroll = nil
+    }
 
     /// 读取当前图标大小（设置页滑杆与手势缩放共用：未保存回退 112，夹紧 80–200）
     static func currentGridIconSize() -> CGFloat {
@@ -1100,7 +1233,7 @@ public class FileGridView: NSView, FFRegionAware {
                 .sink { [weak self] state in
                     guard let self = self else { return }
                     // 任务 F10-8: files 数量变化 / 分组维度变化 / 排序变化时刷新
-                    let needReload = self.lastFilesCount != state.files.count
+                    let needReload = self.gridConfig != state.directory || self.gridPath != state.path || self.lastFilesCount != state.files.count
                         || self.currentGroupBy != state.groupBy
                         || self.currentSortField != state.sortField
                         || self.currentSortAscending != state.sortAscending
@@ -1145,14 +1278,27 @@ public class FileGridView: NSView, FFRegionAware {
             sectionStarts = []
             return
         }
-        let groups = viewModel.groupedFiles
+        if gridPath != viewModel.currentPath {
+            gridPath = viewModel.currentPath
+            positions = viewModel.directoryPreferenceStore?.positions(for: gridPath) ?? [:]
+            temporaryPath = nil
+            temporaryEntries = nil
+            savedScroll = nil
+        }
+        gridConfig = viewModel.state.directory
+        let scope = gridPath + "::" + viewModel.state.groupBy
+        if collapseScope != scope {
+            collapseScope = scope
+            gridCollapsed = viewModel.directoryPreferenceStore?.collapsedGroupIDs(for: gridPath, groupBy: viewModel.state.groupBy) ?? []
+        }
+        let groups = temporaryEntries.map { [(key: "全部", entries: $0)] } ?? viewModel.groupedFiles
         var entries: [FileEntry] = []
         var keys: [String] = []
         var starts: [Int] = []
         for group in groups {
             keys.append(group.key)
             starts.append(entries.count)
-            entries.append(contentsOf: group.entries)
+            if !gridCollapsed.contains(group.key) { entries.append(contentsOf: group.entries) }
         }
         displayEntries = entries
         sectionKeys = keys
@@ -1161,7 +1307,7 @@ public class FileGridView: NSView, FFRegionAware {
         // 任务 F10-8: groupBy == "none" 时隐藏分组标题（headerReferenceSize = 0），
         // 避免网格顶部出现 24pt 空白标题条；分组时恢复 24pt 标题高度。
         if let layout = collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout {
-            let newSize: CGFloat = (viewModel.state.groupBy == "none") ? 0 : 24
+            let newSize: CGFloat = (viewModel.state.groupBy == "none" || temporaryPath != nil) ? 0 : 24
             if layout.headerReferenceSize.height != newSize {
                 layout.headerReferenceSize = NSSize(width: 0, height: newSize)
                 // invalidateLayout 确保 layout 重新计算（headerReferenceSize 变化需失效缓存）
@@ -1229,7 +1375,20 @@ public class FileGridView: NSView, FFRegionAware {
         setupUI()
     }
 
+    @objc private func refreshVisibleFolders(_ note: Notification) {
+        let changedPath = note.userInfo?["path"] as? String
+        guard window != nil, let collectionView else { return }
+        let paths = collectionView.visibleItems().compactMap { item -> IndexPath? in
+            guard let entry = (item as? FileGridCollectionViewItem)?.entry, entry.isDirectory,
+                  changedPath == nil || changedPath == entry.path else { return nil }
+            return collectionView.indexPath(for: item)
+        }
+        if !paths.isEmpty { collectionView.reloadItems(at: Set(paths)) }
+    }
+
     private func setupUI() {
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshVisibleFolders),
+            name: ThumbnailManager.workspaceIconsChanged, object: nil)
         // 任务 F11-1: 操作区实体背景（v0.6.7）
         // 此前为透明背景透出 NSVisualEffectView 玻璃态；现改为实体（日间#F5F5F5/夜间#2D2D2D），
         // 与 MainWindowController.createPaneContainer 的容器实体背景一致，
@@ -1279,6 +1438,8 @@ public class FileGridView: NSView, FFRegionAware {
         layout.headerReferenceSize = NSSize(width: 0, height: 24)
 
         collectionView = DraggingCollectionView()
+        layout.owner = collectionView
+        layout.sectionHeadersPinToVisibleBounds = true
         (collectionView as? DraggingCollectionView)?.preferredGridLayout = layout
         // 任务 T5: QuickLook 空格键修复（网格视图）。collectionView 是 first responder 时空格被
         // NSCollectionView 消耗，不会冒泡到 FileGridView.keyDown → 在 DraggingCollectionView 拦截转发。
@@ -1297,6 +1458,9 @@ public class FileGridView: NSView, FFRegionAware {
         (collectionView as? DraggingCollectionView)?.onDeleteKey = { [weak self] in
             FFDebug.log("DraggingCollectionView.onDeleteKey 触发")
             self?.actionsController.deleteSelected(nil)
+        }
+        (collectionView as? DraggingCollectionView)?.rangeClick = { [weak self] index, flags in
+            self?.extendSelection(at: index, flags: flags) ?? false
         }
         (collectionView as? DraggingCollectionView)?.onMouseDown = { [weak self] in
             self?.onActivatePane?()
@@ -1551,6 +1715,7 @@ public class FileGridView: NSView, FFRegionAware {
     // 与 FileListView.layout() 对称实现。
     public override func layout() {
         super.layout()
+        updateGridGeometry()
         collectionView.appearance = NSApp.appearance
     }
 
@@ -1596,6 +1761,7 @@ public class FileGridView: NSView, FFRegionAware {
         clearDropFeedback()
         // 任务 F10-8: 重建分组缓存后 reload，并恢复选中
         rebuildDisplayEntries()
+        updateGridGeometry()
         isReloading = true
         collectionView?.reloadData()
         // 任务 F10-8: 分组渲染后恢复选中（基于 viewModel.state.selectedFiles 的路径）
@@ -1614,6 +1780,33 @@ public class FileGridView: NSView, FFRegionAware {
 
     /// 任务 F10-8: 根据 viewModel.state.selectedFiles 恢复 collectionView 选中。
     /// 分组后 indexPath.item 不再等于 viewModel.files 下标，需通过 displayEntries 路径匹配。
+    private var anchorPath: String?
+    func selectDisplayedFiles() {
+        applySelection(Set(displayEntries.indices.map { indexPath(forFlatIndex: $0) }))
+    }
+    func extendSelection(at index: IndexPath, flags: NSEvent.ModifierFlags) -> Bool {
+        let end = flatIndex(for: index)
+        guard displayEntries.indices.contains(end) else { return false }
+        guard flags.contains(.shift) else { anchorPath = displayEntries[end].path; return false }
+        let start = displayEntries.firstIndex { $0.path == anchorPath }
+            ?? collectionView.selectionIndexPaths.map { flatIndex(for: $0) }.min() ?? end
+        guard displayEntries.indices.contains(start) else { return false }
+        anchorPath = displayEntries[start].path
+        var set = Set((min(start,end)...max(start,end)).map { indexPath(forFlatIndex: $0) })
+        if flags.contains(.command) { set.formUnion(collectionView.selectionIndexPaths) }
+        applySelection(set)
+        return true
+    }
+    private func applySelection(_ paths: Set<IndexPath>) {
+        let previous = isReloading
+        isReloading = true
+        collectionView.selectionIndexPaths = paths
+        isReloading = previous
+        let files = paths.sorted().map { displayEntries[flatIndex(for: $0)] }
+        viewModel?.state.selectedFiles = files
+        onSelectionChanged?(files)
+    }
+
     private func restoreSelectionFromViewModel() {
         guard let viewModel = viewModel, !viewModel.state.selectedFiles.isEmpty else { return }
         let selectedPaths = Set(viewModel.state.selectedFiles.map { $0.path })
@@ -1644,7 +1837,8 @@ public class FileGridView: NSView, FFRegionAware {
         gridIconSize = clamped
         if persist {
             // 跨会话记忆
-            Defaults[.gridIconSize] = Double(clamped)
+            if let vm = viewModel { vm.changeDirectory(.init(iconSize: currentThumbnailMaxEdge)) }
+            else { Defaults[.gridIconSize] = Double(clamped) }
         }
         if let layout = collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout {
             // W4C-9 #8：与上面 `layout.itemSize` 同一口径（+30），否则调完图标大小后
@@ -1693,6 +1887,8 @@ extension FileGridView: NSCollectionViewDataSource {
             NotificationCenter.default.post(name: NSNotification.Name("FileTagsDidChange"), object: nil, userInfo: ["tags": updatedTags])
         }
         // Wave4 Task 4: 缩略图最长边随网格图标大小联动（复用与手势缩放共用同一取值）
+        item.setLabelOnRight(rightLabel)
+        item.showsExtension = viewModel?.state.directory.showExtensions ?? true
         item.thumbnailMaxEdge = currentThumbnailMaxEdge
         // 任务 F10-8: 通过 flatIndex 映射到 displayEntries
         let flatIdx = flatIndex(for: indexPath)
@@ -1720,7 +1916,21 @@ extension FileGridView: NSCollectionViewDataSource {
         if viewModel?.state.groupBy == "none" {
             header.configure(title: "", count: 0)
         } else {
-            header.configure(title: title, count: count)
+            let collapsed = gridCollapsed.contains(title)
+            let total = viewModel?.groupedFiles.first { $0.key == title }?.entries.count ?? count
+            header.configure(title: (collapsed ? "▸  " : "▾  ") + title, count: total)
+            if let vm = viewModel {
+                FFGroupHitView.attach(to: header, model: vm, key: title, toggle: { [weak self] in
+                    guard let self, let vm = self.viewModel else { return }
+                    if collapsed { self.gridCollapsed.remove(title) } else { self.gridCollapsed.insert(title) }
+                    vm.directoryPreferenceStore?.setGroupCollapsed(!collapsed, groupID: title, for: vm.currentPath, groupBy: vm.state.groupBy)
+                    self.reloadData()
+                }, select: { [weak self] entries in
+                    self?.viewModel?.state.selectedFiles = entries
+                    self?.restoreSelectionFromViewModel()
+                    self?.onSelectionChanged?(entries)
+                })
+            }
         }
         return header
     }
@@ -1794,6 +2004,10 @@ extension FileGridView: NSCollectionViewDelegate {
     }
 
     public func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+        FFDirectoryDrag.style(session, source: collectionView, entries: indexPaths.sorted().compactMap {
+            let index = flatIndex(for: $0)
+            return displayEntries.indices.contains(index) ? displayEntries[index] : nil
+        })
         FFWorkspaceCardView.fileDrag(in: window, active: true)
     }
 
@@ -1876,6 +2090,7 @@ extension FileGridView {
         clearDropFeedback()
         // Wave3 Task 2: 会话结束额外清防重入集合，允许下次拖拽重新驻留展开
         springFiredPaths.removeAll()
+        restoreBranch()
     }
 
     /// Wave3 Task 1: 落包视觉收尾——清除全部 Drop 高亮状态
@@ -1884,6 +2099,7 @@ extension FileGridView {
         clearDropFeedback()
         // Wave3 Task 2: 会话结束额外清防重入集合
         springFiredPaths.removeAll()
+        restoreBranch()
     }
 
     /// Wave3 Task 1/2/4: 共享拖拽悬停处理（draggingEntered/draggingUpdated 复用）：
@@ -1905,8 +2121,9 @@ extension FileGridView {
         let folderPath = target?.isDirectory == true ? target?.path : nil
 
         // 同目录 / 文件夹拖进自身或子目录 → 整次拖放无操作。
-        let destPath = folderPath ?? viewModel?.currentPath ?? ""
+        let destPath = folderPath ?? temporaryPath ?? viewModel?.currentPath ?? ""
         let draggedURLs = (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+        if target == nil, arrange(draggedURLs, point: .zero, commit: false) { return .move }
         if !draggedURLs.isEmpty,
            FFFileDropPolicy.validSources(draggedURLs.map { $0.path }, destination: destPath).isEmpty {
             clearDropFeedback()
@@ -1915,6 +2132,7 @@ extension FileGridView {
 
         updateDropHighlight(folderPath: folderPath)
         updateSpringLoading(folderPath: folderPath)
+        edgeScroll.update(scrollView, location: sender.draggingLocation, paused: springLoadingWorkItem != nil)
         // Wave3 Task 4: 悬停文件夹 item 时按该文件夹逐项判定同卷/跨卷与 ⌘ 反转
         // （与列表 validateDrop 的 .on 语义一致）；空白区/文件项按当前目录判定
         return dragOperationPlan(sender, destPath: destPath).dragOperation
@@ -1969,7 +2187,7 @@ extension FileGridView {
             self.springFiredPaths.insert(folderPath)
             // 清除拖拽会话视觉状态后驻留展开；拖拽继续，后续落包落新目录（与 Finder 一致）
             self.clearDropFeedback()
-            self.viewModel?.navigate(to: folderPath)
+            self.previewBranch(folderPath)
         }
         springLoadingWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + FFDragBehaviorPolicy.springLoadDelay, execute: item)
@@ -1993,6 +2211,7 @@ extension FileGridView {
     /// Wave3 Task 1: 清除全部 Drop 高亮（换目标/退出/落包/会话结束四路复位共用）。
     /// Wave3 Task 2: 同时取消驻留展开计时。
     private func clearDropFeedback() {
+        edgeScroll.stop()
         if let oldPath = highlightedItemPath {
             gridItem(atPath: oldPath)?.isDropTarget = false
         }
@@ -2023,11 +2242,12 @@ extension FileGridView {
         // 拖到文件夹上松手 = 移入该文件夹）；空白区/文件项仍落当前目录。
         // 落包时刻按 draggingLocation 重新解析目标，避免使用陈旧的悬停状态。
         let dropTarget = dropTargetEntry(at: sender.draggingLocation)
+        if dropTarget == nil, arrange(urls, point: collectionView.convert(sender.draggingLocation, from: nil), commit: true) { return true }
         let destPath: String
         if let folderPath = dropTarget?.path, dropTarget?.isDirectory == true {
             destPath = folderPath
         } else {
-            destPath = viewModel?.currentPath ?? ""
+            destPath = temporaryPath ?? viewModel?.currentPath ?? ""
         }
         guard !destPath.isEmpty else { return false }
 

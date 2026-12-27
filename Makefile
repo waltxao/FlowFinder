@@ -189,10 +189,9 @@ static-scan:
 
 ## swift-test: Swift XCTest（走 xcodebuild，不是 swift test）
 #
-# 4 条历史 skip（v0.8.1 定稿）：全部是**外置卷 I/O 停顿**导致的假失败，隔离单跑必过：
+# 3 条历史 skip（v0.8.1 定稿）：全部是**外置卷 I/O 停顿**导致的假失败，隔离单跑必过：
 #   FFBatch2IntegrationTests/testHardcodedTokenBudget         读 UI/ 源码，外置卷 open() 挂死
 #   FFBatchRenameTests/testBottomBarControlsArePainted        同上
-#   FFChromeIconTests/testNavigationCallSitesUseResolver      String(contentsOf:) 外置卷停顿
 #   DuplicateScanBrowseRegressionTests/testBrowseSheetReappearsAfterDeleteAndRescan  30s 超时
 # 静态扫描已搬到 make static-scan（shell 里读文件，不进 XCTest 宿主）。
 # 注意 9（2026-11-30 实测，外置盘 DerivedData）：测试宿主是 FlowFinder.app，
@@ -208,7 +207,6 @@ static-scan:
 SWIFT_TEST_SKIPS := \
 	-skip-testing:FlowFinderTests/FFBatch2IntegrationTests/testHardcodedTokenBudget \
 	-skip-testing:FlowFinderTests/FFBatchRenameTests/testBottomBarControlsArePainted \
-	-skip-testing:FlowFinderTests/FFChromeIconTests/testNavigationCallSitesUseResolver \
 	-skip-testing:FlowFinderTests/DuplicateScanBrowseRegressionTests/testBrowseSheetReappearsAfterDeleteAndRescan
 
 swift-test:

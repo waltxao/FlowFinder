@@ -219,9 +219,52 @@ class PaneToolbar: NSView, FFRegionAware {
     // MARK: - 显示设置 / 更多（C1-v2：静态菜单，不依赖 26pt 行）
 
     /// 四勾选 + 搜索范围 + 显示列。26pt 行配置项已移除，不再挂对应子菜单。
-    func makeDisplaySettingsMenu() -> NSMenu {
+    func makeDisplaySettingsMenu(directory: PaneViewModel? = nil) -> NSMenu {
         let menu = NSMenu()
-        appendDisplayToggles(to: menu)
+        if directory == nil { appendDisplayToggles(to: menu) }
+        if let directory {
+            let config = directory.state.directory
+            func option(_ title: String, _ checked: Bool, _ patch: FFDirectoryViewPatch, in parent: NSMenu) {
+                let item = parent.addItem(withTitle: title, action: #selector(runClosureMenuItem(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = checked ? .on : .off
+                item.representedObject = { [weak directory] () -> Void in directory?.changeDirectory(patch) }
+            }
+            option("显示隐藏文件", config.showHiddenFiles, .init(showHiddenFiles: !config.showHiddenFiles), in: menu)
+            option("显示文件后缀", config.showExtensions, .init(showExtensions: !config.showExtensions), in: menu)
+            option("文件夹优先", config.folderFirst, .init(folderFirst: !config.folderFirst), in: menu)
+            let tags = menu.addItem(withTitle: "显示文件标签", action: #selector(toggleShowTags), keyEquivalent: "")
+            tags.target = self
+            tags.state = Defaults[.showFileTags] ? .on : .off
+            let names = NSMenu()
+            for (i, value) in FFDirectoryLabelPosition.allCases.enumerated() {
+                option(["自动", "下方", "右侧"][i], config.labelPosition == value, .init(labelPosition: value), in: names)
+            }
+            menu.addItem(withTitle: "图标名称位置", action: nil, keyEquivalent: "").submenu = names
+            let arrange = NSMenu()
+            for (i, value) in FFDirectoryArrangeMode.allCases.enumerated() {
+                option(["自动排列", "吸附网格", "自由排列"][i], config.arrangeMode == value, .init(arrangeMode: value), in: arrange)
+            }
+            menu.addItem(withTitle: "图标排列", action: nil, keyEquivalent: "").submenu = arrange
+            let sizes = NSMenu()
+            for (size, label) in zip([48.0, 64, 88, 112, 144], ["很小", "小", "适中", "大", "很大"]) {
+                option(label, config.iconSize == size, .init(iconSize: size), in: sizes)
+            }
+            menu.addItem(withTitle: "图标大小", action: nil, keyEquivalent: "").submenu = sizes
+            let options = NSMenu()
+            let choices: [(FFDirectoryRowDensity, String)] = [
+                (.compact, "紧凑"), (.standard, "标准"), (.comfortable, "宽松")
+            ]
+            for (density, title) in choices {
+                let item = options.addItem(withTitle: title, action: #selector(runClosureMenuItem(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = directory.state.rowDensity == density ? .on : .off
+                item.representedObject = { [weak directory] () -> Void in
+                    directory?.setDirectoryRowDensity(density)
+                }
+            }
+            menu.addItem(withTitle: "列表行距", action: nil, keyEquivalent: "").submenu = options
+        }
         menu.addItem(.separator())
         let scopeItem = NSMenuItem(title: "搜索范围", action: nil, keyEquivalent: "")
         scopeItem.submenu = makeScopeSubmenu()
@@ -229,8 +272,11 @@ class PaneToolbar: NSView, FFRegionAware {
         menu.addItem(.separator())
         let columnsItem = NSMenuItem(title: "显示列", action: nil, keyEquivalent: "")
         let columnsMenu = FFListColumnMenu.build(target: self, action: #selector(toggleListColumn(_:)))
-        columnsMenu.delegate = FFListColumnMenuDelegate.shared
-        columnsItem.submenu = columnsMenu
+        if let directory { columnsItem.submenu = FFListColumnMenu.directoryMenu(directory) }
+        else {
+            columnsMenu.delegate = FFListColumnMenuDelegate.shared
+            columnsItem.submenu = columnsMenu
+        }
         menu.addItem(columnsItem)
         return menu
     }
@@ -290,7 +336,7 @@ class PaneToolbar: NSView, FFRegionAware {
     ///   - onSwitchView: 切到另一个视图（列表 ⇄ 网格）。
     ///   - onTerminal: 打开/关闭本卡所属面板的内置终端。
     ///   - onOpenPlugins: 打开插件中心卡片。
-    func makeNarrowCardMoreMenu(viewMode: ViewMode,
+    func makeNarrowCardMoreMenu(viewMode: ViewMode, directory: PaneViewModel? = nil,
                                 onSwitchView: @escaping () -> Void,
                                 onTerminal: @escaping () -> Void,
                                 onOpenPlugins: @escaping () -> Void,
@@ -361,16 +407,7 @@ class PaneToolbar: NSView, FFRegionAware {
         // ⑤ 本卡专属视图设置：隐藏文件 / 后缀 / 文件夹优先 / 列表密度 —— 与
         // `appendDisplayToggles` 同源（写完即广播 `.listDensityChanged` 等通知刷新）。
         let viewSettingsItem = NSMenuItem(title: "本卡片视图设置", action: nil, keyEquivalent: "")
-        let settingsMenu = NSMenu(title: "本卡片视图设置")
-        settingsMenu.autoenablesItems = false
-        appendDisplayToggles(to: settingsMenu)
-        let columnsItem = NSMenuItem(title: "显示列", action: nil, keyEquivalent: "")
-        let columnsMenu = FFListColumnMenu.build(target: self, action: #selector(toggleListColumn(_:)))
-        columnsMenu.delegate = FFListColumnMenuDelegate.shared
-        columnsItem.submenu = columnsMenu
-        settingsMenu.addItem(.separator())
-        settingsMenu.addItem(columnsItem)
-        viewSettingsItem.submenu = settingsMenu
+        viewSettingsItem.submenu = makeDisplaySettingsMenu(directory: directory)
         menu.addItem(viewSettingsItem)
 
         menu.addItem(.separator())
@@ -465,12 +502,10 @@ class PaneToolbar: NSView, FFRegionAware {
         let showHidden = Defaults[.showHiddenFiles]
         let showTags = Defaults[.showFileTags]
         let showExtensions = Defaults[.showFileExtensions]
-        let showSystem = Defaults[.showSystemFiles]
         let entries: [(String, Selector, Bool)] = [
             ("显示隐藏文件", #selector(toggleShowHidden), showHidden),
             ("显示文件标签", #selector(toggleShowTags), showTags),
             ("显示文件后缀", #selector(toggleShowExtensions), showExtensions),
-            ("显示系统文件", #selector(toggleShowSystemFiles), showSystem),
         ]
         for (title, action, on) in entries {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")

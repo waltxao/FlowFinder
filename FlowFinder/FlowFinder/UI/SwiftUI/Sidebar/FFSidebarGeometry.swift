@@ -132,6 +132,8 @@ extension FFSidebarLayout {
                         showsDropStack: Bool,
                         dropStackCount: Int = 0,
                         dropStackHovered: Bool = false,
+                        basketExpanded: Bool = false,
+                        basketHeight: CGFloat? = nil,
                         scrollOffset: CGFloat = 0,
                         collapsedSections: Set<String> = [],
                         hiddenSections: Set<String> = []) -> FFSidebarLayout {
@@ -174,10 +176,18 @@ extension FFSidebarLayout {
         var dropStack = CGRect.zero
         var viewportBottom = cardBottom
         if showsDropStack {
-            // H05：空篮收成 38pt 紧凑单行；有暂存项或正被拖入时才展开到 74pt。
-            let expanded = dropStackCount > 0 || dropStackHovered
-            let height = expanded ? FFSidebarMetrics.dropStackHeight
-                                  : FFSidebarMetrics.dropStackCompactHeight
+            let height: CGFloat
+            if basketExpanded && dropStackCount > 0 {
+                // Reserve room for the navigation list. The handle adjusts the cap, not the row height.
+                let available = max(0, cardTop - cardBottom - 2 * FFSidebarMetrics.dropStackGap)
+                let limit = min(available, max(174, floor(available * 0.74)))
+                let preferred = basketHeight ?? min(258, floor(size.height * 0.5))
+                let natural = 136 + 36 * CGFloat(dropStackCount)
+                height = min(limit, max(174, min(natural, preferred)))
+            } else {
+                height = dropStackCount > 0 || dropStackHovered
+                    ? FFSidebarMetrics.dropStackHeight : FFSidebarMetrics.dropStackCompactHeight
+            }
             let y = cardBottom + FFSidebarMetrics.dropStackGap
             dropStack = CGRect(x: innerX, y: y, width: innerW, height: height)
             viewportBottom = y + height + FFSidebarMetrics.dropStackGap

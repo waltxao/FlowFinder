@@ -208,12 +208,9 @@ impl TaskScheduler {
         let task_arc = Arc::new(Mutex::new(task));
 
         {
-            let mut tasks = self.inner.tasks.lock();
-            tasks.insert(id, task_arc.clone());
-        }
-
-        {
+            // Publish the queue entry and task under the same lock order as dispatch.
             let mut queue = self.inner.queue.lock();
+            self.inner.tasks.lock().insert(id, task_arc);
             queue.push_back(id);
 
             // P0-1 修复：排序前一次性快照所有优先级到 Vec<(u64, i32)>，
@@ -249,15 +246,26 @@ impl TaskScheduler {
     }
 
     pub fn cancel(&self, id: u64) -> bool {
-        let tasks = self.inner.tasks.lock();
-        if let Some(task_arc) = tasks.get(&id) {
-            let mut task = task_arc.lock();
-            if task.status == TaskStatus::Pending || task.status == TaskStatus::Running {
-                task.status = TaskStatus::Cancelled;
-                return true;
-            }
+        let mut queue = self.inner.queue.lock();
+        let Some(handle) = self.inner.tasks.lock().get(&id).cloned() else {
+            return false;
+        };
+        let mut task = handle.lock();
+        let pending = task.status == TaskStatus::Pending;
+        if !pending && task.status != TaskStatus::Running {
+            return false;
         }
-        false
+        task.status = TaskStatus::Cancelled;
+        task.completed_at = Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs());
+        if pending {
+            queue.retain(|queued| *queued != id);
+            let snapshot = task.clone();
+            drop(task);
+            drop(queue);
+            // Pending tasks have no worker to archive them. Running ones still do.
+            self.move_to_history(&snapshot);
+        }
+        true
     }
 
     pub fn list_tasks(&self) -> Vec<Task> {
@@ -275,15 +283,14 @@ impl TaskScheduler {
     }
 
     fn process_queue(&self) {
-        let max = *self.inner.max_concurrent.lock();
-        let active = self.inner.active_count.load(Ordering::SeqCst);
-        
-        if active >= max {
-            return;
-        }
-
-        let mut queue = self.inner.queue.lock();
-        while let Some(id) = queue.pop_front() {
+        // Serialize admission and reservation with dequeue. A worker may free a slot
+        // concurrently, but only the owner of the queue lock may claim one.
+        loop {
+            let mut queue = self.inner.queue.lock();
+            if self.inner.active_count.load(Ordering::SeqCst) >= *self.inner.max_concurrent.lock() {
+                return;
+            }
+            let Some(id) = queue.pop_front() else { return };
             let tasks = self.inner.tasks.lock();
             if let Some(task_arc) = tasks.get(&id) {
                 let task_clone = task_arc.clone();
@@ -296,36 +303,44 @@ impl TaskScheduler {
                             .unwrap_or_default()
                             .as_secs()
                     );
+                    self.inner.active_count.fetch_add(1, Ordering::SeqCst);
                     drop(task);
                     drop(tasks);
                     drop(queue);
 
-                    self.inner.active_count.fetch_add(1, Ordering::SeqCst);
-
-                    // Spawn a worker that operates on *this* scheduler
-                    // instance (a clone of the handle), so its history and
-                    // `active_count` stay with the instance that submitted
-                    // the task. Previously the worker captured the process-
-                    // global singleton: a `TaskScheduler::new()` instance's
-                    // workers then wrote into the singleton's history and
-                    // decremented its `active_count` (wrapping it and
-                    // stalling the singleton forever).
-                    //
-                    // P1-7 修复：用 catch_unwind 包装 execute_task，
-                    // 确保即使任务执行过程中 panic，active_count 也一定递减
-                    // 且 process_queue 被调用，避免计数器泄漏导致调度器卡死。
-                    let self_clone = self.clone();
-                    thread::spawn(move || {
-                        let _ = catch_unwind(AssertUnwindSafe(|| {
-                            self_clone.execute_task(task_clone);
-                        }));
-                        self_clone.inner.active_count.fetch_sub(1, Ordering::SeqCst);
-                        self_clone.process_queue();
+                    let scheduler = self.clone();
+                    let worker = task_clone.clone();
+                    let started = thread::Builder::new().spawn(move || {
+                        let task = worker.clone();
+                        if catch_unwind(AssertUnwindSafe(|| scheduler.execute_task(task))).is_err() {
+                            scheduler.fail_worker(&worker, "worker panicked".into());
+                        }
+                        scheduler.inner.active_count.fetch_sub(1, Ordering::SeqCst);
+                        scheduler.process_queue();
                     });
-                    return;
+                    match started {
+                        Ok(_) => return,
+                        Err(error) => {
+                            self.inner.active_count.fetch_sub(1, Ordering::SeqCst);
+                            self.fail_worker(&task_clone, error.to_string());
+                            // Continue with the next queued item without recursive retries.
+                        }
+                    }
                 }
             }
         }
+    }
+
+    fn fail_worker(&self, handle: &Mutex<Task>, message: String) {
+        let mut task = handle.lock();
+        if task.status == TaskStatus::Running {
+            task.status = TaskStatus::Failed;
+            task.error_message = Some(message);
+            task.completed_at = Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs());
+        }
+        let snapshot = task.clone();
+        drop(task);
+        self.move_to_history(&snapshot);
     }
 
     fn execute_task(&self, task_arc: Arc<Mutex<Task>>) {
@@ -356,9 +371,16 @@ impl TaskScheduler {
             thread::sleep(Duration::from_millis(100));
         }
 
+        self.finish_execution(&task_arc);
+    }
+
+    fn finish_execution(&self, task_arc: &Mutex<Task>) {
         let mut task = task_arc.lock();
-        task.progress = 1.0;
-        task.status = TaskStatus::Completed;
+        // A cancel may have won the lock while the final progress update slept.
+        if task.status != TaskStatus::Cancelled {
+            task.progress = 1.0;
+            task.status = TaskStatus::Completed;
+        }
         task.completed_at = Some(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -524,6 +546,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_dispatch_respects_pool_limit() {
+        let s = TaskScheduler::new();
+        *s.inner.max_concurrent.lock() = 0;
+        let ids: Vec<_> = (0..8).map(|_| {
+            s.submit(TaskType::Scan, TaskPriority::Normal, HashMap::new())
+        }).collect();
+        *s.inner.max_concurrent.lock() = 3;
+        let queue = s.inner.queue.lock();
+        let barrier = std::sync::Barrier::new(ids.len() + 1);
+        thread::scope(|scope| {
+            for _ in &ids {
+                scope.spawn(|| {
+                    barrier.wait();
+                    s.process_queue();
+                });
+            }
+            barrier.wait();
+            // Force competing dispatchers to contend at the dequeue boundary.
+            thread::sleep(Duration::from_millis(30));
+            drop(queue);
+        });
+        let running = s.list_tasks().iter().filter(|t| t.status == TaskStatus::Running).count();
+        for id in ids { s.cancel(id); }
+        assert_eq!(running, 3);
+    }
+
+    #[test]
     fn test_task_type_from_str() {
         assert_eq!(TaskType::from_str("copy"), Some(TaskType::Copy));
         assert_eq!(TaskType::from_str("Move"), Some(TaskType::Move));
@@ -551,6 +600,38 @@ mod tests {
         
         let tasks = scheduler.list_tasks();
         assert!(!tasks.is_empty());
+    }
+
+    #[test]
+    fn pending_cancellation_is_archived_once_without_starting() {
+        let scheduler = TaskScheduler::new();
+        *scheduler.inner.max_concurrent.lock() = 0;
+        let id = scheduler.submit(TaskType::Scan, TaskPriority::Normal, HashMap::new());
+        assert!(scheduler.cancel(id));
+        assert!(!scheduler.cancel(id));
+        assert!(scheduler.list_tasks().is_empty());
+        assert!(scheduler.inner.queue.lock().is_empty());
+        let history = scheduler.get_history();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, id);
+        assert_eq!(history[0].status, TaskStatus::Cancelled);
+        assert!(history[0].started_at.is_none());
+        assert!(history[0].completed_at.is_some());
+    }
+
+    #[test]
+    fn cancellation_after_last_progress_wins_over_completion() {
+        let s = TaskScheduler::new();
+        let mut task = Task::new(42, TaskType::Copy, TaskPriority::Normal, HashMap::new());
+        task.status = TaskStatus::Running;
+        task.progress = 1.0;
+        let handle = Arc::new(Mutex::new(task));
+        s.inner.tasks.lock().insert(42, handle.clone());
+        assert!(s.cancel(42));
+        s.finish_execution(&handle);
+        assert!(s.list_tasks().is_empty());
+        assert_eq!(s.get_history()[0].status, TaskStatus::Cancelled);
+        assert!(!s.cancel(42));
     }
 
     #[test]

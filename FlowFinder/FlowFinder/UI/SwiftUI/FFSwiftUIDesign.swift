@@ -23,12 +23,7 @@ enum FFGlassMetrics {
     /// 极细高光边（单层，不叠套娃）。
     static let hairlineWidth: CGFloat = 0.5
     /// 焦点卡描边（比 hairline 略粗一档，用于表达「这张在编辑」）。
-    /// Wave 4A · W4A-0.2：焦点描边 **1.0 → 1.5pt**，与 `FFCardOptics.focusedBorderWidth` 同源。
-    ///
-    /// 两处各写一个值必然漂移：SwiftUI 侧（`FFWorkspaceCardView:137`）读这里，
-    /// AppKit 侧（`FFCardOptics.border`）读 `focusedBorderWidth`。
-    /// 之前一个 1.0 一个 1.5，同一张卡在 SwiftUI/AppKit 两条渲染路径下描边粗细不同 ——
-    /// 真机上表现为「切焦点时描边忽然变细」。SSOT 定稿 1.5pt，这里直接对齐。
+    /// 与 AppKit 焦点边同源，增强对比由 FFCardOptics 单独加粗。
     static let focusBorderWidth: CGFloat = FFCardOptics.focusedBorderWidth
     /// 顶栏控件统一高度（Finder 顶栏胶囊/圆钮就是 30pt 档）。
     static let toolbarControlHeight: CGFloat = 30
@@ -62,6 +57,7 @@ struct FFFinderGlassCircleButton: View {
     /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
     @ObservedObject private var accentStore = FFAccentStore.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceIconMotion
     @State private var isHovered = false
     let systemName: String
     let tooltip: String
@@ -84,10 +80,13 @@ struct FFFinderGlassCircleButton: View {
     }
 
     var body: some View {
+        let animateGlyph = isHovered && !isDisabled && !reduceIconMotion
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: FFGlassMetrics.toolbarGlyphSize, weight: .medium))
                 .foregroundStyle(isActive ? Color(nsColor: accentStore.color) : Color.primary)
+                .offset(y: animateGlyph && systemName == "arrow.up" ? -1.4 : 0)
+                .scaleEffect(animateGlyph && systemName == "magnifyingglass" ? 1.10 : 1)
                 .frame(width: diameter, height: diameter)
                 .background(
                     Circle()
@@ -97,6 +96,8 @@ struct FFFinderGlassCircleButton: View {
                 )
                 .contentShape(Circle())
         }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.35 : 1.0)
@@ -110,10 +111,9 @@ struct FFFinderGlassCircleButton: View {
                 radius: isHovered && !isDisabled ? 3.5 : 2,
                 x: 0,
                 y: isHovered && !isDisabled ? 1.5 : 1)
-        .scaleEffect(isHovered && !isDisabled ? 1.03 : 1.0)
-        .animation(.easeOut(duration: 0.13), value: isHovered)
+        .scaleEffect(animateGlyph ? 1.03 : 1.0)
+        .animation(reduceIconMotion ? nil : .easeOut(duration: 0.13), value: isHovered)
         .onHover { isHovered = $0 }
-        .help(tooltip)
     }
 }
 
@@ -180,6 +180,7 @@ struct FFTopBarFontSizeCircleButton: View {
         .animation(.easeOut(duration: 0.13), value: isHovered)
         .onHover { isHovered = $0 }
         .help(tooltip)
+        .accessibilityLabel(tooltip)
     }
 }
 
@@ -256,6 +257,7 @@ struct FFGlassCapsuleItemButton: View {
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.35 : 1.0)
         .help(tooltip)
+        .accessibilityLabel(tooltip)
     }
 }
 
@@ -316,7 +318,7 @@ struct FFCardPageHeader<Accessory: View>: View {
 }
 
 /// 指标徽章：一个数字 + 一行标签（设置/插件/同步/查重四张卡顶部的 3 格统一走它）。
-struct FFMetricBadge: View {
+struct FFMetricContent: View {
 
     /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
     @ObservedObject private var accentStore = FFAccentStore.shared
@@ -342,6 +344,16 @@ struct FFMetricBadge: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct FFMetricBadge: View {
+    let value: String
+    let label: String
+    var explicitTint: Color? = nil
+
+    var body: some View {
+        FFMetricContent(value: value, label: label, explicitTint: explicitTint)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: FFGlassMetrics.sectionRadius, style: .continuous))
@@ -354,6 +366,8 @@ struct FFMetricBadge: View {
 
 /// 操作胶囊按钮（ArcZip 底部操作条那种饱满胶囊）。
 struct FFCapsuleActionButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var large: Bool = false
 
     /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
     @ObservedObject private var accentStore = FFAccentStore.shared
@@ -369,16 +383,16 @@ struct FFCapsuleActionButton: View {
             HStack(spacing: 5) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: large ? 13 : 11, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: large ? 13 : 11.5, weight: large ? .semibold : .medium))
             }
             .foregroundStyle(isProminent
                              ? Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))
                              : Color.primary)
-            .padding(.horizontal, 12)
-            .frame(height: 26)
+            .padding(.horizontal, large ? 15 : 12)
+            .frame(height: large ? 32 : 26)
             .background(
                 Capsule(style: .continuous)
                     .fill(isProminent
@@ -393,8 +407,8 @@ struct FFCapsuleActionButton: View {
             .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
-        .scaleEffect(isHovered && !isDisabled ? 1.02 : 1.0)
-        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .scaleEffect(!reduceMotion && isHovered && !isDisabled ? 1.02 : 1.0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.4 : 1.0)
@@ -431,5 +445,52 @@ struct FFEmptyStateView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
+    }
+}
+
+/// 顶栏和目录工具栏共用的唯一拖动入口，行内其他控件保留点击语义。
+struct FFClusterDragHandle: View {
+    let token: String
+    let title: String
+    let symbol: String
+    let hovered: Bool
+    var fontGlyph = false
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(FFSettingsQuickPopover.readableIconColor(isDark: colorScheme == .dark).opacity(hovered ? 0.95 : 0.55))
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+            .draggable(token) {
+                HStack(spacing: 6) {
+                    if fontGlyph { FFFontSizeGlyph(baseSize: 11, weight: .semibold) }
+                    else { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)) }
+                    Text(title).font(.system(size: 12, weight: .medium))
+                }.padding(.horizontal, 10).padding(.vertical, 6)
+                 .background(Capsule(style: .continuous).fill(.regularMaterial))
+            }
+            .help("按住把手调整顺序，或拖入另一组")
+            .accessibilityLabel("拖动 " + title)
+            .animation(.easeOut(duration: 0.14), value: hovered)
+    }
+}
+
+struct FFClusterDropPlaceholder: View {
+    @ObservedObject private var accentStore = FFAccentStore.shared
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(
+                    Color(nsColor: accentStore.color).opacity(0.75),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                )
+                .background(Circle().fill(Color(nsColor: accentStore.color).opacity(0.10)))
+                .frame(width: 28, height: 28)
+            Capsule(style: .continuous)
+                .fill(Color(nsColor: accentStore.color))
+                .frame(width: 2.5, height: 18)
+        }
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 }

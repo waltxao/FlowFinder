@@ -284,6 +284,14 @@ struct FFCardOverviewSwiftUIView: View {
     @State private var columns = 1
     @FocusState private var focus: Field?
     private enum Field { case query, name, grid, library }
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appearsActive) private var windowActive
+    @Environment(\.colorSchemeContrast) private var contrast
+    private func light(_ role: FFDesignTokens.Light) -> Double {
+        role.decorativeAlpha(dark: scheme == .dark, reduceTransparency: reduceTransparency,
+                             highContrast: contrast == .increased)
+    }
+
     private var tint: Color { Color(nsColor: accentStore.color) }
     private var filtered: [Tile] { Self.filteredTiles(tiles, query: query) }
     private var previous: FFSavedCardSet? { controller?.overviewSession.previous }
@@ -356,9 +364,9 @@ struct FFCardOverviewSwiftUIView: View {
                     Color(red: 0.90, green: 0.915, blue: 0.94)).opacity(0.96)
                 LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.02 : 0.12), .clear],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.075 : 0.045), .clear],
+                RadialGradient(colors: [tint.opacity(light(.header)), .clear],
                                center: UnitPoint(x: 0.22, y: -0.08), startRadius: 0, endRadius: geo.size.width * 0.56)
-                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.05 : 0.03), .clear],
+                RadialGradient(colors: [tint.opacity(light(.ambient)), .clear],
                                center: UnitPoint(x: 0.94, y: 0.97), startRadius: 0, endRadius: geo.size.width * 0.44)
                 grid(geo.size).padding(.top, headerHeight).padding(.bottom, 166)
                 if tray != nil || library || editing != nil {
@@ -442,15 +450,16 @@ struct FFCardOverviewSwiftUIView: View {
 
     private var header: some View {
         ZStack {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            FFSearchInputRow(systemName: "magnifyingglass") {
                 TextField("搜索标题、目录或工具", text: $query)
-                    .textFieldStyle(.plain).focused($focus, equals: .query)
+                    .focused($focus, equals: .query)
                     .onSubmit { if let id = cursor ?? filtered.first?.id { onSelect?(id) } }
+            } accessory: {
                 if !query.isEmpty {
                     Button { query = ""; cursor = nil; focus = .query } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }.help("清空搜索")
+                        Image(systemName: "xmark.circle.fill").fontWeight(.medium).foregroundStyle(.secondary)
+                    }
+                    .help("清空搜索").accessibilityLabel("清空搜索")
                 }
             }
             .padding(.horizontal, 15).frame(maxWidth: 348).frame(height: 36)
@@ -460,8 +469,8 @@ struct FFCardOverviewSwiftUIView: View {
                                                             startPoint: .top, endPoint: .bottom)))
             .overlay(Capsule().strokeBorder(tint.opacity(focus == .query ? 0.66 : 0.11), lineWidth: 1.2))
             .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
-            .shadow(color: tint.opacity(focus == .query ? 0.14 : 0.035), radius: 10, y: 3)
-            .animation(.easeOut(duration: 0.18), value: focus == .query)
+            .shadow(color: tint.opacity(light(focus == .query ? .focus : .ambient)), radius: 10, y: 3)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: focus == .query)
             .padding(.horizontal, 88)
             HStack {
                 Spacer()
@@ -470,7 +479,7 @@ struct FFCardOverviewSwiftUIView: View {
                     Button("关闭其他未锁定卡片") { close(tiles.filter { !$0.isFocused }) }
                     Button("关闭全部未锁定卡片") { close(tiles) }
                     Button("恢复最近关闭") { _ = controller?.reopenLastClosedCard(); controller?.refreshCardOverviewIfVisible() }
-                } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+                } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium))
                         .frame(width: 32, height: 30).contentShape(Rectangle())
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .help("更多").accessibilityLabel("更多")
@@ -479,7 +488,8 @@ struct FFCardOverviewSwiftUIView: View {
                         .frame(width: 30, height: 30).background(.regularMaterial, in: Circle())
                         .overlay(Circle().strokeBorder(.white.opacity(0.4)))
                         .contentShape(Circle())
-                }.help("退出总览").accessibilityLabel("退出总览")
+                }
+                .help("退出总览").accessibilityLabel("退出总览")
             }
         }
         .padding(.leading, 20).padding(.trailing, 18).frame(height: headerHeight)
@@ -546,11 +556,12 @@ struct FFCardOverviewSwiftUIView: View {
                             Button { onAddCard?() } label: {
                                 Image(systemName: "plus").font(.title).foregroundStyle(.secondary)
                                     .frame(width: fit.width, height: fit.height)
-                                    .background(RoundedRectangle(cornerRadius: 14).stroke(.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [6, 5])))
+                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [6, 5])))
                                     .contentShape(Rectangle())
-                            }.position(location(list.count, n, fit, geo.size)).help("新卡片")
+                            }
+                            .position(location(list.count, n, fit, geo.size)).help("新卡片").accessibilityLabel("新卡片")
                         } else if list.isEmpty {
-                            Text("没有匹配的卡片").foregroundStyle(.secondary).position(x: geo.size.width / 2, y: geo.size.height / 2)
+                            FFEmptyStateView(systemImage: "magnifyingglass", title: "没有匹配的卡片", nextStep: "试试其他关键词").position(x: geo.size.width / 2, y: geo.size.height / 2)
                         }
                     }
                     .frame(width: geo.size.width, height: max(geo.size.height, fit.total))
@@ -599,15 +610,30 @@ struct FFCardOverviewSwiftUIView: View {
         .shadow(color: Color.black.opacity(tile.visible ? 0.13 : 0.09), radius: 13, y: 8)
     }
 
+    private var focusBorder: (color: NSColor, width: CGFloat) {
+        let dark = scheme == .dark
+        let traits = FFCardOptics.Traits(isDark: dark, isFocused: true, isWindowActive: windowActive,
+                                         increaseContrast: contrast == .increased,
+                                         reduceTransparency: reduceTransparency, reduceMotion: reduceMotion)
+        let ink = FFAccent.readableForeground(from: accentStore.color,
+                                               for: NSAppearance(named: dark ? .darkAqua : .aqua))
+        return FFCardOptics.border(traits, accent: ink)
+    }
+
     private func cell(_ tile: Tile, size: CGSize) -> some View {
         let active = (cursor ?? tiles.first(where: \.isFocused)?.id) == tile.id
         let marked = selected.contains(tile.id)
         let hot = hovered == tile.id && drag == nil
         let pulling = drag == tile.id && !lifted
         let force = min(1, hypot(offset.width, offset.height) / FFCardLockPolicy.releaseDistance)
+        let border = focusBorder
+        let emphasized = active || marked
+        let ink = emphasized ? Color(nsColor: border.color) : Color.primary.opacity(tile.visible ? 0.32 : 0.07)
         return paper(tile)
-            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(active || marked ? tint : .primary.opacity(tile.visible ? 0.32 : 0.07), lineWidth: active || marked ? 1.5 : 1))
-            .shadow(color: tint.opacity(active || marked ? 0.10 : (hot ? 0.045 : 0)), radius: hot ? 10 : 8, y: 2)
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(ink, lineWidth: emphasized ? border.width : 1))
+            .shadow(color: tint.opacity(windowActive && emphasized ? light(.focus) : (hot && windowActive ? light(.ambient) : 0)),
+                    radius: FFDesignTokens.Light.radius)
             .overlay(alignment: .bottom) {
                 if tile.snapshot != nil || (frames[tile.id]?.width ?? 0) < 227 {
                     Text(tile.title).font(.caption).lineLimit(1).truncationMode(.middle).offset(y: 19)
@@ -621,12 +647,13 @@ struct FFCardOverviewSwiftUIView: View {
             .overlay(alignment: .top) {
                 if tile.isLocked {
                     Button { onToggleLock?(tile.id) } label: {
-                        Image(systemName: "lock").font(.system(size: 14, weight: .semibold))
+                        Image(systemName: "lock").font(.system(size: 14, weight: .medium))
                             .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color))).frame(width: 38, height: 28)
                             .background(tint.gradient, in: Capsule())
                             .overlay(Capsule().strokeBorder(.white.opacity(0.4)))
-                            .shadow(color: tint.opacity(pulling ? 0.35 + force * 0.45 : 0.28), radius: 6, y: 2)
-                    }.accessibilityLabel("解锁卡片")
+                            .shadow(color: tint.opacity(light(pulling ? .interaction : .ambient)), radius: 6, y: 2)
+                    }
+                    .accessibilityLabel("解锁卡片")
                     .overlay {
                         if pulling, let start {
                             TimelineView(.animation(minimumInterval: 1.0 / 30)) { clock in
@@ -644,12 +671,16 @@ struct FFCardOverviewSwiftUIView: View {
                 if hot || marked || picking {
                     HStack(spacing: 6) {
                         if picking || marked {
-                            Image(systemName: marked ? "checkmark.circle.fill" : "circle").foregroundStyle(tint)
+                            Image(systemName: marked ? "checkmark.circle.fill" : "circle").fontWeight(.medium).foregroundStyle(tint)
                         } else {
                             if tile.canToggleLock && !tile.isLocked {
-                                Button { onToggleLock?(tile.id) } label: { Image(systemName: "lock.open") }.help("锁定到最左侧")
+                                Button { onToggleLock?(tile.id) } label: { Image(systemName: "lock.open").fontWeight(.semibold) }
+                                    .help("锁定到最左侧").accessibilityLabel("锁定到最左侧")
                             }
-                            if tile.canClose { Button { onClose?(tile.id) } label: { Image(systemName: "xmark") }.help("关闭卡片") }
+                            if tile.canClose {
+                                Button { onClose?(tile.id) } label: { Image(systemName: "xmark").fontWeight(.semibold) }
+                                    .help("关闭卡片").accessibilityLabel("关闭卡片")
+                            }
                         }
                     }.padding(7).background(.regularMaterial, in: Capsule()).padding(6)
                 }
@@ -773,12 +804,13 @@ struct FFCardOverviewSwiftUIView: View {
             abs(offset.height) >= 18 && (0...size.width).contains(point.x) &&
             distance >= 0 && (active || approaching || directed) && dropGroup(point) == nil {
             ZStack(alignment: .topLeading) {
-                Circle().fill(RadialGradient(colors: [color.opacity(0.45), color.opacity(0.18), .clear],
+                Circle().fill(RadialGradient(colors: [color.opacity(light(.interaction)), color.opacity(light(.header)), .clear],
                                              center: .center, startRadius: 0, endRadius: radius))
                     .frame(width: radius * 2, height: radius * 2)
                     .position(x: x, y: bottom ? size.height : 0)
                 Label(message, systemImage: bottom ? "xmark.circle.fill" : "lock")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: bottom ? .systemRed : accentStore.color)))
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(color, in: Capsule())
                     .position(x: x, y: bottom ? size.height - depth * 0.46 : depth * 0.46)
@@ -835,21 +867,13 @@ struct FFCardOverviewSwiftUIView: View {
                     Button("关闭") { close(tiles.filter { selected.contains($0.id) }) }
                 }
                 Button("取消") { clearSelection() }
-            }.padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).padding(.bottom, 17)
+            }.padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).padding(.bottom, 17)
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 12) {
-                    Text("常用卡组").font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Button { beginSave(Set(tiles.filter(\.visible).map(\.id))) } label: {
-                        Label("保存为卡组", systemImage: "plus.square.on.square")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color)))
-                            .padding(.horizontal, 15).frame(height: 32)
-                            .background(tint.gradient, in: Capsule())
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.26)))
-                            .shadow(color: tint.opacity(0.24), radius: 6, y: 3)
-                    }.buttonStyle(.plain)
+                FFCardPageHeader(iconName: "rectangle.stack", title: "常用卡组") {
+                    FFCapsuleActionButton(large: true, title: "保存为卡组", systemImage: "plus.square.on.square", isProminent: true) {
+                        beginSave(Set(tiles.filter(\.visible).map(\.id)))
+                    }
                     Button("全部 \(savedSets.count)") { library.toggle(); tray = nil; libraryQuery = "" }
                         .padding(.horizontal, 11).padding(.vertical, 7).background(.primary.opacity(0.065), in: Capsule())
                 }
@@ -862,11 +886,12 @@ struct FFCardOverviewSwiftUIView: View {
                         }
                         ForEach(savedSets) { set in group(set) }
                         Button { beginSave(Set(tiles.filter(\.visible).map(\.id))) } label: {
-                            Image(systemName: "plus").frame(width: 104, height: 69)
-                                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.secondary.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(dropGroup(point) == plus && lifted ? tint : .clear))
-                        }.help("保存常用卡组")
+                            Image(systemName: "plus").fontWeight(.medium).frame(width: 104, height: 69)
+                                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(.secondary.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(dropGroup(point) == plus && lifted ? tint : .clear))
+                        }
+                        .help("保存常用卡组").accessibilityLabel("保存常用卡组")
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overview")) } action: { targets[plus] = $0 }
                     }.padding(7)
                 }.scrollDisabled(groupMoving).scrollIndicators(.hidden).frame(height: 121)
@@ -904,8 +929,8 @@ struct FFCardOverviewSwiftUIView: View {
     private func stack(count: Int) -> some View {
         ZStack {
             ForEach((0..<min(3, count)).reversed(), id: \.self) { i in
-                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.primary.opacity(0.13)))
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(nsColor: .controlBackgroundColor))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.primary.opacity(0.13)))
                     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                     .frame(width: 37, height: 32)
                     .modifier(StackLayer(index: i, width: 37))
@@ -934,7 +959,7 @@ struct FFCardOverviewSwiftUIView: View {
     private func miniCard(_ entry: FFSavedCardSet.Entry) -> some View {
         SavedPreview(entry: entry, source: previewRows)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.1)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.1)))
             .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
     }
 
@@ -968,7 +993,7 @@ struct FFCardOverviewSwiftUIView: View {
             GeometryReader { geo in
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
-                        Image(systemName: symbol).frame(width: 19).foregroundStyle(Color.accentColor)
+                        Image(systemName: symbol).fontWeight(.medium).frame(width: 19).foregroundStyle(Color.accentColor)
                         Text(title).truncationMode(.middle)
                         Spacer(minLength: 20)
                     }
@@ -980,7 +1005,7 @@ struct FFCardOverviewSwiftUIView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(rows.prefix(7).enumerated()), id: \.offset) { _, row in
                                 HStack(spacing: 7) {
-                                    Image(systemName: row.isDirectory ? "folder.fill" : "doc")
+                                    Image(systemName: row.isDirectory ? "folder.fill" : "doc").fontWeight(.semibold)
                                         .foregroundStyle(row.isDirectory ? Color.accentColor : Color.secondary)
                                         .frame(width: 15)
                                     Text(row.name).truncationMode(.middle)
@@ -1008,19 +1033,20 @@ struct FFCardOverviewSwiftUIView: View {
 
     private func groupLabel(_ set: FFSavedCardSet, inLibrary: Bool = false) -> some View {
         let open = tray == set.id
+        let border = focusBorder
         return VStack(spacing: 6) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(tint, lineWidth: 1.8)
+                    .strokeBorder(Color(nsColor: border.color), lineWidth: border.width)
                     .frame(width: 104, height: 69)
-                    .shadow(color: tint.opacity(0.2), radius: 5)
+                    .shadow(color: tint.opacity(windowActive ? light(.focus) : 0), radius: FFDesignTokens.Light.radius)
                     .opacity(open ? 1 : 0)
                     .anchorPreference(key: FlightFrames.self, value: .bounds) { open ? [-1: $0] : [:] }
                 if !open {
                     ForEach((0..<min(3, set.cards.count)).reversed(), id: \.self) { i in
                             miniCard(set.cards[i])
                             .frame(width: 104, height: 69)
-                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.6)))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.6)))
                             .modifier(StackLayer(index: i, width: 104))
                             .opacity(1 - Double(i) * 0.10)
                             .transition(.identity)
@@ -1029,7 +1055,7 @@ struct FFCardOverviewSwiftUIView: View {
             }.frame(width: 118, height: 69).padding(.top, 15)
             Text(set.name).font(.system(size: 12, weight: open ? .semibold : .regular)).lineLimit(1)
         }.frame(width: 124, height: 112)
-            .background(lifted && dropGroup(point) == set.id ? tint.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .background(lifted && dropGroup(point) == set.id ? tint.opacity(light(.interaction)) : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .contentShape(Rectangle())
     }
 
@@ -1076,7 +1102,7 @@ struct FFCardOverviewSwiftUIView: View {
                     ForEach(sorted ? found.sorted { $0.name < $1.name } : found) { set in group(set, inLibrary: true) }
                 }
             }.frame(maxHeight: 210)
-        }.padding(16).frame(maxWidth: 600).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal)
+        }.padding(16).frame(maxWidth: 600).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).padding(.horizontal)
     }
 
     private func editor(_ set: FFSavedCardSet) -> some View {
@@ -1103,7 +1129,7 @@ struct FFCardOverviewSwiftUIView: View {
                     }.padding(6)
                 }
             }.frame(maxHeight: 190)
-        }.padding(16).frame(maxWidth: 480).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        }.padding(16).frame(maxWidth: 480).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     // 轨迹在总览坐标系中绘制，不受底部和托盘两个滚动视图的裁剪影响。
@@ -1241,8 +1267,8 @@ struct FFCardOverviewSwiftUIView: View {
                 }
             }.anchorPreference(key: FlightFrames.self, value: .bounds) { [-2: $0] }
         }.padding(.horizontal, 17).padding(.vertical, compactHeight ? 9 : 17).frame(width: width)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.36)))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.36)))
             .overlay(alignment: .bottom) {
                 Image(systemName: "arrowtriangle.down.fill").foregroundStyle(.primary.opacity(0.36))
                     .font(.system(size: 10)).offset(x: tip, y: 13)
@@ -1364,10 +1390,11 @@ struct FFCardOverviewSwiftUIView: View {
         let shade: Color = action == .remove ? .red : (action == .add ? tint : .secondary)
         return VStack(spacing: 7) {
             miniCard(entry).frame(width: 130, height: 87)
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(shade, lineWidth: 1.5))
-                .shadow(color: shade.opacity(0.3), radius: 10, y: 4)
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(shade, lineWidth: 1.5))
+                .shadow(color: shade.opacity(light(.interaction)), radius: 10, y: 4)
             Label(label, systemImage: action == .remove ? "trash" : (action == .add ? "plus" : "arrow.up.arrow.down"))
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: NSColor(shade))))
                 .padding(.horizontal, 11).padding(.vertical, 6).background(shade, in: Capsule())
         }
         .position(x: min(size.width - 92, max(92, memberPoint.x)),

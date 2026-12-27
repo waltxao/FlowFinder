@@ -969,21 +969,21 @@ enum TagSessionReason: String, Equatable { case unsupported, readOnly }
 enum TagSessionPromptPolicy {
     static func title(for reason: TagSessionReason) -> String {
         switch reason {
-        case .unsupported: return "此卷不支持标签同步"
-        case .readOnly: return "只读卷"
+        case .unsupported: return "这个磁盘不支持同步标签"
+        case .readOnly: return "磁盘只读"
         }
     }
 
     static func message(for reason: TagSessionReason) -> String {
         switch reason {
-        case .unsupported: return "此卷不支持标签同步，标签仅本会话可见，Finder 不显示。"
-        case .readOnly: return "只读卷，标签仅本会话可见。"
+        case .unsupported: return "这个磁盘不支持同步标签。标签仅在本次打开 FlowFinder 期间可见，访达中不会显示。"
+        case .readOnly: return "这个磁盘只能读取。退出 FlowFinder 后，本次添加的标签不会保留。"
         }
     }
 
     /// 已有 sheet 占用窗口时的底部 banner 文案（避免 NSAlert 抢 sheet 崩溃）。
     static func bannerText(for reason: TagSessionReason, volume: String) -> String {
-        volume.isEmpty ? message(for: reason) : "\(message(for: reason))（卷：\(volume)）"
+        volume.isEmpty ? message(for: reason) : "\(message(for: reason))（磁盘：\(volume)）"
     }
 }
 

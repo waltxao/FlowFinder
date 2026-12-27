@@ -210,7 +210,7 @@ final class FFWindowDockCoordinator {
         //
         // 旧实现从不刷新：用户从 20 个文件里点另一个，右侧详情还停在上一个文件的
         // 大小/修改时间 —— 那是「看起来有详情、其实全是陈旧数据」，比不显示更糟。
-        if !cardChanged, selectionChanged, model.state == .expanded,
+        if (cardChanged || selectionChanged), model.state == .expanded,
            effectiveCapability == .folder || effectiveCapability == .search {
             c.refreshDockInspectorContent()
         }
@@ -232,6 +232,7 @@ final class FFWindowDockCoordinator {
         let bottomOffset = FFDockLayoutContract.dockBottomOffset(
             terminalOpen: c.isTerminalOpen(slot: slot),
             terminalHeight: c.terminalDrawerHeight(slot: slot))
+            + (c.activeSlots.contains { c.fileListView(slot: $0)?.needsHorizontalLane == true } ? 16 : 0)
         let expanded = model.state == .expanded
         let dockWidth = expanded ? min(slotWidth, FFDockLayoutContract.maxExpandedDockWidth) : slotWidth
         let dockX = slotX + max(0, (slotWidth - dockWidth) / 2)
@@ -363,6 +364,7 @@ final class FFWindowDockCoordinator {
                       capability: FFDockCapability,
                       cardChanged: Bool = false) -> FFBottomDockState {
         let preserved = model.state
+        if model.previewPin != nil, capability == .folder, preserved == .expanded { return .expanded }
         if capability == .search && (!model.payload.hasSelection || preserved != .expanded) {
             return model.payload.hasSelection ? .focusedSelected : .focusedIdle
         }
@@ -400,6 +402,7 @@ final class FFWindowDockCoordinator {
             out.directoryName = SmartFolderDisplay.paneTitle(path: vm.state.path,
                                                              smartFolder: vm.state.smartFolder)
             out.itemCount = vm.state.files.count
+            out.hasError = (vm.state.error != nil)
             out.diskFreeText = controller.dockDiskFreeText(slot: slot)
             out.selectedFiles = vm.selectedFiles
             // 「移动到…」的可用性：窗口里至少还有一张**别的**目录卡可作目标。

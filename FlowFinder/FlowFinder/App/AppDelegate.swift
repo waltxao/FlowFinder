@@ -472,6 +472,66 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var checkingQuit = false
+
+    @MainActor
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let editors = MainWindowController.previewEditorsForQuit
+        guard quitDecision(editors: editors) == .terminateNow else { return .terminateCancel }
+        // 独立面板的模态循环可能交付其他事件；不能放行检查期间新出现的编辑器。
+        let checked = Set(editors.map { ObjectIdentifier($0) })
+        let unchecked = MainWindowController.previewEditorsForQuit.contains {
+            $0.hasUnsavedChanges && !checked.contains(ObjectIdentifier($0))
+        }
+        return unchecked ? .terminateCancel : .terminateNow
+    }
+
+    /// 菜单栏常驻时可能没有可见主窗，不能依赖窗口内的浮层收到点击。
+    /// 和移动确认一样使用独立玻璃面板；绝不在回答系统之前关闭卡片或清除草稿。
+    @MainActor
+    func quitDecision(editors: [FFTextEditorCardView]) -> NSApplication.TerminateReply {
+        guard !checkingQuit else { return .terminateCancel }
+        checkingQuit = true
+        defer { checkingQuit = false }
+        var discarded: [ObjectIdentifier: UInt64] = [:]
+        for editor in editors where editor.hasUnsavedChanges {
+            let id = ObjectIdentifier(editor)
+            if discarded[id] != nil { continue }
+            let revision = editor.editRevision
+            let target = editor.url
+            var model = FFGlassDialogModel(
+                title: "退出前保存修改？",
+                message: target?.path ?? "当前文件有未保存的修改。",
+                iconSymbol: "exclamationmark.triangle.fill")
+            model.buttons = [.primary("保存") { }, .destructive("不保存") { }, .cancel { }]
+            let selection: Int?
+            if let interceptor = FFGlassDialogPresenter.shared.testInterceptor {
+                selection = interceptor(model, .window)
+            } else {
+                NSApp.activate()
+                let panel = FFGlassModalPanel(model: model)
+                selection = FFGlassModalResult.buttonIndex(from: NSApp.runModal(for: panel))
+            }
+            guard target == editor.url, revision == editor.editRevision else { return .terminateCancel }
+            switch selection {
+            case 0:
+                guard editor.saveNow() else {
+                    editor.window?.makeKeyAndOrderFront(nil)
+                    return .terminateCancel
+                }
+            case 1:
+                discarded[id] = revision
+            default:
+                return .terminateCancel
+            }
+        }
+        // 后一份草稿确认期间前一份再次变更，也必须保留现场。
+        for editor in editors where editor.hasUnsavedChanges {
+            guard discarded[ObjectIdentifier(editor)] == editor.editRevision else { return .terminateCancel }
+        }
+        return .terminateNow
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // 04-4：默认关闭最后一个主窗后菜单栏常驻；若用户关闭了「关窗常驻」则随主窗退出。
         if Self.isRunningTestHost { return false }

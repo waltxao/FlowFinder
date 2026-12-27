@@ -24,7 +24,7 @@ set +u
 #    __TESTROOT__ 是相对 .xctestrun 所在目录解析的，所以拷贝后无需改 plist 内容。
 # ⑤ 即便预热，偶尔仍会被别的大文件挤掉缓存而复现 hang，所以带一次自动重试。
 #
-# 4 条历史 skip（v0.8.1 定稿）：外置卷 I/O 停顿导致的假失败，隔离单跑必过。
+# 3 条历史 skip（v0.8.1 定稿）：外置卷 I/O 停顿导致的假失败，隔离单跑必过。
 # 静态扫描不在这里（读源码会卡 open()），走 make static-scan 的 shell 版。
 # ============================================================================
 set -uo pipefail
@@ -53,7 +53,6 @@ fi
 SKIPS=(
   "-skip-testing:FlowFinderTests/FFBatch2IntegrationTests/testHardcodedTokenBudget"
   "-skip-testing:FlowFinderTests/FFBatchRenameTests/testBottomBarControlsArePainted"
-  "-skip-testing:FlowFinderTests/FFChromeIconTests/testNavigationCallSitesUseResolver"
   "-skip-testing:FlowFinderTests/DuplicateScanBrowseRegressionTests/testBrowseSheetReappearsAfterDeleteAndRescan"
 )
 
@@ -225,7 +224,7 @@ while [ "$attempt" -le 2 ]; do
   warm
   echo "== [4/4] test-without-building（第 ${attempt} 次，日志 ${LOG}）"
   # Plan 08 · M5 Q03：make test-fast 通过 FF_FAST_ONLY 传一串 -only-testing。
-  # 不设时行为与之前逐字一致（只带 4 条历史 skip），零回归风险。
+  # 不设时行为与之前逐字一致（只带 3 条历史 skip），零回归风险。
   FOCUS_ARGS=()
   if [ -n "${FF_FAST_ONLY:-}" ]; then
     # shellcheck disable=SC2206

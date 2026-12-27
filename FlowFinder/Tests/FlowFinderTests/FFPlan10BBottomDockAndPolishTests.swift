@@ -423,15 +423,16 @@ final class FFPlan10BBottomDockAndPolishTests: XCTestCase {
                        0, accuracy: 0.001, "深色影色必须是纯黑（不是白）")
     }
 
-    /// T2：焦点卡外圈 Aura 恒关（停止在白卡外糊彩色光晕）。
-    func testAuraIsDisabledForAllStates() {
-        for focused in [true, false] {
-            for dark in [true, false] {
-                var t = FFCardOptics.Traits(isDark: dark, isFocused: focused)
-                t.isLifted = true
-                XCTAssertNil(FFCardOptics.aura(t, accent: .systemYellow),
-                             "T2：Aura 必须在任何状态下都返回 nil")
-            }
+    func testOnlyActiveFocusUsesSubtleLight() {
+        for dark in [true, false] {
+            var t = FFCardOptics.Traits(isDark: dark, isFocused: true)
+            let aura = FFCardOptics.aura(t, accent: .systemYellow)
+            XCTAssertEqual(aura?.opacity, dark ? 0.095 : 0.065)
+            t.reduceTransparency = true
+            XCTAssertNil(FFCardOptics.aura(t, accent: .systemYellow))
+            t.reduceTransparency = false
+            t.isFocused = false
+            XCTAssertNil(FFCardOptics.aura(t, accent: .systemYellow))
         }
     }
 
@@ -610,7 +611,8 @@ final class FFPlan10BBottomDockAndPolishTests: XCTestCase {
                 // 只判图标档：从本行往上走，中间必须全是 `.` 开头的链式修饰符，
                 // 终点得是 Image(systemName:)。否则 Text 的字号（正文 11pt 本就该
                 // 是 .medium）会被误判成图标违规。
-                var k = lineIndex - 1
+                let current = allLines[lineIndex].trimmingCharacters(in: .whitespaces)
+                var k = current.hasPrefix(".") ? lineIndex - 1 : lineIndex
                 while k >= 0, allLines[k].trimmingCharacters(in: .whitespaces).hasPrefix(".") { k -= 1 }
                 let isIcon = k >= 0 && k >= lineIndex - 7
                     && allLines[k].contains("Image(systemName:")

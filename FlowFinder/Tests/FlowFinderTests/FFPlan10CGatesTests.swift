@@ -143,17 +143,17 @@ final class FFPlan10CGatesTests: XCTestCase {
                       "必须有「槽位 → 此刻渲染的卡」的反查")
     }
 
-    /// 焦点描边宽度 1.5pt、透明度 0.62 / 0.58。
+    /// 焦点描边宽度 1pt、透明度 0.30 / 0.38。
     func testFocusBorderIsReadable() {
         var traits = FFCardOptics.Traits(isDark: false, isFocused: true)
         traits.isWindowActive = true
         let light = FFCardOptics.border(traits, accent: .systemPink)
-        XCTAssertEqual(light.width, 1.5, accuracy: 0.001, "焦点描边必须 1.5pt")
-        XCTAssertEqual(light.color.alphaComponent, 0.62, accuracy: 0.01, "浅色焦点描边 alpha 必须 0.62")
+        XCTAssertEqual(light.width, 1.0, accuracy: 0.001, "焦点描边必须 1pt")
+        XCTAssertEqual(light.color.alphaComponent, 0.30, accuracy: 0.01, "浅色焦点描边 alpha 必须 0.30")
         var darkTraits = FFCardOptics.Traits(isDark: true, isFocused: true)
         darkTraits.isWindowActive = true
         XCTAssertEqual(FFCardOptics.border(darkTraits, accent: .systemPink).color.alphaComponent,
-                       0.58, accuracy: 0.01, "深色焦点描边 alpha 必须 0.58")
+                       0.38, accuracy: 0.01, "深色焦点描边 alpha 必须 0.38")
     }
 
     // MARK: - T3 · 底坞原生 Liquid Glass（Plan 10C-R2 重写：零自绘投影）

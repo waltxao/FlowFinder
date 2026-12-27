@@ -72,6 +72,19 @@ final class FFLiquidGlassCardsSmokeTests: XCTestCase {
     // MARK: - ① 卡壳：磨砂背板 + 降透明回退不透明
 
     @MainActor
+    func testFocusKeepsPaperAndColumnHeaderContinuous() {
+        for dark in [false, true] {
+            for reduced in [false, true] {
+                var active = FFCardOptics.Traits(isDark: dark, isFocused: true)
+                active.reduceTransparency = reduced
+                var idle = active
+                idle.isFocused = false
+                XCTAssertEqual(FFCardOptics.sheenColors(active), FFCardOptics.sheenColors(idle))
+                XCTAssertEqual(FFCardOptics.headerColor(active), FFCardOptics.headerColor(idle))
+            }
+        }
+    }
+
     func testCardShellHasFrostedBackdropAndTranslucentSheen() {
         let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 420, height: 320))
         card.refreshAppearance(in: NSAppearance(named: .aqua))
@@ -110,12 +123,12 @@ final class FFLiquidGlassCardsSmokeTests: XCTestCase {
         XCTAssertEqual(card.headerModeForTesting, .folder, "目录卡必须是 folder 卡头模式")
         // P14-B2（新需求 #2）：卡片右上角按钮移除液态玻璃壳，改为无底粗线性图标（.bold）。
         XCTAssertNil(card.headerClusterGlassForTesting, "目录卡右上角按钮不得再包裹液态玻璃胶囊")
-        XCTAssertEqual(FFCardHeaderMetrics.Cluster.iconWeight, .bold, "目录卡右上角图标必须使用粗线性 .bold 字重")
+        XCTAssertEqual(FFCardHeaderMetrics.Cluster.iconWeight, .semibold, "目录卡头使用半粗线条")
         // 卡头四钮里绝不能出现搜索图标（Q01 的硬红线）。
         let tooltips = card.headerButtonToolTipsForTesting
         XCTAssertFalse(tooltips.contains { $0.contains("搜索") },
                        "目录卡头只允许 四钮（终端/分组/视图/更多），不得出现搜索入口")
-        XCTAssertEqual(tooltips.count, 4, "目录卡头必须恰好 4 枚按钮，实际 \(tooltips)")
+        XCTAssertEqual(tooltips.count, 6, "目录卡头必须恰好 6 项工具，实际 \(tooltips)")
         XCTAssertFalse(card.closeButtonVisibleForTesting, "目录卡不显示关闭钮（那是特殊卡的）")
     }
 
@@ -563,5 +576,94 @@ final class FFLiquidGlassCardsSmokeTests: XCTestCase {
                       "打开任务中心后顶栏必须有它的药丸，实际 \(rail.pills.map(\.title))")
         XCTAssertEqual(rail.pills.filter(\.isFocused).count, 1,
                        "任何时刻只能有一枚高亮药丸")
+    }
+}
+
+extension FFLiquidGlassCardsSmokeTests {
+    func testSharedDecorativeLightAccessibility() {
+        for dark in [false, true] {
+            XCTAssertGreaterThan(FFDesignTokens.Light.cardHeader.alpha(dark), FFDesignTokens.Light.header.alpha(dark))
+            for role in [FFDesignTokens.Light.ambient, .cardHeader, .header, .focus, .interaction] {
+                XCTAssertEqual(role.decorativeAlpha(dark: dark, reduceTransparency: true, highContrast: false), 0)
+                XCTAssertEqual(role.decorativeAlpha(dark: dark, reduceTransparency: false, highContrast: true), 0)
+                XCTAssertLessThanOrEqual(role.decorativeAlpha(dark: dark, reduceTransparency: false, highContrast: false), dark ? 0.135 : 0.09)
+            }
+        }
+    }
+
+    @MainActor
+    func testSharedComponentsRenderInBothAppearances() throws {
+        for dark in [false, true] {
+            let view = NSHostingView(rootView: VStack {
+                FFCardPageHeader(iconName: "rectangle.stack", title: "常用卡组") {
+                    FFCapsuleActionButton(large: true, title: "保存为卡组", isProminent: true) {}
+                }
+                FFMetricBadge(value: "12", label: "待处理")
+                FFEmptyStateView(systemImage: "magnifyingglass", title: "没有匹配的卡片")
+                Image(systemName: "sparkles").frame(width: 36, height: 36)
+                    .modifier(FFAIOrbFallbackSurface(isDark: dark, enabled: true, reduceTransparency: true))
+            }.padding().frame(width: 360).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light))
+            view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            view.setFrameSize(view.fittingSize)
+            view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(view.bounds.width, 360, accuracy: 1)
+            XCTAssertGreaterThan(view.bounds.height, 150)
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                return XCTFail("无法创建组件快照")
+            }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            XCTAssertGreaterThan(rep.pixelsHigh, 150)
+            if let path = ProcessInfo.processInfo.environment["FF_COMPONENT_SNAPSHOT_DIR"] {
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path).appendingPathComponent(dark ? "dark.png" : "light.png"))
+            }
+        }
+    }
+}
+
+extension FFLiquidGlassCardsSmokeTests {
+    @MainActor
+    func testOverviewAcrossWidthsAndAccessibility() throws {
+        for dark in [false, true] {
+            for narrow in [false, true] {
+                let width: CGFloat = narrow ? 600 : 960
+                let host = NSHostingView(rootView: FFCardOverviewSwiftUIView(tiles: [
+                    .init(id: UUID(), title: "参考素材", isFocused: true),
+                    .init(id: UUID(), title: "项目计划")
+                ]).frame(width: width, height: 600)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                    .environment(\.appearsActive, true)
+                )
+                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                host.frame = NSRect(x: 0, y: 0, width: width, height: 600)
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                XCTAssertGreaterThanOrEqual(rep.pixelsWide, Int(width))
+                if let path = ProcessInfo.processInfo.environment["FF_COMPONENT_SNAPSHOT_DIR"] {
+                    let name = "overview-\(dark ? "dark" : "light")-\(Int(width)).png"
+                    try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path).appendingPathComponent(name))
+                }
+            }
+        }
+    }
+}
+
+extension FFLiquidGlassCardsSmokeTests {
+    @MainActor func testFolderPreviewUsesSharedArtworkAndResets() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("item.txt")
+        try Data("sample".utf8).write(to: file)
+        let preview = FFItemPreviewSurface(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        preview.show(folder)
+        XCTAssertEqual(preview.directoryURL, folder)
+        preview.show(file)
+        XCTAssertNil(preview.directoryURL)
+        preview.show(folder)
+        XCTAssertEqual(preview.directoryURL, folder)
+        for name in [FFIconName.groupBy, .arrowUpDown] {
+            XCTAssertTrue(FFCardHeaderMetrics.Cluster.clusterIcon(name).isTemplate)
+        }
     }
 }

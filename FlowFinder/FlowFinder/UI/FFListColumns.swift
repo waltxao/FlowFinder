@@ -284,7 +284,37 @@ enum FFListColumnsState {
 /// 列头右键菜单 / 显示菜单 / 工具栏视图面板共用的菜单构建器。
 ///
 /// 三个入口建构同一份菜单，避免「菜单里能开、右键里不能开」这类不一致。
+extension FFDirectoryViewConfig {
+    var orderedColumns: [FFListColumn] {
+        var result: [FFListColumn] = [.name]
+        for id in columnOrder + visibleColumns where visibleColumns.contains(id) {
+            if let column = FFListColumn(rawValue: id), !result.contains(column) { result.append(column) }
+        }
+        return result
+    }
+}
+
 enum FFListColumnMenu {
+    static func directoryMenu(_ vm: PaneViewModel) -> NSMenu {
+        let menu = NSMenu(title: "显示列")
+        menu.autoenablesItems = false
+        for column in FFListColumn.allCases {
+            let box = FFMenuActionBox { [weak vm] _ in
+                guard let vm, !column.isRequired else { return }
+                var visible = vm.state.directory.visibleColumns
+                if visible.contains(column.rawValue) { visible.removeAll { $0 == column.rawValue } }
+                else { visible.append(column.rawValue) }
+                vm.changeDirectory(.init(visibleColumns: visible))
+            }
+            let item = menu.addItem(withTitle: column.title, action: #selector(FFMenuActionBox.fire(_:)), keyEquivalent: "")
+            item.ffRetain(box)
+            item.target = box
+            item.isEnabled = !column.isRequired
+            item.state = vm.state.directory.orderedColumns.contains(column) ? .on : .off
+        }
+        return menu
+    }
+
 
     /// 构建「显示列」菜单。每个 item 的 `representedObject` 是列 rawValue，
     /// `state` 直接反映当前可见性，必选列 disable。

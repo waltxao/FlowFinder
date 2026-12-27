@@ -130,7 +130,6 @@ struct FFSettingsCardSwiftUIView: View {
     // AppKit 设置窗里改，收口成单套设置后必须补回来，否则等于功能被砍。
     @Default(.showFileExtensions) private var showFileExtensions
     @Default(.showFileTags) private var showFileTags
-    @Default(.showSystemFiles) private var showSystemFiles
     @Default(.listDensity) private var listDensity
     @Default(.uiSizeLevel) private var uiSizeLevel
     @Default(.deleteConfirmDisabled) private var deleteConfirmDisabled
@@ -164,7 +163,7 @@ struct FFSettingsCardSwiftUIView: View {
         var pageSubtitle: String {
             switch self {
             case .general: return "启动行为、默认视图与文件显示"
-            case .ai: return "快捷整理的引擎路由与安全边界"
+            case .ai: return "选择整理方式，了解哪些数据会发送到云端"
             case .appearance: return "跟随系统 / 浅色 / 深色，以及强调色"
             case .security: return "移动与删除前的确认，以及回收站策略"
             case .tags: return "标签库、规则与颜色"
@@ -572,7 +571,6 @@ struct FFSettingsCardSwiftUIView: View {
                 // P02-3（2026-12-03）：这四项原来只在旧 AppKit 设置窗里，收口成单套设置后补回。
                 Toggle("显示文件后缀", isOn: $showFileExtensions)
                 Toggle("显示文件标签", isOn: $showFileTags)
-                Toggle("显示系统文件", isOn: $showSystemFiles)
                 Picker("列表密度", selection: $listDensity) {
                     Text("紧凑").tag("compact")
                     Text("标准").tag("standard")
@@ -640,8 +638,8 @@ struct FFSettingsCardSwiftUIView: View {
 
     private var aiSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            settingsGroup("快捷整理与 AI 引擎路由") {
-                Picker("引擎", selection: aiModeBinding) {
+            settingsGroup("快捷整理方式") {
+                Picker("整理方式", selection: aiModeBinding) {
                     Label("仅本地规则", systemImage: "bolt.fill").tag(FFAIEngineConfig.Mode.disabledLocalRulesOnly)
                     Label("本地离线 AI", systemImage: "sparkles").tag(FFAIEngineConfig.Mode.localAIOnly)
                     Label("第三方 API", systemImage: "cloud").tag(FFAIEngineConfig.Mode.thirdPartyAPI)
@@ -815,7 +813,7 @@ struct FFSettingsCardSwiftUIView: View {
     /// `NSColor.controlAccentColor`，于是用户在「系统设置 → 外观 → 强调色」里改成什么，
     /// 这一枚就跟着变；选中判定仍走 hex 相等，与其余 8 枚完全同一套逻辑。
     static let accentSwatchIDs = [
-        "system", "#0a84ff", "#bf5af2", "#ff375f", "#ff453a",
+        "system", "#0a84ff", "#bf5af2", "#f74f9e", "#ff453a",
         "#ff9f0a", "#ffd60a", "#30d158", "#8e8e93",
     ]
 
@@ -824,26 +822,54 @@ struct FFSettingsCardSwiftUIView: View {
         id == "system" ? FFAccent.systemHex : id
     }
 
-    /// 圆点的无障碍与悬停文案：固定 hex 直接显示色值，多色说明它跟随系统。
+    /// 圆点的无障碍与悬停文案：用可读中文色名替代裸 hex。
     static func swatchHelp(forSwatchID id: String) -> String {
-        id == "system" ? "多色（跟随系统强调色）" : id
+        switch id {
+        case "system": return "多色（跟随系统强调色）"
+        case "#0a84ff": return "蓝色"
+        case "#bf5af2": return "紫色"
+        case "#f74f9e": return "粉色"
+        case "#ff453a": return "红色"
+        case "#ff9f0a": return "橙色"
+        case "#ffd60a": return "黄色"
+        case "#30d158": return "绿色"
+        case "#8e8e93": return "石墨灰"
+        default: return id
+        }
     }
 
-    /// 一枚色点。多色用 `NSColor.controlAccentColor` 画（它本身就是系统色，不做 sRGB 换算），
-    /// 其余按 hex 解析；解析失败退回系统强调色，绝不画成透明洞。
+    /// 一枚色点。「多色」以连续色环呈现（与 macOS 系统设置一致），避免在系统默认蓝下
+    /// 与紧邻的蓝色圆点撞成「两颗几乎一样的蓝点」；其余按 hex 解析。
     @ViewBuilder
     static func swatchCircle(id: String, isSelected: Bool) -> some View {
-        let fill = id == "system"
-            ? NSColor.controlAccentColor
-            : (NSColor(hex: id) ?? .controlAccentColor)
-        Circle()
-            .fill(Color(nsColor: fill))
-            .frame(width: 22, height: 22)
-            .overlay(
-                Circle().strokeBorder(
-                    Color.primary.opacity(isSelected ? 0.9 : 0.15),
-                    lineWidth: isSelected ? 2 : 1)
-            )
+        Group {
+            if id == "system" {
+                Circle()
+                    .fill(
+                        AngularGradient(
+                            colors: [
+                                Color(red: 0.04, green: 0.52, blue: 1.0),
+                                Color(red: 0.75, green: 0.35, blue: 0.95),
+                                Color(red: 0.97, green: 0.31, blue: 0.62),
+                                Color(red: 1.0, green: 0.62, blue: 0.04),
+                                Color(red: 0.19, green: 0.82, blue: 0.35),
+                                Color(red: 0.04, green: 0.52, blue: 1.0),
+                            ],
+                            center: .center
+                        )
+                    )
+            } else {
+                let fill = NSColor(hex: id) ?? .controlAccentColor
+                Circle()
+                    .fill(Color(nsColor: fill))
+            }
+        }
+        .frame(width: 22, height: 22)
+        .overlay(
+            Circle().strokeBorder(
+                Color.primary.opacity(isSelected ? 0.9 : 0.15),
+                lineWidth: isSelected ? 2 : 1)
+        )
     }
 
     /// 供单测核对的 hex 清单（「多色」解析成系统当前强调色）。
@@ -1325,6 +1351,14 @@ struct FFSettingsCardSwiftUIView: View {
 
     private var tagsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
+            settingsGroup("访达同步") {
+                HStack {
+                    Text("文件标签和文件夹外观").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("关于访达同步…") { FFFolderCustomization.about() }
+                        .accessibilityIdentifier("settings-tags-about-sync")
+                }
+            }
             settingsGroup("新建标签") {
                 HStack(spacing: 8) {
                     TextField("标签名", text: $newTagName)

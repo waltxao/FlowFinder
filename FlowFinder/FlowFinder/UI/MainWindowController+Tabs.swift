@@ -313,6 +313,8 @@ extension MainWindowController: PaneTabStripDelegate {
 
     // MARK: - v0.8.1 Task 3.2 · 药丸右键三项
 
+    var directoryColumnsAllowed: Bool { isSinglePaneMode || effectiveColumnsNow == 1 }
+
     var lockableColumnCount: Int {
         isSinglePaneMode ? 1 : min(4, cardDeck.cards.count, cardDeck.metrics.visibleCount + cardDeck.metrics.lockedCount)
     }
@@ -850,6 +852,7 @@ extension MainWindowController: PaneTabStripDelegate {
             case .welcome: return "快速上手"
             }
         }
+        if tab.state.error != nil && tab.state.files.isEmpty { return "无法读取" }
         return tab.state.files.isEmpty ? "空" : "\(tab.state.files.count) 项"
     }
 
@@ -857,7 +860,9 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 标签快照（`tab.state`）在换绑/加载窗口里会滞后，卡头与底坞就分叉；
     /// 绑定成功那一刻按活状态回填一次即可对齐，后续由 `updatePaneUI` 持续同步。
     static func liveCardSubtitle(for state: PaneState) -> String {
-        state.files.isEmpty ? "空" : "\(state.files.count) 项"
+        if !state.selectedFiles.isEmpty { return "已选 \(state.selectedFiles.count) 项" }
+        if state.error != nil && state.files.isEmpty { return "无法读取" }
+        return state.files.isEmpty ? "空" : "\(state.files.count) 项"
     }
 
     /// P1-11：活会话对应的卡头主标题（与 `PaneTabSession.title` 的目录/智能文件夹口径一致）。
@@ -885,7 +890,7 @@ extension MainWindowController: PaneTabStripDelegate {
 
     /// N03：卡片 id → (所在槽位, 标签索引)。第三栏必须拿到 2，不能被压成 .right。
     func locateCardSlot(_ id: UUID) -> (slot: Int, index: Int)? {
-        for slot in [0, 1, 2] {
+        for slot in 0..<4 {
             guard let store = tabsStore(slot: slot) else { continue }
             if let index = store.tabs.firstIndex(where: { $0.id == id }) {
                 return (slot, index)
@@ -1081,6 +1086,23 @@ extension MainWindowController: PaneTabStripDelegate {
             let next: ViewMode = vm.state.viewMode == .list ? .grid : .list
             self.paneToolbar(toolbar, didChangeViewMode: next)
         }
+        cardDeck.columnChoice = { [weak self] id in
+            guard let self, let slot = self.cardActionSlot(id) else { return (false, false) }
+            let vm = self.viewModel(slot: slot)
+            return (self.directoryColumnsAllowed && !vm.isSmartFolder, vm.state.directory.viewMode == .columns)
+        }
+        cardDeck.onChooseDirectoryView = { [weak self] id, choice in
+            guard let self, let slot = self.cardActionSlot(id), let toolbar = self.paneToolbar(slot: slot) else { return }
+            self.focusCard(id)
+            let vm = self.viewModel(slot: slot)
+            if choice == .columns && (!self.directoryColumnsAllowed || vm.isSmartFolder) { return }
+            let mode: ViewMode = choice == .grid ? .grid : .list
+            self.paneToolbar(toolbar, didChangeViewMode: mode)
+            if choice == .columns { vm.setColumnsView() }
+            else if vm.state.directory.viewMode != choice { vm.setViewMode(mode) }
+            self.fileListView(slot: slot)?.setSinglePaneMode(self.directoryColumnsAllowed)
+            self.cardDeck.cardView(for: id)?.setColumnChoice(allowed: self.directoryColumnsAllowed, selected: choice == .columns)
+        }
         cardDeck.viewModeProvider = { [weak self] id in
             guard let self, let slot = self.cardActionSlot(id) else { return nil }
             return self.viewModel(slot: slot).state.viewMode
@@ -1098,7 +1120,7 @@ extension MainWindowController: PaneTabStripDelegate {
         cardDeck.onHeaderTool = { [weak self] id, anchor, sort in
             guard let self, let slot = self.cardActionSlot(id), let toolbar = self.paneToolbar(slot: slot) else { return }
             self.focusCard(id)
-            let menu = sort ? toolbar.makeSortSubmenu() : toolbar.makeDisplaySettingsMenu()
+            let menu = sort ? toolbar.makeSortSubmenu() : toolbar.makeDisplaySettingsMenu(directory: self.viewModel(slot: slot))
             menu.popUp(positioning: nil, at: Self.moreMenuPopUpPoint(anchor: anchor, menu: menu), in: anchor)
         }
         cardDeck.onShowCardGroupByMenu = { [weak self] id, anchor in
@@ -1122,75 +1144,44 @@ extension MainWindowController: PaneTabStripDelegate {
             guard let self, let slot = self.cardActionSlot(id),
                   let toolbar = self.paneToolbar(slot: slot) else { return }
             self.focusCard(id)
-            // M4（Plan 09）：窄卡（< 450pt）只有一枚 `⋯`，它必须收纳被折叠按钮的
-            // **全部功能**。判据取卡片自己的档位（宽度真源在卡片，不在控制器），
-            // 这样三栏 / 侧栏展开 / 窗口缩放时都能立刻正确分流。
-            let tier = self.cardDeck.cardView(for: id)?.headerTier ?? .wide
-            if tier.foldsEverythingIntoMore {
-                let vm = self.viewModel(slot: slot)
-                let menu = toolbar.makeNarrowCardMoreMenu(
-                    viewMode: vm.state.viewMode,
-                    onSwitchView: { [weak self] in
-                        guard let self, let toolbar = self.paneToolbar(slot: slot) else { return }
-                        let next: ViewMode = self.viewModel(slot: slot).state.viewMode == .list ? .grid : .list
-                        self.paneToolbar(toolbar, didChangeViewMode: next)
-                    },
-                    onTerminal: { [weak self] in
-                        guard let self else { return }
-                        self.setTerminalDrawerOpen(!self.isTerminalOpen(slot: slot), forSlot: slot, animated: true)
-                    },
-                    onOpenPlugins: { [weak self] in self?.openToolTab(.pluginCenter) },
-                    onNewFolder: { [weak self] in self?.menuNewFolder(nil) },
-                    onShowInfo: { [weak self] in
-                        guard let self else { return }
-                        self.activatePane(slot: slot)
-                        // **W9B-5.3**：无选中项时回退到**当前目录自身**（旧实现静默 return，按钮像死的）。
-                        let vm = self.viewModel(slot: slot)
-                        let path = vm.state.selectedFiles.first?.path ?? vm.state.path
-                        guard !path.isEmpty else { return }
-                        self.showFileInfo(forPath: path)
-                    },
-                    onShare: { [weak self] in
-                        guard let self else { return }
-                        let vm = self.viewModel(slot: slot)
-                        var urls = vm.state.selectedFiles.map { URL(fileURLWithPath: $0.path) }
-                        // **W9B-5.3**：无选中项 → 分享当前目录自身。
-                        if urls.isEmpty, !vm.state.path.isEmpty {
-                            urls = [URL(fileURLWithPath: vm.state.path)]
-                        }
-                        guard !urls.isEmpty else { return }
-                        NSSharingServicePicker(items: urls)
-                            .show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+            guard let card = self.cardDeck.cardView(for: id) else { return }
+            let vm = self.viewModel(slot: slot)
+            let menu = NSMenu()
+            @discardableResult
+            func action(_ title: String, in parent: NSMenu, _ handler: @escaping () -> Void) -> NSMenuItem {
+                let box = FFMenuActionBox { _ in handler() }
+                let item = parent.addItem(withTitle: title, action: #selector(FFMenuActionBox.fire(_:)), keyEquivalent: "")
+                item.ffRetain(box)
+                item.target = box
+                return item
+            }
+            for key in card.overflowDirectoryTools {
+                guard let title = card.directoryTitle(for: key) else { continue }
+                switch key {
+                case "view":
+                    let sub = NSMenu()
+                    let options: [(FFDirectoryViewMode, String)] = [(.list, "列表视图"), (.grid, "图标视图"), (.columns, "分栏视图")]
+                    let allowed = self.directoryColumnsAllowed && !vm.isSmartFolder
+                    let selected = vm.state.directory.viewMode == .columns && !allowed ? FFDirectoryViewMode.list : vm.state.directory.viewMode
+                    for (choice, label) in options where choice != .columns || allowed {
+                        let item = action(label, in: sub) { [weak self] in self?.cardDeck.onChooseDirectoryView?(id, choice) }
+                        item.state = choice == selected ? .on : .off
                     }
-                )
-                // 06-T03 & T04：接入目录默认设置与目录工具栏插件槽位
-                Self.appendDirectoryPrefsAndPlugins(to: menu, viewModel: vm)
-                // P1-13：折叠窄卡的「更多 ⋯」菜单向右对齐锚点并夹紧在窗口内（向左展开）。
-                let point = Self.moreMenuPopUpPoint(anchor: anchor, menu: menu)
-                menu.popUp(positioning: nil, at: point, in: anchor)
-                return
-            }
-            // G03B：卡头「更多」按计划承载排序 + 列显示 + 隐藏文件 + 刷新，
-            // 与 hero 的溢出菜单（不含排序的静态菜单）分开，互不影响。
-            let menu = toolbar.makeCardMoreMenu()
-            func appendTool(_ title: String, handler: @escaping () -> Void) {
-                let action = FFMenuActionBox { _ in handler() }
-                let item = menu.addItem(withTitle: title, action: #selector(FFMenuActionBox.fire(_:)), keyEquivalent: "")
-                item.ffRetain(action)
-                item.target = action
-            }
-            menu.addItem(.separator())
-            if FFPluginRegistry.shared.isEnabled(FFBuiltinPlugins.terminalID) {
-                appendTool("内置终端") { [weak self] in
-                    guard let self else { return }
-                    self.setTerminalDrawerOpen(!self.isTerminalOpen(slot: slot), forSlot: slot, animated: true)
+                    menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = sub
+                case "sort": menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = toolbar.makeSortSubmenu()
+                case "group": menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = toolbar.makeGroupByMenu()
+                case "display": menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = toolbar.makeDisplaySettingsMenu(directory: vm)
+                case "inspect": action(title, in: menu) { [weak card] in card?.onRequestShowInfo?() }
+                default: action(title, in: menu) { [weak card] in card?.runExtraTool(key) }
                 }
             }
-            appendTool("显示简介") { [weak self] in self?.cardDeck.cardView(for: id)?.onRequestShowInfo?() }
-            appendTool("插件中心…") { [weak self] in self?.openToolTab(.pluginCenter) }
-            // 06-T03 & T04：接入目录默认设置与目录工具栏插件槽位
-            Self.appendDirectoryPrefsAndPlugins(to: menu, viewModel: self.viewModel(slot: slot))
-            // P1-13：宽卡「更多 ⋯」菜单同样右对齐锚点并向左展开，右沿不得越出主窗口。
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            action("自定义目录工具栏…", in: menu) { [weak card] in
+                DispatchQueue.main.async { card?.presentToolEditor() }
+            }
+            action("插件中心…", in: menu) { [weak self] in self?.openToolTab(.pluginCenter) }
+            action("刷新", in: menu) { [weak vm] in vm?.refresh() }
+            Self.appendDirectoryPrefsAndPlugins(to: menu, viewModel: vm)
             let point = Self.moreMenuPopUpPoint(anchor: anchor, menu: menu)
             menu.popUp(positioning: nil, at: point, in: anchor)
         }
@@ -1269,7 +1260,9 @@ extension MainWindowController: PaneTabStripDelegate {
             case FFBuiltinPlugins.dedupID:
                 self.openToolTab(.duplicateScan)
             default:
-                break
+                guard let slot = self.cardActionSlot(id),
+                      FFPluginHostManager.shared.runDirectoryTool(pluginID, in: self.viewModel(slot: slot))
+                else { NSSound.beep(); return }
             }
         }
         cardDeck.onManagePluginsRequested = { [weak self] id in
@@ -1366,6 +1359,13 @@ extension MainWindowController: PaneTabStripDelegate {
     /// P0-3（Plan 09 · M1）：每张预览卡各自的预览页实例（按 cardID 存放，卡消失即回收）。
     private static var previewPages: [UUID: FFPreviewToolPage] = [:]
 
+    /// 退出不能只检查当前窗口的焦点卡；后台卡、拆出窗口及旧预览宿主都可能有草稿。
+    static var previewEditorsForQuit: [FFTextEditorCardView] {
+        var editors = previewPages.values.compactMap { $0.editorCard }
+        if let shared = FFPreviewToolPage.shared.editorCard { editors.append(shared) }
+        return editors
+    }
+
     /// 取（或建）某张预览卡的独立预览页，并把它切到 `url`。
     ///
     /// 为什么按 cardID 而不是按标签 / 路径：同路径也能开两张（锁一张看 A、另一张换到别处），
@@ -1439,7 +1439,11 @@ extension MainWindowController: PaneTabStripDelegate {
                     .compactMap { card -> String? in
                         guard case .folder(let url) = card.kind else { return nil }
                         let candidate = url.path
-                        guard !candidate.isEmpty, candidate != leftPath else { return nil }
+                        guard !candidate.isEmpty,
+                              candidate != leftPath,
+                              !candidate.hasSuffix("/.Trash"),
+                              !candidate.contains("/.Trash/"),
+                              FileManager.default.isReadableFile(atPath: candidate) else { return nil }
                         return candidate
                     }
                     .first
@@ -1709,6 +1713,9 @@ extension MainWindowController: PaneTabStripDelegate {
         let slots = cardDeck.trackWindow.slots
         let pinnedSlots = Array(0..<min(max(0, cardDeck.metrics.lockedCount), cardDeck.cards.count))
         let bindingSlots = pinnedSlots + slots
+        for slot in allPaneSlots {
+            fileListView(slot: slot)?.setSinglePaneMode(directoryColumnsAllowed)
+        }
         for index in pinnedSlots {
             guard cardDeck.cards.indices.contains(index) else { continue }
             let model = cardDeck.cards[index]
@@ -2259,20 +2266,19 @@ extension MainWindowController: PaneTabStripDelegate {
     /// N03：槽位版新建标签（第三栏也走同一条收口路径）。
     @discardableResult
     func newTab(slot: Int, path: String? = nil) -> Bool {
+        guard let path, !path.isEmpty else { return appendStartCard(slot: slot) }
         guard let store = tabsStore(slot: slot) else { return false }
         var state = sessionForNewTab(slot: slot, store: store)
-        if let path = path, !path.isEmpty {
-            // B3 SF-4：从智能文件夹结果页「在新标签页中打开」真实目录时，
-            // 新标签必须离开虚拟源，否则标题/加载仍指向智能文件夹。
-            state.smartFolder = nil
-            state.path = path
-            state.history = [path]
-            state.historyIndex = 0
-            state.files = []
-            state.selectedFiles = []
-            state.searchQuery = ""
-            state.tagFilter = nil
-        }
+        // B3 SF-4：从智能文件夹结果页「在新标签页中打开」真实目录时，
+        // 新标签必须离开虚拟源，否则标题/加载仍指向智能文件夹。
+        state.smartFolder = nil
+        state.path = path
+        state.history = [path]
+        state.historyIndex = 0
+        state.files = []
+        state.selectedFiles = []
+        state.searchQuery = ""
+        state.tagFilter = nil
         store.add(PaneTabSession(state: state))
         if deckTakeoverApplied && slot == activePaneSlot && !isStageCommitBatching {
             applyCardFocus(cardID: store.active.id)
@@ -2457,14 +2463,14 @@ extension MainWindowController: PaneTabStripDelegate {
     /// `insertTransientCardAfterFocus()`，插在 `focusIndex + 1`。
     @discardableResult
     func openOrFocusNewCard() -> Bool {
-        let slot = activePaneSlot
+        appendStartCard(slot: activePaneSlot)
+    }
+
+    private func appendStartCard(slot: Int) -> Bool {
         guard let store = tabsStore(slot: slot) else { return false }
-        var state = sessionForNewTab(slot: slot, store: store)
-        state.smartFolder = nil
-        state.searchQuery = ""
-        state.tagFilter = nil
-        var session = PaneTabSession(state: state)
-        session.content = .newCard
+        // 保存来源目录本身，起始卡不持有它的路径、文件、筛选、历史或视图配置。
+        _ = sessionForNewTab(slot: slot, store: store)
+        let session = PaneTabSession.startCard()
         stageCommitBatchingDepth += 1
         store.add(session)
         if !deckTakeoverApplied { loadActiveTab(slot: slot) }
@@ -2562,6 +2568,7 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 起始页选中一个目录。
     func openNewCardTarget(folderURL url: URL, cardID: UUID? = nil) {
         guard let located = locatedNewCard(preferredID: cardID) else {
+            guard cardID == nil else { return }
             // 起始页已被关掉（或从别处触发）：退回普通新建标签语义。
             newTab(slot: activePaneSlot, path: url.path)
             FFRecentFolders.record(url.path)
@@ -2581,6 +2588,7 @@ extension MainWindowController: PaneTabStripDelegate {
     func openNewCardTarget(searchQuery: String, cardID: UUID? = nil) {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let located = locatedNewCard(preferredID: cardID) else {
+            guard cardID == nil else { return }
             openSearchCard(query: query, scopePath: nil)
             return
         }
@@ -2597,6 +2605,7 @@ extension MainWindowController: PaneTabStripDelegate {
     /// 起始页选中一个工具卡。
     func openNewCardTarget(tool: FFToolTabID, cardID: UUID? = nil) {
         guard let located = locatedNewCard(preferredID: cardID) else {
+            guard cardID == nil else { return }
             _ = openToolTab(tool)
             return
         }
@@ -2617,13 +2626,14 @@ extension MainWindowController: PaneTabStripDelegate {
            store.tabs[hit.index].content.isNewCard {
             return (hit.slot, hit.index, preferredID)
         }
+        if preferredID != nil { return nil }
         if let store = tabsStore(slot: activePaneSlot) {
             let index = store.activeIndex
             if store.tabs.indices.contains(index), store.tabs[index].content.isNewCard {
                 return (activePaneSlot, index, store.tabs[index].id)
             }
         }
-        for slot in [0, 1, 2] {
+        for slot in 0..<4 {
             guard let store = tabsStore(slot: slot) else { continue }
             if let index = store.tabs.firstIndex(where: { $0.content.isNewCard }) {
                 return (slot, index, store.tabs[index].id)
@@ -3289,7 +3299,8 @@ extension MainWindowController: PaneTabStripDelegate {
             directoryPath: viewModel.state.path,
             singleFileName: viewModel.state.selectedFiles.count == 1 ? viewModel.state.selectedFiles.first?.name : nil
         )
-        let toolbarPlugins = pluginHost.directoryToolbarPlugins(for: context)
+        let registered = Set(pluginHost.directoryTools.map(\.pluginID))
+        let toolbarPlugins = pluginHost.directoryToolbarPlugins(for: context).filter { !registered.contains($0.manifest.id) }
         if !toolbarPlugins.isEmpty {
             menu.addItem(.separator())
             let header = NSMenuItem(title: "目录工具插件", action: nil, keyEquivalent: "")
@@ -3298,8 +3309,8 @@ extension MainWindowController: PaneTabStripDelegate {
             for plugin in toolbarPlugins {
                 let item = NSMenuItem(title: plugin.manifest.name, action: nil, keyEquivalent: "")
                 let info = "插件「\(plugin.manifest.name)」(\(plugin.manifest.id))"
-                item.toolTip = info
-                item.isEnabled = pluginHost.sandboxDecision(for: plugin).isAllowed
+                item.toolTip = info + " · 暂无可用工具"
+                item.isEnabled = false
                 menu.addItem(item)
             }
         }

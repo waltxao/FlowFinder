@@ -1,5 +1,6 @@
 import Foundation
 import QuickLookThumbnailing
+import ImageIO
 import AppKit
 import UniformTypeIdentifiers
 import os.log
@@ -42,6 +43,102 @@ public final class ThumbnailManager {
     /// value 中的 completion 数组在请求完成后被一次性清空并回调。
     private var inflightIconRequests: [String: [(NSImage?) -> Void]] = [:]
     private let iconLock = NSLock()
+    // 只比较 32pt 系统图标的像素，避免展开多分辨率 TIFF。仅用作跳过徽记解析的优化，不决定目录外壳。
+    private static func sample(_ icon: NSImage) -> Data? {
+        var rect = CGRect(x: 0, y: 0, width: 32, height: 32)
+        guard let cg = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let context = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 128,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        return Data(bytes: data, count: 4096)
+    }
+    private static let ordinaryFolder = sample(NSWorkspace.shared.icon(for: .folder))
+
+    // Only inspect non-generic artwork. Read the rendered icon, never write Finder metadata.
+    private static func pixels(_ icon: NSImage) -> [UInt8]? {
+        var rect = CGRect(x: 0, y: 0, width: 128, height: 128)
+        guard let cg = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let c = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 512,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let bytes = c.data else { return nil }
+        c.draw(cg, in: rect)
+        return Array(UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self), count: 65536))
+    }
+    private static let folderPixels = pixels(NSWorkspace.shared.icon(for: .folder))
+
+    // Finder's optional metadata is read only. Bound the read and never follow a link.
+    static func folderGlyph(_ path: String) -> FFIcon.FolderDecoration.Glyph? {
+        var bytes = [UInt8](repeating: 0, count: 1024)
+        let length = bytes.withUnsafeMutableBytes {
+            getxattr(path, "com.apple.icon.folder#S", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+        }
+        guard length > 0 else { return nil }
+        return .decode(Data(bytes.prefix(length)))
+    }
+
+    static func folderDecoration(_ icon: NSImage, path: String? = nil) -> FFIcon.FolderDecoration? {
+        guard let ref = folderPixels, let src = pixels(icon), src != ref else { return nil }
+        // Reject replacement artwork, badges outside the face and unrelated silhouettes.
+        var mismatch = 0
+        for i in stride(from: 3, to: src.count, by: 4) where abs(Int(src[i]) - Int(ref[i])) > 28 {
+            mismatch += 1
+            if mismatch > 140 { return nil }
+        }
+        func index(_ x: Int, _ y: Int) -> Int { (y * 128 + x) * 4 }
+        let mid = index(14, 62)
+        let tinted = (0..<3).contains { abs(Int(src[mid+$0]) - Int(ref[mid+$0])) > 12 }
+        let tone = tinted ? FFDesign.Color.srgb(CGFloat(src[mid])/255, CGFloat(src[mid+1])/255,
+                                    CGFloat(src[mid+2])/255, alpha: 1) : nil
+        if let path, let glyph = folderGlyph(path) {
+            return FFIcon.FolderDecoration(tint: tone, mark: nil, glyph: glyph)
+        }
+        var stamp = [UInt8](repeating: 0, count: 96 * 66 * 4)
+        var count = 0
+        var minX = 96, maxX = 0, minY = 66, maxY = 0
+        // Exclude the asymmetric tab above the front panel.
+        for y in 40..<106 {
+            let left = index(14,y), right = index(113,y)
+            let row = (0..<3).map { Int(src[left+$0]) - Int(ref[left+$0]) }
+            for k in 0..<3 where abs(Int(src[right+k]) - Int(ref[right+k]) - row[k]) > 12 { return nil }
+            for x in 16..<112 {
+                let i = index(x,y)
+                var peak = 0, sum = 0
+                for k in 0..<3 {
+                    let delta = Int(src[i+k]) - Int(ref[i+k]) - row[k]
+                    peak = max(peak, abs(delta))
+                    sum += delta
+                }
+                if peak < 4 { continue }
+                count += 1
+                if peak >= 9 {
+                    minX = min(minX, x-16)
+                    maxX = max(maxX, x-16)
+                    minY = min(minY, y-40)
+                    maxY = max(maxY, y-40)
+                }
+                let dest = ((y-40)*96+x-16)*4
+                if peak > 80 {
+                    // Keep the original colours of opaque pictograms and emoji.
+                    for k in 0..<4 { stamp[dest+k] = src[i+k] }
+                } else {
+                    let a = min(155, peak * 5 / 2)
+                    for k in 0..<3 { stamp[dest+k] = UInt8(sum > 0 ? a : a * [10,57,94][k] / 255) }
+                    stamp[dest+3] = UInt8(a)
+                }
+            }
+        }
+        guard count < 4400 else { return nil }
+        if count < 12 { return tone.map { FFIcon.FolderDecoration(tint: $0, mark: nil) } }
+        guard let provider = CGDataProvider(data: Data(stamp) as CFData),
+              let mark = CGImage(width: 96, height: 66, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 384,
+                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                 provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        guard maxX > minX, maxY > minY,
+              let cropped = mark.cropping(to: CGRect(x: minX, y: minY, width: maxX-minX+1, height: maxY-minY+1))
+        else { return nil }
+        return FFIcon.FolderDecoration(tint: tone, mark: cropped)
+    }
 
     /// 磁盘缓存目录
     private let diskCacheURL: URL = {
@@ -73,7 +170,87 @@ public final class ThumbnailManager {
     private var memoryCostByKey: [String: Int] = [:]
     private var memoryOrder: [String] = []
 
-    private init() {}
+    static let workspaceIconsChanged = Notification.Name("FFWorkspaceIconsChanged")
+    private var iconGeneration = 0
+    private var folderVersions: [String: Int] = [:]
+    // Only sample visible direct children. Never download cloud placeholders for an icon.
+    // Pixel equivalence varies by appearance and backing scale. Only an actual custom
+    // icon may bypass the FF shell. A failed enumeration only hides the insert.
+    static func folderArtwork(_ url: URL, icon: NSImage, custom: Bool, side: CGFloat) -> NSImage {
+        let generic = !custom && ordinaryFolder.map { sample(icon) == $0 } == true
+        let decoration = generic ? nil : folderDecoration(icon, path: url.path)
+        if custom && decoration == nil {
+            icon.size = NSSize(width: side, height: side)
+            return icon
+        }
+        return FFIcon.directoryArtwork(folder: true, side: side,
+                                       insert: folderInsert(url, side: side) ?? .empty, decoration: decoration)
+    }
+
+    static func folderInsert(_ url: URL, side: CGFloat) -> FFIcon.Insert? {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
+        var failed = false
+        guard let cursor = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys),
+            options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles, .skipsPackageDescendants],
+            errorHandler: { _, _ in failed = true; return false }) else { return nil }
+        var folders = 0, documents = false, photo: URL?
+        for _ in 0..<32 {
+            guard let item = cursor.nextObject() as? URL else { break }
+            guard let info = try? item.resourceValues(forKeys: keys) else { return nil }
+            if info.isDirectory == true && info.isPackage != true && info.isSymbolicLink != true {
+                folders += 1
+            } else if info.isSymbolicLink != true && info.isDirectory != true &&
+                        UTType(filenameExtension: item.pathExtension)?.conforms(to: .image) == true {
+                if photo == nil || item.lastPathComponent < photo!.lastPathComponent { photo = item }
+            } else { documents = true }
+            if documents && photo != nil { break }
+        }
+        guard !failed else { return nil }
+        guard let photo else {
+            if documents { return .document }
+            return folders == 0 ? .empty : .children(folders > 1)
+        }
+        let cover: CGImage? = {
+            guard side >= 48,
+                  let v = try? photo.resourceValues(forKeys: [.isUbiquitousItemKey, .volumeIsLocalKey, .isRegularFileKey]),
+                  v.isRegularFile == true, v.volumeIsLocal == true, v.isUbiquitousItem != true,
+                  let source = CGImageSourceCreateWithURL(photo as CFURL, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: min(384, Int(side * 2))
+            ] as CFDictionary)
+        }()
+        return documents ? .mixed(cover) : .photo(cover)
+    }
+
+    private var folderObserver: NSObjectProtocol?
+    private var activationObserver: NSObjectProtocol?
+    private init() {
+        folderObserver = NotificationCenter.default.addObserver(forName: .paneDidFinishLoading,
+            object: nil, queue: .main) { [weak self] note in
+                guard let self, let path = note.userInfo?["path"] as? String else { return }
+                self.iconLock.lock()
+                if self.folderVersions.count >= 2048 {
+                    self.folderVersions.removeAll()
+                    self.iconGeneration &+= 1
+                }
+                self.folderVersions[path, default: 0] &+= 1
+                self.iconLock.unlock()
+                NotificationCenter.default.post(name: Self.workspaceIconsChanged, object: self, userInfo: ["path": path])
+            }
+        activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in self?.refreshWorkspaceIcons() }
+    }
+
+    func refreshWorkspaceIcons() {
+        iconLock.lock()
+        iconGeneration &+= 1
+        folderVersions.removeAll()
+        workspaceIconCache.removeAllObjects()
+        iconLock.unlock()
+        NotificationCenter.default.post(name: Self.workspaceIconsChanged, object: self)
+    }
 
     // MARK: - Public API
 
@@ -98,7 +275,17 @@ public final class ThumbnailManager {
 
     /// Stack previews have their own lifetime, independent of filmstrip cancellation.
     func generateStackThumbnail(path: String, size: CGSize, completion: @escaping (NSImage?) -> Void) {
-        generate(path: path, size: size, stack: true, completion: completion)
+        // Resolve folders before Quick Look and its disk cache, which may contain Finder artwork.
+        DispatchQueue.global(qos: .userInitiated).async {
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue {
+                self.fetchWorkspaceIcon(for: path, pointSize: max(size.width, size.height), completion: completion)
+            } else {
+                DispatchQueue.main.async {
+                    self.generate(path: path, size: size, stack: true, completion: completion)
+                }
+            }
+        }
     }
 
     private func generate(path: String, size: CGSize, stack: Bool, completion: @escaping (NSImage?) -> Void) {
@@ -223,8 +410,9 @@ public final class ThumbnailManager {
     ///   - path: 文件绝对路径
     ///   - pointSize: 期望 point size（默认 18，与 FileListView 文件图标一致）
     /// - Returns: 已缓存的工作区图标（已缩放到 pointSize），未命中返回 nil
-    public func cachedWorkspaceIcon(for path: String, pointSize: CGFloat = 18) -> NSImage? {
-        let key = workspaceIconCacheKey(for: path, pointSize: pointSize)
+    /// FF artwork is shared by all file surfaces. Pass false only for raw system artwork.
+    public func cachedWorkspaceIcon(for path: String, pointSize: CGFloat = 18, directoryCard: Bool = true) -> NSImage? {
+        let key = workspaceIconCacheKey(for: path, pointSize: pointSize, directoryCard: directoryCard)
         return workspaceIconCache.object(forKey: key)
     }
 
@@ -243,9 +431,10 @@ public final class ThumbnailManager {
     public func fetchWorkspaceIcon(
         for path: String,
         pointSize: CGFloat = 18,
+        directoryCard: Bool = true,
         completion: @escaping (NSImage?) -> Void
     ) {
-        let key = workspaceIconCacheKey(for: path, pointSize: pointSize)
+        let key = workspaceIconCacheKey(for: path, pointSize: pointSize, directoryCard: directoryCard)
 
         // 1. 内存命中：直接回调
         if let cached = workspaceIconCache.object(forKey: key) {
@@ -255,13 +444,14 @@ public final class ThumbnailManager {
 
         // 2. 去重：若该路径已有在飞请求，追加 completion 后返回
         iconLock.lock()
-        if var existing = inflightIconRequests[path] {
+        let requestID = "\(iconGeneration):\(key)"
+        if var existing = inflightIconRequests[requestID] {
             existing.append(completion)
-            inflightIconRequests[path] = existing
+            inflightIconRequests[requestID] = existing
             iconLock.unlock()
             return
         }
-        inflightIconRequests[path] = [completion]
+        inflightIconRequests[requestID] = [completion]
         iconLock.unlock()
 
         // 3. 后台队列调用 NSWorkspace.shared.icon
@@ -272,23 +462,40 @@ public final class ThumbnailManager {
                 // 先做轻量存在性检查，不存在则返回 nil 让调用方回退到占位图标。
                 // （目录/文件都覆盖；symlink 走 FileManager.fileExists 默认行为）
                 if !FileManager.default.fileExists(atPath: path) { return nil }
-                let icon = NSWorkspace.shared.icon(forFile: path)
+                guard let icon = NSWorkspace.shared.icon(forFile: path).copy() as? NSImage else { return nil }
+                if directoryCard {
+                    let url = URL(fileURLWithPath: path)
+                    if let info = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .customIconKey, .isVolumeKey]),
+                       info.isPackage == false, info.isSymbolicLink == false, info.isVolume != true {
+                        if info.isDirectory == true {
+                            return Self.folderArtwork(url, icon: icon, custom: info.customIcon != nil, side: pointSize)
+                        }
+                        if info.isDirectory == false, info.customIcon == nil, FFListTextDocumentIconPolicy.iconName(forPath: path) != nil {
+                            return FFIcon.directoryArtwork(folder: false, side: pointSize)
+                        }
+                    }
+                }
                 icon.size = NSSize(width: pointSize, height: pointSize)
                 return icon
             }()
 
             if let image = image {
                 // K02②：工作区图标同样按像素字节计价，受 32MB 红线约束。
-                self.workspaceIconCache.setObject(image, forKey: key, cost: Self.pixelCost(of: image))
+                let markCost = FFIcon.decoration(of: image)?.mark == nil ? 0 : 96 * 66 * 4
+                self.workspaceIconCache.setObject(image, forKey: key, cost: Self.pixelCost(of: image) + markCost)
             }
 
             // 4. 取出所有等待的 completion，主线程一次性回调
             self.iconLock.lock()
-            let completions = self.inflightIconRequests.removeValue(forKey: path) ?? []
+            let completions = self.inflightIconRequests.removeValue(forKey: requestID) ?? []
             self.iconLock.unlock()
 
             DispatchQueue.main.async {
-                for cb in completions { cb(image) }
+                if key != self.workspaceIconCacheKey(for: path, pointSize: pointSize, directoryCard: directoryCard) {
+                    for cb in completions { self.fetchWorkspaceIcon(for: path, pointSize: pointSize, directoryCard: directoryCard, completion: cb) }
+                } else {
+                    for cb in completions { cb(image) }
+                }
             }
         }
     }
@@ -477,8 +684,11 @@ public final class ThumbnailManager {
 
     /// 任务 F11-7: 工作区图标缓存的 key。
     /// 与缩略图 cacheKey 分离，避免不同 pointSize 的图标互相覆盖。
-    private func workspaceIconCacheKey(for path: String, pointSize: CGFloat) -> NSString {
-        return "wsicon_\(path)_\(Int(pointSize))" as NSString
+    private func workspaceIconCacheKey(for path: String, pointSize: CGFloat, directoryCard: Bool) -> NSString {
+        iconLock.lock()
+        defer { iconLock.unlock() }
+        let revision = directoryCard ? (folderVersions[path] ?? 0) : 0
+        return "wsicon_\(revision)_\(directoryCard)_\(iconGeneration)_\(path)_\(pointSize)" as NSString
     }
 
     /// 磁盘缓存文件名：对完整 cacheKey（含路径与尺寸）取稳定 hash，

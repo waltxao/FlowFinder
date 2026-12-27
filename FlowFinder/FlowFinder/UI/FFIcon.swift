@@ -133,6 +133,7 @@ extension FFIconName {
     static let tags = FFIconName("tags")
     static let terminal = FFIconName("terminal")
     static let trash2 = FFIconName("trash-2")
+    static let trayAndArrowDownFill = FFIconName("tray-and-arrow-down-fill")
     static let trayAndArrowDown = FFIconName("tray-and-arrow-down")
     static let triangleAlert = FFIconName("triangle-alert")
     static let type = FFIconName("type")
@@ -201,7 +202,7 @@ enum FFIconResolver {
         .squareAndArrowUp: "square.and.arrow.up",
         .eye: "eye",
         .displaySettings: "slider.horizontal.3",
-        .groupBy: "rectangle.3.group",
+        .groupBy: "rectangle.grid.1x2",
         .viewGrid: "square.grid.2x2",
         .overflowDots: "ellipsis",
         .eyeOff: "eye.slash",
@@ -277,6 +278,7 @@ enum FFIconResolver {
         .tags: "tag.fill",
         .terminal: "terminal",
         .trash2: "trash",
+        .trayAndArrowDownFill: "tray.and.arrow.down.fill",
         .trayAndArrowDown: "tray.and.arrow.down",
         .triangleAlert: "exclamationmark.triangle",
         .type: "textformat",
@@ -335,11 +337,62 @@ enum FFIcon {
     static let defaultSwiftUIWeight: Font.Weight = .medium
 
     private static let lock = NSLock()
+    static func finderFolderSymbol(_ name: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    }
+
     private static var imageCache: [String: NSImage] = [:]
 
     /// 模板图（跟随控件 tint / 深浅色自动反色）。按钮、菜单项优先用这个。
+    // 06-3 / 06-4 确认稿的 24 单位图形。两层等宽，外轮廓互不相连。
+    static func directoryPluginSymbol(_ name: String) -> NSImage {
+        symbolImage(name, size: Metrics.toolbar, color: nil, isTemplate: true)
+    }
+
+    private static func groupOutline(size: CGFloat, color: NSColor?) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
+            let u = rect.width / 24
+            (color ?? NSColor.black).setStroke()
+            (color ?? NSColor.black).setFill()
+            for top: CGFloat in [3, 14] {
+                FFContinuousCornerPath.roundedRectPath(in: NSRect(x: 2*u, y: top*u, width: 5*u, height: 7*u), cornerRadius: 1.4*u).fill()
+                let row = FFContinuousCornerPath.roundedRectPath(in: NSRect(x: 10*u, y: (top+1)*u, width: 12*u, height: 5*u), cornerRadius: u)
+                row.lineWidth = 2.15*u
+                row.stroke()
+            }
+            return true
+        }
+        image.isTemplate = color == nil
+        return image
+    }
+
+    static func headerSort(size: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
+            let u = rect.width / 24
+            NSColor.black.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 2.25*u
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            for (y, end): (CGFloat, CGFloat) in [(5, 13), (12, 10), (19, 7)] {
+                path.move(to: NSPoint(x: 2*u, y: y*u))
+                path.line(to: NSPoint(x: end*u, y: y*u))
+            }
+            path.move(to: NSPoint(x: 18*u, y: 4*u))
+            path.line(to: NSPoint(x: 18*u, y: 20*u))
+            path.move(to: NSPoint(x: 14*u, y: 16*u))
+            path.line(to: NSPoint(x: 18*u, y: 20*u))
+            path.line(to: NSPoint(x: 22*u, y: 16*u))
+            path.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     static func template(_ name: FFIconName, size: CGFloat = Metrics.toolbar) -> NSImage {
-        symbolImage(FFIconResolver.symbol(for: name), size: size, color: nil, isTemplate: true)
+        if name == .groupBy { return groupOutline(size: size + 3, color: nil) }
+        return symbolImage(FFIconResolver.symbol(for: name), size: size, color: nil, isTemplate: true)
     }
 
     /// 指定颜色的单色实色图。style 保留为兼容形参，L3 A 下不再产生视觉差异。
@@ -347,7 +400,8 @@ enum FFIcon {
                       size: CGFloat = Metrics.toolbar,
                       color: NSColor = .labelColor,
                       style: FFIconStyle = .line) -> NSImage {
-        symbolImage(FFIconResolver.symbol(for: name), size: size, color: color, isTemplate: false)
+        if name == .groupBy { return groupOutline(size: size, color: color) }
+        return symbolImage(FFIconResolver.symbol(for: name), size: size, color: color, isTemplate: false)
     }
 
     /// 列表/网格里按「可见高度」绘制的图标（ink 归一化）。
@@ -471,7 +525,7 @@ extension NSColor {
 }
 
 extension FFIconName {
-    static let allCases: [FFIconName] = [.archive, .arrowDown, .arrowDownAZ, .arrowLeft, .arrowRight, .arrowRightToLine, .arrowUp, .arrowUpAZ, .arrowUpDown, .arrowUpRight, .boltFill, .box, .check, .chevronDown, .chevronLeft, .chevronRight, .chevronUp, .chevronsUpDown, .circleAlert, .circleCheck, .circleDot, .circleHelp, .circleX, .clipboard, .clipboardPaste, .cloud, .code, .columns2, .columns3, .compass, .copy, .curlybraces, .database, .download, .eject, .ellipsis, .ellipsisVertical, .externalLink, .eye, .eyeOff, .file, .fileArchive, .fileAudio, .fileCode, .fileImage, .fileSpreadsheet, .fileText, .fileType, .fileVideo, .film, .folder, .folderOpen, .folderPlus, .folderTree, .grid2x2, .hardDrive, .image, .info, .layers, .layoutGrid, .link, .link2, .list, .listChecks, .loaderCircle, .lockFill, .maximize, .minimize, .minus, .monitor, .moon, .music, .network, .palette, .panelLeft, .panelLeftClose, .panelLeftOpen, .panelRight, .panelTop, .penLine, .pencil, .pencilAndListClipboard, .plus, .plusRectangleOnRectangle, .presentation, .puzzlepieceExtension, .redo2, .refreshCw, .replace, .rotateCcw, .rotateCw, .rows3, .scanSearch, .scissors, .search, .server, .settings, .sparkles, .square, .arrowUpForwardApp, .squareAndArrowUp, .squareSplitHorizontal, .star, .sun, .tag, .tags, .terminal, .trash2, .trayAndArrowDown, .triangleAlert, .type, .undo2, .upload, .wandSparkles, .wifiOff, .wrench, .x]
+    static let allCases: [FFIconName] = [.archive, .arrowDown, .arrowDownAZ, .arrowLeft, .arrowRight, .arrowRightToLine, .arrowUp, .arrowUpAZ, .arrowUpDown, .arrowUpRight, .boltFill, .box, .check, .chevronDown, .chevronLeft, .chevronRight, .chevronUp, .chevronsUpDown, .circleAlert, .circleCheck, .circleDot, .circleHelp, .circleX, .clipboard, .clipboardPaste, .cloud, .code, .columns2, .columns3, .compass, .copy, .curlybraces, .database, .download, .eject, .ellipsis, .ellipsisVertical, .externalLink, .eye, .eyeOff, .file, .fileArchive, .fileAudio, .fileCode, .fileImage, .fileSpreadsheet, .fileText, .fileType, .fileVideo, .film, .folder, .folderOpen, .folderPlus, .folderTree, .grid2x2, .hardDrive, .image, .info, .layers, .layoutGrid, .link, .link2, .list, .listChecks, .loaderCircle, .lockFill, .maximize, .minimize, .minus, .monitor, .moon, .music, .network, .palette, .panelLeft, .panelLeftClose, .panelLeftOpen, .panelRight, .panelTop, .penLine, .pencil, .pencilAndListClipboard, .plus, .plusRectangleOnRectangle, .presentation, .puzzlepieceExtension, .redo2, .refreshCw, .replace, .rotateCcw, .rotateCw, .rows3, .scanSearch, .scissors, .search, .server, .settings, .sparkles, .square, .arrowUpForwardApp, .squareAndArrowUp, .squareSplitHorizontal, .star, .sun, .tag, .tags, .terminal, .trash2, .trayAndArrowDown, .trayAndArrowDownFill, .triangleAlert, .type, .undo2, .upload, .wandSparkles, .wifiOff, .wrench, .x]
 }
 
 extension NSButton {
@@ -481,3 +535,4 @@ extension NSButton {
         imagePosition = .imageOnly
     }
 }
+/// 只对自绘文件夹重画前片与内页。访达自定义图像不附加任何覆盖层。

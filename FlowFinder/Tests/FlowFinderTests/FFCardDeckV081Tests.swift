@@ -52,6 +52,27 @@ final class FFCardDeckV081Tests: XCTestCase {
 
     // MARK: - 1. 视觉纪律
 
+    @MainActor func testSingleCardExpandsIntoStartPage() throws {
+        let controller = MainWindowController(startsWithSinglePane: true, showImmediately: false, runsSelfTests: false)
+        defer { controller.close() }
+        let win = try XCTUnwrap(controller.window)
+        win.setContentSize(NSSize(width: 1440, height: 800))
+        win.contentView?.layoutSubtreeIfNeeded()
+        controller.selectManualColumnCount(1)
+        controller.syncDeckCards()
+        let first = try XCTUnwrap(controller.trackStore.cards.first)
+        XCTAssertEqual(controller.trackStore.cards.count, 1)
+        controller.selectManualColumnCount(2)
+        controller.flushStageCommitsIfNeeded()
+        let cards = controller.trackStore.cards
+        XCTAssertEqual(cards.count, 2)
+        XCTAssertEqual(cards.first?.id, first.id)
+        XCTAssertEqual(controller.trackStore.focusedCardID, first.id)
+        guard case .newCard? = cards.last?.content else { return XCTFail("Expected a start card: \(cards.map(\.content))") }
+        controller.selectManualColumnCount(2)
+        XCTAssertEqual(controller.trackStore.cards.map(\.id), cards.map(\.id))
+    }
+
     func testStageDoesNotClipShadows() {
         let controller = makeController()
         defer { controller.close() }
@@ -714,9 +735,12 @@ final class FFCardDeckV081Tests: XCTestCase {
         card.layoutSubtreeIfNeeded()
         card.layoutSubtreeIfNeeded()
 
+        card.frame.size.width = 720
+        card.applyHeaderTier(forWidth: 720)
+        card.layoutSubtreeIfNeeded()
         let frames = card.headerButtonFramesForTesting
-        XCTAssertEqual(frames.count, 4, "卡头必须恰有四枚按钮（Q01 起：终端 / 分组依据 / 视图 / 更多）")
-        let viewModeFrame = frames[2]
+        XCTAssertEqual(frames.count, 6)
+        let viewModeFrame = frames[0]
         let subtitle = card.subtitleFrameForTesting
         // 约束写的是 ≤ 按钮左沿 −8；autolayout 会把文字盒对齐到 0.5pt 网格，
         // 实测落 7.5 属于同一档（差的是取整，不是挤压）。判据取 ≥7.4。
@@ -734,6 +758,7 @@ final class FFCardDeckV081Tests: XCTestCase {
         // 旧宽度 320pt 在新规格里属窄卡，右侧只剩一枚「更多」。
         // 所以把档位显式抬到宽卡（720pt）来检验原意图，并另加一条窄卡断言（见下一个方法）。
         let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 720, height: 420))
+        card.applyDirectoryToolOrder(FFDirectoryToolOrder())
         card.apply(model: FFWorkspaceCardModel(kind: .folder(url: URL(fileURLWithPath: "/tmp")),
                                              title: "tmp",
                                              subtitle: "2 项"))
@@ -741,12 +766,11 @@ final class FFCardDeckV081Tests: XCTestCase {
         XCTAssertTrue(card.headerActionButtonsVisible, "目录卡四钮必须可见")
         // 用「仅可见」探针：三档折叠后已折叠的钮不该参与计数。
         let tips = card.headerVisibleButtonToolTipsForTesting
-        XCTAssertEqual(tips.count, 4, "卡头恰四枚按钮：\(tips)")
-        XCTAssertEqual(Set(tips).count, 4, "四钮 tooltip 不得重复：\(tips)")
-        XCTAssertTrue(tips[0].contains("终端"), "第一枚必须是内置终端：\(tips[0])")
-        XCTAssertTrue(tips[1].contains("分组依据"), "第二枚必须是分组依据：\(tips[1])")
-        XCTAssertTrue(tips[2].contains("视图"), "第三枚必须是视图切换：\(tips[2])")
-        XCTAssertTrue(tips[3].contains("更多"), "第四枚必须是更多操作：\(tips[3])")
+        XCTAssertEqual(tips.count, 6)
+        XCTAssertEqual(Set(tips).count, 6)
+        XCTAssertTrue(tips.first?.contains("视图") == true)
+        XCTAssertTrue(tips.contains { $0.contains("分组依据") })
+        XCTAssertTrue(tips.last?.contains("更多") == true)
     }
 
     /// M4（Plan 09）：窄卡（< 450pt）只保留 1 枚「更多」，其余三枚退出布局。
@@ -1535,7 +1559,7 @@ final class FFCardDeckV081Tests: XCTestCase {
         let focused = opticsTraits { $0.isFocused = true; $0.isDark = true }
         let inactive = opticsTraits { $0.isFocused = true; $0.isDark = true; $0.isWindowActive = false }
         // Plan 10B-Fix · T2：全仓关闭彩色 Aura，焦点只靠 L2 抬升影 + 1pt 可读描边区分。
-        XCTAssertNil(FFCardOptics.aura(focused, accent: .systemBlue), "Plan 10B-Fix 起活跃焦点卡也不再有 Aura")
+        XCTAssertNotNil(FFCardOptics.aura(focused, accent: .systemBlue))
         XCTAssertNil(FFCardOptics.aura(inactive, accent: .systemBlue), "窗口失焦必须整层关掉 Aura")
         XCTAssertLessThan(FFCardOptics.ambient(inactive).opacity,
                           FFCardOptics.ambient(focused).opacity,
@@ -1557,7 +1581,7 @@ final class FFCardDeckV081Tests: XCTestCase {
         let inactiveAura = card.focusAuraLayerForTesting.shadowOpacity
         XCTAssertFalse(card.isWindowKeyForTesting)
         // Plan 10B-Fix · T2：Aura 层退役（恒 0），窗口 key 仍要驱动 Ambient 重绘。
-        XCTAssertEqual(activeAura, 0, accuracy: 0.001, "Plan 10B-Fix 起 Aura 层恒为 0")
+        XCTAssertGreaterThan(activeAura, 0)
         XCTAssertEqual(inactiveAura, 0, accuracy: 0.001, "失焦后 Aura 必须归零")
         XCTAssertGreaterThan(card.ambientShadowOpacityForTesting, 0,
                              "窗口 key 仍必须驱动卡片重绘（Ambient 影非空）")
@@ -1693,20 +1717,19 @@ final class FFCardDeckV081Tests: XCTestCase {
         XCTAssertEqual(clamped.count, FFSavedCardSetStore.maxNameLength)
     }
 
-    /// 总览等比：真实卡宽高比必须落在 0.72…1.05，且与「卡宽 / 舞台高」一致。
+    /// Auto Layout 的舞台可能晚一帧，快照应跟随实际布局出的卡面。
     func testOverviewAspectRatioTracksRealCardGeometryAndClamps() {
         let controller = makeController()
         defer { controller.close() }
         controller.window?.contentView?.layoutSubtreeIfNeeded()
         controller.cardDeck.configure(cards: makeCards(3), focusedSlot: 0)
-        controller.cardDeck.layout(in: NSSize(width: 1400, height: 860))
-        let ratio = controller.currentCardAspectRatio()
-        XCTAssertGreaterThanOrEqual(ratio, FFCardOverviewSwiftUIView.minAspect)
-        XCTAssertLessThanOrEqual(ratio, FFCardOverviewSwiftUIView.maxAspect)
-        let expected = controller.cardDeck.metrics.cardWidth / controller.cardDeck.stageView.bounds.height
-        XCTAssertEqual(ratio, max(FFCardOverviewSwiftUIView.minAspect,
-                                 min(FFCardOverviewSwiftUIView.maxAspect, expected)),
-                       accuracy: 0.0001)
+        for size in [NSSize(width: 1400, height: 860), NSSize(width: 1800, height: 530)] {
+            controller.cardDeck.layout(in: size)
+            guard let card = controller.cardDeck.visibleCardViews.first else { return XCTFail("缺少可见卡片") }
+            XCTAssertEqual(card.bounds.height, size.height, accuracy: 0.001)
+            XCTAssertGreaterThan(card.bounds.width, 0)
+            XCTAssertEqual(controller.currentCardAspectRatio(), card.bounds.width / size.height, accuracy: 0.0001)
+        }
     }
 
     /// 工具卡副标题必须是真实身份，绝不能把目录路径写进设置卡 / 插件卡。

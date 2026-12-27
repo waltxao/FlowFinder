@@ -268,47 +268,8 @@ final class FFDeckPeekHitView: NSView, FFRegionAware {
     }
 }
 
-/// 中缝与侧栏共用透明热区、居中竖条及拖动状态。仅在调宽时显示数值。
-final class FFDeckSeamHandle: FFResizeHandle {
-    private let widthBubble = NSTextField(labelWithString: "")
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        widthBubble.isHidden = true
-        widthBubble.isBordered = false
-        widthBubble.drawsBackground = true
-        widthBubble.backgroundColor = .clear
-        widthBubble.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        widthBubble.textColor = .white
-        widthBubble.alignment = .center
-        widthBubble.wantsLayer = true
-        widthBubble.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-        widthBubble.layer?.ff_applyContinuousCorner(7)
-        widthBubble.layer?.masksToBounds = true
-        addSubview(widthBubble)
-    }
-
-    /// **W9B-2.1**：拖拽时显示实时宽度气泡（`"420 pt × 2"`）。
-    func updateDragWidthBubble(cardWidth: CGFloat, visibleColumns: Int, visible: Bool) {
-        widthBubble.isHidden = !visible
-        guard visible else { return }
-        widthBubble.stringValue = "\(Int(cardWidth.rounded())) pt × \(visibleColumns)"
-        widthBubble.sizeToFit()
-        let w = widthBubble.frame.width + 16
-        let h = widthBubble.frame.height + 8
-        let cy = bounds.midY
-        widthBubble.frame = NSRect(x: (bounds.width - w) / 2,
-                                   y: max(12, min(bounds.height - h - 12, cy - h / 2)),
-                                   width: w, height: h)
-    }
-
-    var widthBubbleTextForTesting: String { widthBubble.stringValue }
-    var isWidthBubbleVisibleForTesting: Bool { !widthBubble.isHidden }
-
-}
+/// 中缝与侧栏共用热区、竖条和拖动反馈。
+final class FFDeckSeamHandle: FFResizeHandle {}
 
 /// 舞台控制器：持有卡片数据 + 布局 + 严格单步切换。
 ///
@@ -526,6 +487,8 @@ final class FFCardDeckStageController {
     var onToggleCardViewMode: ((UUID) -> Void)?
     // J01：卡头收敛为三钮后「分组依据」并入「更多」子菜单，独立出口已删除。
     /// G03B：卡片 id → 当前视图模式（决定第一枚钮画哪枚图标）。
+    var columnChoice: ((UUID) -> (Bool, Bool))?
+    var onChooseDirectoryView: ((UUID, FFDirectoryViewMode) -> Void)?
     var viewModeProvider: ((UUID) -> ViewMode?)?
     var onShowCardMoreMenu: ((UUID, NSView) -> Void)?
     /// Q01：卡片 id → 该卡所属面板当前的「分组依据」键（决定钮是否染强调色）。
@@ -989,6 +952,9 @@ final class FFCardDeckStageController {
             card.isFocused = index == focusedSlot
             card.isLocked = index < metrics.lockedCount
             if let mode = viewModeProvider?(cards[index].id) { card.viewMode = mode }
+            if let choice = columnChoice?(cards[index].id) {
+                card.setColumnChoice(allowed: choice.0, selected: choice.1)
+            }
             wireCardCallbacks(card, at: index)
         }
     }
@@ -1045,6 +1011,7 @@ final class FFCardDeckStageController {
         }
             // P4：三枚卡头按钮各自的真实出口（此前没人接，按钮点了没反应）。
             card.onToggleTerminal = { [weak self] in self?.onToggleCardTerminal?(cardID) }
+            card.onChooseDirectoryView = { [weak self] mode in self?.onChooseDirectoryView?(cardID, mode) }
             card.onToggleViewMode = { [weak self] in self?.onToggleCardViewMode?(cardID) }
             card.onShowMoreMenu = { [weak self] anchor in self?.onShowCardMoreMenu?(cardID, anchor) }
             // Q01：分组依据钮 + 特殊卡关闭钮。
@@ -1097,6 +1064,9 @@ final class FFCardDeckStageController {
             card.isLocked = true
             card.isFocused = index == focusedSlot
             if let mode = viewModeProvider?(cards[index].id) { card.viewMode = mode }
+            if let choice = columnChoice?(cards[index].id) {
+                card.setColumnChoice(allowed: choice.0, selected: choice.1)
+            }
             // W6-0A.4：锁卡必须与自由卡共用同一份回调接线。
             wireCardCallbacks(card, at: index)
         }
@@ -1512,12 +1482,6 @@ final class FFCardDeckStageController {
         // 现在把位移原样交给宿主：宿主按 `Δx / k` 同步缩放**整个窗口宽度**，
         // 卡宽由等宽公式重新解出，全卡永远一样宽。
         onSeamDragDelta?(handleIndex, delta)
-        // **W9B-2.1**：拖拽中实时显示宽度气泡（等宽口径：单卡宽 × 可见栏数）。
-        // 气泡挂在**把手**上（`FFDeckSeamHandle`），这里经 seam handle 池转发。
-        seamHandle(at: handleIndex)?.updateDragWidthBubble(
-            cardWidth: metrics.cardWidth,
-            visibleColumns: max(1, metrics.visibleCount),
-            visible: true)
         onVisibleCardGeometryChanged?()
     }
 
@@ -1537,11 +1501,6 @@ final class FFCardDeckStageController {
         // 又改回「相邻两卡此消彼长」，用户看到的是「一松手宽度就变」。
         //
         // 现在拖动过程中已经由宿主按 `Δx / k` 同步改了**窗口宽度**，卡宽由等宽公式解出，
-        // 松手时唯一该做的就是：隐藏气泡、清掉拖拽基线、刷新可见卡几何。
-        seamHandle(at: handleIndex)?.updateDragWidthBubble(
-            cardWidth: metrics.cardWidth,
-            visibleColumns: max(1, metrics.visibleCount),
-            visible: false)
         if seamDragStartAdjustByHandle.indices.contains(handleIndex) {
             seamDragStartAdjustByHandle[handleIndex] = 0
         }

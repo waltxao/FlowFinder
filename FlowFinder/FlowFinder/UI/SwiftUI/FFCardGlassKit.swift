@@ -181,6 +181,30 @@ struct FFCardGlassSegmentedControl<Item: Hashable>: View {
 
 // MARK: - 5 · 统一搜索 / 直达胶囊
 
+/// 文字焦点与提交逻辑由调用者绑定，工具页与总览共用输入行。
+struct FFSearchInputRow<Field: View, Accessory: View>: View {
+    let systemName: String
+    @ViewBuilder var field: () -> Field
+    @ViewBuilder var accessory: () -> Accessory
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemName)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            field()
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .lineLimit(1)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+            // 徽标组优先保住自身完整宽度（内部文字均为 .fixedSize()），被压缩时只压输入框。
+            accessory()
+                .layoutPriority(1)
+        }
+    }
+}
+
 /// 卡内搜索或路径直达胶囊（高 38–42pt），右侧可内嵌模式徽标或范围下拉。
 struct FFCardGlassSearchCapsule<Accessory: View>: View {
     let placeholder: String
@@ -206,23 +230,12 @@ struct FFCardGlassSearchCapsule<Accessory: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: systemName)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-            // P1-10：输入框必须可压缩并裁切在自己的区域内，长占位/长输入不得画到右侧
-            // 固定尺寸的徽标（「路径 / 搜索 ↵」等）底下；右侧间距由 HStack spacing 8 保证。
+        FFSearchInputRow(systemName: systemName) {
             TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .lineLimit(1)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .clipped()
                 .onSubmit(onSubmit)
                 .modifier(FFOptionalAccessibilityIdentifier(identifier: fieldIdentifier))
-            // 徽标组优先保住自身完整宽度（内部文字均为 .fixedSize()），被压缩时只压输入框。
+        } accessory: {
             accessory()
-                .layoutPriority(1)
         }
         .padding(.horizontal, 14)
         .frame(height: FFCardGlassKit.searchCapsuleHeight)

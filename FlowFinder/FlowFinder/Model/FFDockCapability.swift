@@ -71,6 +71,8 @@ public struct FFDockPayload: Equatable {
     public var directoryName: String = ""
     /// 目录条目数。
     public var itemCount: Int = 0
+    /// 目录加载是否报错（如 TCC 拒绝），避免把权限错误误显示为「0 项」。
+    public var hasError: Bool = false
     /// 磁盘可用空间文案（如「42.8 GB 可用」），空串表示未知。
     public var diskFreeText: String = ""
     /// 选中项（底坞只看前 3 个做缩略图叠层，但详情卡要完整数组）。
@@ -116,6 +118,7 @@ public struct FFDockPayload: Equatable {
         lhs.directoryPath == rhs.directoryPath
             && lhs.directoryName == rhs.directoryName
             && lhs.itemCount == rhs.itemCount
+            && lhs.hasError == rhs.hasError
             && lhs.diskFreeText == rhs.diskFreeText
             && lhs.selectedFiles == rhs.selectedFiles
             && lhs.selectedThumbnailPaths == rhs.selectedThumbnailPaths

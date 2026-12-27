@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 // MARK: - v0.8.1 Phase 6 · Task 6.1 · 插件宿主与沙盒管理
 //
@@ -48,6 +49,41 @@ enum FFPluginSandboxDecision: Equatable {
 final class FFPluginHostManager {
 
     static let shared = FFPluginHostManager()
+    static let toolbarChanged = Notification.Name("FFPluginHostToolbarChanged")
+    typealias DirectoryHandler = (String, [String]) -> Void
+    private var handlers: [String: (FFDirectoryToolbarActionDescriptor, DirectoryHandler)] = [:]
+
+    // Only trusted host adapters can register. A manifest never executes its own entry here.
+    @MainActor func registerDirectoryTool(_ action: FFDirectoryToolbarActionDescriptor,
+                                          perform: @escaping DirectoryHandler) {
+        guard !action.actionID.isEmpty, !action.title.isEmpty,
+              let plugin = plugins(for: .directoryToolbar).first(where: { $0.manifest.id == action.pluginID }),
+              sandboxDecision(for: plugin).isAllowed else { return }
+        handlers[action.stableID] = (action, perform)
+        NotificationCenter.default.post(name: Self.toolbarChanged, object: self)
+    }
+
+    @MainActor var directoryTools: [FFDirectoryToolbarActionDescriptor] {
+        let ids = Set(plugins(for: .directoryToolbar).map { $0.manifest.id })
+        return handlers.values.map { $0.0 }.filter {
+            ids.contains($0.pluginID) && FFPluginRegistry.shared.isEnabled($0.pluginID)
+        }.sorted { $0.stableID < $1.stableID }
+    }
+
+    @MainActor @discardableResult func runDirectoryTool(_ key: String, in vm: PaneViewModel) -> Bool {
+        let files = vm.state.selectedFiles
+        guard !vm.state.path.isEmpty, vm.state.smartFolder == nil,
+              let (action, perform) = handlers[key],
+              FFPluginRegistry.shared.isEnabled(action.pluginID),
+              let plugin = plugins(for: .directoryToolbar).first(where: { $0.manifest.id == action.pluginID }),
+              sandboxDecision(for: plugin).isAllowed,
+              Self.isActionAuthorized(action, plugin: plugin, selectionCount: files.count),
+              plugin.manifest.triggers.matches(utiList: files.compactMap {
+                  UTType(filenameExtension: $0.fileExtension)?.identifier
+              }, selectionCount: files.count) else { return false }
+        perform(vm.state.path, action.scope == .selectedItems ? files.map(\.path) : [])
+        return true
+    }
 
     /// 默认插件根目录：`~/Library/Application Support/FlowFinder/Plugins`。
     static func defaultRoot() -> URL {
@@ -75,6 +111,7 @@ final class FFPluginHostManager {
     /// 扫描插件根目录下的一级子目录。坏插件不抛错，只进 rejections。
     @discardableResult
     func scan(fileManager: FileManager = .default) -> FFPluginScanReport {
+        defer { DispatchQueue.main.async { NotificationCenter.default.post(name: Self.toolbarChanged, object: self) } }
         var scanned = FFPluginScanReport()
         var index: [String: FFValidatedPlugin] = [:]
         let names = (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? []

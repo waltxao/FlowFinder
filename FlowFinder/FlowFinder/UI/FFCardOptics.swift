@@ -53,14 +53,14 @@ enum FFCardOptics {
         return spec
     }
 
-    /// Aura：**Plan 10B-Fix · T2 起恒为 nil（整层关闭）**。
-    ///
-    /// 真机根因：焦点卡在浅色白纸上叠一圈主色外散射，等于在白卡外侧糊一圈脏黄／
-    /// 脏蓝光晕（黄色 #FFD60A 强调色下最刺眼，4× 放大看是一圈发灰的雾）。
-    /// 计划硬规范：焦点卡改靠 **L2 抬升影 + 1pt 可读强调色描边** 区分，不再发光。
-    /// 返回 nil 表示这一层必须整体关掉（shadowOpacity = 0），不是画一层透明影。
+    static func allowsLight(_ t: Traits) -> Bool {
+        t.isFocused && t.isWindowActive && !t.increaseContrast && !t.reduceTransparency
+    }
+
     static func aura(_ t: Traits, accent: NSColor) -> ShadowSpec? {
-        nil
+        guard allowsLight(t) else { return nil }
+        return ShadowSpec(color: accent, opacity: Float(FFDesignTokens.Light.focus.alpha(t.isDark)),
+                          radius: FFDesignTokens.Light.radius, offset: .zero)
     }
 
     // MARK: - Layer 1 · 纸面梯度
@@ -78,20 +78,14 @@ enum FFCardOptics {
     /// 浅色暖白 `#FCFCFB`、深色 `#2C3038`，单层厚卡纸实体感，避免冷白半透明玻璃混用。
     /// `reduceTransparency` 时 `sheenColors` 统一压回 1.0。
     private static func baseSheenColors(_ t: Traits) -> [NSColor] {
-        if t.isFocused {
-            if t.isDark {
-                return [NSColor(hex: "#2C3038")?.withAlphaComponent(0.96) ?? .black,
-                        NSColor(hex: "#262A31")?.withAlphaComponent(0.95) ?? .black]
-            }
-            return [NSColor(hex: "#FCFCFB")?.withAlphaComponent(0.98) ?? .white,
-                    NSColor(hex: "#F8F8F6")?.withAlphaComponent(0.96) ?? .white]
-        }
+        // Focus is signalled by elevation, outline and header light. Keep one paper
+        // palette so the inactive header, table and bottom margin stay continuous.
         if t.isDark {
-            return [NSColor(hex: "#252930")?.withAlphaComponent(0.92) ?? .black,
-                    NSColor(hex: "#20242B")?.withAlphaComponent(0.90) ?? .black]
+            return [NSColor(hex: "#2C3038")?.withAlphaComponent(0.96) ?? .black,
+                    NSColor(hex: "#262A31")?.withAlphaComponent(0.95) ?? .black]
         }
-        return [NSColor(hex: "#F5F5F3")?.withAlphaComponent(0.94) ?? .white,
-                NSColor(hex: "#F0F0ED")?.withAlphaComponent(0.92) ?? .white]
+        return [NSColor(hex: "#FCFCFB")?.withAlphaComponent(0.98) ?? .white,
+                NSColor(hex: "#F8F8F6")?.withAlphaComponent(0.96) ?? .white]
     }
 
     /// 卡头底色：取梯度顶端的不透明版本，保证 H07 残留②的「挡下层洗染」仍然成立。
@@ -146,15 +140,8 @@ enum FFCardOptics {
             if t.increaseContrast {
                 return (accent.withAlphaComponent(0.85), 1.5)
             }
-            // Plan 10C · T2：焦点描边改用**可读前景**色 + 提亮透明度。
-            //
-            // 旧实现拿裸 `accent` 乘 0.36 透明度：黄色 `#FFD60A` 在白纸上本就只有
-            // 约 1.4:1，再乘 0.36 后约 1.08:1 —— 4× 放大才能看见一条淡黄，
-            // 正常观看距离完全读作「没有焦点框」。
-            // 现在：可读前景色（预设色表 / 3.0:1 收敛）保证色相清透，
-            // 透明度按外观给 0.62 / 0.58，线宽 1.5pt —— 一眼就能看出哪张卡在焦点。
-            return (accent.withAlphaComponent(t.isDark ? 0.58 : 0.62),
-                    FFCardOptics.focusedBorderWidth)
+            let alpha = t.reduceTransparency ? 0.62 : FFDesignTokens.Light.outline(t.isDark)
+            return (accent.withAlphaComponent(alpha), focusedBorderWidth)
         }
         // 降透明：非焦点卡也画 1pt 实体边界（设计稿 §四.3），否则无阴影无边界时卡片
         // 与画布糊成一片。
@@ -175,7 +162,7 @@ enum FFCardOptics {
     /// 1.0pt 在 Retina 上只有 2 个物理像素，浅色 + 黄/粉强调色下会被纸面的顶光微光
     /// 完全吃掉；1.5pt 是「能看清但不当成选中态粗框」的那一档，与 Finder 侧栏选中环
     /// 的视觉重量对齐。
-    static let focusedBorderWidth: CGFloat = 1.5
+    static let focusedBorderWidth: CGFloat = 1
 
     /// 状态切换的动画时长：reduceMotion 时 0s（不播过渡，直接落值）。
     static func transitionDuration(_ t: Traits) -> CFTimeInterval { t.reduceMotion ? 0 : 0.18 }
@@ -340,7 +327,12 @@ enum FFCardSurfaceContext {
     static func cardPaperColor(_ view: NSView?, isFocused: Bool = false) -> NSColor {
         let appearance = view?.effectiveAppearance ?? NSApp.effectiveAppearance
         let isDark = FFCardSurface.isDark(appearance)
-        var traits = FFCardOptics.Traits(isDark: isDark, isFocused: isFocused)
+        var ancestor = view
+        while let current = ancestor, !(current is FFWorkspaceCardView) {
+            ancestor = current.superview
+        }
+        let focused = isFocused || (ancestor as? FFWorkspaceCardView)?.isFocused == true
+        var traits = FFCardOptics.Traits(isDark: isDark, isFocused: focused)
         FFAccessibilityDisplay.apply(to: &traits)
         return FFCardOptics.headerColor(traits)
     }

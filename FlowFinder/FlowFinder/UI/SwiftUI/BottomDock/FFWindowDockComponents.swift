@@ -81,28 +81,14 @@ extension View {
 struct FFAIOrbFallbackSurface: ViewModifier {
     let isDark: Bool
     let enabled: Bool
-    let size: CGFloat
     let reduceTransparency: Bool
 
     func body(content: Content) -> some View {
         if reduceTransparency {
-            let purple = Color(nsColor: FFDesign.Color.aiAccent)
-            let blue = Color(nsColor: FFDesign.Color.srgb(10.0 / 255.0, 132.0 / 255.0, 1.0, alpha: 1))
-            let base = Color(nsColor: FFUnifiedDockSurface.baseColor(isDark: isDark))
-            content
-                .background(
-                    Circle().fill(RadialGradient(
-                        stops: enabled
-                            ? [.init(color: purple.opacity(isDark ? 0.36 : 0.22), location: 0),
-                               .init(color: blue.opacity(isDark ? 0.18 : 0.12), location: 0.55),
-                               .init(color: base, location: 1)]
-                            : [.init(color: base, location: 0),
-                               .init(color: base, location: 1)],
-                        center: UnitPoint(x: 0.28, y: 0.22),
-                        startRadius: 0,
-                        endRadius: size * 1.1))
-                )
-                .overlay(Circle().strokeBorder(purple.opacity(enabled ? 0.38 : 0), lineWidth: 0.5))
+            let base = Color(nsColor: FFUnifiedDockSurface.baseColor(isDark: isDark).withAlphaComponent(1))
+            content.background(Circle().fill(base))
+                .overlay(Circle().strokeBorder(enabled ? Color(nsColor: FFDesign.Color.aiAccent).opacity(0.38)
+                                                      : Color.primary.opacity(0.12), lineWidth: 0.5))
         } else {
             content
         }

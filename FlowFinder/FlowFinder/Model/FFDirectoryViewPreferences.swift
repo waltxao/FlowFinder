@@ -1,4 +1,5 @@
 import Foundation
+import Defaults
 
 // MARK: - 06-T03 目录视图三层状态与持久化（全局默认 + 目录覆盖 + 实例独立）
 
@@ -25,9 +26,9 @@ enum FFDirectoryRowDensity: String, Codable, CaseIterable, Equatable {
 
     var rowHeight: Double {
         switch self {
-        case .compact: return 24
-        case .standard: return 30
-        case .comfortable: return 36
+        case .compact: return 29
+        case .standard: return 37
+        case .comfortable: return 46
         }
     }
 }
@@ -67,7 +68,7 @@ struct FFDirectoryViewConfig: Codable, Equatable {
     var rowDensity: FFDirectoryRowDensity = .standard
     var showHiddenFiles: Bool = false
     var showExtensions: Bool = true
-    var iconSize: Double = 64
+    var iconSize: Double = 80
     var labelPosition: FFDirectoryLabelPosition = .auto
     var arrangeMode: FFDirectoryArrangeMode = .auto
     var visibleColumns: [String] = ["name", "kind", "size", "modified"]
@@ -162,6 +163,7 @@ final class FFDirectoryViewPreferenceStore {
         var globalDefault: FFDirectoryViewConfig = FFDirectoryViewConfig()
         var directoryOverrides: [String: FFDirectoryViewPatch] = [:]
         var collapsedGroups: [String: [String]] = [:]
+        var placements: [String: [String: CGPoint]]?
     }
 
     private let fileURL: URL
@@ -200,10 +202,22 @@ final class FFDirectoryViewPreferenceStore {
         let key = Self.normalize(path)
         lock.lock()
         defer { lock.unlock() }
-        guard let patch = snapshot.directoryOverrides[key] else {
-            return snapshot.globalDefault
+        var base = snapshot.globalDefault
+        if self === Self.shared {
+            base.showExtensions = Defaults[.showFileExtensions]
+            base.showHiddenFiles = Defaults[.showHiddenFiles]
+            base.folderFirst = FFAppSettings.folderFirstSort()
+            base.iconSize = (Defaults[.gridIconSize] * 88 / 112).rounded()
+            if snapshot.schemaVersion == 1 {
+                base.visibleColumns = FFListColumnsState.visibleColumns().map(\.rawValue)
+            }
+            switch FFListDensity.current {
+            case .compact: base.rowDensity = .compact
+            case .standard: base.rowDensity = .standard
+            case .relaxed: base.rowDensity = .comfortable
+            }
         }
-        return patch.applying(to: snapshot.globalDefault)
+        return snapshot.directoryOverrides[key]?.applying(to: base) ?? base
     }
 
     /// 06-12：用户主动修改某个字段时调用。仅合并非 nil 字段，不影响已打开的其他同目录实例。
@@ -220,9 +234,17 @@ final class FFDirectoryViewPreferenceStore {
     /// 06-11：「应用为默认」只更新全局默认，**绝不覆盖**任何已定制的目录覆盖项。
     func applyAsGlobalDefault(_ config: FFDirectoryViewConfig) {
         lock.lock()
+        snapshot.schemaVersion = 2
         snapshot.globalDefault = config
         saveLocked()
         lock.unlock()
+        if self === Self.shared {
+            Defaults[.showFileExtensions] = config.showExtensions
+            Defaults[.showHiddenFiles] = config.showHiddenFiles
+            Defaults[.folderFirstSort] = config.folderFirst
+            Defaults[.gridIconSize] = config.iconSize * 112 / 88
+            Defaults[.listDensity] = config.rowDensity == .comfortable ? "relaxed" : config.rowDensity.rawValue
+        }
     }
 
     /// 06-11：「恢复默认」仅清除目标目录的覆盖记录，不影响全局默认与其他目录。
@@ -230,8 +252,25 @@ final class FFDirectoryViewPreferenceStore {
         let key = Self.normalize(path)
         lock.lock()
         snapshot.directoryOverrides.removeValue(forKey: key)
+        snapshot.placements?[key] = nil
+        snapshot.collapsedGroups = snapshot.collapsedGroups.filter { !$0.key.hasPrefix(key + "::") }
         saveLocked()
         lock.unlock()
+    }
+
+    func positions(for path: String) -> [String: CGPoint] {
+        lock.lock()
+        defer { lock.unlock() }
+        return snapshot.placements?[Self.normalize(path)] ?? [:]
+    }
+
+    func place(_ points: [String: CGPoint], in path: String) {
+        guard !path.isEmpty, !points.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if snapshot.placements == nil { snapshot.placements = [:] }
+        snapshot.placements?[Self.normalize(path), default: [:]].merge(points) { _, new in new }
+        saveLocked()
     }
 
     /// 06-16：读写分组折叠状态（键 = 目录 + 分组依据）。

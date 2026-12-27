@@ -40,6 +40,7 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
     private(set) var url: URL?
     private(set) var format: FFTextEditorFormat = .plainText
     private(set) var isDirty = false
+    private(set) var editRevision: UInt64 = 0
     private(set) var isReadonly = false
     private(set) var loadResult: FFTextFilePolicy.LoadResult?
     private(set) var contentMode: ContentMode = .source
@@ -1113,6 +1114,7 @@ final class FFTextEditorCardView: NSView, WKNavigationDelegate, STTextViewDelega
     }
 
     private func setDirty(_ dirty: Bool) {
+        if dirty { editRevision &+= 1 }
         guard isDirty != dirty else { return }
         isDirty = dirty
         dirtyDot.isHidden = !dirty

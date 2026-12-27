@@ -53,6 +53,22 @@ final class FFMiniThumbnailStackView: NSView {
     /// 当前显示的路径（避免过期回调覆盖）
     private var displayPaths: [String] = []
 
+    private var revision = 0
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: ThumbnailManager.workspaceIconsChanged, object: nil)
+        guard window != nil else { return }
+        center.addObserver(self, selector: #selector(refreshIcons(_:)), name: ThumbnailManager.workspaceIconsChanged, object: nil)
+        loadIcons()
+    }
+
+    @objc private func refreshIcons(_ note: Notification) {
+        if let path = note.userInfo?["path"] as? String, !displayPaths.contains(path) { return }
+        loadIcons()
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -66,17 +82,22 @@ final class FFMiniThumbnailStackView: NSView {
     /// 更新堆叠内容（传入选中项的 FileEntry，取前几个生成缩略图）
     func update(with entries: [FileEntry]) {
         // 清理旧状态
-        displayPaths = entries.map { $0.path }
-        thumbnails = Array(repeating: nil, count: entries.count)
+        displayPaths = entries.prefix(4).map { $0.path }
+        thumbnails = Array(repeating: nil, count: displayPaths.count)
         needsDisplay = true
 
+        loadIcons()
+    }
+
+    private func loadIcons() {
+        revision &+= 1
+        let request = revision
         // 为每个条目异步生成缩略图（小尺寸，最多 4 个）
-        for (i, entry) in entries.prefix(4).enumerated() {
-            let path = entry.path
+        for (i, path) in displayPaths.enumerated() {
             ThumbnailManager.shared.generateStackThumbnail(path: path, size: CGSize(width: 64, height: 64)) { [weak self] image in
                 guard let self = self, let image = image else { return }
                 // 校验仍显示同一批条目（避免过期回调覆盖）
-                guard i < self.displayPaths.count, self.displayPaths[i] == path else { return }
+                guard request == self.revision, i < self.displayPaths.count, self.displayPaths[i] == path else { return }
                 self.thumbnails[i] = image
                 self.needsDisplay = true
             }

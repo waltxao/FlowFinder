@@ -107,7 +107,7 @@ final class FFPreviewToolPage {
     ]
 
     private let container = NSView()
-    private var previewView: QLPreviewView?
+    private var previewView: FFItemPreviewSurface?
     /// v0.8.1 Task 4.4：文本类文件在预览页里改用可编辑卡片（HTML/JSON/MD/TXT）。
     private(set) var editorCard: FFTextEditorCardView?
     private var filmstrip: FFPreviewFilmstripView?
@@ -317,9 +317,8 @@ final class FFPreviewToolPage {
             setQuickActionsVisible(false)
             return
         }
-        let ql = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView(frame: .zero, style: .compact)!
-        ql.previewItem = target as NSURL
-        ql.shouldCloseWithWindow = false
+        let ql = FFItemPreviewSurface(frame: .zero)
+        ql.show(target)
         ql.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(ql)
         NSLayoutConstraint.activate([

@@ -596,25 +596,6 @@ extension MainWindowController {
         globalTopBar?.setThemeIcon(for: newMode)
     }
 
-    func updateDividerWidthBadge(text: String?, rect: NSRect?, in split: FFSplitView?) {
-        guard let badge = dividerWidthBadge, let container = mainContainerView else { return }
-        guard let text, let rect, let split, split.window != nil else {
-            badge.isHidden = true
-            return
-        }
-        badge.stringValue = text
-        let content = badge.intrinsicContentSize
-        let size = NSSize(width: max(52, content.width + 16), height: 22)
-        let converted = container.convert(rect, from: split)
-        let x = min(max(converted.midX - size.width / 2, 4),
-                    max(4, container.bounds.width - size.width - 4))
-        let y = min(max(converted.minY, 4),
-                    max(4, container.bounds.height - size.height - 4))
-        badge.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
-        container.addSubview(badge, positioned: .above, relativeTo: nil)
-        badge.isHidden = false
-    }
-
     /// 供布局测试/窗口事件调用的统一入口。
     func updateGlobalTopBarLayout() {
         updateTabStripFrames()

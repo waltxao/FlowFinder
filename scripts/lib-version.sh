@@ -28,14 +28,25 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode-beta.app/Contents/Develo
 fi
 
 _ff_read_settings() {
+    local spm_dir="${SPM_SOURCE_PACKAGES:-/Volumes/Iris-Data/FF-Cache/SourcePackages}"
+    local spm_cache="${SPM_CACHE:-/Volumes/Iris-Data/FF-Cache/SPMCache}"
+    local -a spm_args=()
+    if [[ -d "$spm_dir" ]]; then
+        spm_args+=(-clonedSourcePackagesDirPath "$spm_dir")
+    fi
+    if [[ -d "$spm_cache" ]]; then
+        spm_args+=(-packageCachePath "$spm_cache")
+    fi
     xcodebuild -project "$FF_XCODEPROJ" \
         -target FlowFinder \
         -configuration Release \
+        "${spm_args[@]}" \
         -showBuildSettings 2>/dev/null
 }
 
-# 优先走 xcodebuild（最准确，含 xcconfig/pbxproj 全部继承链）
-if command -v xcodebuild >/dev/null 2>&1; then
+# 优先走 xcodebuild（最准确，含 xcconfig/pbxproj 全部继承链）；
+# 若显式指定 FF_SKIP_XCODEBUILD_VERSION=1 则直接读 pbxproj。
+if [[ "${FF_SKIP_XCODEBUILD_VERSION:-0}" != "1" ]] && command -v xcodebuild >/dev/null 2>&1; then
     _FF_SETTINGS="$(_ff_read_settings)"
     FF_VERSION="$(echo "$_FF_SETTINGS" | awk -F' = ' '/^[[:space:]]+MARKETING_VERSION = /{print $2; exit}' | tr -d '[:space:]')"
     FF_BUILD="$(echo "$_FF_SETTINGS" | awk -F' = ' '/^[[:space:]]+CURRENT_PROJECT_VERSION = /{print $2; exit}' | tr -d '[:space:]')"

@@ -584,21 +584,7 @@ extension FFTopBarRightClusterView {
     }
 
     /// 01-R3：拖拽落点的虚位占位（28pt 虚线圆环 + 强调色竖线）。
-    private var topBarDropPlaceholder: some View {
-        ZStack {
-            Circle()
-                .strokeBorder(
-                    Color(nsColor: accentStore.color).opacity(0.75),
-                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
-                )
-                .background(Circle().fill(Color(nsColor: accentStore.color).opacity(0.10)))
-                .frame(width: 28, height: 28)
-            Capsule(style: .continuous)
-                .fill(Color(nsColor: accentStore.color))
-                .frame(width: 2.5, height: 18)
-        }
-        .transition(.scale(scale: 0.6).combined(with: .opacity))
-    }
+    private var topBarDropPlaceholder: some View { FFClusterDropPlaceholder() }
 
     @ViewBuilder
     private func customTopBarItemView(_ item: FFTopBarCustomItem, index: Int) -> some View {

@@ -124,7 +124,7 @@ public class AppearanceSettingsView: NSView {
         sizeControl.segmentStyle = .rounded
         sizeControl.translatesAutoresizingMaskIntoConstraints = false
 
-        sizeHintLabel = NSTextField(labelWithString: "影响正文与图标尺寸；顶栏保持 44pt 高度。")
+        sizeHintLabel = NSTextField(labelWithString: "只调整正文和图标大小，顶栏高度不变。")
         sizeHintLabel.font = FFDesign.Text.sm
         sizeHintLabel.textColor = NSColor.secondaryLabelColor
         sizeHintLabel.translatesAutoresizingMaskIntoConstraints = false

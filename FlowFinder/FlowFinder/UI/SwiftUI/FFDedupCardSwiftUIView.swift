@@ -263,11 +263,33 @@ struct FFDedupCardSwiftUIView: View {
                             .padding(10)
                     } else {
                         // P1-15：缩略图未就绪时的静态占位 —— 空闲态绝不显示旋转菊花。
-                        // 旧实现在这里挂 ProgressView，扫描早已结束但缩略图未命中/不支持预览时
-                        // 会永远转圈，看起来像「一直在忙」。
-                        Image(systemName: "doc")
-                            .font(.system(size: 40, weight: .light))
-                            .foregroundStyle(.tertiary)
+                        // 视觉打磨：补齐文件图标、名称、份数/体积与目录元数据，避免无缩略图时右侧舞台只剩孤零零图标与大空白。
+                        VStack(spacing: 8) {
+                            if let cover = group.copies.first?.path, !cover.isEmpty {
+                                FFAsyncIconView(path: cover, size: 56)
+                            } else {
+                                Image(systemName: "doc")
+                                    .font(.system(size: 40, weight: .light))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Text(group.title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                                .truncationMode(.middle)
+                            Text("\(group.copies.count) 份重复 · \(FFDedupCardModel.byteText(group.sizeBytes))")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            if let cover = group.copies.first?.path, !cover.isEmpty {
+                                Text((cover as NSString).deletingLastPathComponent)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        .padding(.horizontal, 20)
                     }
                     // 悬浮操作（不叠第二层玻璃：此处仅图标 + 半透圆形底）。
                     VStack {
@@ -608,39 +630,5 @@ struct FFDedupCardSwiftUIView: View {
         Self.confirmReset(groups: groups, strategy: strategy, action: "重新扫描") {
             startScan()
         }
-    }
-}
-
-// MARK: - L02（Plan 09 · M2）· 统计磁贴内容
-
-/// 磁贴里的「数值 + 标签」两行文本，交给 `FFCardGlassSubcard` 做材质与留白。
-///
-/// 与旧 `FFMetricBadge` 的差别只有两处：① 材质由外层子卡统一（不再自铺 `.regularMaterial`，
-/// 避免在卡面磨砂上叠出第二层灰板）；② 数值统一走强调色 + 等宽数字，三块并排读数一致。
-struct FFMetricContent: View {
-
-    /// Plan 10C · T1：强调色响应式真源（切换主题色 1 帧内同步重算）。
-    @ObservedObject private var accentStore = FFAccentStore.shared
-    let value: String
-    let label: String
-    /// 可选显式色（保留给需要固定语义色的调用点）。nil = 跟随响应式强调色。
-    var explicitTint: Color? = nil
-
-    /// 属性初始化器里读不到实例属性，因此在 `body` 侧解析。
-    private var resolvedTint: Color { explicitTint ?? Color(nsColor: accentStore.color) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 16, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(resolvedTint)
-                .lineLimit(1)
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

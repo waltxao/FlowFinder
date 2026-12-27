@@ -1,5 +1,7 @@
 import Cocoa
 import Combine
+import ImageIO
+import UniformTypeIdentifiers
 import Defaults
 
 // MARK: - R-26: AX 行虚拟化
@@ -264,6 +266,7 @@ final class FFQuickLookTableView: NSTableView {
     /// 由 NSWindow 在 interpretKeyEvents 之前分发，能可靠捕获。
     /// Wave2 P0-3：判定键经 ShortcutCenter 读取 shortcut_quicklook 设置（默认空格）。
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder is NSTextView { return false }
         if ShortcutCenter.eventMatches(FFUserDefaultsKeys.shortcutQuicklook, event: event) {
             // 修复问题 2（右操作区 QuickLook 不可用根因）：
             // performKeyEquivalent 由 NSWindow 对「所有可见 responder」分发，左 tableView 即便不是
@@ -372,6 +375,37 @@ enum FFDebug {
 /// 而给 headerView 显式设 `appearance` 会波及整棵子树（反证：卡头整块被带成深色），
 /// 所以改由这里接管绘制：铺底色 → 按真实列矩形调用各列 cell 自己画药丸/文字/箭头。
 final class FFPillHeaderView: NSTableHeaderView {
+    private var hoverTracking: NSTrackingArea?
+    private var hovered = -1 { didSet { if oldValue != hovered { needsDisplay = true } } }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
+        addTrackingArea(area)
+        hoverTracking = area
+    }
+    override func mouseMoved(with event: NSEvent) {
+        hovered = column(at: convert(event.locationInWindow, from: nil))
+        super.mouseMoved(with: event)
+    }
+    override func mouseExited(with event: NSEvent) { hovered = -1; super.mouseExited(with: event) }
+    func isHovered(_ rect: NSRect) -> Bool {
+        hovered >= 0 && hovered < (tableView?.numberOfColumns ?? 0) && headerRect(ofColumn: hovered) == rect
+    }
+    override func headerRect(ofColumn column: Int) -> NSRect {
+        var rect = super.headerRect(ofColumn: column)
+        if let tableView, tableView.tableColumns.indices.contains(column) {
+            rect.origin.x = tableView.rect(ofColumn: column).minX + visibleRect.minX
+                - (column == 0 ? 0 : max(0, tableView.visibleRect.minX))
+        }
+        return rect
+    }
+    override func column(at point: NSPoint) -> Int {
+        if let tableView, tableView.numberOfColumns > 0, headerRect(ofColumn: 0).contains(point) { return 0 }
+        guard let tableView else { return -1 }
+        return tableView.column(at: CGPoint(x: point.x - visibleRect.minX + tableView.visibleRect.minX, y: 0))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         // Q00 P0-3（2026-12-03 用户裁定·底部灰白断层带）：卡片流接管后，列表整块正文
         // 已经搬进卡片，卡片纸面（纯白）才是底色来源。列头若继续铺 #F5F5F5，
@@ -390,7 +424,7 @@ final class FFPillHeaderView: NSTableHeaderView {
             dirtyRect.fill()
         }
         guard let tableView else { return }
-        for index in 0..<tableView.numberOfColumns {
+        for index in (0..<tableView.numberOfColumns).reversed() {
             let rect = headerRect(ofColumn: index)
             guard rect.intersects(dirtyRect) else { continue }
             tableView.tableColumns[index].headerCell.draw(withFrame: rect, in: self)
@@ -427,11 +461,12 @@ final class FFPillHeaderCell: NSTableHeaderCell {
             NSBezierPath(rect: cellFrame).fill()
         }
 
-        // 2026-11-26（1126 计划 T01 Step 3）：拆除「套娃圆角灰框」。
-        // 此前这里在整格底色之上又画了一枚圆角 6pt、labelColor 3%/4.5% 的灰药丸，
-        // 于是列头成了「列头条底 + 圆角灰框 + 文字」三层套娃，深色下尤其脏。
-        // 设计稿 .col-head 是**极简平铺**：只保留整格底色 + 一条 0.5pt 底部分割线 +
-        // 文字/排序箭头。下面文字绘制仍按整格计算左右内边距，不再需要 pillRect。
+        if (controlView as? FFPillHeaderView)?.isHovered(cellFrame) == true {
+            NSColor.labelColor.withAlphaComponent(0.075).setFill()
+            FFContinuousCornerPath.roundedRectPath(in: cellFrame.insetBy(dx: 2, dy: 2), cornerRadius: 7).fill()
+        }
+        NSColor.labelColor.withAlphaComponent(0.23).setFill()
+        FFContinuousCornerPath.roundedRectPath(in: NSRect(x: cellFrame.maxX - 3, y: cellFrame.midY - 6, width: 1.5, height: 12), cornerRadius: 0.75).fill()
         let pillRect = NSRect(x: cellFrame.origin.x + 2,
                               y: cellFrame.origin.y,
                               width: cellFrame.width - 4,
@@ -464,15 +499,13 @@ final class FFPillHeaderCell: NSTableHeaderCell {
         line.stroke()
 
         // 文字颜色：标签色
-        // 任务 F10-11: 列头字号统一 11pt（访达列头标准，修正此前 13pt 偏大）（v0.6.6）
-        // **W7-5（对齐 SSOT `.col-head`）**：11pt `.medium` + 次级前景色。
-        // 旧实现用 `labelColor`（主前景），列头比正文行还抢眼，与「弱化表头」的意图相反。
+        // 06-4 目录卡片表头沿用次级色，增强小字号辨识度。
         let headerTextIsDark = FFCardSurface.isDark(controlView.effectiveAppearance)
         let headerTextColor = headerTextIsDark
             ? NSColor.white.withAlphaComponent(0.72)
             : NSColor.black.withAlphaComponent(0.62)
         let titleAttr: [NSAttributedString.Key: Any] = [
-            .font: FFDesign.Font.system(11, weight: .medium),
+            .font: FFDesign.Font.system(12, weight: .semibold),
             .foregroundColor: headerTextColor,
         ]
         let title = self.title as NSString
@@ -486,6 +519,12 @@ final class FFPillHeaderCell: NSTableHeaderCell {
         var textRect = pillRect
         textRect.origin.x += horizontalPadding
         textRect.size.width -= horizontalPadding * 2
+        if let table = (controlView as? NSTableHeaderView)?.tableView,
+           table.tableColumns.first(where: { $0.headerCell === self })?.identifier.rawValue == FFListColumn.name.rawValue {
+            let inset = FileListView.listIconSide + FileListView.iconNameGap + 24
+            textRect.origin.x += inset
+            textRect.size.width -= inset
+        }
         if hasSortIndicator {
             textRect.size.width -= (arrowSize + arrowGap)
         }
@@ -499,7 +538,10 @@ final class FFPillHeaderCell: NSTableHeaderCell {
 
         // 绘制排序箭头（仅排序列）
         if let ascending = ascending {
-            self.drawSortIndicator(withFrame: cellFrame, in: controlView, ascending: ascending, priority: 0)
+            var indicator = cellFrame
+            indicator.size.width = min(cellFrame.width, textRect.minX - cellFrame.minX
+                + title.size(withAttributes: titleAttr).width + arrowGap + arrowSize + horizontalPadding)
+            self.drawSortIndicator(withFrame: indicator, in: controlView, ascending: ascending, priority: 0)
         }
     }
 
@@ -554,7 +596,119 @@ final class FFPillHeaderCell: NSTableHeaderCell {
 /// 自定义 NSTableCellView：layer-backed，背景保持透明（.clear）以让 NSTableRowView
 /// 的标准 drawSelection 选中绘制可见。选中高亮完全由 rowView 标准机制处理，
 /// cellView 不参与选中绘制。
+private final class FFColumnDetails: NSView {
+    override var isFlipped: Bool { true }
+    let image = NSImageView()
+    private let title = NSTextField(labelWithString: "")
+    private let summary = NSTextField(labelWithString: "")
+    private let separator = NSBox()
+    private let heading = NSTextField(labelWithString: "信息")
+    private var fields: [(NSTextField, NSTextField)] = []
+
+    init(entry: FileEntry) {
+        super.init(frame: .zero)
+        image.imageScaling = .scaleProportionallyUpOrDown
+        title.stringValue = entry.name
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        title.toolTip = entry.name
+        title.lineBreakMode = .byTruncatingMiddle
+        let type = UTType(filenameExtension: entry.fileExtension)
+        let kind = type?.localizedDescription ?? (entry.fileExtension.isEmpty ? "文件" : entry.fileExtension.uppercased() + " 文件")
+        summary.stringValue = kind + " · " + ByteCountFormatter.string(fromByteCount: Int64(clamping: entry.size), countStyle: .file)
+        summary.toolTip = summary.stringValue
+        summary.font = .systemFont(ofSize: 12)
+        summary.textColor = .secondaryLabelColor
+        summary.lineBreakMode = .byTruncatingMiddle
+        title.alignment = .center
+        summary.alignment = .center
+        separator.boxType = .separator
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        for v in [image, title, summary, separator, heading] as [NSView] { addSubview(v) }
+        append("创建日期", FFFormat.date(entry.creationDate))
+        append("修改日期", FFFormat.date(entry.modificationDate))
+        if !entry.tags.isEmpty { append("标签", entry.tags.map { $0.name }.joined(separator: "、")) }
+        let url = URL(fileURLWithPath: entry.path)
+        let isImage = type?.conforms(to: .image) == true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let values = Self.metadata(url, image: isImage)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                for (key, value) in values { self.append(key, value) }
+                self.fit()
+            }
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    nonisolated static func metadata(_ url: URL, image: Bool) -> [(String, String)] {
+        var values: [(String, String)] = []
+        if let last = try? url.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate {
+            values.append(("上次打开", FFFormat.date(last)))
+        }
+        guard image, let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return values }
+        if let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int {
+            values.append(("尺寸", "\(w) × \(h) 像素"))
+        }
+        if let color = props[kCGImagePropertyColorModel] as? String { values.append(("颜色空间", color)) }
+        if let profile = props[kCGImagePropertyProfileName] as? String { values.append(("颜色描述", profile)) }
+        if let depth = props[kCGImagePropertyDepth] as? Int { values.append(("位深度", "\(depth) 位/通道")) }
+        return values
+    }
+
+    private func append(_ label: String, _ value: String) {
+        let key = NSTextField(labelWithString: label)
+        let text = NSTextField(wrappingLabelWithString: value)
+        key.font = .systemFont(ofSize: 11)
+        key.textColor = .secondaryLabelColor
+        text.font = .systemFont(ofSize: 11)
+        text.alignment = .right
+        text.isSelectable = true
+        text.toolTip = value
+        addSubview(key)
+        addSubview(text)
+        fields.append((key, text))
+    }
+
+    func fit() {
+        guard let clip = superview as? NSClipView else { return }
+        let w = max(1, clip.bounds.width)
+        let h = min(320, max(92, clip.bounds.height * 0.40))
+        image.frame = NSRect(x: 0, y: 14, width: w, height: h)
+        title.frame = NSRect(x: 0, y: h + 26, width: w, height: 19)
+        summary.frame = NSRect(x: 0, y: h + 48, width: w, height: 17)
+        separator.frame = NSRect(x: 0, y: h + 80, width: w, height: 1)
+        heading.frame = NSRect(x: 0, y: h + 94, width: w, height: 18)
+        var y = h + 120
+        for (key, text) in fields {
+            key.frame = NSRect(x: 0, y: y, width: 52, height: 16)
+            let width = max(1, w - 56)
+            let height = ceil(text.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 200)).height ?? 16)
+            text.frame = NSRect(x: 56, y: y, width: width, height: height)
+            y += max(16, height) + 7
+        }
+        let size = NSSize(width: w, height: y + 8)
+        if frame.size != size { setFrameSize(size) }
+    }
+}
+
+private final class FFColumnDivider: NSView {
+    var resize: ((CGFloat) -> Void)?
+    private var originX: CGFloat = 0
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func mouseDown(with event: NSEvent) { originX = event.locationInWindow.x }
+    override func mouseDragged(with event: NSEvent) {
+        resize?(event.locationInWindow.x - originX)
+        originX = event.locationInWindow.x
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill()
+    }
+}
+
 private class FFTableCellView: NSTableCellView {
+    var columnArrow: NSImageView?
     /// 任务 F8：记录该 cell 当前显示文件的完整路径。
     /// 用于缩略图异步回调时校验 cell 仍显示同一文件（避免旧请求覆盖新 cell）。
     /// 注意：不能用 cellView.identifier 记录路径--identifier 用于 NSTableView
@@ -576,6 +730,18 @@ private class FFTableCellView: NSTableCellView {
     /// 分组开启时文件行需缩进（仿访达），通过动态调整此约束的 constant 实现。
     /// 复用时每次 tableView(_:viewFor:row:) 重新设置 constant。
     var nameLeadingConstraint: NSLayoutConstraint?
+    var disclosure: NSButton?
+    var guideDepth = 0
+    var guideOrigin: CGFloat = 0
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard guideDepth > 0 else { return }
+        NSColor.separatorColor.withAlphaComponent(0.18).setFill()
+        for level in 0..<guideDepth {
+            NSRect(x: guideOrigin + CGFloat(level) * 18, y: 0, width: 1, height: bounds.height).fill()
+        }
+    }
 }
 
 // MARK: - Plan 10C · T5：列表行节奏与斑马纹的唯一真源
@@ -605,8 +771,8 @@ enum FFListRowRhythm {
     /// 浅色 0.032 → **0.042**（4.2%）、深色 0.04 → **0.048**（4.8%）。
     /// 旧值在 16pt 圆角 + 0.96 亮纸面上几乎读不出条纹（真机反复确认「看不出斑马」），
     /// 终稿把浓度抬到刚好能分辨、又不至于读成「隔行变色块」的那一档。
-    static let zebraLightAlpha: CGFloat = 0.042
-    static let zebraDarkAlpha: CGFloat = 0.048
+    static let zebraLightAlpha: CGFloat = 0.065
+    static let zebraDarkAlpha: CGFloat = 0.078
     /// 表头与首行之间的**呼吸缝**：列头底部分割线上移 1pt，行内容不贴死那条线。
     static let headerBottomBreath: CGFloat = 1
 }
@@ -625,7 +791,13 @@ private class FFTableRowView: NSTableRowView {
     private let hoverHighlightLayer = CALayer()
     private var hoverTrackingArea: NSTrackingArea?
     private var isPointerHovered = false {
-        didSet { updateHoverHighlight() }
+        didSet {
+            guard oldValue != isPointerHovered else { return }
+            updateHoverHighlight()
+            for case let cell as NSTableCellView in subviews {
+                (cell.imageView as? FFDirectoryImageView)?.hover(isPointerHovered)
+            }
+        }
     }
     /// Wave 3 · W3-2.1：非焦点选中行的名称列要加粗。
     ///
@@ -655,6 +827,32 @@ private class FFTableRowView: NSTableRowView {
     override func layout() {
         super.layout()
         updateHoverHighlight()
+        pinName()
+    }
+
+    func pinName() {
+        guard let table = superview as? NSTableView, table.numberOfColumns > 0 else { return }
+        let offset = max(0, table.visibleRect.minX)
+        let edge = table.rect(ofColumn: 0).maxX + offset
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for case let cell as FFTableCellView in subviews {
+            if cell.identifier?.rawValue == "name" {
+                let x = table.rect(ofColumn: 0).minX + table.intercellSpacing.width / 2 + offset
+                if abs(cell.frame.minX - x) >= 0.75 { cell.setFrameOrigin(NSPoint(x: x, y: cell.frame.minY)) }
+                cell.layer?.zPosition = offset > 0 ? 1 : 0
+            } else {
+                let clip = edge - cell.frame.minX
+                if offset > 0 && clip > 0 {
+                    let mask = cell.layer?.mask ?? CALayer()
+                    mask.backgroundColor = NSColor.black.cgColor
+                    mask.frame = CGRect(x: clip, y: 0, width: max(0, cell.bounds.width - clip), height: cell.bounds.height)
+                    cell.layer?.mask = mask
+                } else { cell.layer?.mask = nil }
+            }
+        }
+        needsDisplay = true
     }
 
     private func ensureHoverLayer() {
@@ -679,6 +877,7 @@ private class FFTableRowView: NSTableRowView {
     }
 
     /// 焦点/选中变化时通知外部刷新名称列字重。
+    var columnActive: Bool?
     override var isEmphasized: Bool {
         didSet {
             guard oldValue != isEmphasized else { return }
@@ -745,6 +944,11 @@ private class FFTableRowView: NSTableRowView {
         if isSelected {
             drawSelection(in: dirtyRect)
         }
+        if let table = superview as? NSTableView, table.numberOfColumns > 0, table.visibleRect.minX > 0.5 {
+            let x = table.rect(ofColumn: 0).maxX + table.visibleRect.minX
+            NSGradient(starting: NSColor.black.withAlphaComponent(0.09), ending: .clear)?
+                .draw(in: NSRect(x: x, y: 0, width: 7, height: bounds.height), angle: 0)
+        }
         super.draw(dirtyRect)
         guard isDropTarget else { return }
         // Plan 10C · T5：Drop 高亮与斑马纹/选中胶囊共用同一组行内几何，
@@ -779,7 +983,7 @@ private class FFTableRowView: NSTableRowView {
         // 用户一眼就知道「这是我在这张卡里选中的东西」，而不是「某个系统控件被禁用」。
         //
         // 明确禁止：左侧竖条（那是 Finder 侧栏的语义，列表里会读成「拖拽指示」）。
-        let isFocusedRow = isEmphasized
+        let isFocusedRow = columnActive ?? isEmphasized
         let color = isFocusedRow
             ? FFAccent.current
             : FFAccent.current.withAlphaComponent(0.10)
@@ -824,6 +1028,185 @@ private class FFTableRowView: NSTableRowView {
 /// 两层文字重叠（rowView 的 draw 与 cellView 的 textField 各画一遍），造成肉眼可见的重影。
 /// 修复方案：单一绘制源——所有标题文字（分组名 + 计数）仅由本类 draw() 绘制，
 /// makeSectionHeaderCell 返回完全透明的空 cell（仅占位保持列对齐，不显示任何文本）。
+/// Only the destination owns the timer. Edge speed ramps up while the pointer stays near an edge.
+@MainActor final class FFDirectoryEdgeScroll {
+    private var timer: Timer?
+    private var vector = CGPoint.zero
+    private var start: TimeInterval = 0
+    private weak var scroll: NSScrollView?
+
+    static func velocity(point: CGPoint, bounds: CGRect, elapsed: Double) -> CGPoint {
+        guard bounds.contains(point) else { return .zero }
+        func axis(_ p: CGFloat, _ size: CGFloat) -> CGFloat {
+            let band = min(44, size / 4)
+            let distance = min(p, size - p)
+            guard band > 0, distance < band else { return 0 }
+            return (p < band ? -1 : 1) * pow(1 - distance / band, 2) * (4 + 16 * min(1, elapsed / 0.85))
+        }
+        let dx = axis(point.x - bounds.minX, bounds.width)
+        let dy = axis(point.y - bounds.minY, bounds.height)
+        return abs(dx) > abs(dy) ? CGPoint(x: dx, y: 0) : CGPoint(x: 0, y: dy)
+    }
+
+    func update(_ view: NSScrollView, location: CGPoint, paused: Bool) {
+        let clip = view.contentView
+        let p = clip.convert(location, from: nil)
+        guard !paused, clip.bounds.contains(p) else { stop(); return }
+        if scroll !== view || timer?.isValid == false { stop() }
+        scroll = view
+        vector = CGPoint(x: p.x - clip.bounds.minX, y: p.y - clip.bounds.minY)
+        guard Self.velocity(point: vector, bounds: CGRect(origin: .zero, size: clip.bounds.size), elapsed: 0) != .zero else { stop(); return }
+        guard timer == nil else { return }
+        start = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1/60, repeats: true) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { t.invalidate(); return }
+                guard let scroll = self.scroll, scroll.window != nil else { self.stop(); return }
+                let clip = scroll.contentView
+                let v = Self.velocity(point: self.vector, bounds: CGRect(origin: .zero, size: clip.bounds.size),
+                                      elapsed: ProcessInfo.processInfo.systemUptime - self.start)
+                let next = clip.bounds.offsetBy(dx: v.x, dy: v.y)
+                clip.scroll(to: clip.constrainBoundsRect(next).origin)
+                scroll.reflectScrolledClipView(clip)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+    func stop() { timer?.invalidate(); timer = nil; scroll = nil }
+}
+
+@MainActor enum FFDirectoryDrag {
+    static func roots(_ entries: [FileEntry]) -> [FileEntry] { FileEntry.selectionRoots(entries) }
+
+    static func dragArtwork(path: String, side: CGFloat, folder: Bool = false) -> NSImage {
+        let manager = ThumbnailManager.shared
+        for size in [side, 128, 94, 80, 64, 48, 32, 22, 18, 16] {
+            if let hit = manager.cachedWorkspaceIcon(for: path, pointSize: size) { return hit }
+        }
+        return folder ? FFIcon.directoryArtwork(folder: true, side: side, filled: false)
+                                 : FFIcon.image(.file, size: side)
+    }
+
+    static func style(_ session: NSDraggingSession, source: NSView, entries: [FileEntry]) {
+        let files = roots(entries)
+        guard !files.isEmpty else { return }
+        session.animatesToStartingPositionsOnCancelOrFail = true
+        session.draggingFormation = .none
+
+        var images = files.prefix(4).map { dragArtwork(path: $0.path, side: 64, folder: $0.isDirectory) }
+        func render() -> NSImage {
+            NSImage(size: NSSize(width: 102, height: 96), flipped: false) { _ in
+                for index in images.indices.reversed() {
+                    let delta = CGFloat(index) * 5
+                    let img = images[index]
+                    let scale = 64 / max(1, max(img.size.width, img.size.height))
+                    let w = img.size.width * scale, h = img.size.height * scale
+                    img.draw(in: NSRect(x: 40 + delta - w / 2, y: 40 + delta - h / 2, width: w, height: h))
+                }
+                guard files.count > 1 else { return true }
+                let label = String(files.count) as NSString
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.white]
+                let width = label.size(withAttributes: attrs).width
+                FFAccent.current.setFill()
+                FFContinuousCornerPath.roundedRectPath(in: NSRect(x: 89 - width, y: 63, width: width + 12, height: 21), cornerRadius: 10).fill()
+                label.draw(at: NSPoint(x: 95 - width, y: 66), withAttributes: attrs)
+                return true
+            }
+        }
+        func refresh() {
+            let point = source.convert(source.window?.convertPoint(fromScreen: session.draggingLocation) ?? .zero, from: nil)
+            let preview = render()
+            session.enumerateDraggingItems(options: [], for: source, classes: [NSURL.self], searchOptions: [:]) { item, index, _ in
+                if index == 0 {
+                    item.setDraggingFrame(NSRect(x: point.x - 40, y: point.y - 40, width: 102, height: 96), contents: preview)
+                } else { item.imageComponentsProvider = nil }
+            }
+        }
+        refresh()
+        for (index, file) in files.prefix(4).enumerated() {
+            ThumbnailManager.shared.generateStackThumbnail(path: file.path, size: CGSize(width: 128, height: 128)) { image in
+                guard let image, NSEvent.pressedMouseButtons != 0 else { return }
+                images[index] = image
+                refresh()
+            }
+        }
+    }
+}
+
+final class FFGroupHitView: NSView, NSDraggingSource {
+    var entries: () -> [FileEntry] = { [] }
+    var toggle: () -> Void = {}
+    var select: ([FileEntry]) -> Void = { _ in }
+    private var down: NSEvent?
+    private var hover = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInActiveApp], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+    override func draw(_ dirtyRect: NSRect) {
+        if hover { FFIcon.image(FFIconName("ellipsis"), size: 16, color: .secondaryLabelColor).draw(in: NSRect(x: visibleRect.maxX - 26, y: 4, width: 16, height: 16)) }
+    }
+    override func mouseDown(with event: NSEvent) {
+        let x = convert(event.locationInWindow, from: nil).x
+        down = nil
+        if x < visibleRect.minX + 22 { toggle() }
+        else if x > visibleRect.maxX - 32 { rightMouseDown(with: event) }
+        else { down = event; select(entries()) }
+    }
+    override func mouseUp(with event: NSEvent) { down = nil }
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = down, hypot(start.locationInWindow.x - event.locationInWindow.x,
+            start.locationInWindow.y - event.locationInWindow.y) >= 4 else { return }
+        down = nil
+        let files = FFDirectoryDrag.roots(entries())
+        guard !files.isEmpty else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        let items = Self.dragItems(files, at: local)
+        let session = beginDraggingSession(with: items, event: event, source: self)
+        FFDirectoryDrag.style(session, source: self, entries: files)
+    }
+    static func dragItems(_ files: [FileEntry], at local: NSPoint) -> [NSDraggingItem] {
+        files.enumerated().map { index, file in
+            let item = NSDraggingItem(pasteboardWriter: NSURL(fileURLWithPath: file.path))
+            item.setDraggingFrame(NSRect(x: local.x - 16, y: local.y - 16, width: 32, height: 32),
+                                  contents: index == 0 ? FFDirectoryDrag.dragArtwork(path: file.path, side: 32, folder: file.isDirectory) : nil)
+            return item
+        }
+    }
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { [.copy, .move] }
+    override func rightMouseDown(with event: NSEvent) {
+        let menu = NSMenu()
+        for (title, action) in [("选择整组", #selector(selectAllGroup)), ("复制整组", #selector(copyGroup)), ("展开或折叠", #selector(changeFold))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+    @objc private func selectAllGroup() { select(entries()) }
+    @objc private func changeFold() { toggle() }
+    @objc private func copyGroup() {
+        let urls = FFDirectoryDrag.roots(entries()).map { NSURL(fileURLWithPath: $0.path) }
+        guard !urls.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls)
+    }
+    static func attach(to view: NSView, model: PaneViewModel, key: String, toggle: @escaping () -> Void, select: @escaping ([FileEntry]) -> Void) {
+        let hit = view.subviews.compactMap { $0 as? FFGroupHitView }.first ?? FFGroupHitView(frame: view.bounds)
+        hit.autoresizingMask = [.width, .height]
+        hit.entries = { [weak model] in model?.groupedFiles.first { $0.key == key }?.entries ?? [] }
+        hit.toggle = toggle
+        hit.select = select
+        hit.setAccessibilityLabel(key)
+        if hit.superview == nil { view.addSubview(hit) }
+    }
+}
+
 private final class FFSectionHeaderRowView: NSTableRowView {
     /// 分组名（用于绘制）
     var sectionTitle: String = ""
@@ -1000,7 +1383,7 @@ private final class FFStickySectionHeaderView: NSView {
 
 /// 任务 F10-8: 分组渲染用的单行映射条目。
 /// - isHeader == true 时该行为分组标题，key 为分组名（如"图片"），fileIndex 为 nil
-/// - isHeader == false 时该行为文件行，fileIndex 为该文件在 viewModel.files 中的下标
+/// - 根行通过 fileIndex 取值，树形子行通过 child 取值，两者统一走 entry(in:)。
 private struct FFDisplayRow {
     let isHeader: Bool
     let key: String
@@ -1012,6 +1395,14 @@ private struct FFDisplayRow {
     /// 判据是「**组内**文件序号的奇偶」，不是表格行号：分组头占一行，用行号会让
     /// 每个新分组的第一行底色翻转（视觉上是「一段一段的灰块」）。分组头行恒 false。
     var alternateShade: Bool = false
+    var child: FileEntry?
+    var depth = 0
+
+    func entry(in model: PaneViewModel?) -> FileEntry? {
+        if let child { return child }
+        guard !isHeader, let model, model.files.indices.contains(fileIndex) else { return nil }
+        return model.files[fileIndex]
+    }
 }
 
 /// P1-4：列表专用滚动容器 —— 把卡片常规模式下的双指横向滑动还给图 A 翻卡。
@@ -1095,7 +1486,7 @@ final class FFListScrollView: FFOverlayScrollView {
 /// 18pt QuickLook 缩略图对纯文本只渲染出一张白纸：浅色卡片上隐身、深色卡片上成刺眼白块。
 /// 这类文件在列表里改用可辨认的分类单色图标（文档类 `.fileText` / 源码类 `.fileCode`），
 /// 不发起缩略图请求；图片 / PDF / 视频 / 压缩包等真实图文 / 图标预览仍走原有缩略图管线。
-private enum FFListTextDocumentIconPolicy {
+enum FFListTextDocumentIconPolicy {
     private static let plainTextExtensions: Set<String> = [
         "txt", "md", "markdown", "mdown", "mkd", "text", "rtf", "rtfd", "log",
         "csv", "tsv", "json", "jsonc", "json5", "yaml", "yml", "xml", "plist",
@@ -1141,6 +1532,178 @@ public class FileListView: NSView, FFRegionAware {
     private var contentChangedToken: FFNoteSelectorToken?
 
     /// 单栏 40 / 双栏 34（确认稿 ff-rowheight B）。
+    private var millerScroll: NSScrollView?
+    private var millerPanes = [FileListView]()
+    private var millerRoot = ""
+    private var transientColumn: Int?
+    private weak var columnParent: FileListView?
+    private var columnIndex = 0
+    private var lastPreviewViewport: CGFloat = 0
+    private var columnPreview: NSScrollView?
+    private var columnWidths: [Int: CGFloat] = [:]
+    private var columnRule: FFColumnDivider?
+    private var selectedColumn = 0
+    private func emphasizeColumn(_ index: Int) {
+        selectedColumn = index
+        for pane in millerPanes {
+            let active = pane.columnIndex == index
+            pane.tableView.enumerateAvailableRowViews { row, _ in
+                guard let row = row as? FFTableRowView else { return }
+                row.columnActive = active
+                pane.applyNameEmphasis(rowView: row)
+                for cell in row.subviews.compactMap({ $0 as? FFTableCellView }) {
+                    cell.columnArrow?.contentTintColor = active && row.isSelected ? .white : .secondaryLabelColor
+                }
+                row.needsDisplay = true
+            }
+        }
+    }
+    var visibleDirectoryColumns: Int { millerPanes.count }
+
+    private func syncColumnBrowser() {
+        guard columnParent == nil else { return }
+        guard let vm = viewModel, isSinglePaneMode, vm.state.directory.viewMode == .columns,
+              vm.state.viewMode == .list, vm.state.smartFolder == nil, !vm.currentPath.isEmpty else {
+            if let browser = millerScroll {
+                browser.removeFromSuperview()
+                millerScroll = nil
+                columnPreview = nil
+                selectedColumn = 0
+                millerPanes.removeAll()
+                millerRoot = ""
+                transientColumn = nil
+                scrollView.isHidden = false
+                stateOverlayView.isHidden = false
+                restoreSelectionFromViewModel()
+            }
+            return
+        }
+        if millerScroll == nil {
+            let browser = NSScrollView(frame: bounds)
+            browser.drawsBackground = false
+            browser.hasHorizontalScroller = true
+            browser.scrollerStyle = .overlay
+            browser.autoresizingMask = [.width, .height]
+            browser.documentView = NSView(frame: bounds)
+            addSubview(browser, positioned: .above, relativeTo: nil)
+            millerScroll = browser
+            scrollView.isHidden = true
+            stateOverlayView.isHidden = true
+        }
+        if millerRoot != vm.currentPath {
+            millerRoot = vm.currentPath
+            transientColumn = nil
+            showDirectoryColumn(vm.currentPath, at: 0)
+        }
+        layoutDirectoryColumns()
+    }
+
+    private func layoutDirectoryColumns() {
+        guard let browser = millerScroll, let doc = browser.documentView else { return }
+        let width = max(180, min(320, floor(browser.contentSize.width / 3)))
+        let height = max(1, browser.contentSize.height)
+        var x: CGFloat = 0
+        for (i, pane) in millerPanes.enumerated() {
+            let span = columnWidths[i] ?? width
+            pane.frame = NSRect(x: x + 5, y: 0, width: span - 10, height: height)
+            x += span
+            pane.columnRule?.frame = NSRect(x: x - 4, y: 0, width: 8, height: height)
+        }
+        if let preview = columnPreview {
+            let preceding = millerPanes.indices.suffix(2).reduce(CGFloat.zero) { $0 + (columnWidths[$1] ?? width) }
+            let span = max(width, browser.contentSize.width - preceding)
+            let bottom = FFDockLayoutContract.bottomOverlayInset(barHeight: dockBarHeight, terminalOpen: dockTerminalOpen, terminalHeight: dockTerminalHeight) + toolCardBarHeight
+            preview.frame = NSRect(x: x + 12, y: doc.isFlipped ? 0 : bottom, width: span - 24, height: max(1, height - bottom))
+            (preview.documentView as? FFColumnDetails)?.fit()
+            x += span
+        }
+        doc.frame.size = NSSize(width: max(browser.contentSize.width, x), height: height)
+        if let preview = columnPreview, lastPreviewViewport != browser.contentSize.width {
+            lastPreviewViewport = browser.contentSize.width
+            doc.scrollToVisible(preview.frame.insetBy(dx: -12, dy: 0))
+        }
+    }
+
+    private func previewColumnFile(_ entry: FileEntry) {
+        guard let doc = millerScroll?.documentView else { return }
+        let panel = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 340))
+        panel.drawsBackground = false
+        panel.hasVerticalScroller = true
+        panel.scrollerStyle = .overlay
+        panel.autohidesScrollers = true
+        let details = FFColumnDetails(entry: entry)
+        panel.documentView = details
+        let image = details.image
+        columnPreview = panel
+        doc.addSubview(panel)
+        layoutDirectoryColumns()
+        doc.scrollToVisible(panel.frame.insetBy(dx: -12, dy: 0))
+        ThumbnailManager.shared.fetchWorkspaceIcon(for: entry.path, pointSize: 160) { [weak image] icon in
+            if image?.image == nil { image?.image = icon }
+        }
+        ThumbnailManager.shared.generateThumbnail(path: entry.path, size: CGSize(width: 480, height: 480)) { [weak image] result in
+            if let result { image?.image = result }
+        }
+    }
+
+    private func trimColumns(_ count: Int) {
+        columnPreview?.removeFromSuperview()
+        columnPreview = nil
+        while millerPanes.count > count {
+            let pane = millerPanes.removeLast()
+            pane.columnRule?.removeFromSuperview()
+            pane.removeFromSuperview()
+        }
+        if selectedColumn >= count { emphasizeColumn(max(0, count - 1)) }
+        layoutDirectoryColumns()
+    }
+
+    func showDirectoryColumn(_ path: String, at index: Int) {
+        guard let browser = millerScroll, let doc = browser.documentView, index <= millerPanes.count else { return }
+        trimColumns(index)
+        let pane = FileListView(frame: NSRect(x: 0, y: 0, width: 210, height: max(1, bounds.height)))
+        pane.translatesAutoresizingMaskIntoConstraints = true
+        pane.columnParent = self
+        pane.columnIndex = index
+        let divider = FFColumnDivider()
+        divider.resize = { [weak self, weak pane] delta in
+            guard let self, let pane else { return }
+            self.columnWidths[index] = max(180, min(720, pane.bounds.width + 10 + delta))
+            self.layoutDirectoryColumns()
+        }
+        pane.columnRule = divider
+        doc.addSubview(divider)
+        let child = PaneViewModel()
+        child.directoryPreferenceStore = nil
+        child.state.directory = viewModel?.state.directory ?? FFDirectoryViewConfig()
+        child.state.directory.visibleColumns = ["name"]
+        child.state.directory.viewMode = .list
+        child.state.sortField = viewModel?.state.sortField ?? .name
+        child.state.sortAscending = viewModel?.state.sortAscending ?? true
+        child.navigate(to: path)
+        pane.viewModel = child
+        pane.rebuildColumns()
+        pane.tableView.headerView = nil
+        pane.onDoubleClick = { [weak self] entry in self?.onDoubleClick?(entry) }
+        pane.onSelectionChanged = { [weak self, weak pane] entries in
+            guard let self, let pane, self.millerPanes.indices.contains(index), self.millerPanes[index] === pane else { return }
+            self.emphasizeColumn(index)
+            self.viewModel?.state.selectedFiles = entries
+            self.onSelectionChanged?(entries)
+            if entries.count == 1, let entry = entries.first, entry.isDirectory, !entry.isSymlink, entry.fileExtension != "app" {
+                self.showDirectoryColumn(entry.path, at: index + 1)
+            } else {
+                self.trimColumns(index + 1)
+                if entries.count == 1, let file = entries.first, !file.isDirectory { self.previewColumnFile(file) }
+            }
+        }
+        pane.applyDockBottomAvoidance(barHeight: dockBarHeight, terminalOpen: dockTerminalOpen, terminalHeight: dockTerminalHeight)
+        millerPanes.append(pane)
+        doc.addSubview(pane)
+        layoutDirectoryColumns()
+        doc.scrollToVisible(pane.frame.insetBy(dx: -5, dy: 0))
+    }
+
     var isSinglePaneMode = false
 
     /// 文件列表属于面板区：空白处保留框选，按下不产生任何拖动
@@ -1162,6 +1725,42 @@ public class FileListView: NSView, FFRegionAware {
     /// M4（Plan 09）· 已折叠的分组 key 集合（访达语义：点分组头折叠/展开）。
     /// 只影响 displayRows 的构建，不改 `viewModel` 的任何状态 —— 折叠是纯视觉的。
     private var collapsedGroupKeys: Set<String> = []
+    private var groupScope = ""
+    private var lastDirectory: FFDirectoryViewConfig?
+    private var lastLane = false
+    var needsHorizontalLane: Bool {
+        if let browser = millerScroll { return !isHiddenOrHasHiddenAncestor && (browser.documentView?.bounds.width ?? 0) > browser.contentSize.width + 1 }
+        guard let scrollView, let tableView, !isHiddenOrHasHiddenAncestor, window != nil,
+              scrollView.contentSize.width > 0 else { return false }
+        return tableView.bounds.width > scrollView.contentSize.width + 1
+    }
+
+    private func syncFrozenColumn() {
+        guard let tableView else { return }
+        tableView.enumerateAvailableRowViews { row, _ in (row as? FFTableRowView)?.pinName() }
+        tableView.headerView?.needsDisplay = true
+        if lastLane != needsHorizontalLane {
+            lastLane = needsHorizontalLane
+            DispatchQueue.main.async { [weak self] in
+                (self?.window?.windowController as? MainWindowController)?.windowDockCoordinator.refresh()
+            }
+        }
+    }
+
+    private func syncDirectoryStyle() {
+        syncColumnBrowser()
+        guard let vm = viewModel, lastDirectory != vm.state.directory else { return }
+        let old = lastDirectory
+        let config = vm.state.directory
+        lastDirectory = config
+        if old?.visibleColumns != config.visibleColumns || old?.columnOrder != config.columnOrder {
+            adaptiveColumns = nil
+            lastColumnFitWidth = -1
+            rebuildColumns()
+            needsLayout = true
+        }
+        if old?.showExtensions != config.showExtensions || old?.showHiddenFiles != config.showHiddenFiles { reloadData() }
+    }
     /// 供测试：当前折叠的分组。
     var collapsedGroupsForTesting: Set<String> { collapsedGroupKeys }
     /// 供测试：切换某分组折叠态（生产路径由分组头单击触发）。
@@ -1178,7 +1777,10 @@ public class FileListView: NSView, FFRegionAware {
         } else {
             collapsedGroupKeys.insert(key)
         }
-        rebuildDisplayRows()
+        if let vm = viewModel, !vm.currentPath.isEmpty {
+            vm.directoryPreferenceStore?.setGroupCollapsed(collapsedGroupKeys.contains(key), groupID: key,
+                for: vm.currentPath, groupBy: vm.state.groupBy)
+        }
         reloadData()
     }
     /// 最近一次应用的底坞高度（终端抽屉切换时要按它重算，不能丢）
@@ -1239,6 +1841,90 @@ public class FileListView: NSView, FFRegionAware {
     // groupBy == "none" 时仅含文件行（fileIndex 与行号一一对应），保持原有行为。
     // 每次 reloadData / state.files 变更时重建。
     private var displayRows: [FFDisplayRow] = []
+    private var treeRoot = ""
+    private var expandedFolders = Set<String>()
+    private var temporaryFolders = Set<String>()
+    private var seenRevision: UInt64 = 0
+    private var childListings: [String: [FileEntry]] = [:]
+    private var treeTasks: [String: Task<Void, Never>] = [:]
+    private var treeErrors: [String: String] = [:]
+
+    private func resetTree() {
+        treeTasks.values.forEach { $0.cancel() }
+        treeTasks.removeAll()
+        treeErrors.removeAll()
+        childListings.removeAll()
+        expandedFolders.removeAll()
+        temporaryFolders.removeAll()
+        springFiredPaths.removeAll()
+        seenRevision = 0
+    }
+
+    private func readBranch(_ path: String) {
+        guard treeTasks[path] == nil, let vm = viewModel else { return }
+        let timeout = vm.directoryTimeout
+        let root = treeRoot
+        treeTasks[path] = Task { @MainActor [weak self, weak vm] in
+            do {
+                if case .denied = await FFDirectoryPermissionPreflight.verdict(path: path) {
+                    throw FFDirectoryAccessError.permissionDenied(path)
+                }
+                try Task.checkCancellation()
+                let entries = try await FFDirectoryTimeout.race(seconds: timeout) {
+                    try await FFDirectoryService.shared.list(path: path)
+                }
+                try Task.checkCancellation()
+                guard let self, let vm, self.viewModel === vm, vm.currentPath == root else { return }
+                self.treeTasks[path] = nil
+                self.childListings[path] = entries
+                self.reloadData()
+            } catch {
+                guard !Task.isCancelled, let self, self.treeRoot == root else { return }
+                self.treeTasks[path] = nil
+                self.expandedFolders.remove(path)
+                self.temporaryFolders.remove(path)
+                self.treeErrors[path] = error.localizedDescription
+                self.reloadData()
+            }
+        }
+    }
+
+    private func appendBranch(_ folder: FileEntry, depth: Int, key: String, groupStart: Int,
+                              model: PaneViewModel, rows: inout [FFDisplayRow]) {
+        guard folder.isDirectory, expandedFolders.contains(folder.path) || temporaryFolders.contains(folder.path) else { return }
+        guard let children = childListings[folder.path] else {
+            readBranch(folder.path)
+            return
+        }
+        for child in model.visibleTreeChildren(children) {
+            rows.append(FFDisplayRow(isHeader: false, key: key, fileIndex: -1,
+                hasTags: !TagBridge.shared.cachedTags(path: child.path).isEmpty,
+                alternateShade: (rows.count - groupStart) % 2 == 1, child: child, depth: depth))
+            appendBranch(child, depth: depth + 1, key: key, groupStart: groupStart, model: model, rows: &rows)
+        }
+    }
+
+    @objc private func toggleBranch(_ button: NSButton) {
+        guard let path = button.identifier?.rawValue, let vm = viewModel,
+              !actionsController.isRenaming,
+              let folder = displayRows.lazy.compactMap({ $0.entry(in: vm) }).first(where: { $0.path == path }) else { return }
+        treeErrors[path] = nil
+        if expandedFolders.remove(path) != nil {
+            let prefix = path + "/"
+            for key in Array(treeTasks.keys) where key == path || key.hasPrefix(prefix) {
+                treeTasks.removeValue(forKey: key)?.cancel()
+            }
+            childListings = childListings.filter { $0.key != path && !$0.key.hasPrefix(prefix) }
+            if vm.state.selectedFiles.contains(where: { $0.path.hasPrefix(prefix) }) {
+                var retained = vm.state.selectedFiles.filter { !$0.path.hasPrefix(prefix) }
+                if !retained.contains(where: { $0.path == path }) { retained.append(folder) }
+                vm.state.selectedFiles = retained
+            }
+        } else {
+            expandedFolders.insert(path)
+        }
+        reloadData()
+    }
 
     // Bug 9 修复：reload 期间标志位，防止 selectionDidChange -> state 变更 -> reload 形成循环
     private var isReloading: Bool = false
@@ -1252,7 +1938,7 @@ public class FileListView: NSView, FFRegionAware {
     /// Wave2 P0-1：keyViewLoop 焦点落点（内部表格视图）。
     /// MainWindowController 构建面板 keyViewLoop 时把链尾接到此视图，
     /// Tab 流转到文件列表后由 tableView 接管方向键/选中。
-    var keyFocusTarget: NSView? { tableView }
+    var keyFocusTarget: NSView? { millerPanes.first?.tableView ?? tableView }
 
     /// 核心旅程 J3（⌘F → ↑↓ → Enter）：搜索框按 ↓/↑ 时把焦点交给列表，
     /// 选中第一个 / 最后一个**可选**行（跳过分组标题行）并滚动到可见。
@@ -1279,6 +1965,7 @@ public class FileListView: NSView, FFRegionAware {
     /// 当前计时中的驻留展开目标文件夹
     private var springTargetPath: String? = nil
     /// 本次拖拽会话内已驻留展开过的文件夹（防重入：同文件夹只触发一次）
+    private let edgeScroll = FFDirectoryEdgeScroll()
     private var springFiredPaths: Set<String> = []
 
     /// Wave3 Task 5: 两指轻扫节流器（前进/后退动画期间忽略重复轻扫）
@@ -1291,7 +1978,10 @@ public class FileListView: NSView, FFRegionAware {
             tableView.dataSource = self
             tableView.delegate = self
             // 任务 T12: 状态浮层绑定（由 PaneState 真值驱动，独立于表格刷新逻辑）
+            if oldValue !== viewModel { resetTree(); groupScope = ""; lastDirectory = nil }
+            syncDirectoryStyle()
             stateOverlayView.viewModel = viewModel
+            updateRowHeight()
             // 任务 F10-7: 初始同步排序描述符，使列头箭头显示在当前排序列上
             applySortDescriptorsFromViewModel()
             // 任务 F10-8: 初始构建 displayRows（分组渲染映射）
@@ -1301,6 +1991,8 @@ public class FileListView: NSView, FFRegionAware {
                 .sink { [weak self] state in
                     guard let self = self else { return }
                     // 任务 F10-7: 排序字段/方向变化时同步列头排序描述符与箭头
+                    self.syncDirectoryStyle()
+                    self.updateRowHeight()
                     self.applySortDescriptorsFromViewModel()
                     // **W7-4**：全屏空态/无权限态隐藏表头 —— 否则空目录里会留一排
                     // 孤立列头浮在「没有内容」的提示上方，读作「表格坏了」。
@@ -1315,7 +2007,14 @@ public class FileListView: NSView, FFRegionAware {
                     // - 分组维度变化需刷新（displayRows 结构改变）
                     // - 排序变化虽数量不变但顺序变了，需刷新（applySort 仅在顺序变化时改 state.files，
                     //   但我们无法直接对比顺序，故 sortField/sortAscending 变化也触发刷新）
-                    let needReload = self.lastFilesCount != state.files.count
+                    let refreshed = self.seenRevision != state.directoryRevision && !self.expandedFolders.isEmpty
+                    self.seenRevision = state.directoryRevision
+                    if refreshed {
+                        self.treeTasks.values.forEach { $0.cancel() }
+                        self.treeTasks.removeAll()
+                        self.childListings.removeAll()
+                    }
+                    let needReload = refreshed || self.treeRoot != state.path || self.lastFilesCount != state.files.count
                         || self.currentGroupBy != state.groupBy
                         || self.currentSortField != state.sortField
                         || self.currentSortAscending != state.sortAscending
@@ -1331,7 +2030,7 @@ public class FileListView: NSView, FFRegionAware {
                         // 大目录优化：检测是否为纯追加（分页追加批次），仅当无分组、
                         // 排序/分组维度未变、文件数增加时，使用增量 insertRows 避免全量重建
                         let delta = state.files.count - self.lastFilesCount
-                        let isAppendOnly = delta > 0
+                        let isAppendOnly = delta > 0 && self.expandedFolders.isEmpty && self.temporaryFolders.isEmpty && self.treeRoot == state.path
                             && self.currentGroupBy == state.groupBy
                             && self.currentSortField == state.sortField
                             && self.currentSortAscending == state.sortAscending
@@ -1371,6 +2070,11 @@ public class FileListView: NSView, FFRegionAware {
     /// 若目录不同（如右面板显示别的目录），仅重渲染即可。
     @objc private func forceReload(_ notification: Notification) {
         let changedPath = (notification.userInfo?["path"] as? String) ?? ""
+        if changedPath.isEmpty || changedPath == treeRoot {
+            childListings.removeAll()
+        } else {
+            childListings[changedPath] = nil
+        }
         if let vm = viewModel, !changedPath.isEmpty, vm.currentPath == changedPath {
             FFDebug.log("FileListView.forceReload: 目录匹配 \(changedPath)，refresh 重读磁盘")
             vm.refresh()
@@ -1385,13 +2089,22 @@ public class FileListView: NSView, FFRegionAware {
     private var currentSortField: SortField = .name
     private var currentSortAscending: Bool = true
 
-    /// 任务 F10-8: 根据 viewModel.groupedFiles 重建 displayRows 映射。
-    /// groupBy == "none" 时返回纯文件行（与原有行为一致，fileIndex 与行号一一对应）。
+    /// 根行按组映射模型下标，子行直接保留条目，不改变根目录或组内项目数。
     /// 大目录优化：使用字典预构建 path→index 映射，将 O(n²) 线性搜索降为 O(n)。
     private func rebuildDisplayRows() {
         guard let viewModel = viewModel else {
             displayRows = []
             return
+        }
+        if treeRoot != viewModel.currentPath {
+            resetTree()
+            treeRoot = viewModel.currentPath
+        }
+        let scope = viewModel.currentPath + "::" + viewModel.state.groupBy
+        if scope != groupScope {
+            groupScope = scope
+            collapsedGroupKeys = viewModel.currentPath.isEmpty ? [] :
+                viewModel.directoryPreferenceStore?.collapsedGroupIDs(for: viewModel.currentPath, groupBy: viewModel.state.groupBy) ?? []
         }
         var rows: [FFDisplayRow] = []
         let groups = viewModel.groupedFiles
@@ -1414,7 +2127,9 @@ public class FileListView: NSView, FFRegionAware {
             if showHeader, collapsedGroupKeys.contains(group.key) { continue }
             // M4（Plan 09）：斑马纹按**组内序号**判奇偶，而不是表格行号 —— 否则每个
             // 分组头之后的奇偶都会重新对不齐（读作「一段一段的灰块」）。
-            for (offset, entry) in group.entries.enumerated() {
+            let groupStart = rows.count
+            for entry in group.entries {
+                let offset = rows.count - groupStart
                 if let idx = pathToIndex[entry.path] {
                     // v0.6.9: 预计算标签状态，避免 heightOfRow 高频 I/O
                     // TagBridge 已有内存缓存，重复调用为 O(1)
@@ -1422,6 +2137,7 @@ public class FileListView: NSView, FFRegionAware {
                     let hasTags = !TagBridge.shared.cachedTags(path: entry.path).isEmpty
                     rows.append(FFDisplayRow(isHeader: false, key: group.key, fileIndex: idx,
                                              hasTags: hasTags, alternateShade: offset % 2 == 1))
+                    appendBranch(entry, depth: 1, key: group.key, groupStart: groupStart, model: viewModel, rows: &rows)
                 }
             }
         }
@@ -1566,7 +2282,24 @@ public class FileListView: NSView, FFRegionAware {
 
     // MARK: - UI Setup
 
+    @objc private func refreshVisibleFolders(_ note: Notification) {
+        let changedPath = note.userInfo?["path"] as? String
+        guard window != nil, let viewModel, let tableView, tableView.editedRow < 0 else { return }
+        let range = tableView.rows(in: tableView.visibleRect)
+        let column = tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("name"))
+        guard column >= 0, range.location != NSNotFound else { return }
+        let rows = NSIntersectionRange(range, NSRange(location: 0, length: displayRows.count))
+        guard let rows = Range(rows) else { return }
+        let folders = IndexSet(rows.filter {
+            guard let entry = displayRows[$0].entry(in: viewModel), entry.isDirectory else { return false }
+            return changedPath == nil || changedPath == entry.path
+        })
+        if !folders.isEmpty { tableView.reloadData(forRowIndexes: folders, columnIndexes: IndexSet(integer: column)) }
+    }
+
     private func setupUI() {
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshVisibleFolders),
+            name: ThumbnailManager.workspaceIconsChanged, object: nil)
         // 任务 F11-1: 操作区实体背景（v0.6.7）
         // 此前为透明背景透出 NSVisualEffectView 玻璃态；现改为实体（日间#F5F5F5/夜间#2D2D2D），
         // 与 MainWindowController.createPaneContainer 的容器实体背景一致，
@@ -1774,6 +2507,7 @@ public class FileListView: NSView, FFRegionAware {
             object: clipView,
             queue: .main
         ) { [weak self] _ in
+            self?.syncFrozenColumn()
             self?.updateStickyHeader()
             self?.reportVerticalScrollOffset()
         }
@@ -1795,7 +2529,7 @@ public class FileListView: NSView, FFRegionAware {
         for col in tableView.tableColumns {
             tableView.removeTableColumn(col)
         }
-        let columns = adaptiveColumns ?? FFListColumnsState.visibleColumns()
+        let columns: [FFListColumn] = columnParent != nil ? [.name] : (adaptiveColumns ?? viewModel?.state.directory.orderedColumns ?? FFListColumnsState.visibleColumns())
         for column in columns where !fittedOutColumns.contains(column.rawValue) {
             let initialWidth = (column == .modified && combinesSizeAndDate)
                 ? FFColumnAdaptivePolicy.combinedMetaWidth(isSinglePane: isSinglePaneMode)
@@ -1810,7 +2544,7 @@ public class FileListView: NSView, FFRegionAware {
         // 列头右键菜单：三个入口共用同一份菜单
         let headerMenu = FFListColumnMenu.build(target: self,
                                                 action: #selector(columnMenuItemSelected(_:)))
-        tableView.headerView?.menu = headerMenu
+        tableView.headerView?.menu = viewModel.map { FFListColumnMenu.directoryMenu($0) } ?? headerMenu
         // 列变了，排序箭头需要重新对齐到新的列
         applySortDescriptorsFromViewModel()
         // 增删列不会自动让 NSTableView 重新取 cell（它只重画已有行视图）——
@@ -1868,13 +2602,25 @@ public class FileListView: NSView, FFRegionAware {
     /// 双栏各 ~560pt 时「类型」列会被直接丢掉——四列变三列，等于需求没做。
     /// 现在先把各列压到 `minWidth`，只有压到最小仍放不下才收起。
     private func applyColumnFit() {
+        defer { syncFrozenColumn() }
         guard tableView.numberOfColumns > 0 else { return }
         // B2：先按可用宽度定自适应列（≥520 三列；<520 名称 + 合并大小·日期）。
+        if columnParent != nil, let name = tableView.tableColumns.first {
+            let available = scrollView.contentSize.width
+            guard available > 0 else { return }
+            tableView.columnAutoresizingStyle = .noColumnAutoresizing
+            name.minWidth = 60
+            name.maxWidth = 800
+            name.width = max(60, available - tableView.intercellSpacing.width)
+            tableView.setFrameSize(NSSize(width: available, height: tableView.frame.height))
+            tableView.tile()
+            return
+        }
         let rawWidth = scrollView.contentSize.width - 2
         let layout = FFColumnAdaptivePolicy.layout(
             availableWidth: rawWidth,
             isLocked: FFListColumnsState.isLocked,
-            userVisible: FFListColumnsState.visibleColumns())
+            userVisible: viewModel?.state.directory.orderedColumns ?? FFListColumnsState.visibleColumns())
         if adaptiveColumns != layout.columns || combinesSizeAndDate != layout.combinesSizeAndDate {
             adaptiveColumns = layout.columns
             combinesSizeAndDate = layout.combinesSizeAndDate
@@ -1896,10 +2642,10 @@ public class FileListView: NSView, FFRegionAware {
             if c == .modified && combinesSizeAndDate {
                 return FFColumnAdaptivePolicy.combinedMetaWidth(isSinglePane: isSinglePaneMode)
             }
-            return FFListColumnsState.width(for: c, default: c.defaultWidth)
+            return viewModel?.state.directory.columnWidths[c.rawValue] ?? c.defaultWidth
         }
 
-        var columns = layout.columns
+        let columns = layout.columns
         var widths: [FFListColumn: CGFloat] = [:]
         for c in columns { widths[c] = preferred(c) }
 
@@ -1943,8 +2689,7 @@ public class FileListView: NSView, FFRegionAware {
                 return
             }
             tableView.columnAutoresizingStyle = .noColumnAutoresizing
-            widths[.name] = max(nameFloor, FFListColumnsState.width(for: .name,
-                                                                    default: FFListColumn.name.defaultWidth))
+            widths[.name] = min(max(120, available * 0.58), max(nameFloor, widths[.name] ?? nameFloor))
             for col in tableView.tableColumns {
                 guard let c = FFListColumn(rawValue: col.identifier.rawValue),
                       let target = widths[c], abs(col.width - target) > 0.5 else { continue }
@@ -2026,10 +2771,11 @@ public class FileListView: NSView, FFRegionAware {
 
     @objc private func columnDidResize(_ note: Notification) {
         guard let table = note.object as? NSTableView, table === tableView else { return }
-        for col in table.tableColumns {
-            guard let c = FFListColumn(rawValue: col.identifier.rawValue) else { continue }
-            FFListColumnsState.setWidth(col.width, for: c)
-        }
+        syncFrozenColumn()
+        guard let vm = viewModel, let col = note.userInfo?["NSTableColumn"] as? NSTableColumn,
+              let event = NSApp.currentEvent, [.leftMouseDragged, .leftMouseUp, .leftMouseDown].contains(event.type),
+              table.headerView?.resizedColumn != -1 || event.clickCount == 2 else { return }
+        vm.changeDirectory(.init(columnWidths: [col.identifier.rawValue: col.width]))
     }
 
     /// 元信息列文字色：隐藏文件用 tertiary，与名称列语义一致
@@ -2061,9 +2807,7 @@ public class FileListView: NSView, FFRegionAware {
             // 这是「这一行还显示着同一个文件」的唯一可靠判据。
             guard let vm = self.viewModel,
                   let row = self.displayRows.firstIndex(where: { displayRow in
-                      !displayRow.isHeader
-                          && vm.state.files.indices.contains(displayRow.fileIndex)
-                          && vm.state.files[displayRow.fileIndex].path == path
+                      displayRow.entry(in: vm)?.path == path
                   }) else { return }
             let column = self.tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("size"))
             guard column >= 0 else { return }
@@ -2131,9 +2875,7 @@ public class FileListView: NSView, FFRegionAware {
               let selectedRow = tableView.selectedRow as Int?,
               selectedRow >= 0, selectedRow < displayRows.count else { return }
         let displayRow = displayRows[selectedRow]
-        guard !displayRow.isHeader, displayRow.fileIndex < viewModel.files.count else { return }
-
-        let entry = viewModel.files[displayRow.fileIndex]
+        guard let entry = displayRow.entry(in: viewModel) else { return }
         let url = URL(fileURLWithPath: entry.path)
 
         let draggingItem = NSDraggingItem(pasteboardWriter: url as NSURL)
@@ -2146,12 +2888,13 @@ public class FileListView: NSView, FFRegionAware {
 
     /// 列表行图标槽位边长（pt）。文件夹、标准位置、文档图标共用这一个槽位，
     /// 保证同一列的视觉重心在同一垂线上。
-    static let listIconSide: CGFloat = 18
+    static let listIconSide: CGFloat = 16
+    static let iconNameGap: CGFloat = 7
 
     /// 文档类 SF Symbol 的「可见高度」（pt）。比槽位小 2pt，用来抵消 SF Symbol
     /// 自身留白造成的视觉放大；实测 16pt 可见高与 18pt 槽位内的文件夹墨迹（13.75pt 高）
     /// 在行内看起来齐平，而按 18pt pointSize 直接画会明显偏大。
-    static let listDocIconVisualHeight: CGFloat = 16
+    static let listDocIconVisualHeight: CGFloat = 14
 
     // MARK: - Helpers
 
@@ -2161,8 +2904,7 @@ public class FileListView: NSView, FFRegionAware {
               let row = tableView.clickedRow as Int?,
               row >= 0, row < displayRows.count else { return nil }
         let displayRow = displayRows[row]
-        guard !displayRow.isHeader, displayRow.fileIndex < viewModel.files.count else { return nil }
-        return viewModel.files[displayRow.fileIndex]
+        return displayRow.entry(in: viewModel)
     }
 
     private func getSide() -> String {
@@ -2335,6 +3077,7 @@ public class FileListView: NSView, FFRegionAware {
         return cellView
     }
 
+    private var renderedRoot = ""
     public func reloadData() {
         defer { (window?.windowController as? MainWindowController)?.restoreVisibleAnchors() }
         let signpost = FFPerf.begin("Render.list")
@@ -2367,7 +3110,19 @@ public class FileListView: NSView, FFRegionAware {
         // 上游 sink 再次 reloadData，形成循环。设置标志位并在下一 runloop 复位，
         // 既能覆盖同步触发的回调，也能覆盖同 runloop 内异步派发的回调。
         isReloading = true
-        tableView?.reloadData()
+        let origin = scrollView.contentView.bounds.origin
+        let sameRoot = !currentDir.isEmpty && currentDir == renderedRoot
+        renderedRoot = currentDir
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            tableView.reloadData()
+            if sameRoot && origin != .zero {
+                let clip = scrollView.contentView
+                clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+                scrollView.reflectScrolledClipView(clip)
+            }
+        }
         // 任务 F10-8: 分组渲染后恢复选中行的显示（基于 viewModel.state.selectedFiles 的路径）
         restoreSelectionFromViewModel()
         // 任务 F11-5: 数据变更后刷新粘性标题（分组维度/内容可能变化）
@@ -2471,6 +3226,9 @@ public class FileListView: NSView, FFRegionAware {
         }
         // header 已完全滚出顶部：显示粘性标题
         applySticky(title: currentKey, count: currentCount)
+        let next = displayRows[(topRow + 1)...].firstIndex { $0.isHeader }
+        let gap = next.map { tableView.rect(ofRow: $0).minY - visibleTopY } ?? 24
+        stickyHeader?.layer?.setAffineTransform(CGAffineTransform(translationX: 0, y: min(0, gap - 24)))
     }
 
     /// 取指定分组键的文件数量
@@ -2479,23 +3237,53 @@ public class FileListView: NSView, FFRegionAware {
     }
 
     /// 应用粘性标题内容（统一入口，便于未来扩展）
+    private func attachGroup(to view: NSView, key: String) {
+        guard let vm = viewModel else { return }
+        FFGroupHitView.attach(to: view, model: vm, key: key, toggle: { [weak self] in
+            self?.toggleGroupCollapse(key: key)
+        }, select: { [weak self] entries in
+            guard let self else { return }
+            self.tableView.deselectAll(nil)
+            self.viewModel?.state.selectedFiles = entries
+            self.restoreSelectionFromViewModel()
+            self.onSelectionChanged?(entries)
+        })
+    }
+
     private func applySticky(title: String, count: Int) {
         guard let sticky = stickyHeader else { return }
-        sticky.configure(title: title, count: count)
+        sticky.configure(title: (collapsedGroupKeys.contains(title) ? "▸  " : "▾  ") + title, count: count)
+        attachGroup(to: sticky, key: title)
         sticky.needsDisplay = true
     }
 
     /// 任务 F10-8: 根据 viewModel.state.selectedFiles 恢复 tableView 的选中行。
     /// 分组渲染后行号与 viewModel.files 下标不再一一对应，reload 会清空选中，
     /// 需通过路径匹配找到对应的显示行号并重新选中。
+    func selectDisplayedFiles() {
+        if let pane = millerPanes.first(where: { ($0.window?.firstResponder as? NSView)?.isDescendant(of: $0) == true }) ?? millerPanes.first {
+            pane.selectDisplayedFiles()
+            return
+        }
+        guard let viewModel else { return }
+        let rows = IndexSet(displayRows.indices.filter { !displayRows[$0].isHeader })
+        let files = rows.compactMap { displayRows[$0].entry(in: viewModel) }
+        let prior = isReloading
+        isReloading = true
+        tableView.selectRowIndexes(rows, byExtendingSelection: false)
+        isReloading = prior
+        viewModel.state.selectedFiles = files
+        onSelectionChanged?(files)
+        tableView.needsDisplay = true
+    }
+
     private func restoreSelectionFromViewModel() {
         guard let viewModel = viewModel else { return }
         let selectedPaths = Set(viewModel.state.selectedFiles.map { $0.path })
         guard !selectedPaths.isEmpty else { return }
         var indices: [Int] = []
         for (rowNum, row) in displayRows.enumerated() where !row.isHeader {
-            if row.fileIndex < viewModel.state.files.count,
-               selectedPaths.contains(viewModel.state.files[row.fileIndex].path) {
+            if let entry = row.entry(in: viewModel), selectedPaths.contains(entry.path) {
                 indices.append(rowNum)
             }
         }
@@ -2513,6 +3301,7 @@ public class FileListView: NSView, FFRegionAware {
     public override func layout() {
         super.layout()
         tableView.appearance = NSApp.appearance
+        layoutDirectoryColumns()
         // 任务 F11-5: 布局变化（列宽/窗口尺寸）后刷新粘性标题宽度与位置
         updateStickyHeader()
         // 2026-10-20 #3：列宽要在布局稳定后才算得准，且改列会再触发布局
@@ -2581,8 +3370,7 @@ public class FileListView: NSView, FFRegionAware {
               let row = tableView.clickedRow as Int?,
               row >= 0, row < displayRows.count else { return }
         let displayRow = displayRows[row]
-        guard !displayRow.isHeader, displayRow.fileIndex < viewModel.files.count else { return }
-        let entry = viewModel.files[displayRow.fileIndex]
+        guard let entry = displayRow.entry(in: viewModel) else { return }
         onDoubleClick?(entry)
     }
 }
@@ -2592,12 +3380,14 @@ public class FileListView: NSView, FFRegionAware {
 extension FileListView: NSTableViewDataSource {
     public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                           willBeginAt point: NSPoint, forRowIndexes rows: IndexSet) {
+        FFDirectoryDrag.style(session, source: tableView, entries: rows.compactMap { displayRows.indices.contains($0) ? displayRows[$0].entry(in: viewModel) : nil })
         FFWorkspaceCardView.fileDrag(in: window, active: true)
     }
 
     public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                           endedAt point: NSPoint, operation: NSDragOperation) {
         FFWorkspaceCardView.fileDrag(in: window, active: false)
+        endDragSession()
         if operation.contains(.move) || operation.contains(.delete) { viewModel?.refresh() }
     }
 
@@ -2641,8 +3431,7 @@ extension FileListView: NSTableViewDelegate {
             return makeSectionHeaderCell(tableView: tableView, tableColumn: tableColumn, key: displayRow.key)
         }
 
-        guard let viewModel = viewModel, displayRow.fileIndex < viewModel.files.count else { return nil }
-        let entry = viewModel.files[displayRow.fileIndex]
+        guard let viewModel, let entry = displayRow.entry(in: viewModel) else { return nil }
 
         let cellID = NSUserInterfaceItemIdentifier(tableColumn?.identifier.rawValue ?? "")
         // 使用 FFTableCellView：背景保持透明（.clear），让 NSTableRowView 的标准
@@ -2656,7 +3445,7 @@ extension FileListView: NSTableViewDelegate {
         // Ensure text field exists (NSTableCellView handles layout)
         if cellView.textField == nil {
             let tf = NSTextField(labelWithString: "")
-            tf.font = FFDesign.Text.base
+            tf.font = FFDesign.Font.system(12)
             tf.lineBreakMode = .byTruncatingTail
             // 任务 F5: 文件名截断不换行，不挤压药丸
             tf.cell?.truncatesLastVisibleLine = true
@@ -2664,9 +3453,15 @@ extension FileListView: NSTableViewDelegate {
             tf.translatesAutoresizingMaskIntoConstraints = false
             cellView.addSubview(tf)
             cellView.textField = tf
+            let end = tf.trailingAnchor.constraint(equalTo: cellView.trailingAnchor, constant: columnParent == nil ? -4 : -22)
+            if tableColumn?.identifier.rawValue == "name" {
+                // 内联标签出现时让出空间，标签压缩阻力高于文件名填满列的偏好。
+                end.priority = NSLayoutConstraint.Priority(749)
+                tf.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(748), for: .horizontal)
+            }
             NSLayoutConstraint.activate([
                 tf.leadingAnchor.constraint(equalTo: cellView.leadingAnchor, constant: 4),
-                tf.trailingAnchor.constraint(equalTo: cellView.trailingAnchor, constant: -4),
+                end,
                 tf.centerYAnchor.constraint(equalTo: cellView.centerYAnchor),
             ])
         }
@@ -2674,7 +3469,7 @@ extension FileListView: NSTableViewDelegate {
         switch tableColumn?.identifier.rawValue {
         case "name":
             // v0.6.9: 根据 showFileExtensions 设置决定是否显示文件后缀
-            let showExtensions = Defaults[.showFileExtensions]
+            let showExtensions = viewModel.state.directory.showExtensions
             let displayName = showExtensions ? entry.name : entry.displayName
             cellView.textField?.stringValue = displayName
             cellView.textField?.toolTip = entry.name
@@ -2688,15 +3483,14 @@ extension FileListView: NSTableViewDelegate {
             // 隐藏文件灰色，系统保护文件红色
             if entry.isSystemProtected {
                 cellView.textField?.textColor = NSColor.systemRed
-            } else if entry.isHidden {
-                cellView.textField?.textColor = NSColor.tertiaryLabelColor
+
             } else {
                 cellView.textField?.textColor = NSColor.labelColor
             }
             // 使用 Auto Layout 约束布局 imageView，避免手动 frame 冲突
             // 双行布局：图标和文件名在上方行，标签药丸在下方行
             if cellView.imageView == nil {
-                let iv = NSImageView()
+                let iv = FFDirectoryImageView()
                 iv.imageScaling = .scaleProportionallyDown
                 iv.translatesAutoresizingMaskIntoConstraints = false
                 cellView.imageView = iv
@@ -2721,7 +3515,7 @@ extension FileListView: NSTableViewDelegate {
                                                  || $0.firstAttribute == .centerY
                                                  || $0.firstAttribute == .top)
                     })
-                    tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 4).isActive = true
+                    tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: FileListView.iconNameGap).isActive = true
                     // 2026-10-20 #10：文字与图标共用同一条水平中线
                     tf.centerYAnchor.constraint(equalTo: cellView.centerYAnchor).isActive = true
                 }
@@ -2730,7 +3524,53 @@ extension FileListView: NSTableViewDelegate {
             // groupBy != "none" 时文件行图标整体右移 16pt，对齐访达分组内文件的缩进层级。
             // groupBy == "none" 时恢复无缩进（base constant 4），保证非分组视图不受影响。
             let isGrouped = (viewModel.state.groupBy != "none")
-            cellView.nameLeadingConstraint?.constant = isGrouped ? 20 : 4
+            let base: CGFloat = isGrouped ? 20 : 4
+            let depth = min(displayRow.depth, max(0, Int(((tableColumn?.width ?? 160) - 116) / 18)))
+            cellView.nameLeadingConstraint?.constant = base + (columnParent == nil ? 24 : 0) + CGFloat(depth) * 18
+            cellView.guideDepth = depth
+            cellView.guideOrigin = base + 9
+            cellView.needsDisplay = true
+            if columnParent != nil {
+                if cellView.columnArrow == nil {
+                    let arrow = NSImageView()
+                    arrow.image = FFIcon.template(.chevronRight, size: 10)
+                    arrow.contentTintColor = .secondaryLabelColor
+                    arrow.translatesAutoresizingMaskIntoConstraints = false
+                    cellView.addSubview(arrow)
+                    arrow.trailingAnchor.constraint(equalTo: cellView.trailingAnchor, constant: -6).isActive = true
+                    arrow.centerYAnchor.constraint(equalTo: cellView.centerYAnchor).isActive = true
+                    cellView.columnArrow = arrow
+                }
+                cellView.columnArrow?.isHidden = !entry.isDirectory || entry.isSymlink || entry.fileExtension == "app"
+            }
+            let expandable = columnParent == nil && entry.isDirectory && !entry.isSymlink && entry.fileExtension != "app"
+            cellView.disclosure?.isHidden = !expandable
+            if expandable, let iv = cellView.imageView {
+                let button: NSButton
+                if let existing = cellView.disclosure {
+                    button = existing
+                } else {
+                    button = NSButton(title: "", target: self, action: #selector(toggleBranch(_:)))
+                    button.translatesAutoresizingMaskIntoConstraints = false
+                    button.isBordered = false
+                    button.imagePosition = .imageOnly
+                    button.contentTintColor = .secondaryLabelColor
+                    cellView.addSubview(button)
+                    NSLayoutConstraint.activate([
+                        button.trailingAnchor.constraint(equalTo: iv.leadingAnchor, constant: -4),
+                        button.centerYAnchor.constraint(equalTo: iv.centerYAnchor),
+                        button.widthAnchor.constraint(equalToConstant: 20),
+                        button.heightAnchor.constraint(equalToConstant: 22)
+                    ])
+                    cellView.disclosure = button
+                }
+                let open = expandedFolders.contains(entry.path) || temporaryFolders.contains(entry.path)
+                button.identifier = NSUserInterfaceItemIdentifier(entry.path)
+                button.image = FFIcon.image(open ? .chevronDown : .chevronRight, size: 12, color: .secondaryLabelColor)
+                let label = (open ? "收起" : "展开") + entry.name
+                button.toolTip = treeErrors[entry.path] ?? label
+                button.setAccessibilityLabel(label)
+            }
 
             // 任务 F11-7: 卡顿修复 - NSWorkspace.shared.icon 异步化 + 应用层缓存。
             // 原实现每次 viewFor 都在主线程同步调用 NSWorkspace.shared.icon(forFile:)，
@@ -2749,27 +3589,12 @@ extension FileListView: NSTableViewDelegate {
             // 先更新 iconPath 标记并复位缩略图标志（cell 重新绑定文件）
             cellView.iconPath = path
             cellView.didReceiveThumbnail = false
-            // Wave 2 · W2-B1（遵守图标 SSOT）：**目录正文区一律用 Finder 真实文件夹图标**。
-            //
-            // 旧实现在这里拦截了「桌面 / 文稿 / 下载 / 应用程序」等标准位置，
-            // 把它们换成侧栏那套着色线性图标。SSOT 对此有明确分工：
-            //   · **侧栏个人收藏** = 着色线性图标（表达「这是一类位置」）；
-            //   · **目录正文区** = Finder 真实文件夹图标（表达「这个目录长什么样」）。
-            // 两者混用会让「桌面」在列表里长得和侧栏条目一样，用户读不出那是真实目录。
-            if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: iconPointSize) {
+            if let cached = ThumbnailManager.shared.cachedWorkspaceIcon(for: path, pointSize: iconPointSize, directoryCard: true) {
                 cellView.imageView?.image = cached
             } else {
-                // 占位图标：目录用 folder，文件用 doc（缩略图返回前先显示）
-                // 占位图标走 Lucide（真实图标由 NSWorkspace 异步补上）
-                let placeholderName: FFIconName = entry.isDirectory ? .folder : .file
-                let placeholder = FFIcon.listImage(placeholderName,
-                                                  side: iconPointSize,
-                                                  visualHeight: FileListView.listDocIconVisualHeight,
-                                                  color: .secondaryLabelColor)
-                cellView.imageView?.image = placeholder
-
+                cellView.imageView?.image = FFIcon.directoryArtwork(folder: entry.isDirectory, side: iconPointSize, filled: false)
                 // 后台异步获取真实工作区图标
-                ThumbnailManager.shared.fetchWorkspaceIcon(for: path, pointSize: iconPointSize) { [weak cellView] image in
+                ThumbnailManager.shared.fetchWorkspaceIcon(for: path, pointSize: iconPointSize, directoryCard: true) { [weak cellView] image in
                     guard let image = image else { return }
                     // 校验 cell 仍显示同一文件（含目录，复用安全，避免旧请求覆盖新 cell）
                     guard let cell = cellView, cell.iconPath == path else { return }
@@ -2785,29 +3610,9 @@ extension FileListView: NSTableViewDelegate {
             // 3) 先显示文件类型图标作为占位，缩略图返回后再替换
             // 注意：路径校验用 cellView.currentFilePath 而非 cellView.identifier，
             // 因为 identifier 被 NSTableView 的复用机制依赖（见 makeView(withIdentifier:)）。
-            // Plan 10B · T8：卡片内所有非目录文件一律走真实文件缩略图，
-            // 与 Finder 1:1 一致。
-            //
-            // 历史背景（已作废的口径）：旧实现把 .txt/.md/.json/.swift 等文本类文件
-            // 强行拦成灰色线性 SF Symbol，并在这里显式跳过 generateThumbnail，理由是
-            // 「正文在 18pt 下无法辨认，缩略图只是一块灰」。但真机对照 Finder 的结论相反：
-            // 用户靠缩略图的**版式轮廓**（页面留白、代码缩进、Markdown 标题块）就能一眼
-            // 认出「这是我刚改的那份笔记」，而统一的灰色线框图标让整列文件看起来完全一样。
-            // 现在统一走 ThumbnailManager：先 NSWorkspace 真实图标占位，再异步换真缩略图。
-            // P2-1：纯文本 / 源码文件例外 —— QuickLook 18pt 缩略图只是一张白纸（浅色隐身、
-            // 深色刺眼白块），这类无真实图文预览的文档回退为清晰的分类单色图标，不发起缩略图请求。
-            if !entry.isDirectory, let fallbackIcon = FFListTextDocumentIconPolicy.iconName(forPath: entry.path) {
-                let path = entry.path
-                if let oldPath = cellView.currentFilePath, oldPath != path {
-                    ThumbnailManager.shared.cancelGeneration(for: oldPath)
-                }
-                cellView.currentFilePath = path
-                // 阻止仍在途的工作区图标 / 缩略图回调覆盖分类图标。
-                cellView.didReceiveThumbnail = true
-                cellView.imageView?.image = FFIcon.listImage(fallbackIcon,
-                                                             side: iconPointSize,
-                                                             visualHeight: FileListView.listDocIconVisualHeight,
-                                                             color: .secondaryLabelColor)
+            // 纯文本用纸面，应用保留原图；含图文内容的文件继续请求真实缩略图。
+            if !entry.isDirectory, FFListTextDocumentIconPolicy.iconName(forPath: path) != nil || entry.fileExtension.lowercased() == "app" {
+                cellView.currentFilePath = nil
             } else if !entry.isDirectory {
                 let path = entry.path
                 // 取消旧请求（用 cell 的 currentFilePath 记录上一次路径）
@@ -2902,21 +3707,74 @@ extension FileListView: NSTableViewDelegate {
         return cellView
     }
 
+    public func tableView(_ tableView: NSTableView, shouldReorderColumn column: Int, toColumn newColumn: Int) -> Bool {
+        column > 0 && newColumn > 0
+    }
+
+    public func tableViewColumnDidMove(_ notification: Notification) {
+        guard let table = notification.object as? NSTableView, table === tableView,
+              table.tableColumns.first?.identifier.rawValue == "name" else { return }
+        let order = table.tableColumns.map { $0.identifier.rawValue }
+        if order != viewModel?.state.directory.orderedColumns.map({ $0.rawValue }) {
+            viewModel?.changeDirectory(.init(columnOrder: order))
+        }
+    }
+
+    public func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
+        guard tableView.tableColumns.indices.contains(column) else { return 100 }
+        let col = tableView.tableColumns[column]
+        var width: CGFloat = 70
+        for row in displayRows.prefix(2000) {
+            guard let entry = row.entry(in: viewModel) else { continue }
+            let title: String
+            switch col.identifier.rawValue {
+            case "name": title = entry.name
+            case "kind": title = entry.kindDescription
+            case "size": title = ByteCountFormatter.string(fromByteCount: Int64(clamping: entry.size), countStyle: .file)
+            case "comment": title = FFFinderCommentCache.shared.cachedComment(for: entry.path) ?? ""
+            case "tags": title = entry.tags.map { $0.name }.joined(separator: " ")
+            default: title = "2026年12月26日 12:00"
+            }
+            let padding: CGFloat = column == 0 ? 68 + CGFloat(row.depth) * 18 : 22
+            width = max(width, (title as NSString).size(withAttributes: [.font: FFDesign.Font.system(12)]).width + padding)
+        }
+        return min(col.maxWidth, max(col.minWidth, min(ceil(width), column == 0 ? tableView.visibleRect.width * 0.62 : col.maxWidth)))
+    }
+
     public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         // 任务 F10-8 / F11-5: 分组标题行高度 24（仿访达，留出标题+计数徽章+底部分隔线空间）
         // 需求 #11：标签改为名称后的色点，不再撑高行——所有文件行统一走密度档位（26/30/36）
-        let density = FFListDensity.current
-        guard row < displayRows.count else { return density.rowHeight(isSinglePane: isSinglePaneMode) }
+        guard displayRows.indices.contains(row) else { return tableView.rowHeight }
         let displayRow = displayRows[row]
         if displayRow.isHeader { return 24 }
-        return density.rowHeight(isSinglePane: isSinglePaneMode)
+        return tableView.rowHeight
+    }
+
+    private func updateRowHeight() {
+        let height: CGFloat
+        if let vm = viewModel, !vm.state.path.isEmpty, vm.state.smartFolder == nil {
+            height = CGFloat(vm.state.rowDensity.rowHeight)
+        } else {
+            height = FFListDensity.current.rowHeight(isSinglePane: isSinglePaneMode)
+        }
+        guard tableView.rowHeight != height else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            tableView.rowHeight = height
+            tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<tableView.numberOfRows))
+        }
     }
 
     // MARK: - Wave4 Task 4: 列表密度切换
 
     /// 设置页（或将来其他入口）切换密度后：重读档位并整表刷新行高
     @objc private func listDensityDidChange() {
-        tableView.rowHeight = FFListDensity.current.rowHeight(isSinglePane: isSinglePaneMode)
+        if let vm = viewModel, !vm.state.path.isEmpty, vm.state.smartFolder == nil,
+           let store = vm.directoryPreferenceStore {
+            let density = store.resolvedConfig(for: vm.state.path).rowDensity
+            if vm.state.rowDensity != density { vm.state.rowDensity = density }
+        }
+        updateRowHeight()
         reloadData()
     }
 
@@ -2924,7 +3782,8 @@ extension FileListView: NSTableViewDelegate {
     func setSinglePaneMode(_ single: Bool) {
         guard isSinglePaneMode != single else { return }
         isSinglePaneMode = single
-        tableView.rowHeight = FFListDensity.current.rowHeight(isSinglePane: single)
+        syncColumnBrowser()
+        updateRowHeight()
         reloadData()
         DispatchQueue.main.async { [weak self] in self?.applyColumnFit() }
     }
@@ -2941,8 +3800,14 @@ extension FileListView: NSTableViewDelegate {
     private func applyNameEmphasis(rowView: NSTableRowView) {
         let tf = nameTextField(in: rowView)
         guard let tf else { return }
-        let emphasized = rowView.isEmphasized && rowView.isSelected
-        tf.font = (rowView.isSelected && !emphasized) ? FFDesign.Text.baseEmphasis : FFDesign.Text.base
+        let active = (rowView as? FFTableRowView)?.columnActive
+        let emphasized = (active ?? rowView.isEmphasized) && rowView.isSelected
+        if active != nil {
+            let index = tableView.row(for: rowView)
+            let protected = displayRows.indices.contains(index) && displayRows[index].entry(in: viewModel)?.isSystemProtected == true
+            tf.textColor = emphasized ? .white : (protected ? .systemRed : .labelColor)
+        }
+        tf.font = (rowView.isSelected && !emphasized) ? FFDesign.Font.system(12, weight: .medium) : FFDesign.Font.system(12)
     }
 
     /// 在行视图里找名称列文本框（列 identifier 是 "name"）。
@@ -2965,6 +3830,7 @@ extension FileListView: NSTableViewDelegate {
             let key = displayRows[row].key
             hv.isCollapsed = collapsedGroupKeys.contains(key)
             hv.onToggle = { [weak self] in self?.toggleGroupCollapse(key: key) }
+            attachGroup(to: hv, key: key)
             return hv
         }
         // 修复 Issue 3：改用 .none——系统不画满宽选中高亮，完全由 draw(_:) 内
@@ -2977,7 +3843,8 @@ extension FileListView: NSTableViewDelegate {
         // M4（Plan 09）· 访达斑马纹：按「分组内的文件序号」而不是表格行号判奇偶。
         // 用行号会让每个分组头之后的奇偶重新对不齐（分组头占一行，下一组首行的
         // 底色就反了）。这里读 displayRows[row] 里的文件在组内的序号。
-        rowView.isAlternateRow = displayRows[row].alternateShade
+        rowView.columnActive = columnParent.map { $0.selectedColumn == columnIndex }
+        rowView.isAlternateRow = columnParent == nil && displayRows[row].alternateShade
         // Wave 3 · W3-2.1：焦点/选中变化时刷新名称列字重。
         // 非焦点选中行加粗名称（`.baseEmphasis` = 13pt medium），
         // 让「我在这张卡里选了什么」在失焦后仍然一眼可辨。
@@ -3002,8 +3869,9 @@ extension FileListView: NSTableViewDelegate {
     public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         guard row < displayRows.count else { return nil }
         let displayRow = displayRows[row]
-        guard !displayRow.isHeader, displayRow.fileIndex < viewModel?.files.count ?? 0 else { return nil }
-        let entry = viewModel!.files[displayRow.fileIndex]
+        guard let entry = displayRow.entry(in: viewModel) else { return nil }
+        if let selected = viewModel?.state.selectedFiles, selected.count > 1,
+           selected.contains(where: { $0.isDirectory && !$0.isSymlink && entry.path.hasPrefix($0.path + "/") }) { return nil }
         return NSURL(fileURLWithPath: entry.path)
     }
 
@@ -3050,10 +3918,7 @@ extension FileListView: NSTableViewDelegate {
             // 到期校验：悬停目标仍是该文件夹（中途换行/退出会清掉对应状态）才展开
             guard self.springTargetPath == folderPath,
                   self.springTargetPath == self.springHoveredFolderPath() else { return }
-            self.springFiredPaths.insert(folderPath)
-            // 清除拖拽会话视觉状态后驻留展开；拖拽继续，后续落包落新目录（与 Finder 一致）
-            self.clearDragVisualState()
-            self.viewModel?.navigate(to: folderPath)
+            self.expandDropBranch(folderPath)
         }
         springLoadingWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + FFDragBehaviorPolicy.springLoadDelay, execute: item)
@@ -3064,8 +3929,7 @@ extension FileListView: NSTableViewDelegate {
     private func springHoveredFolderPath() -> String? {
         guard let row = dropHighlightRow, row >= 0, row < displayRows.count else { return nil }
         let displayRow = displayRows[row]
-        guard !displayRow.isHeader, displayRow.fileIndex < viewModel?.files.count ?? 0 else { return nil }
-        let entry = viewModel!.files[displayRow.fileIndex]
+        guard let entry = displayRow.entry(in: viewModel) else { return nil }
         return entry.isDirectory ? entry.path : nil
     }
 
@@ -3079,14 +3943,41 @@ extension FileListView: NSTableViewDelegate {
     /// Wave3 Task 2: 清除拖拽进行中的全部视觉状态（高亮 + 驻留计时）。
     /// 换目标/退出/落包三路复位共用；会话结束另需 endDragSession 清防重入集合。
     private func clearDragVisualState() {
+        edgeScroll.stop()
         clearDropHighlight()
         cancelSpringLoading()
     }
 
     /// Wave3 Task 2: 拖拽会话结束（落包或取消）——复位全部视觉状态 + 防重入集合
-    private func endDragSession() {
+    func endDragSession() {
         clearDragVisualState()
         springFiredPaths.removeAll()
+        if let parent = columnParent, let cutoff = parent.transientColumn {
+            parent.transientColumn = nil
+            parent.trimColumns(cutoff)
+        }
+        guard !temporaryFolders.isEmpty else { return }
+        for path in temporaryFolders {
+            treeTasks.removeValue(forKey: path)?.cancel()
+            childListings[path] = nil
+        }
+        temporaryFolders.removeAll()
+        reloadData()
+    }
+
+    func expandDropBranch(_ path: String) {
+        guard let vm = viewModel, let entry = displayRows.lazy.compactMap({ $0.entry(in: vm) })
+            .first(where: { $0.path == path }), entry.isDirectory, !entry.isSymlink,
+            entry.fileExtension != "app", springFiredPaths.insert(path).inserted,
+            !expandedFolders.contains(path) else { return }
+        if let columnParent {
+            if columnParent.transientColumn == nil { columnParent.transientColumn = columnIndex + 1 }
+            columnParent.showDirectoryColumn(path, at: columnIndex + 1)
+            return
+        }
+        temporaryFolders.insert(path)
+        clearDragVisualState()
+        reloadData()
     }
 
     /// 拖拽目标校验：决定是否接受拖拽及操作类型（move/copy）。
@@ -3113,8 +4004,7 @@ extension FileListView: NSTableViewDelegate {
         var validationDest = viewModel?.currentPath ?? ""
         if dropOperation == .on, row >= 0, row < displayRows.count {
             let rowData = displayRows[row]
-            if !rowData.isHeader, rowData.fileIndex < viewModel?.files.count ?? 0 {
-                let entry = viewModel!.files[rowData.fileIndex]
+            if let entry = rowData.entry(in: viewModel) {
                 if entry.isDirectory { validationDest = entry.path }
             }
         }
@@ -3130,33 +4020,30 @@ extension FileListView: NSTableViewDelegate {
         var targetFolderPath: String? = nil
         if hasFileURL, dropOperation == .on, row >= 0, row < displayRows.count {
             let displayRow = displayRows[row]
-            if !displayRow.isHeader, displayRow.fileIndex < viewModel?.files.count ?? 0 {
-                if viewModel!.files[displayRow.fileIndex].isDirectory {
-                    targetRow = row
-                    targetFolderPath = viewModel!.files[displayRow.fileIndex].path
-                }
+            if let entry = displayRow.entry(in: viewModel), entry.isDirectory {
+                targetRow = row
+                targetFolderPath = entry.path
             }
         }
         updateDropHighlight(row: targetRow)
         updateSpringLoading(folderPath: hasFileURL ? targetFolderPath : nil)
+        edgeScroll.update(scrollView, location: info.draggingLocation, paused: springLoadingWorkItem != nil)
         for item in items {
             guard item.types.contains(.fileURL) else { continue }
             // 计算本次判定使用的目标路径（拖到文件夹行上 → 该文件夹；否则 → 当前目录）
             var destPath = viewModel?.currentPath ?? ""
-            if dropOperation == .on, row < displayRows.count {
+            if dropOperation == .on, displayRows.indices.contains(row) {
                 let displayRow = displayRows[row]
-                if !displayRow.isHeader, displayRow.fileIndex < viewModel?.files.count ?? 0 {
-                    let entry = viewModel!.files[displayRow.fileIndex]
+                if let entry = displayRow.entry(in: viewModel) {
                     if entry.isDirectory {
                         destPath = entry.path
                     }
                 }
             }
             // 判断目标位置：.on 拖到文件夹行上 → 移入文件夹；.above 拖到行间/空白 → 移到当前目录
-            if dropOperation == .on, row < displayRows.count {
+            if dropOperation == .on, displayRows.indices.contains(row) {
                 let displayRow = displayRows[row]
-                if !displayRow.isHeader, displayRow.fileIndex < viewModel?.files.count ?? 0 {
-                    let entry = viewModel!.files[displayRow.fileIndex]
+                if let entry = displayRow.entry(in: viewModel) {
                     // 仅文件夹行允许 .on（移入文件夹）；文件行/标题行回退为 .above
                     if entry.isDirectory {
                         return dragOperationPlan(info, destPath: destPath).dragOperation
@@ -3195,8 +4082,7 @@ extension FileListView: NSTableViewDelegate {
         var destPath = viewModel.currentPath
         if dropOperation == .on, displayRows.indices.contains(row) {
             let displayRow = displayRows[row]
-            if !displayRow.isHeader, displayRow.fileIndex < viewModel.files.count {
-                let entry = viewModel.files[displayRow.fileIndex]
+            if let entry = displayRow.entry(in: viewModel) {
                 if entry.isDirectory {
                     destPath = entry.path
                 }
@@ -3414,8 +4300,7 @@ extension FileListView: NSTableViewDelegate {
         let entries = selectedRows.compactMap { rowNum -> FileEntry? in
             guard rowNum >= 0, rowNum < displayRows.count else { return nil }
             let displayRow = displayRows[rowNum]
-            guard !displayRow.isHeader, displayRow.fileIndex < viewModel.files.count else { return nil }
-            return viewModel.files[displayRow.fileIndex]
+            return displayRow.entry(in: viewModel)
         }
         // 同步更新 viewModel 的选择状态
         viewModel.state.selectedFiles = entries
@@ -3445,8 +4330,8 @@ extension FileListView: FFAXRowDataSource {
                 .first(where: { $0.key == displayRow.key })?.entries.count ?? 0
             return "分组 \(displayRow.key)，\(count) 项"
         }
-        guard let viewModel, displayRow.fileIndex < viewModel.files.count else { return nil }
-        return FileEntryAccessibility.label(for: viewModel.files[displayRow.fileIndex])
+        guard let entry = displayRow.entry(in: viewModel) else { return nil }
+        return FileEntryAccessibility.label(for: entry)
     }
 
     func axSelect(row: Int) -> Bool {
@@ -3463,9 +4348,11 @@ extension FileListView: FFAXRowDataSource {
     func selectPath(_ path: String) -> Bool {
         guard let viewModel,
               let row = displayRows.firstIndex(where: {
-                  !$0.isHeader && $0.fileIndex < viewModel.files.count
-                      && viewModel.files[$0.fileIndex].path == path
+                  $0.entry(in: viewModel)?.path == path
               }) else { return false }
+        if let entry = displayRows[row].entry(in: viewModel), viewModel.state.selectedFiles.map(\.path) != [path] {
+            viewModel.state.selectedFiles = [entry]
+        }
         guard tableView.selectedRowIndexes != IndexSet(integer: row) else { return true }
         tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         tableView.scrollRowToVisible(row)
@@ -3619,7 +4506,7 @@ extension FileListView: FFPaneViewHost {
             return nil
         }
         let displayRow = displayRows[row]
-        guard !displayRow.isHeader, displayRow.fileIndex < viewModel.files.count else {
+        guard displayRow.entry(in: viewModel) != nil else {
             FFDebug.log("[RENAME-DIAG] renameTextFieldForSelection: 跳过（isHeader=\(displayRow.isHeader), fileIndex=\(displayRow.fileIndex), files.count=\(viewModel.files.count)）")
             return nil
         }
@@ -3732,9 +4619,13 @@ extension FileListView: FFPaneViewHost {
     func applyDockBottomAvoidance(barHeight: CGFloat,
                                   terminalOpen: Bool,
                                   terminalHeight: CGFloat = FFDockLayoutContract.terminalDrawerHeight) {
+        for pane in millerPanes {
+            pane.applyDockBottomAvoidance(barHeight: barHeight, terminalOpen: terminalOpen, terminalHeight: terminalHeight)
+        }
         dockBarHeight = barHeight
         dockTerminalOpen = terminalOpen
         dockTerminalHeight = terminalHeight
+        if columnPreview != nil { layoutDirectoryColumns() }
         // Plan 10C · T8：底坞避让 + 卡内操作条避让的唯一合成点。
         // 两者真机上可以同时存在（查重卡既有底部玻璃操作条，也能展开终端抽屉），
         // 因此必须**相加**而不是互相覆盖；`toolCardBarHeight` 为 0 时退化为旧行为。
@@ -3819,21 +4710,20 @@ final class FFCreateTagColorHolder: NSObject {
 
 extension FileListView {
     func overviewAnchor() -> (path: String, offset: CGFloat)? {
-        guard let tableView, let files = viewModel?.files else { return nil }
+        guard let tableView, let viewModel else { return nil }
         let top = tableView.rows(in: tableView.visibleRect).location
         guard displayRows.indices.contains(top) else { return nil }
         for i in top..<displayRows.count {
             let row = displayRows[i]
-            guard !row.isHeader, files.indices.contains(row.fileIndex) else { continue }
-            return (files[row.fileIndex].id, tableView.visibleRect.minY - tableView.rect(ofRow: i).minY)
+            guard let entry = row.entry(in: viewModel) else { continue }
+            return (entry.id, tableView.visibleRect.minY - tableView.rect(ofRow: i).minY)
         }
         return nil
     }
 
     func restoreOverviewAnchor(_ path: String, offset: CGFloat) -> Bool {
-        guard let tableView, let files = viewModel?.files,
-              let i = files.firstIndex(where: { $0.path == path }),
-              let row = displayRows.firstIndex(where: { !$0.isHeader && $0.fileIndex == i }),
+        guard let tableView, let viewModel,
+              let row = displayRows.firstIndex(where: { $0.entry(in: viewModel)?.path == path }),
               row < tableView.numberOfRows else { return false }
         tableView.scroll(NSPoint(x: 0, y: max(0, tableView.rect(ofRow: row).minY + offset)))
         return true

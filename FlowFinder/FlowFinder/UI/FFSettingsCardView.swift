@@ -3,7 +3,7 @@ import AppKit
 /// v0.8.1 Task 4.4 · 设置卡片（偏好即时生效的卡片形态）。
 ///
 /// 对齐设计系统 `renderSettingsCard` 与架构文档 §7.7：
-/// - 外观 / 隐藏文件 / 「快捷整理与 AI 引擎路由」三组；
+/// - 外观 / 隐藏文件 / 「快捷整理方式」三组；
 /// - AI 路由三态：仅本地规则 / 本地离线 AI / 第三方 API（图标走 FFIcon）；
 /// - 第三方 API 选填：provider / Base URL / Model / API Key + 「仅传文件名与元数据」开关；
 /// - **API Key 绝不落 UserDefaults**：本卡片只把输入交给 `onAPIKeyCommit`，
@@ -126,7 +126,7 @@ final class FFSettingsCardView: NSView, NSTextFieldDelegate {
             modeStack.addArrangedSubview(button)
         }
 
-        let modeTitle = NSTextField(labelWithString: "快捷整理与 AI 引擎路由")
+        let modeTitle = NSTextField(labelWithString: "快捷整理方式")
         modeTitle.font = FFDesign.Text.baseEmphasis
         modeTitle.textColor = .labelColor
         let modeDesc = NSTextField(labelWithString: "常规操作优先走本地规则，本地规则无法满足时按此路由调用 AI")

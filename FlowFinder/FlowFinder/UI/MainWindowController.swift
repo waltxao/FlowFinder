@@ -9,11 +9,6 @@ import Quartz
 /// v0.7.6 发布后修复轮：亮点跟随鼠标 Y（上下各 60pt 渐隐）+ 拖动绝对跟随（禁隐式动画消迟滞）。
 /// 2026-10-20 #8：分隔发光条与 hover 高亮**全部移除**，把手改到「面板卡片的边缘」，
 /// 用户直接拖卡片外沿调宽，不必瞄准缝隙正中那条看不见的线。
-/// 拖动调宽时跟随鼠标的宽度浮标；只显示，不参与命中。
- final class FFDividerBadgeLabel: NSTextField {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 class FFSplitView: NSSplitView {
 
     /// 手动拖拽状态（dividerThickness=0 时 NSSplitView 内置拖拽不生效）
@@ -31,9 +26,6 @@ class FFSplitView: NSSplitView {
 
     /// 双击分栏（仅双面板）。
     var onDoubleClickDivider: (() -> Void)?
-
-    /// 拖动时回调宽度浮标（text=nil 表示隐藏；rect 为分栏坐标系）。
-    var onWidthBadgeChanged: ((_ text: String?, _ rectInSplit: NSRect?) -> Void)?
 
     /// 鼠标按下瞬间与分隔线的水平偏移。
     /// 把手在卡片外沿、与分隔线差 8pt；不记这个偏移的话，按下瞬间卡片会跳 8pt。
@@ -127,7 +119,7 @@ class FFSplitView: NSSplitView {
     /// 绝对跟随：分隔线目标位置一律取 clamp(鼠标X + 偏移)，返回实际生效的位置。
     /// 按下瞬间即对齐鼠标正下方（跳动 ≤ 热区半径 6pt）。
     @discardableResult
-    private func applyDividerPosition(mouseX: CGFloat, mouseY: CGFloat) -> CGFloat {
+    private func applyDividerPosition(mouseX: CGFloat) -> CGFloat {
         let raw: CGFloat
         if adaptivePaneMinimum, bounds.width > 1 {
             let ratio = FFPaneWidthMath.snappedRatio(mouseX / bounds.width, total: bounds.width)
@@ -142,7 +134,6 @@ class FFSplitView: NSSplitView {
         }
         let clamped = leadingMaxWidth.map { min(raw, $0) } ?? raw
         setPosition(clamped, ofDividerAt: 0)
-        showWidthBadge(position: clamped, mouseY: mouseY)
         return clamped
     }
 
@@ -161,7 +152,7 @@ class FFSplitView: NSSplitView {
         isDragging = true
         // 记住「鼠标 ↔ 分隔线」的偏移：把手在卡片外沿，与分隔线相差一个卡片留白
         grabOffset = currentDividerX - point.x
-        _ = applyDividerPosition(mouseX: point.x + grabOffset, mouseY: point.y)
+        _ = applyDividerPosition(mouseX: point.x + grabOffset)
         handleCursor.set()
         isShowingHandleCursor = true
     }
@@ -173,14 +164,13 @@ class FFSplitView: NSSplitView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
-        applyDividerPosition(mouseX: point.x + grabOffset, mouseY: point.y)
+        applyDividerPosition(mouseX: point.x + grabOffset)
     }
 
     /// 拖拽结束
     override func mouseUp(with event: NSEvent) {
         if isDragging {
             isDragging = false
-            onWidthBadgeChanged?(nil, nil)
             onResizeDragEnded?()
         } else {
             super.mouseUp(with: event)
@@ -192,12 +182,6 @@ class FFSplitView: NSSplitView {
         } else {
             restoreArrowIfOwned()
         }
-    }
-
-    private func showWidthBadge(position: CGFloat, mouseY: CGFloat) {
-        let text = "\(Int(position.rounded())) pt"
-        let y = isFlipped ? mouseY + 10 : bounds.height - mouseY + 10
-        onWidthBadgeChanged?(text, NSRect(x: position - 40, y: y, width: 80, height: 22))
     }
 }
 
@@ -1139,8 +1123,6 @@ public class MainWindowController: NSWindowController {
     var leftSidebarBlurView: FFSidebarDeepBlurBackingView!
     /// 侧栏右侧 99% 不透明背板（侧栏展开时从侧栏右缘铺到窗口右缘；侧栏收起时铺满全窗）。
     var rightOpaqueBackingView: FFWindowRightOpaqueBackingView!
-    /// 拖动分栏时显示的宽度浮标（挂在 mainContainer，不能放进 NSSplitView）
-     var dividerWidthBadge: FFDividerBadgeLabel!
     /// 诊断：鼠标事件监听器（必须强引用，否则会被立即释放）
      var mouseEventMonitor: Any?
     /// 全局键盘拦截（空格/Enter/Del 统一处理，见 setup 中注释）
@@ -1921,22 +1903,6 @@ public class MainWindowController: NSWindowController {
         ])
         mainContainerView = mainContainer
 
-        let badge = FFDividerBadgeLabel(frame: .zero)
-        badge.isEditable = false
-        badge.isSelectable = false
-        badge.isBordered = false
-        badge.drawsBackground = true
-        badge.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.94)
-        badge.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        badge.alignment = .center
-        badge.textColor = .labelColor
-        badge.wantsLayer = true
-        badge.layer?.ff_applyContinuousCorner(6)
-        badge.layer?.masksToBounds = true
-        badge.isHidden = true
-        mainContainer.addSubview(badge)
-        dividerWidthBadge = badge
-
         // 2026-10-18 #4：设备不再以浮动卡片形式挂在这里，改由 SidebarView 的「位置」分区承担
         // （访达同构：个人收藏 / 位置 / 标签 三区）。原有 devicePanel 相关属性与构建代码已删除。
 
@@ -2023,9 +1989,6 @@ public class MainWindowController: NSWindowController {
         }
         paneSplitView.onDoubleClickDivider = { [weak self] in
             self?.savePaneWidthAndRatio()
-        }
-        paneSplitView?.onWidthBadgeChanged = { [weak self, weak paneSplit = paneSplitView] text, rect in
-            self?.updateDividerWidthBadge(text: text, rect: rect, in: paneSplit)
         }
 
         FFPaneDragController.shared.register(owner: self, window: window)
@@ -2153,7 +2116,14 @@ public class MainWindowController: NSWindowController {
         // 仅当按键命中面板级快捷键（QuickLook/重命名/删除，经 ShortcutCenter 读设置）
         // 且焦点在文件面板且非文本编辑中时拦截。
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self = self, let window = self.window, window.isKeyWindow else { return event }
+            guard let self = self, let window = self.window else { return event }
+            if event.keyCode == 53,
+               event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+               FFQuickLookOverlayPanel.shared.isShown {
+                FFQuickLookOverlayPanel.shared.dismiss()
+                return nil
+            }
+            guard window.isKeyWindow else { return event }
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
                event.keyCode == 14, window.attachedSheet == nil {
                 self.toggleCardOverviewFromTopBar()
@@ -2367,8 +2337,7 @@ public class MainWindowController: NSWindowController {
         container.wantsLayer = true
         // 操作区实体背景走 FFDesign 令牌（T01 起该令牌是动态 provider）。
         // 写 layer 必须按当前外观解析成 CGColor——直接 .cgColor 拿到的是赋值当刻的死值。
-        container.layer?.backgroundColor = ffLayerColor(operationAreaBackgroundColor(),
-                                                          in: container.effectiveAppearance)
+        applyOperationAreaBackground(to: container)
         // P0-8：容器上屏/切深浅色时由自身 viewDidChangeEffectiveAppearance 触发按当前外观重解析背景色，
         // 不再让 layer 停在创建当刻的 #F5F5F5 快照（深色下第三～五张卡整块惨白的根因）。
         // weak 捕获：容器 → 闭包 → 控制器/容器 不得形成强引用环。

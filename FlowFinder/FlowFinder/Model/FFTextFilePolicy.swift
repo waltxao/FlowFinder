@@ -150,7 +150,23 @@ public enum FFTextFilePolicy {
             if exceedsEditableLimit(byteCount: byteCount) {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
-                let prefix = handle.readData(ofLength: readonlyPrefixBytes)
+                // The limit can split the last UTF-8 scalar. Check its continuation
+                // bytes before trimming, so a genuinely invalid tail still falls back.
+                let bytes = try handle.read(upToCount: readonlyPrefixBytes + 3) ?? Data()
+                let prefix = bytes.prefix(readonlyPrefixBytes)
+                if bytes.count > prefix.count && bytes[prefix.count] & 0xc0 == 0x80 {
+                    for cut in 1...3 {
+                        let start = prefix.count - cut
+                        let scalar = bytes[start...].prefix(4)
+                        let lead = scalar[scalar.startIndex]
+                        let width = lead >= 0xf0 ? 4 : (lead >= 0xe0 ? 3 : 2)
+                        if width > cut, scalar.count >= width,
+                           String(data: scalar.prefix(width), encoding: .utf8) != nil,
+                           let text = String(data: prefix.dropLast(cut), encoding: .utf8) {
+                            return .readonlyPreview(text: text, byteCount: byteCount)
+                        }
+                    }
+                }
                 return .readonlyPreview(text: decode(prefix), byteCount: byteCount)
             }
             let data = try Data(contentsOf: url)

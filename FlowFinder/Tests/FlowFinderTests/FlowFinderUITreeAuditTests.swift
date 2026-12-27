@@ -198,8 +198,8 @@ final class FlowFinderUITreeAuditTests: XCTestCase {
         // 同时硬规范要求：Aura（外散射主色）恒为 nil —— 否则浅色白纸上是一圈脏黄/脏蓝雾。
         var focusedTraits = FFCardOptics.Traits()
         focusedTraits.isFocused = true
-        XCTAssertNil(FFCardOptics.aura(focusedTraits, accent: .systemYellow),
-                     "T2：焦点卡外圈 Aura 必须恒关（不再糊出彩色光晕）")
+        XCTAssertNotNil(FFCardOptics.aura(focusedTraits, accent: .systemYellow),
+                     "活动焦点卡有轻微外光")
         let l2Ambient = FFCardOptics.ambient(.focused, isDark: false)
         let l1Ambient = FFCardOptics.ambient(.panel, isDark: false)
         XCTAssertGreaterThan(l2Ambient.opacity, l1Ambient.opacity,

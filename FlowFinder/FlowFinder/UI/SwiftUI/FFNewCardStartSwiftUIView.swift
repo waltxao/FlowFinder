@@ -86,6 +86,12 @@ final class FFNewCardStartDataCache {
             FFNewCardPlace(id: home.appendingPathComponent("Documents").path,
                            name: "文稿", symbol: "doc.text",
                            url: home.appendingPathComponent("Documents"), detail: "用户目录"),
+            FFNewCardPlace(id: home.appendingPathComponent("Pictures").path,
+                           name: "图片", symbol: "photo.on.rectangle",
+                           url: home.appendingPathComponent("Pictures"), detail: "用户目录"),
+            FFNewCardPlace(id: home.path,
+                           name: "个人主目录", symbol: "house",
+                           url: home, detail: "主目录"),
             FFNewCardPlace(id: "/Applications",
                            name: "应用程序", symbol: "pencil.and.ruler",
                            url: URL(fileURLWithPath: "/Applications"), detail: "本机应用")
@@ -138,6 +144,8 @@ final class FFNewCardStartDataCache {
         append("桌面", "menubar.dock.rectangle", home.appendingPathComponent("Desktop"), detail: "用户目录")
         append("下载", "arrow.down.circle", home.appendingPathComponent("Downloads"), detail: "用户目录")
         append("文稿", "doc.text", home.appendingPathComponent("Documents"), detail: "用户目录")
+        append("图片", "photo.on.rectangle", home.appendingPathComponent("Pictures"), detail: "用户目录")
+        append("个人主目录", "house", home, detail: "主目录")
         append("应用程序", "pencil.and.ruler", URL(fileURLWithPath: "/Applications"), detail: "本机应用")
         let keys: [URLResourceKey] = [.volumeNameKey]
         let volumes = volumeURLs ?? fm.mountedVolumeURLs(includingResourceValuesForKeys: keys,
@@ -209,29 +217,32 @@ struct FFNewCardStartSwiftUIView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                directBar
-                section(title: "常用位置") {
-                    commonPlacesGrid
-                }
-                if !recents.isEmpty {
-                    section(title: "最近访问") {
-                        recentList
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    directBar
+                    section(title: "常用位置") {
+                        commonPlacesGrid
+                    }
+                    if !recents.isEmpty {
+                        section(title: "最近访问") {
+                            recentList
+                        }
+                    }
+                    section(title: "工具与扩展") {
+                        toolChips
                     }
                 }
-                section(title: "工具与扩展") {
-                    toolChips
-                }
+                .frame(maxWidth: Self.contentWidth, alignment: .leading)
+                .padding(.horizontal, 26)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+                // 视觉打磨：高卡内容未满屏时做光学居中，消除下半区约 40% 的空洞留白；矮卡仍正常滚动。
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .center)
             }
-            .frame(maxWidth: Self.contentWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.horizontal, 26)
-            .padding(.top, 26)
-            .padding(.bottom, 30)
+            .scrollIndicators(.never)
         }
-        .scrollIndicators(.never)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             await refreshStartData()
         }

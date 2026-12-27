@@ -1246,8 +1246,12 @@ final class FFTagDetailView: NSView {
         actions.spacing = 8
         actions.translatesAutoresizingMaskIntoConstraints = false
 
+        let syncHelp = NSButton(title: "关于访达同步…", target: self, action: #selector(showSyncHelp))
+        syncHelp.bezelStyle = .inline
+        syncHelp.controlSize = .small
+        syncHelp.contentTintColor = FFAccent.current
         let stack = NSStackView(views: [nameLabel, countLabel, finderLabel, colorTitle, colorStrip,
-                                        storageLabel, rulesTitle, rulesContainer, addRuleButton,
+                                        storageLabel, syncHelp, rulesTitle, rulesContainer, addRuleButton,
                                         actions])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -1364,6 +1368,7 @@ final class FFTagDetailView: NSView {
         onColorChange?(TagColor(rawValue: sender.tag) ?? .none)
     }
 
+    @objc private func showSyncHelp() { FFFolderCustomization.about() }
     @objc private func addRuleTapped() { onAddRule?() }
     @objc private func mergeTapped() { onMerge?() }
     @objc private func deleteTapped() { onDelete?() }

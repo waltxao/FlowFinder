@@ -86,14 +86,14 @@ struct FFPillChipView: View {
                             .font(.system(size: FFPillRailMath.iconSize, weight: .semibold))
                             .foregroundStyle(spec.isFocused
                                              ? Color(nsColor: accentStore.readableForeground())
-                                             : Color.secondary)
+                                             : (isDark ? Color.white.opacity(0.80) : Color.secondary))
                             .frame(width: FFPillRailMath.iconSlot, height: FFPillRailMath.iconSlot)
                         Text(spec.title)
                             .font(.system(size: FFPillRailMath.titleFontSize, weight: .medium))
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .foregroundStyle(spec.isFocused ? Color.primary : Color.secondary)
+                            .foregroundStyle(spec.isFocused ? Color.primary : (isDark ? Color.white.opacity(0.80) : Color.secondary))
                         if spec.isLocked {
                             Button(action: onToggleLock) {
                                 Image(systemName: "lock.fill")
@@ -274,7 +274,7 @@ struct FFPillChipView: View {
         if showsFocusedActionGlyph {
             return Color(nsColor: accentStore.readableForeground())
         }
-        return spec.isFocused ? Color(nsColor: accentStore.readableForeground()) : Color.secondary
+        return spec.isFocused ? Color(nsColor: accentStore.readableForeground()) : (isDark ? Color.white.opacity(0.80) : Color.secondary)
     }
 }
 

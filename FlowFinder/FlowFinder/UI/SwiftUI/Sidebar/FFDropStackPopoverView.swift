@@ -1,15 +1,12 @@
 import SwiftUI
 import AppKit
 
-/// **W7-7 / 04-3**：暂存篮浮层内容（经真实 `FFGlassPopoverPanel` 弹出，无箭角 16pt 液态玻璃）。
-///
-/// 硬约束：
-/// 1. **禁用** `.popover(` / `NSPopover` —— 浮层与侧边轻预览卡均走无边框 `NSPanel` + `FFGlassPopover`；
-/// 2. 失效项（原文件已移动/删除）灰显 + 禁用移动与拖出，仅保留移除（`×`）；
-/// 3. 拖出走原生 `NSDraggingSource`（`[.move, .copy]`）：拖出移动（`.move`/`.delete`）后自动移出暂存篮（`⌘Z` 可撤销），
-///    复制拖出（按住 `⌘` 跨/同卷复制或拖入微信/邮件等外部 App）自动保留在篮中；
-/// 4. 悬停有效行 300ms 在侧边弹出轻预览卡，移开自动消失。
-struct FFDropStackPopoverView: View {
+/// 原位列表与目标选择复用同一个侧栏视口，只有文件悬停预览使用独立面板。
+struct FFInlineBasketList: View {
+    @State private var startHeight: CGFloat?
+    @State private var escapeMonitor: Any?
+    let height: CGFloat
+    let width: CGFloat
 
     private enum MovePickerTarget: Equatable {
         case all
@@ -26,10 +23,7 @@ struct FFDropStackPopoverView: View {
     @StateObject private var hoverPreview = FFDropStackHoverPreviewController()
 
     /// 行高度（对齐 06-4 列表 B 轻隔行紧凑密度）。
-    private static let rowHeight: CGFloat = 34
-    /// 列表最大高度（超出滚动）。
-    private static let listMaxHeight: CGFloat = 256
-
+    private static let rowHeight: CGFloat = 31
     private var isDark: Bool { colorScheme == .dark }
     private var accent: Color { Color(nsColor: accentStore.color) }
     private var zebraFill: Color {
@@ -44,25 +38,51 @@ struct FFDropStackPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Capsule().fill(Color.secondary.opacity(0.42))
+                .frame(width: 32, height: 3)
+                .frame(maxWidth: .infinity).frame(height: 15)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { value in
+                        let base = startHeight ?? height
+                        startHeight = base
+                        model.onBasketResize?(max(174, base - value.translation.height))
+                    }
+                    .onEnded { _ in startHeight = nil })
+                .onTapGesture(count: 2) { model.onBasketResize?(nil) }
+                .help("上下拖动调整高度，双击恢复自动高度")
+                .accessibilityLabel("暂存篮高度")
+                .accessibilityAdjustableAction { direction in
+                    model.onBasketResize?(max(174, height + (direction == .increment ? 36 : -36)))
+                }
             if let target = pickerTarget {
                 targetPickerView(for: target)
             } else {
                 headerBar
-                if model.dropStackNames.isEmpty {
-                    emptyState
-                } else {
-                    list
-                }
+                list
                 actionFooter
             }
         }
-        .frame(width: 320)
+        .frame(width: width, height: max(0, height - 44), alignment: .top)
+        .clipped()
+        .onAppear {
+            guard escapeMonitor == nil else { return }
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53, model.isWindowActive, model.basketExpanded,
+                      event.window?.isKeyWindow == true, event.window?.attachedSheet == nil,
+                      !(event.window?.firstResponder is NSTextView),
+                      NSEvent.pressedMouseButtons == 0 else { return event }
+                if pickerTarget != nil { pickerTarget = nil }
+                else { model.onToggleBasket?() }
+                return nil
+            }
+        }
         .onDisappear {
+            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+            escapeMonitor = nil
             hoverPreview.dismissImmediately()
         }
     }
-
-    // MARK: - 顶部标题栏（对齐 06-3 浮窗：极简标题 + 轻灰计数 + 轻量控制钮）
 
     private var headerBar: some View {
         let count = model.dropStackNames.count
@@ -95,57 +115,35 @@ struct FFDropStackPopoverView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 11)
-        .padding(.bottom, 8)
+        .padding(.bottom, 4)
     }
-
-    // MARK: - 空态（06 极简留白）
-
-    private var emptyState: some View {
-        VStack(spacing: 7) {
-            Image(systemName: "tray.and.arrow.down")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text("暂存篮为空")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.primary)
-            Text("拖入文件以暂存、移动或打包")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
-    }
-
-    // MARK: - 条目列表（严格对齐 06-4 列表 B：轻隔行 + 6pt 小圆角，无套娃边框）
 
     private var list: some View {
         ScrollView {
             VStack(spacing: 2) {
-                ForEach(Array(model.dropStackNames.enumerated()), id: \.offset) { index, name in
-                    let isMissing = model.dropStackMissingNames.contains(name)
-                    row(name: name, index: index, isMissing: isMissing)
+                ForEach(Array(model.dropStackItems.enumerated()), id: \.element.id) { index, item in
+                    row(item: item, index: index)
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
         }
-        .frame(minHeight: 40, maxHeight: Self.listMaxHeight)
+        .frame(maxHeight: .infinity)
     }
 
-    private func row(name: String, index: Int, isMissing: Bool) -> some View {
+    private func row(item: FFDropStackItem, index: Int) -> some View {
+        let name = item.name
+        let isMissing = item.isMissing
         let isHovered = hoveredRowIndex == index
-        let itemPath = model.dropStackPaths.indices.contains(index) ? model.dropStackPaths[index] : nil
-        let parentName: String? = itemPath.map { path in
-            let parent = (path as NSString).deletingLastPathComponent
-            let last = (parent as NSString).lastPathComponent
-            return last.isEmpty ? parent : last
-        }
+        let itemPath = item.path
+        let parent = (itemPath as NSString).deletingLastPathComponent
+        let last = (parent as NSString).lastPathComponent
+        let parentName = last.isEmpty ? parent : last
         let bgFill: Color = isHovered ? hoverFill : (index.isMultiple(of: 2) ? Color.clear : zebraFill)
 
         return HStack(spacing: 8) {
             HStack(spacing: 8) {
-                if !isMissing, let itemPath {
+                if !isMissing {
                     FFAsyncThumbnailView(path: itemPath, size: CGSize(width: 22, height: 22), cornerRadius: 4)
                 } else {
                     Image(systemName: isMissing ? "exclamationmark.triangle" : "doc")
@@ -165,10 +163,10 @@ struct FFDropStackPopoverView: View {
                 Spacer(minLength: 4)
 
                 if isMissing {
-                    Text("已失效")
+                    Text("请重新暂存")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color(nsColor: FFDesign.Color.srgb(1, 59.0 / 255.0, 48.0 / 255.0)))
-                } else if let parentName, !isHovered {
+                } else if !isHovered, width >= 235 {
                     Text(parentName)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
@@ -179,12 +177,12 @@ struct FFDropStackPopoverView: View {
             }
             .contentShape(Rectangle())
             .overlay {
-                if !isMissing, let itemPath {
+                if !isMissing {
                     FFNativeFileDragOverlay(
-                        filePath: itemPath,
+                        resolveURL: { model.dropStackDragURL?(item.id) },
                         onDragBegan: { hoverPreview.dismissImmediately() },
-                        onDragCompleted: { path, op in
-                            model.onDropStackDragCompleted?(path, op)
+                        onDragCompleted: { op in
+                            model.onDropStackDragCompleted?(item.id, op)
                         }
                     )
                 }
@@ -194,7 +192,6 @@ struct FFDropStackPopoverView: View {
                 HStack(spacing: 2) {
                     if !isMissing {
                         Button {
-                            guard let itemPath else { return }
                             hoverPreview.dismissImmediately()
                             pickerTarget = .single(name: name, path: itemPath)
                         } label: {
@@ -210,7 +207,7 @@ struct FFDropStackPopoverView: View {
 
                     Button {
                         hoverPreview.dismissImmediately()
-                        model.onDropStackRemove?(name)
+                        model.onDropStackRemove?(item.id)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
@@ -234,15 +231,14 @@ struct FFDropStackPopoverView: View {
         .onHover { hovering in
             if hovering {
                 hoveredRowIndex = index
-                if !isMissing, let itemPath {
-                    hoverPreview.scheduleShow(path: itemPath)
+                if !isMissing {
+                    hoverPreview.scheduleShow(path: itemPath, anchor: model.basketAnchor)
                 } else {
                     hoverPreview.dismissImmediately()
                 }
             } else {
-                if hoveredRowIndex == index {
-                    hoveredRowIndex = nil
-                }
+                guard hoveredRowIndex == index else { return }
+                hoveredRowIndex = nil
                 hoverPreview.cancelOrDismiss()
             }
         }
@@ -259,15 +255,6 @@ struct FFDropStackPopoverView: View {
                 .padding(.horizontal, 10)
 
             HStack(spacing: 8) {
-                Text("移动移出 · ⌘ 复制保留")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-                    .help("拖出移动后自动从暂存篮移出（⌘Z 可撤销）；按住 ⌘ 复制拖出或拖入外部应用时保留在篮中")
-
-                Spacer(minLength: 4)
-
                 Button {
                     hoverPreview.dismissImmediately()
                     model.onDropStackArchive?()
@@ -275,8 +262,7 @@ struct FFDropStackPopoverView: View {
                     Text("打包 ZIP")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 11)
-                        .frame(height: 28)
+                        .frame(maxWidth: .infinity, minHeight: 28)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.045))
@@ -298,8 +284,7 @@ struct FFDropStackPopoverView: View {
                     Text("移动到…")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color(nsColor: FFAccent.onAccentForeground(for: accentStore.color)))
-                        .padding(.horizontal, 13)
-                        .frame(height: 28)
+                        .frame(maxWidth: .infinity, minHeight: 28)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(accent)
@@ -308,15 +293,15 @@ struct FFDropStackPopoverView: View {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
                         )
-                        .shadow(color: accent.opacity(isDark ? 0.30 : 0.22), radius: 2.5, x: 0, y: 1)
+                        .shadow(color: .black.opacity(0.07), radius: 2.5, x: 0, y: 1)
                         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(isEmpty)
                 .opacity(isEmpty ? 0.45 : 1)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
         }
     }
 
@@ -363,8 +348,8 @@ struct FFDropStackPopoverView: View {
                         switch target {
                         case .all:
                             model.onDropStackMoveAll?()
-                        case .single(let name, _):
-                            model.onDropStackMoveOne?(name)
+                        case .single(_, let path):
+                            model.onDropStackMoveOne?(path)
                         }
                     }
 
@@ -401,7 +386,7 @@ struct FFDropStackPopoverView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .frame(maxHeight: 260)
+            .frame(maxHeight: .infinity)
         }
     }
 
@@ -460,57 +445,54 @@ struct FFDropStackPopoverView: View {
 // MARK: - 原生 NSDraggingSource 拖出层（支持微信/邮件等外部 App 复制拖出 + 完成后自动移出）
 
 struct FFNativeFileDragOverlay: NSViewRepresentable {
-    let filePath: String
+    let resolveURL: () -> URL?
     var onDragBegan: (() -> Void)?
-    var onDragCompleted: ((String, NSDragOperation) -> Void)?
+    var onDragCompleted: ((NSDragOperation) -> Void)?
 
     func makeNSView(context: Context) -> FFNativeFileDragSourceView {
         let view = FFNativeFileDragSourceView()
-        view.filePath = filePath
-        view.onDragBegan = onDragBegan
-        view.onDragCompleted = onDragCompleted
+        view.source = self
         return view
     }
 
     func updateNSView(_ nsView: FFNativeFileDragSourceView, context: Context) {
-        nsView.filePath = filePath
-        nsView.onDragBegan = onDragBegan
-        nsView.onDragCompleted = onDragCompleted
+        nsView.source = self
     }
 }
 
 final class FFNativeFileDragSourceView: NSView, NSDraggingSource {
-    var filePath: String = ""
-    var onDragBegan: (() -> Void)?
-    var onDragCompleted: ((String, NSDragOperation) -> Void)?
-
+    var source: FFNativeFileDragOverlay?
+    // SwiftUI 可在按下到松手期间更新同一视图，整次手势只使用按下那一行的回调。
+    private var pending: FFNativeFileDragOverlay?
+    private var completion: ((NSDragOperation) -> Void)?
     private var mouseDownPoint: NSPoint?
-    private var didStartDrag = false
 
     override func mouseDown(with event: NSEvent) {
         mouseDownPoint = convert(event.locationInWindow, from: nil)
-        didStartDrag = false
+        pending = source
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !didStartDrag, !filePath.isEmpty, let start = mouseDownPoint else { return }
+        guard let pending, let start = mouseDownPoint else { return }
         let current = convert(event.locationInWindow, from: nil)
         guard hypot(current.x - start.x, current.y - start.y) >= 3 else { return }
-        didStartDrag = true
-        onDragBegan?()
+        self.pending = nil
+        guard let url = pending.resolveURL(), url.isFileURL else {
+            NSSound.beep()
+            return
+        }
+        completion = pending.onDragCompleted
+        pending.onDragBegan?()
 
-        let url = URL(fileURLWithPath: filePath)
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-        let icon = ThumbnailManager.shared.cachedWorkspaceIcon(for: filePath, pointSize: 32)
-            ?? NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
-            ?? NSImage(size: NSSize(width: 32, height: 32))
+        let icon = FFDirectoryDrag.dragArtwork(path: url.path, side: 32)
         item.setDraggingFrame(NSRect(x: current.x - 16, y: current.y - 16, width: 32, height: 32), contents: icon)
         beginDraggingSession(with: [item], event: event, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {
         mouseDownPoint = nil
-        didStartDrag = false
+        pending = nil
     }
 
     func draggingSession(_ session: NSDraggingSession,
@@ -528,24 +510,27 @@ final class FFNativeFileDragSourceView: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession,
                          endedAt screenPoint: NSPoint,
                          operation: NSDragOperation) {
-        guard operation != [] else { return }
-        onDragCompleted?(filePath, operation)
+        let finish = completion
+        completion = nil
+        finish?(operation)
     }
 }
 
 // MARK: - 300ms 悬停侧边轻预览卡
 
 @MainActor
-private final class FFDropStackHoverPreviewController: ObservableObject {
+final class FFDropStackHoverPreviewController: ObservableObject {
     private var pendingWork: DispatchWorkItem?
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var currentPath: String?
 
-    func scheduleShow(path: String) {
-        guard currentPath != path else { return }
-        pendingWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.present(path: path)
+    func scheduleShow(path: String, anchor: NSView?) {
+        guard currentPath != path || panel?.isVisible != true else { return }
+        dismissImmediately()
+        guard let anchor else { return }
+        let work = DispatchWorkItem { [weak self, weak anchor] in
+            guard let anchor else { return }
+            self?.present(path: path, anchor: anchor)
         }
         pendingWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
@@ -565,20 +550,18 @@ private final class FFDropStackHoverPreviewController: ObservableObject {
         panel = nil
     }
 
-    private func present(path: String) {
-        currentPath = path
-        guard let anchorWindow = NSApp.windows.first(where: { $0 is FFGlassPopoverPanel && $0.isVisible }) else {
-            return
-        }
-        let anchorGlassFrame = anchorWindow.frame.insetBy(dx: FFGlassPopoverPanel.shadowInset,
-                                                          dy: FFGlassPopoverPanel.shadowInset)
+    private func present(path: String, anchor: NSView) {
+        guard let window = anchor.window, window.isVisible, !window.isMiniaturized,
+              !anchor.isHiddenOrHasHiddenAncestor, !anchor.visibleRect.isEmpty,
+              NSEvent.pressedMouseButtons == 0 else { return }
+        let frame = window.convertToScreen(anchor.convert(anchor.visibleRect, to: nil))
         let cardSize = NSSize(width: 210, height: 150)
-        let screen = NSScreen.screens.first { $0.frame.intersects(anchorGlassFrame) } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? .zero
-        var originX = anchorGlassFrame.maxX + 8
-        if originX + cardSize.width > visible.maxX {
-            originX = anchorGlassFrame.minX - cardSize.width - 8
-        }
+        guard let visible = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+                             ?? window.screen)?.visibleFrame else { return }
+        let right = frame.maxX + 8
+        let left = frame.minX - cardSize.width - 8
+        let preferred = right + cardSize.width <= visible.maxX ? right : left
+        let originX = max(visible.minX + 8, min(preferred, visible.maxX - cardSize.width - 8))
         let mouseY = NSEvent.mouseLocation.y
         var originY = mouseY - cardSize.height / 2
         originY = min(max(originY, visible.minY + 8), max(visible.minY + 8, visible.maxY - cardSize.height - 8))
@@ -603,6 +586,7 @@ private final class FFDropStackHoverPreviewController: ObservableObject {
         .padding(12)
         previewPanel.contentView = NSHostingView(rootView: view)
         panel?.orderOut(nil)
+        currentPath = path
         panel = previewPanel
         previewPanel.orderFrontRegardless()
     }

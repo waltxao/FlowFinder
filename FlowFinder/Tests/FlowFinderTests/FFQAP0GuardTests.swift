@@ -58,9 +58,52 @@ final class FFQAP0GuardTests: XCTestCase {
         return controller
     }
 
+    @MainActor
+    func testCardSelectorOpensColumnsInSinglePane() throws {
+        let controller = makeController(path: tempDir.path)
+        defer { controller.endDeckTakeover(); controller.close() }
+        controller.selectManualColumnCount(1)
+        controller.relayoutCardDeck()
+        pump(0.12)
+        let id = try XCTUnwrap(controller.cardDeck.focusedCardIDForQA)
+        let slot = try XCTUnwrap(controller.cardActionSlot(id))
+        let list = try XCTUnwrap(controller.fileListView(slot: slot))
+        controller.cardDeck.onChooseDirectoryView?(id, .columns)
+        pump(0.15)
+        XCTAssertGreaterThan(list.visibleDirectoryColumns, 0)
+        controller.cardDeck.onChooseDirectoryView?(id, .list)
+        pump(0.1)
+        XCTAssertEqual(list.visibleDirectoryColumns, 0)
+    }
+
     // MARK: - U1
 
     /// 两张 newCard：对第二张选目录，第一张必须仍为空起始页；第二张转换且激活/聚焦。
+    @MainActor
+    func testEmptyTabAlwaysMountsStandaloneStartCard() throws {
+        let controller = makeController(path: tempDir.path)
+        defer { controller.endDeckTakeover(); controller.close() }
+        let store = try XCTUnwrap(controller.tabsStore(for: .left))
+        let original = store.active.id
+        for path: String? in [nil, ""] {
+            XCTAssertTrue(controller.newTab(in: .left, path: path))
+            let start = store.active
+            XCTAssertTrue(start.content.isNewCard)
+            XCTAssertTrue(start.state.path.isEmpty && start.state.history.isEmpty)
+            XCTAssertTrue(start.state.files.isEmpty && start.state.selectedFiles.isEmpty)
+            controller.relayoutCardDeck()
+            pump(0.08)
+            let card = try XCTUnwrap(controller.cardDeck.cardView(for: start.id))
+            XCTAssertEqual(card.headerModeForTesting, .special)
+            XCTAssertFalse(card.breadcrumbVisibleForTesting)
+            XCTAssertTrue(controller.cardDeck.cards.contains { $0.id == start.id && $0.kind == .newCard })
+        }
+        XCTAssertEqual(store.tabs.first { $0.id == original }?.state.path, tempDir.path)
+        XCTAssertTrue(controller.newTab(in: .left, path: tempDir.path))
+        XCTAssertTrue(store.active.isFileTab)
+        XCTAssertEqual(store.active.state.path, tempDir.path)
+    }
+
     @MainActor
     func testU1PickingSecondNewCardDoesNotMutateFirst() throws {
         FFPluginRegistry.shared.resetForTesting()

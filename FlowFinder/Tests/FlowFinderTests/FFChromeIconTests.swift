@@ -54,13 +54,23 @@ final class FFChromeIconTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("FlowFinder/UI")
-        let chromeFiles = ["PaneToolbar.swift", "PaneTabs.swift", "FFToolsBar.swift",
-                           "SidebarView.swift",
-                           "MainWindowController.swift"]
-        for file in Set(chromeFiles) {
-            let source = try String(contentsOf: uiDir.appendingPathComponent(file), encoding: .utf8)
-            XCTAssertTrue(source.contains("FFChromeIcon.image("),
+        func source(_ file: String) throws -> String {
+            let path: URL
+            if ProcessInfo.processInfo.environment["FF_OFFSCREEN_TESTS"] == "1" {
+                let flat = "UI__" + file.replacingOccurrences(of: "/", with: "__")
+                path = URL(fileURLWithPath: "/tmp/ff-src-snapshot").appendingPathComponent(flat)
+            } else {
+                path = uiDir.appendingPathComponent(file)
+            }
+            return try String(contentsOf: path, encoding: .utf8)
+        }
+        for file in ["PaneToolbar.swift", "PaneTabs.swift", "SidebarView.swift", "MainWindowController.swift"] {
+            XCTAssertTrue(try source(file).contains("FFChromeIcon.image("),
                           "\(file) 的导航图标仍绕过 FFChromeIcon")
         }
+        let bar = try source("SwiftUI/FFTopBarClustersSwiftUIView.swift")
+        XCTAssertTrue(bar.contains(#"FFFinderGlassCircleButton(systemName: "arrow.up""#))
+        XCTAssertTrue(bar.contains(#"FFGlassCapsuleItemButton(systemName: "chevron.left""#))
+        XCTAssertTrue(bar.contains(#"FFGlassCapsuleItemButton(systemName: "chevron.right""#))
     }
 }

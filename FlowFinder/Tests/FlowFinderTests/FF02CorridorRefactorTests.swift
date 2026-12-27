@@ -159,12 +159,19 @@ final class FF02CorridorRefactorTests: XCTestCase {
         let slot = controller.activePaneSlot
         let vm = controller.viewModel(slot: slot)
         vm.state.path = dir
-        vm.state.files = [
+        let subfolder = dir + "/folder"
+        try FileManager.default.createDirectory(atPath: subfolder, withIntermediateDirectories: false)
+        let folderEntry = FileEntry(path: subfolder, name: "folder", isDirectory: true)
+        vm.state.files = [folderEntry,
             FileEntry(path: alpha, name: "alpha.txt", isDirectory: false),
             FileEntry(path: beta, name: "beta.txt", isDirectory: false),
         ]
         let entries = vm.files.filter { !$0.isDirectory }
         let alphaEntry = try XCTUnwrap(entries.first(where: { $0.path == alpha }))
+        vm.selectFile(folderEntry)
+        controller.handleQuickLook()
+        XCTAssertEqual(controller.quickLookOverlayPathForTesting, subfolder)
+        controller.dismissQuickLookOverlay()
         vm.selectFile(alphaEntry)
         let cardsBefore = controller.cardDeck.cards.map(\.id)
         let slotsBefore = controller.cardDeck.trackWindow.slots

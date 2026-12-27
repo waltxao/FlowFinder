@@ -221,7 +221,6 @@ enum FFFolderMenuFactory {
             ("显示隐藏文件", "showHiddenFiles", actions.toggleHiddenFiles),
             ("显示文件标签", "showFileTags", actions.toggleFileTags),
             ("显示文件后缀", "showFileExtensions", actions.toggleFileExtensions),
-            ("显示系统文件", "showSystemFiles", actions.toggleSystemFiles),
         ]
         for (title, key, handler) in entries {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -245,7 +244,6 @@ enum FFFolderMenuFactory {
         case "showHiddenFiles": return Defaults[.showHiddenFiles]
         case "showFileTags": return Defaults[.showFileTags]
         case "showFileExtensions": return Defaults[.showFileExtensions]
-        case "showSystemFiles": return Defaults[.showSystemFiles]
         default: return false
         }
     }

@@ -111,3 +111,31 @@ enum FFDesignTokens {
         static let row: CGFloat = 7
     }
 }
+
+extension FFDesignTokens {
+    /// Decorative light only. Keep text, selection and destructive actions independent.
+    enum Light {
+        case cardHeader, header, ambient, focus, interaction
+        func alpha(_ dark: Bool) -> Double {
+            switch self {
+            case .cardHeader: return dark ? 0.09 : 0.06
+            case .header: return dark ? 0.036 : 0.022
+            case .ambient: return dark ? 0.026 : 0.016
+            case .focus: return dark ? 0.095 : 0.065
+            case .interaction: return dark ? 0.135 : 0.09
+            }
+        }
+        func decorativeAlpha(dark: Bool, reduceTransparency: Bool, highContrast: Bool) -> Double {
+            reduceTransparency || highContrast ? 0 : alpha(dark)
+        }
+        static func outline(_ dark: Bool) -> CGFloat { dark ? 0.38 : 0.30 }
+        static let radius: CGFloat = 6
+    }
+}
+
+/// Soft, non-interactive lighting for translucent surfaces.
+extension View {
+    func ffSurfaceLight(_ color: SwiftUI.Color, level: FFDesignTokens.Light, dark: Bool) -> some View {
+        shadow(color: color.opacity(level.alpha(dark)), radius: FFDesignTokens.Light.radius)
+    }
+}

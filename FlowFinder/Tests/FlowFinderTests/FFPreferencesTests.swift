@@ -48,7 +48,7 @@ final class FFPreferencesTests: XCTestCase {
         XCTAssertTrue(Defaults.Keys.showFileExtensions.defaultValue)
         XCTAssertFalse(Defaults.Keys.showSystemFiles.defaultValue)
         XCTAssertEqual(Defaults.Keys.listDensity.defaultValue, "standard")
-        XCTAssertEqual(Defaults.Keys.gridIconSize.defaultValue, 112)
+        XCTAssertEqual(Defaults.Keys.gridIconSize.defaultValue, 102)
         XCTAssertEqual(Defaults.Keys.detailsPreviewSize.defaultValue, 96,
                        "必须与 FFDetailsLayoutPolicy.defaultIconSize 同值")
         XCTAssertEqual(Defaults.Keys.inspectorThumbEdge.defaultValue, 84)

@@ -284,13 +284,15 @@ final class FFSpecialCardsAndPluginsSmokeTests: XCTestCase {
         pump(seconds: 0.05)
         guard let card = folderCardView(controller) else { return XCTFail("夹具必须有目录卡") }
 
+        card.applyDirectoryToolOrder(FFDirectoryToolOrder())
+        card.layoutSubtreeIfNeeded()
         let tips = card.headerButtonToolTipsForTesting
-        XCTAssertEqual(tips.count, 4, "目录卡头必须固定四钮（实测 \(tips)）")
-        XCTAssertTrue(tips[1].hasPrefix("分组依据"),
-                      "第二钮必须是独立的「分组依据」（实测 \(tips[1])）")
+        XCTAssertEqual(tips.count, 6, "目录卡头必须固定六项（实测 \(tips)）")
+        XCTAssertTrue(tips[2].hasPrefix("分组依据"),
+                      "第三项必须是独立的「分组依据」（实测 \(tips[2])）")
         XCTAssertFalse(tips.contains { $0.contains("搜索") },
                        "卡头不得出现搜索图标/搜索入口（实测 \(tips)）")
-        XCTAssertTrue(card.headerActionButtonsVisible, "目录卡四钮必须全部可见")
+        XCTAssertTrue(card.headerVisibleButtonToolTipsForTesting.contains(tips[2]) || card.overflowDirectoryTools.contains("group"), "分组必须可见或可从更多访问")
         XCTAssertFalse(card.closeButtonVisibleForTesting, "目录卡右上角不应出现关闭钮")
     }
 
@@ -409,15 +411,16 @@ final class FFSpecialCardsAndPluginsSmokeTests: XCTestCase {
         let registry = FFPluginRegistry.shared
 
         guard let card = folderCardView(controller) else { return XCTFail("夹具必须有目录卡") }
-        XCTAssertTrue(card.headerActionButtonsVisible, "默认全开时目录卡四钮可见")
+        card.applyDirectoryToolOrder(FFDirectoryToolOrder())
+        XCTAssertTrue(card.overflowDirectoryTools.contains("terminal"), "默认终端应在更多中")
 
         registry.setEnabled(false, for: FFBuiltinPlugins.terminalID)
         card.layoutSubtreeIfNeeded()
-        XCTAssertFalse(card.headerActionButtonsVisible,
-                       "停用终端插件后卡头终端钮必须立即隐藏（零重启）")
+        XCTAssertFalse(card.overflowDirectoryTools.contains("terminal"))
+        XCTAssertTrue(card.terminalButton.isHidden)
         registry.setEnabled(true, for: FFBuiltinPlugins.terminalID)
         card.layoutSubtreeIfNeeded()
-        XCTAssertTrue(card.headerActionButtonsVisible, "重新启用后四钮必须回来")
+        XCTAssertTrue(card.overflowDirectoryTools.contains("terminal"), "重新启用后终端回到更多")
 
         let hosts = controller.sidebarView.subviews.compactMap { $0 as? FFSidebarHostingView }
         if let host = hosts.first {

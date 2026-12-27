@@ -91,14 +91,19 @@ final class FFSidebarViewModel: ObservableObject {
     @Published var places: [FFSidebarPlaceRow] = []
     @Published var tags: [FFSidebarTagRow] = []
     @Published var smartFolders: [FFSidebarSmartFolderRow] = []
+    weak var basketAnchor: FFSidebarHostingView?
+    @Published var basketExpanded = false
+    var basketHeight: CGFloat?
+    var onBasketResize: ((CGFloat?) -> Void)?
+    var dropStackMissingPaths: Set<String> = []
     /// Drop Stack 项数（0 = 空态虚线框）。
     @Published var dropStackCount: Int = 0
     /// Drop Stack 里所有暂存项的显示名。
     @Published var dropStackNames: [String] = []
     /// Drop Stack 里所有暂存项的完整路径（与 dropStackNames 严格等长对齐，供缩略图与拖出使用）。
     @Published var dropStackPaths: [String] = []
-    /// **W7-7**：已失效（原文件被移动/删除）的暂存项名（灰显 + 计数角标）。
-    @Published var dropStackMissingNames: [String] = []
+    /// 浮层按条目 ID 取行状态，不能用重名文件或旧行号代替原件。
+    @Published var dropStackItems: [FFDropStackItem] = []
     /// 工具页是否占住了侧栏内容区（此时隐藏分区与暂存篮）。
     @Published var showsToolPage: Bool = false
     /// Q04：中转暂存篮插件是否启用。停用后整块暂存篮从侧栏消失（内容视口随之拉长）。
@@ -155,9 +160,17 @@ final class FFSidebarViewModel: ObservableObject {
         if places != newPlaces { places = newPlaces }
         if tags != newTags { tags = newTags }
         if smartFolders != newSmartFolders { smartFolders = newSmartFolders }
+        if (newCount == 0 || newShowsToolPage) && basketExpanded { basketExpanded = false }
         if dropStackCount != newCount { dropStackCount = newCount }
         if dropStackNames != newNames { dropStackNames = newNames }
         if dropStackPaths != newPaths { dropStackPaths = newPaths }
+        if dropStackItems.count != newNames.count
+            || (!newPaths.isEmpty && dropStackItems.map(\.path) != newPaths) {
+            dropStackItems = newNames.enumerated().map { index, name in
+                let path = newPaths.indices.contains(index) ? newPaths[index] : name
+                return FFDropStackItem(path: path, isMissing: dropStackMissingPaths.contains(path))
+            }
+        }
         if showsToolPage != newShowsToolPage { showsToolPage = newShowsToolPage }
     }
 
@@ -270,18 +283,19 @@ final class FFSidebarViewModel: ObservableObject {
     var onEjectVolume: ((String) -> Void)?
     /// **W7-6**：位置分区尾「+」→ 打开连接服务器对话框。
     var onAddServer: (() -> Void)?
-    /// **W7-7**：点击暂存篮卡片 → 弹出 `FFDropStackPopoverView`（真实玻璃面板）。
-    var onOpenDropStackPopover: (() -> Void)?
+    /// 侧栏内原位切换暂存篮。
+    var onToggleBasket: (() -> Void)?
     /// **W7-7**：浮层内三条批量动作 + 两条单行动作（外壳接 `FFDropStackStore`）。
     var onDropStackArchive: (() -> Void)?
     var onDropStackMoveAll: (() -> Void)?
     var onDropStackClear: (() -> Void)?
     var onDropStackMoveOne: ((String) -> Void)?
-    var onDropStackRemove: ((String) -> Void)?
+    var onDropStackRemove: ((UUID) -> Void)?
     /// 04-3：分节目标选择器回调（全部移动到指定目录 / 单项移动到指定目录 / 拖出完成自动移出）。
     var onDropStackMoveAllTo: ((String) -> Void)?
     var onDropStackMoveOneTo: ((String, String) -> Void)?
-    var onDropStackDragCompleted: ((String, NSDragOperation) -> Void)?
+    var dropStackDragURL: ((UUID) -> URL?)?
+    var onDropStackDragCompleted: ((UUID, NSDragOperation) -> Void)?
     /// **W7-6**：`⌘+单击` / 中键 → 在当前窗口新开一张目录卡。
     var onOpenInNewCard: ((String) -> Void)?
     /// **W7-6**：`⌘+单击` 的新窗口变体（右键菜单「在新窗口打开」）。
@@ -300,7 +314,7 @@ final class FFSidebarViewModel: ObservableObject {
     }
 
     /// **W7-7**：失效项数量（灰显角标用）。
-    var dropStackMissingCount: Int { dropStackMissingNames.count }
+    var dropStackMissingCount: Int { dropStackItems.filter(\.isMissing).count }
 
     /// **W7-6**：iCloud 云盘路径（存在才算一个位置项）。
     ///

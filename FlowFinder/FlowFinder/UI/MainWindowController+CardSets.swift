@@ -118,7 +118,7 @@ extension MainWindowController {
         case "folder":
             var dir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: entry.path, isDirectory: &dir), dir.boolValue else { return nil }
-        case "newCard": tab.content = .newCard
+        case "newCard": return .startCard()
         case "search": tab.content = .search(query: entry.query ?? "", scopePath: entry.path.isEmpty ? nil : entry.path)
         default:
             guard let tool = FFToolTabID(rawValue: entry.toolID ?? entry.kind) else { return nil }

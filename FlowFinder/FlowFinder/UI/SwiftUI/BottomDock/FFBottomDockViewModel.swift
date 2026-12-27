@@ -76,7 +76,7 @@ final class FFBottomDockViewModel: ObservableObject {
         guard payload.selectedFiles.count == 1, let first = payload.selectedFiles.first else { return "" }
         let sizeText = first.isDirectory ? "" : ByteCountFormatter.string(
             fromByteCount: Int64(first.size), countStyle: .file)
-        let kindText = first.isDirectory ? "文件夹" : (first.path as NSString).pathExtension.uppercased()
+        let kindText = first.kindDescription
         return [sizeText, kindText].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -86,6 +86,9 @@ final class FFBottomDockViewModel: ObservableObject {
     /// 自带「可用」后缀），这里绝不能再补一个 —— 旧实现拼成「9.0 GB 可用 可用」，
     /// 真机截图一眼可见。判据写成「已含则不再补」，两种来源都安全。
     var countText: String {
+        if payload.hasError && payload.itemCount == 0 {
+            return "无法读取"
+        }
         let count = max(0, payload.itemCount)
         guard !payload.diskFreeText.isEmpty else { return "\(count) 项" }
         let free = payload.diskFreeText
@@ -142,6 +145,17 @@ final class FFBottomDockViewModel: ObservableObject {
     @Published var inspectorContent = FFBottomDockInspectorContent()
     /// 态 4 展开卡的缩略图（真实工作区图标 / QuickLook 缩略图）。
     @Published var inspectorThumbnail: NSImage?
+    struct PreviewPin {
+        let path: String
+        let image: NSImage
+    }
+    @Published private(set) var previewPin: PreviewPin?
+    func togglePreviewPin() {
+        if previewPin != nil { previewPin = nil; return }
+        guard let image = inspectorThumbnail, let path = inspectorThumbnailPath,
+              payload.selectedFiles.first?.path == path else { return }
+        previewPin = PreviewPin(path: path, image: image)
+    }
     /// 当前展开卡缩略图对应的**路径签名**。
     ///
     /// 异步回填必须校验它：慢盘上取图标可能耗时数秒，期间用户可能已换选中项，

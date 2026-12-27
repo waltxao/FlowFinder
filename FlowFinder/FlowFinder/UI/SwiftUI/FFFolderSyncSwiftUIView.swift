@@ -674,7 +674,8 @@ struct FFFolderSyncSwiftUIView: View {
                 case .success:
                     errorText = nil
                 case .failure(let error):
-                    errorText = "比对失败：\(error.localizedDescription)"
+                    let desc = error.localizedDescription
+                    errorText = desc.contains("比对失败：") ? desc : "比对失败：\(desc)"
                 }
             }
         }

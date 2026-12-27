@@ -383,29 +383,8 @@ struct FFSettingsQuickPopover: View {
             rowControl(for: item)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Self.readableIconColor(isDark: colorScheme == .dark).opacity(hovered ? 0.95 : 0.55))
-                .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
-                .draggable(item.dragToken) {
-                    HStack(spacing: 6) {
-                        if item == .uiSizeLevel {
-                            FFFontSizeGlyph(baseSize: 11, weight: .semibold)
-                        } else {
-                            Image(systemName: item.symbol)
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        Text(item.title)
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule(style: .continuous).fill(.regularMaterial))
-                }
-                .help("按住把手拖动调整顺序，或拖到顶栏成为独立按钮")
-                .accessibilityLabel("拖动 \(item.title)")
-                .animation(.easeOut(duration: 0.14), value: hovered)
+            FFClusterDragHandle(token: item.dragToken, title: item.title, symbol: item.symbol,
+                                hovered: hovered, fontGlyph: item == .uiSizeLevel)
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
         .background(
@@ -512,10 +491,10 @@ struct FFSettingsQuickPopover: View {
                         if count == 4 {
                             HStack(spacing: 1) {
                                 ForEach(0..<4, id: \.self) { _ in
-                                    RoundedRectangle(cornerRadius: 0.8).stroke(lineWidth: 0.9).frame(width: 3, height: 10)
+                                    RoundedRectangle(cornerRadius: 0.8, style: .continuous).stroke(lineWidth: 0.9).frame(width: 3, height: 10)
                                 }
                             }
-                        } else { Image(systemName: symbol) }
+                        } else { Image(systemName: symbol).fontWeight(.semibold) }
                     }
                     .font(.system(size: 11, weight: .semibold))
                     .frame(width: 22, height: 22)

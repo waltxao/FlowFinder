@@ -58,6 +58,7 @@ struct FFSidebarSwiftUIView: View {
     private var hostHeight: CGFloat { model.hostHeight }
     private var layout: FFSidebarLayout { model.layout }
     /// G03：行图标与墨迹色要按外观选（深色下不能沿用浅色墨），因此显式读环境。
+    @Environment(\.accessibilityReduceMotion) private var reduceIconMotion
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -155,67 +156,54 @@ struct FFSidebarSwiftUIView: View {
 
     // MARK: - 暂存篮（轻拟物跨沿探出口袋 + macOS 桌面式堆叠缩略图）
 
-    /// 篮子前沿弧形取物唇边（经典桌面文件篮前挡板 + 中央缓弧取物凹口）。
-    private struct FFDropBasketFrontLipShape: Shape {
-        var scoopWidth: CGFloat
-        var scoopDepth: CGFloat
-
-        func path(in rect: CGRect) -> Path {
-            let midX = rect.midX
-            let halfScoop = min(scoopWidth * 0.5, rect.width * 0.28)
-            let depth = min(scoopDepth, rect.height * 0.55)
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: midX - halfScoop, y: rect.minY))
-            path.addCurve(
-                to: CGPoint(x: midX, y: rect.minY + depth),
-                control1: CGPoint(x: midX - halfScoop * 0.45, y: rect.minY),
-                control2: CGPoint(x: midX - halfScoop * 0.35, y: rect.minY + depth)
-            )
-            path.addCurve(
-                to: CGPoint(x: midX + halfScoop, y: rect.minY),
-                control1: CGPoint(x: midX + halfScoop * 0.35, y: rect.minY + depth),
-                control2: CGPoint(x: midX + halfScoop * 0.45, y: rect.minY)
-            )
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-            path.closeSubpath()
-            return path
-        }
+    /// 文字独立于前片，开合不改变命中区域或文字透视。
+    private func basketCoverWidth(_ width: CGFloat) -> CGFloat {
+        min(width - 16, min(132, max(102, (width * 0.58).rounded())))
     }
 
-    /// 仅绘制前挡板顶缘曲线（高光边 / 投影线专用，不闭合底边）。
-    private struct FFDropBasketLipTopEdgeShape: Shape {
-        var scoopWidth: CGFloat
-        var scoopDepth: CGFloat
-
-        func path(in rect: CGRect) -> Path {
-            let midX = rect.midX
-            let halfScoop = min(scoopWidth * 0.5, rect.width * 0.28)
-            let depth = min(scoopDepth, rect.height * 0.55)
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: midX - halfScoop, y: rect.minY))
-            path.addCurve(
-                to: CGPoint(x: midX, y: rect.minY + depth),
-                control1: CGPoint(x: midX - halfScoop * 0.45, y: rect.minY),
-                control2: CGPoint(x: midX - halfScoop * 0.35, y: rect.minY + depth)
-            )
-            path.addCurve(
-                to: CGPoint(x: midX + halfScoop, y: rect.minY),
-                control1: CGPoint(x: midX + halfScoop * 0.35, y: rect.minY + depth),
-                control2: CGPoint(x: midX + halfScoop * 0.45, y: rect.minY)
-            )
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-            return path
-        }
+    private func basketPocket(width: CGFloat, compact: Bool, opening: Bool, targeted: Bool) -> some View {
+        let dark = colorScheme == .dark
+        let tint = Color(nsColor: accentStore.color)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 9, bottomLeadingRadius: 15,
+                                           bottomTrailingRadius: 15, topTrailingRadius: 9, style: .continuous)
+        return shape.fill(.thinMaterial)
+            .overlay(shape.fill(LinearGradient(
+                colors: [tint.opacity((targeted ? FFDesignTokens.Light.interaction : .ambient).alpha(dark)),
+                         tint.opacity(FFDesignTokens.Light.header.alpha(dark))],
+                startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay {
+                if !compact, let path = model.dropStackPaths.first {
+                    FFAsyncThumbnailView(path: path, size: CGSize(width: basketCoverWidth(width), height: 94), inStack: true)
+                        .padding(24)
+                        .compositingGroup()
+                        .blur(radius: 16).opacity(dark ? 0.52 : 0.44)
+                        .offset(y: -38)
+                        .frame(width: width, height: 49)
+                        .mask(LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom))
+                        .mask {
+                            LinearGradient(colors: [.clear, .white, .white, .clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: basketCoverWidth(width))
+                        }
+                        .clipShape(shape)
+                }
+            }
+            .overlay(shape.strokeBorder(LinearGradient(
+                colors: [.white.opacity(dark ? 0.36 : 0.98), .white.opacity(dark ? 0.08 : 0.44),
+                         .black.opacity(dark ? 0.30 : 0.09)], startPoint: .top, endPoint: .bottom),
+                lineWidth: 1))
+            .overlay(alignment: .top) {
+                Capsule().fill(Color.primary.opacity(dark ? 0.19 : 0.12))
+                    .frame(width: 26, height: 2).padding(.top, 5)
+            }
+            .frame(width: width, height: compact ? 48 : 49)
+            .shadow(color: .black.opacity(dark ? 0.22 : 0.08), radius: 3, y: -1)
+            .rotation3DEffect(.degrees(opening ? -23 : 0), axis: (x: 1, y: 0, z: 0),
+                              anchor: .bottom, perspective: 0.10)
+            .animation(reduceIconMotion ? nil : .easeInOut(duration: 0.22), value: opening)
+            .allowsHitTesting(false)
     }
 
-    /// 轻拟物桌面文件袋：展开态下三层立体纵深 ——
-    /// 1) 背板与内凹篮腔整体下沉；
-    /// 2) 缩略图向上跨越口袋上沿探出约 16pt，下半截插进前挡板后方；
-    /// 3) 弧形取物前挡板自然托住底部，并直接承载文件名与箭头（移除右上角冗余角标）。
     @ViewBuilder
     private func dropStackLayer(liveWidth: CGFloat, liveHeight: CGFloat) -> some View {
         let rect = layout.dropStackFrame
@@ -224,266 +212,160 @@ struct FFSidebarSwiftUIView: View {
             let compact = rect.height <= FFSidebarMetrics.dropStackCompactHeight + 0.5
             let isHovered = model.hoveredRowID == FFSidebarHostingView.dropStackIdentity
             let isDropTarget = model.dropTargetRowID == FFSidebarHostingView.dropStackIdentity
+            let opening = !reduceIconMotion && (isDropTarget || (isHovered && model.isWindowActive))
             let cardWidth = max(60, liveWidth - 18)
             let totalHeight = max(54, compact ? rect.height - 6 : rect.height)
-            let protrusion: CGFloat = compact ? 0 : 20
+            let inline = model.basketExpanded && !model.dropStackNames.isEmpty
+            let protrusion: CGFloat = compact || inline ? 0 : 20
             let shellHeight = max(54, totalHeight - protrusion)
             let accentColor = Color(nsColor: accentStore.color)
             let active = model.isWindowActive
 
-            let shellGradient = LinearGradient(
-                colors: isDark
-                    ? [Color(red: 52.0 / 255.0, green: 56.0 / 255.0, blue: 64.0 / 255.0),
-                       Color(red: 36.0 / 255.0, green: 39.0 / 255.0, blue: 46.0 / 255.0)]
-                    : [Color(red: 252.0 / 255.0, green: 253.0 / 255.0, blue: 255.0 / 255.0),
-                       Color(red: 237.0 / 255.0, green: 240.0 / 255.0, blue: 246.0 / 255.0)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            let wellGradient = LinearGradient(
-                colors: isDark
-                    ? [Color.black.opacity(0.42), Color.black.opacity(0.18)]
-                    : [Color(red: 204.0 / 255.0, green: 212.0 / 255.0, blue: 226.0 / 255.0).opacity(0.76),
-                       Color(red: 228.0 / 255.0, green: 233.0 / 255.0, blue: 242.0 / 255.0).opacity(0.52)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            let lipGradient = LinearGradient(
-                colors: isDark
-                    ? [Color(red: 66.0 / 255.0, green: 70.0 / 255.0, blue: 80.0 / 255.0).opacity(0.97),
-                       Color(red: 40.0 / 255.0, green: 44.0 / 255.0, blue: 52.0 / 255.0).opacity(0.99)]
-                    : [Color.white.opacity(0.98),
-                       Color(red: 235.0 / 255.0, green: 239.0 / 255.0, blue: 246.0 / 255.0).opacity(0.99)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            let outerBevel = LinearGradient(
-                colors: isDark
-                    ? [Color.white.opacity(0.18), Color.black.opacity(0.45)]
-                    : [Color.white.opacity(0.96), Color.black.opacity(0.11)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
+            let shell = RoundedRectangle(cornerRadius: 15, style: .continuous)
             ZStack(alignment: .bottom) {
-                // 1. 口袋背板 + 内凹篮腔（下沉到底部，顶部留出探出空间）
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(shellGradient)
+                shell.fill(.thinMaterial)
+                    .overlay(shell.fill(accentColor.opacity((isDropTarget ? FFDesignTokens.Light.interaction : .ambient).alpha(isDark))))
+                    .overlay(shell.strokeBorder(
+                        LinearGradient(colors: [.white.opacity(isDark ? 0.28 : 0.86),
+                                                accentColor.opacity(0.14)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1))
+                    .overlay(shell.inset(by: 5).fill(LinearGradient(colors: [.black.opacity(isDark ? 0.15 : 0.055), .clear], startPoint: .top, endPoint: .center)))
+                    .frame(width: cardWidth, height: shellHeight)
+                    .animation(reduceIconMotion ? nil : .easeInOut(duration: 0.24), value: inline)
+                    .shadow(color: .black.opacity(isDark ? 0.21 : 0.105), radius: 3.5, y: 1.5)
 
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(wellGradient)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: isDark
-                                            ? [Color.black.opacity(0.55), Color.white.opacity(0.08)]
-                                            : [Color.black.opacity(0.13), Color.white.opacity(0.85)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.75
-                                )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(accentColor.opacity(isDropTarget ? (isDark ? 0.18 : 0.11) : 0))
-                        )
-                        .padding(.horizontal, 5)
-                        .padding(.top, 5)
-                        .padding(.bottom, 6)
-                }
-                .frame(width: cardWidth, height: shellHeight)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(
-                            isDropTarget
-                                ? AnyShapeStyle(accentColor.opacity(0.88))
-                                : AnyShapeStyle(outerBevel),
-                            lineWidth: isDropTarget ? 1.5 : 0.75
-                        )
-                )
-                .shadow(
-                    color: Color.black.opacity(isDark ? 0.36 : (isHovered ? 0.11 : 0.075)),
-                    radius: isHovered ? 6 : 4,
-                    x: 0,
-                    y: isHovered ? 2.5 : 1.5
-                )
-                .shadow(
-                    color: isDropTarget ? accentColor.opacity(0.22) : Color.clear,
-                    radius: 8,
-                    x: 0,
-                    y: 2
-                )
+                if inline {
+                    FFInlineBasketList(height: totalHeight, width: cardWidth, model: model)
+                        .padding(.bottom, 44)
+                        .transition(.identity)
 
-                // 2. 篮内内容（空态提示 或 跨沿探出的大号堆叠缩略图）
-                if compact {
-                    compactDropStackRow(isDropTarget: isDropTarget)
-                        .padding(.horizontal, 11)
-                        .padding(.top, 5)
-                        .padding(.bottom, 12)
-                        .frame(width: cardWidth, height: shellHeight, alignment: .center)
-                } else {
-                    // 缩略图顶部跨越口袋上沿自由探出，左右限制在篮宽内，底部自然插进前挡板后方
-                    fanStackView(cardWidth: cardWidth)
+                } else if !compact && !model.dropStackNames.isEmpty {
+                    fanStackView(cardWidth: cardWidth, opening: opening)
                         .saturation(active ? 1.0 : 0.25)
                         .frame(width: max(48, cardWidth - 10), height: totalHeight - 8, alignment: .top)
-                        .clipped()
+                        .compositingGroup()
+                        .mask {
+                            // End the sharp image at the lip. Only the blurred copy enters the pocket.
+                            VStack(spacing: 0) {
+                                Color.white
+                                Color.clear.frame(height: 40)
+                            }
+                            .padding(.top, -12)
+                            .padding(.horizontal, -10)
+                        }
                         .padding(.bottom, 8)
+                } else if !compact && isDropTarget {
+                    Image(systemName: "tray.and.arrow.down")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.62))
+                        .padding(.bottom, 62)
                 }
-
-                // 3. 弧形取物前挡板（展开态压住缩略图下半截，并直接承载文件名与箭头）
-                let lipHeight: CGFloat = compact ? 15 : 38
-                let scoopWidth = min(48, cardWidth * 0.28)
-                let scoopDepth: CGFloat = compact ? 5.5 : 8.0
-
-                ZStack(alignment: .bottom) {
-                    FFDropBasketFrontLipShape(scoopWidth: scoopWidth, scoopDepth: scoopDepth)
-                        .fill(lipGradient)
-                        .shadow(color: Color.black.opacity(isDark ? 0.42 : 0.12), radius: 3, x: 0, y: -1.5)
-
-                    FFDropBasketLipTopEdgeShape(scoopWidth: scoopWidth, scoopDepth: scoopDepth)
-                        .stroke(
-                            isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.96),
-                            lineWidth: 1.0
-                        )
-
-                    if !compact {
-                        expandedDropStackLabelRow(active: active)
-                            .padding(.horizontal, 11)
-                            .padding(.top, scoopDepth + 1)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                if inline {
+                    Button { model.onToggleBasket?() } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "tray").font(.system(size: 13, weight: .medium))
+                            Text("收起暂存篮").font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(width: cardWidth, height: 38)
+                        .background(.regularMaterial, in: UnevenRoundedRectangle(bottomLeadingRadius: 15, bottomTrailingRadius: 15, style: .continuous))
+                        .overlay(alignment: .top) { Rectangle().fill(Color.secondary.opacity(0.16)).frame(height: 0.5) }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help("收起暂存篮（Esc）")
+                } else {
+                    basketPocket(width: cardWidth, compact: compact, opening: opening, targeted: isDropTarget)
+                    basketLabel(compact: compact, targeted: isDropTarget, active: active)
+                        .padding(.horizontal, 11)
+                        .frame(width: cardWidth, height: compact ? 42 : 38)
+                        .allowsHitTesting(false)
                 }
-                .frame(width: cardWidth, height: lipHeight)
-                .clipShape(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 14,
-                        bottomTrailingRadius: 14,
-                        topTrailingRadius: 0,
-                        style: .continuous
-                    )
-                )
-                .overlay(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 14,
-                        bottomTrailingRadius: 14,
-                        topTrailingRadius: 0,
-                        style: .continuous
-                    )
-                    .strokeBorder(
-                        isDropTarget
-                            ? AnyShapeStyle(accentColor.opacity(0.88))
-                            : AnyShapeStyle(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)),
-                        lineWidth: isDropTarget ? 1.5 : 0.65
-                    )
-                )
-                .allowsHitTesting(false)
+                if isDropTarget {
+                    shell.strokeBorder(accentColor.opacity(0.85), lineWidth: 1.5)
+                        .frame(width: cardWidth, height: shellHeight)
+                        .ffSurfaceLight(accentColor, level: .interaction, dark: isDark)
+                        .allowsHitTesting(false)
+                }
             }
             .frame(width: cardWidth, height: totalHeight, alignment: .bottom)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if !compact { model.onOpenDropStackPopover?() }
-            }
-            .help(compact ? "拖入文件暂存" : "点击展开暂存篮")
-            .accessibilityIdentifier(compact ? "sidebar.dropStack.compact" : "sidebar.dropStack.expanded")
+
+            .accessibilityIdentifier(inline ? "sidebar.dropStack.inline" : (compact ? "sidebar.dropStack.compact" : "sidebar.dropStack.expanded"))
             .opacity(active ? 1.0 : 0.84)
-            .transaction { $0.animation = nil }
             .offset(
                 x: ((liveWidth - cardWidth) * 0.5).rounded(),
                 y: (liveHeight - rect.maxY + (rect.height - totalHeight) * 0.5).rounded()
             )
+            // Keep the native scroll viewport at its final origin during expansion.
+            .transaction { $0.animation = nil }
         }
     }
 
-    /// 空篮态：凹槽内的柔和虚线导引 + 标题与提示文案，明确传达「可放入文件的桌面收纳篮」。
-    private func compactDropStackRow(isDropTarget: Bool) -> some View {
-        let isDark = colorScheme == .dark
-        let accentColor = Color(nsColor: accentStore.color)
-        return HStack(spacing: 9) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isDark ? Color.white.opacity(0.07) : Color.white.opacity(0.82))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(
-                                isDropTarget
-                                    ? accentColor.opacity(0.65)
-                                    : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)),
-                                style: StrokeStyle(lineWidth: 0.75, dash: isDropTarget ? [] : [3, 2])
-                            )
-                    )
-                    .shadow(color: Color.black.opacity(isDark ? 0.25 : 0.05), radius: 1.5, x: 0, y: 1)
-                Image(systemName: "tray.and.arrow.down")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(isDropTarget ? accentColor : Color.secondary)
-            }
-            .frame(width: 28, height: 28)
-
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text("暂存篮")
+    private func basketLabel(compact: Bool, targeted: Bool, active: Bool) -> some View {
+        let count = model.dropStackNames.count
+        return HStack(spacing: 7) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+            if compact {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("暂存篮").font(.system(size: 12, weight: .semibold))
+                    Text("拖入文件暂存").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+            } else if targeted {
+                Text("松开放入暂存篮").font(.system(size: 12, weight: .semibold))
+            } else {
+                if model.dropStackMissingCount > 0 {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(active ? Color.red : Color.secondary)
+                }
+                Text(model.dropStackNames.first ?? "暂存篮")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isDropTarget ? accentColor : Color.primary.opacity(0.82))
-                    .lineLimit(1)
-                Text(isDropTarget ? "松开放入暂存篮" : "拖入文件暂存")
-                    .font(.system(size: 10.5))
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if count > 1 {
+                    Text("\(count) 项")
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.065), in: Capsule())
+                        .fixedSize()
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
-            Spacer(minLength: 2)
+            if compact || targeted { Spacer(minLength: 0) }
         }
-        .padding(.bottom, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    }
-
-    /// 展开态前挡板前沿的文件名行（无右上角冗余角标，多文件直接显示「xxx 等 N 个项目」）。
-    private func expandedDropStackLabelRow(active: Bool) -> some View {
-        HStack(spacing: 4) {
-            if model.dropStackMissingCount > 0 {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(active
-                                     ? Color(nsColor: FFDesign.Color.srgb(1, 59.0 / 255.0, 48.0 / 255.0))
-                                     : Color.secondary)
-            }
-            Text(model.dropStackPrimaryText)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 2)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.tertiary)
-        }
+        .lineLimit(1)
     }
 
     /// 跨沿探出式 macOS 桌面文件堆叠缩略图：按侧栏列宽自适应铺展，最多 3 层错落叠放，
     /// 顶部跨过口袋上沿探出约 16pt，下半截插进前挡板后方。
-    private func fanStackView(cardWidth: CGFloat) -> some View {
+    private func fanStackView(cardWidth: CGFloat, opening: Bool) -> some View {
         let isDark = colorScheme == .dark
         let count = min(model.dropStackNames.count, 3)
         let shadowColor = Color.black.opacity(isDark ? 0.50 : 0.24)
-        let heroW = min(132, max(48, (cardWidth * 0.63).rounded()))
-        let heroH: CGFloat = 82
+        let heroW = basketCoverWidth(cardWidth)
+        let heroH: CGFloat = 94
         let spread = min(34, max(14, ((cardWidth - heroW) * 0.46 + 10).rounded()))
 
         func cardTransform(for index: Int) -> (angle: Double, x: CGFloat, y: CGFloat, scale: CGFloat, z: Double, opacity: Double) {
             switch count {
             case 1:
-                return (0, 0, 4, 1.0, 3, 1.0)
+                return (0, 0, 10, 1.0, 3, 1.0)
             case 2:
                 return index == 0
                     ? (2.5, spread * 0.35, 4, 1.0, 3, 1.0)
                     : (-6, -spread * 0.65, 10, 0.88, 2, 0.94)
             default:
                 switch index {
-                case 0: return (0, 0, 3, 1.0, 3, 1.0)
-                case 1: return (6, spread, 11, 0.86, 2, 0.94)
-                default: return (-6, -spread, 10, 0.84, 1, 0.90)
+                case 0: return (0, 0, 12, 1.0, 3, 1.0)
+                case 1: return (8, spread, 7, 0.86, 2, 0.94)
+                default: return (-8, -spread, 7, 0.84, 1, 0.90)
                 }
             }
         }
@@ -509,7 +391,8 @@ struct FFSidebarSwiftUIView: View {
                 .shadow(color: shadowColor, radius: index == 0 ? 6.0 : 3.0, x: 0, y: index == 0 ? 3.0 : 1.5)
                 .scaleEffect(t.scale)
                 .rotationEffect(.degrees(t.angle))
-                .offset(x: t.x, y: t.y)
+                .offset(x: t.x * (opening ? 1.09 : 1), y: opening ? max(1, t.y - 6) : t.y)
+                .animation(.easeInOut(duration: 0.24), value: opening)
                 .opacity(t.opacity)
                 .zIndex(t.z)
             }
@@ -642,10 +525,15 @@ struct FFSidebarSwiftUIView: View {
     private func favoriteRow(_ row: FFSidebarFavoriteRow) -> some View {
         let selected = isSelected(path: row.path)
         let solidAccent = isSolidAccentSelected(path: row.path)
+        let lifted = !reduceIconMotion && !row.isMissing && model.isWindowActive &&
+            (model.hoveredRowID == row.path || model.dropTargetRowID == row.path)
         return HStack(spacing: 8) {
             // Plan 10B-Fix · T4：「个人收藏」分区跟随主题色；系统蓝实底选中时切高对比前景色。
             rowIcon(path: row.path, isDirectory: true, accented: true,
                     overrideTint: solidAccent ? solidAccentForegroundNSColor : nil)
+                .scaleEffect(lifted ? 1.06 : 1, anchor: .bottom)
+                .offset(y: lifted ? -1 : 0)
+                .animation(.easeOut(duration: 0.18), value: lifted)
                 .opacity(row.isMissing ? 0.35 : 1.0)
             Text(row.name)
                 .font(.system(size: 13, weight: selected ? .medium : .regular))
@@ -898,6 +786,22 @@ struct FFSidebarSwiftUIView: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 16, height: 16)
+                    .overlay(alignment: .bottom) {
+                        if accented && symbol == "folder" {
+                            let open = !reduceIconMotion && model.isWindowActive &&
+                                (model.hoveredRowID == path || model.dropTargetRowID == path)
+                            RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                                .fill(Color(nsColor: ink).opacity(open ? 0.24 : 0))
+                                .overlay(RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                                    .stroke(Color(nsColor: ink), lineWidth: 1.1))
+                                .frame(width: 14, height: 8)
+                                .rotation3DEffect(.degrees(open ? -32 : 0), axis: (x: 1, y: 0, z: 0), anchor: .bottom)
+                                .offset(y: -2)
+                                .opacity(open ? 1 : 0)
+                                .animation(.easeOut(duration: 0.18), value: open)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 // Plan 10B-Fix · T4：15pt 属 14–16pt 档 → .medium。
                 Image(systemName: symbol)

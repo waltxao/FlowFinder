@@ -699,6 +699,9 @@ enum FFAccent {
         "#ff453a": ("#ff3b30", "#ff453a"),   // 深色档红
         "#5e5ce6": ("#5856d6", "#5e5ce6"),   // 深色档靛
         "#98989d": ("#8e8e93", "#98989d"),   // 深色档石墨
+        // 视觉打磨：拉大粉色与正红的色相跨度（玫瑰粉，与 #ff453a 明显区分，同时保留旧 #ff2d55/#ff375f 兼容）。
+        "#f74f9e": ("#e83889", "#f74f9e"),
+        "#e83889": ("#e83889", "#f74f9e"),
     ]
 
     /// 浅色档（由 `presetAdaptivePairs` 派生，单一真源，禁止另写一份）。
@@ -1473,14 +1476,13 @@ final class FFPaneStateOverlayView: NSView {
         addSubview(fullStack)
         addSubview(bannerView)
 
+        // 未挂载或折叠时可能只有零宽，居中和图标尺寸不变，允许临时放弃两侧留白。
+        let contentWidth = fullStack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48)
+        contentWidth.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
             fullStack.centerXAnchor.constraint(equalTo: centerXAnchor),
             fullStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            fullStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
-            fullStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
-            // **W7-4**：约束栈宽上限 —— 半宽卡（双栏各 300–400pt）下若不限宽，
-            // 文案会按自身固有宽度撑出去，左右同时被裁。
-            fullStack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
+            contentWidth,
             subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: fullStack.widthAnchor),
             titleLabel.widthAnchor.constraint(lessThanOrEqualTo: fullStack.widthAnchor),
             fullSpinner.widthAnchor.constraint(equalToConstant: 24),

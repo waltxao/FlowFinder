@@ -208,10 +208,10 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
                       "必须存在窄卡专用菜单构造器")
     }
 
-    /// 紧凑态标题 17pt（Plan 14 规格：隐藏面包屑时标题放大居中呼吸）。
+    /// 紧凑态标题 16pt（Plan 14 规格：隐藏面包屑时标题放大居中呼吸）。
     func testCompactHeaderTitleGrows() {
-        XCTAssertEqual(FFCardHeaderMetrics.compactTitleSize, 17, accuracy: 0.01,
-                       "紧凑态标题 17pt")
+        XCTAssertEqual(FFCardHeaderMetrics.compactTitleSize, 16, accuracy: 0.01,
+                       "紧凑态标题 16pt")
         XCTAssertGreaterThan(FFCardHeaderMetrics.compactTitleSize, 13,
                              "必须比 Plan 08 的 13pt 更大（否则读作「字变小、卡变空」）")
     }
@@ -424,18 +424,102 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
         XCTAssertEqual(FFCardDeckStageController.directoryHint(for: url, among: [url, peer]), "Demo/Projects")
         XCTAssertEqual(FFCardDeckStageController.directoryHint(for: url, among: [url]), "")
         XCTAssertEqual(PaneToolbar.groupByOptions.map(\.key), ["none", "name", "kind", "app", "date", "created", "size", "tag"])
-        let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 620, height: 320))
-        let host = NSView(frame: card.frame)
+        let card = FFWorkspaceCardView(frame: NSRect(x: 0, y: 0, width: 620, height: 366))
+        card.applyDirectoryToolOrder(FFDirectoryToolOrder())
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 446))
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor(white: 0.90, alpha: 1).cgColor
         host.addSubview(card)
+        card.centerXAnchor.constraint(equalTo: host.centerXAnchor).isActive = true
+        card.centerYAnchor.constraint(equalTo: host.centerYAnchor).isActive = true
         card.widthAnchor.constraint(equalToConstant: 620).isActive = true
-        card.heightAnchor.constraint(equalToConstant: 320).isActive = true
+        card.heightAnchor.constraint(equalToConstant: 366).isActive = true
         card.apply(model: FFWorkspaceCardModel(kind: .folder(url: url), title: "Media", subtitle: "12 项"))
         card.isFocused = true
         host.layoutSubtreeIfNeeded()
+        let root = URL(fileURLWithPath: "/tmp").appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["云海", "松林", "海边", "山路", "林间", "雾谷", "风景"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let parent = root.appendingPathComponent("海边")
+        let child = parent.appendingPathComponent("精选")
+        let leaf = child.appendingPathComponent("封面.txt")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        try Data("Demo".utf8).write(to: leaf)
+        let vm = PaneViewModel()
+        vm.directoryPreferenceStore = nil
+        vm.navigate(to: root.path)
+        let deadline = Date().addingTimeInterval(4)
+        while vm.files.count != 7 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(vm.files.count, 7)
+        let list = FileListView(frame: card.contentView.bounds)
+        list.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(list)
+        NSLayoutConstraint.activate([
+            list.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
+            list.topAnchor.constraint(equalTo: card.contentView.topAnchor),
+            list.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor)
+        ])
+        list.viewModel = vm
+        list.reloadData()
+        card.applyLiveTitle("素材")
+        card.applyLiveSubtitle("7 项")
+        card.refreshContentPlaceholder()
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        host.layoutSubtreeIfNeeded()
+        let table = try XCTUnwrap(list.headerViewForTesting?.tableView)
+        XCTAssertEqual(table.rowHeight, 37)
+        table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        table.layoutSubtreeIfNeeded()
+        XCTAssertEqual(table.numberOfRows, 7)
+        XCTAssertEqual(card.headerTitleFontSizeForTesting, 20)
+        let selector = try XCTUnwrap(card.headerClusterForTesting.arrangedSubviews.compactMap { $0 as? NSSegmentedControl }.first)
+        XCTAssertEqual(selector.segmentCount, 2)
+        XCTAssertEqual(selector.selectedSegment, 0)
+        card.viewMode = .grid
+        XCTAssertEqual(selector.selectedSegment, 1)
+        card.viewMode = .list
         let x = card.titleOriginForTesting
         let height = card.headerHeight
         XCTAssertEqual(card.bounds.width, 620)
         XCTAssertTrue(card.folderOpsClusterForTesting.isHidden)
+        card.handleTitleClick()
+        XCTAssertEqual(card.revealedAncestors, ["/Volumes/Demo", "/Volumes/Demo/Projects"])
+        XCTAssertEqual(card.ancestorButtonsForTesting.count, 2)
+        for button in card.ancestorButtonsForTesting {
+            XCTAssertNil(button.image)
+            XCTAssertEqual(button.imagePosition, .noImage)
+            XCTAssertTrue(button.title.hasSuffix("›"))
+            XCTAssertTrue(button.registeredDraggedTypes.contains(.fileURL))
+        }
+        let menu = try XCTUnwrap(card.makeAncestorMenu())
+        let ancestors = menu.items.filter { $0.representedObject is String }
+        XCTAssertEqual(ancestors.compactMap { $0.representedObject as? String }, Array(card.revealedAncestors.reversed()))
+        for item in ancestors {
+            let title = try XCTUnwrap(item.attributedTitle)
+            let icon = try XCTUnwrap(title.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)
+            let artwork = try XCTUnwrap(icon.image)
+            XCTAssertNil(FFIcon.insert(of: artwork), "路径菜单只使用线性图标")
+            XCTAssertEqual(icon.bounds.width, 16)
+        }
+        XCTAssertEqual(menu.items.suffix(2).map(\.title), ["前往文件夹…", "复制当前路径"])
+        var requests = 0
+        card.onRequestPathEdit = { requests += 1 }
+        let go = try XCTUnwrap(menu.item(withTitle: "前往文件夹…"))
+        XCTAssertEqual(go.keyEquivalentModifierMask, [.command, .shift])
+        menu.performActionForItem(at: menu.index(of: go))
+        XCTAssertEqual(requests, 1)
+        card.handleTitleClick()
+        XCTAssertTrue(card.revealedAncestors.isEmpty)
         for show in [true, false, true, false] {
             card.setOptionPathPreviewVisible(show, animated: false)
             host.layoutSubtreeIfNeeded()
@@ -445,12 +529,246 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
             if show { XCTAssertGreaterThan(card.titleOriginForTesting, x + 50) }
             else { XCTAssertEqual(card.titleOriginForTesting, x, accuracy: 1) }
             if FileManager.default.fileExists(atPath: "/tmp/ff06-capture-enabled") {
-                let rep = try XCTUnwrap(card.bitmapImageRepForCachingDisplay(in: card.bounds))
-                card.cacheDisplay(in: card.bounds, to: rep)
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
                 let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                 try data.write(to: URL(fileURLWithPath: "/tmp/ff06-card-\(show).png"), options: .atomic)
             }
         }
+        func toggle(_ path: String, expected: Int) throws {
+            let buttons = (0..<table.numberOfRows).flatMap {
+                table.view(atColumn: 0, row: $0, makeIfNecessary: true)?.subviews.compactMap { $0 as? NSButton } ?? []
+            }
+            let button = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == path && !$0.isHidden })
+            button.performClick(nil)
+            let end = Date().addingTimeInterval(4)
+            while table.numberOfRows != expected && Date() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(table.numberOfRows, expected)
+            XCTAssertEqual(vm.currentPath, root.path)
+            XCTAssertEqual(vm.files.count, 7)
+        }
+        let history = vm.state.history
+        list.expandDropBranch(parent.path)
+        let springDeadline = Date().addingTimeInterval(3)
+        while table.numberOfRows != 8 && Date() < springDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(table.numberOfRows, 8)
+        list.endDragSession()
+        XCTAssertEqual(table.numberOfRows, 7)
+        XCTAssertEqual(vm.state.history, history)
+        try toggle(parent.path, expected: 8)
+        list.expandDropBranch(parent.path)
+        list.endDragSession()
+        XCTAssertEqual(table.numberOfRows, 8)
+        try toggle(child.path, expected: 9)
+        XCTAssertTrue(list.selectPath(leaf.path))
+        XCTAssertEqual(vm.state.selectedFiles.first?.path, leaf.path)
+        try toggle(parent.path, expected: 7)
+        XCTAssertEqual(vm.state.selectedFiles.first?.path, parent.path)
+        try toggle(parent.path, expected: 9)
+        XCTAssertEqual(vm.state.selectedFiles.first?.path, parent.path)
+        if FileManager.default.fileExists(atPath: "/tmp/ff06-capture-enabled") {
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: "/tmp/ff06-tree.png"), options: .atomic)
+        }
+        let selected = table.selectedRow
+        for density in FFDirectoryRowDensity.allCases {
+            vm.setDirectoryRowDensity(density)
+            let limit = Date().addingTimeInterval(1)
+            while table.rowHeight != density.rowHeight && Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertEqual(table.rect(ofRow: 1).height, density.rowHeight, accuracy: 0.5)
+            XCTAssertEqual(table.selectedRow, selected)
+        }
+        func settle() {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            host.layoutSubtreeIfNeeded()
+        }
+        func capture(_ name: String) throws {
+            guard FileManager.default.fileExists(atPath: "/tmp/ff06-capture-enabled") else { return }
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: "/tmp/ff06-" + name + ".png"), options: .atomic)
+        }
+        vm.changeDirectory(.init(rowDensity: .standard, visibleColumns: FFListColumn.allCases.map { $0.rawValue },
+                                 columnWidths: ["comment": 300]))
+        settle()
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        let name = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true))
+        let before = name.convert(name.bounds, to: list).minX
+        XCTAssertTrue(list.needsHorizontalLane)
+        scroll.contentView.scroll(to: NSPoint(x: 110, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        settle()
+        XCTAssertGreaterThan(scroll.contentView.bounds.minX, 90)
+        XCTAssertEqual(name.convert(name.bounds, to: list).minX, before, accuracy: 2)
+        XCTAssertFalse(list.tableView(table, shouldReorderColumn: 0, toColumn: 1))
+        list.selectDisplayedFiles()
+        // 七个根条目和两层已展开子项都属于当前可见列表。
+        XCTAssertEqual(table.numberOfRows, 9)
+        XCTAssertEqual(table.selectedRowIndexes, IndexSet(integersIn: 0..<9))
+        XCTAssertEqual(Set(vm.selectedFiles.map(\.path)), Set(vm.files.map(\.path) + [child.path, leaf.path]))
+        try capture("frozen")
+        list.isHidden = true
+        let grid = FileGridView(frame: card.contentView.bounds)
+        grid.autoresizingMask = [.width, .height]
+        grid.translatesAutoresizingMaskIntoConstraints = true
+        card.contentView.addSubview(grid)
+        vm.changeDirectory(.init(iconSize: 64, labelPosition: .auto, arrangeMode: .free))
+        grid.viewModel = vm
+        card.viewMode = .grid
+        settle()
+        let cv = grid.collectionForTesting
+        let layout = try XCTUnwrap(cv.collectionViewLayout as? DraggingGridFlowLayout)
+        XCTAssertGreaterThan(layout.itemSize.width, layout.itemSize.height)
+        XCTAssertEqual(cv.numberOfItems(inSection: 0), 7)
+        grid.selectDisplayedFiles()
+        XCTAssertEqual(cv.selectionIndexPaths.count, 7)
+        XCTAssertEqual(vm.selectedFiles.count, 7)
+        _ = grid.extendSelection(at: IndexPath(item: 1, section: 0), flags: [])
+        XCTAssertTrue(grid.extendSelection(at: IndexPath(item: 4, section: 0), flags: [.shift]))
+        XCTAssertEqual(vm.selectedFiles.count, 4)
+        XCTAssertEqual(cv.selectionIndexPaths.count, 4)
+        try capture("right")
+        XCTAssertTrue(grid.arrange([parent], point: CGPoint(x: 450, y: 340), commit: true))
+        let position = try XCTUnwrap(layout.manual.values.first)
+        grid.setFrameSize(NSSize(width: 300, height: 360))
+        settle()
+        XCTAssertLessThan(layout.itemSize.width, layout.itemSize.height)
+        grid.frame = card.contentView.bounds
+        settle()
+        XCTAssertEqual(layout.manual.values.first, position)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: leaf.path))
+        grid.previewBranch(parent.path)
+        let deadlineGrid = Date().addingTimeInterval(3)
+        while grid.branchForTesting == nil && Date() < deadlineGrid { settle() }
+        XCTAssertEqual(grid.branchForTesting, parent.path)
+        XCTAssertEqual(cv.numberOfItems(inSection: 0), 1)
+        grid.restoreBranch()
+        settle()
+        XCTAssertEqual(vm.state.history, history)
+        XCTAssertEqual(cv.numberOfItems(inSection: 0), 7)
+        vm.changeDirectory(.init(labelPosition: .bottom, arrangeMode: .auto))
+        settle()
+        try capture("below")
+        grid.previewBranch(child.path)
+        let textDeadline = Date().addingTimeInterval(3)
+        while grid.branchForTesting != child.path && Date() < textDeadline { settle() }
+        settle()
+        XCTAssertEqual(grid.branchForTesting, child.path)
+        try capture("document")
+        grid.restoreBranch()
+        settle()
+        grid.isHidden = true
+        list.isHidden = false
+        vm.setColumnsView()
+        settle()
+        XCTAssertEqual(list.visibleDirectoryColumns, 0)
+        list.setSinglePaneMode(true)
+        settle()
+        XCTAssertEqual(list.visibleDirectoryColumns, 1)
+        func chooseColumnRow(_ title: String) throws {
+            func allViews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allViews) }
+            let deadline = Date().addingTimeInterval(2)
+            repeat {
+                for column in allViews(list).compactMap({ $0 as? NSTableView }) where column !== table && !column.isHiddenOrHasHiddenAncestor {
+                    for row in 0..<column.numberOfRows {
+                        let cell = column.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView
+                        if cell?.textField?.toolTip == title {
+                            column.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                            settle()
+                            return
+                        }
+                    }
+                }
+                settle()
+            } while Date() < deadline
+            XCTFail("找不到分栏项目 " + title)
+        }
+        let sample = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 120, pixelsHigh: 80,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        for y in 0..<80 {
+            for x in 0..<120 {
+                sample.setColor(NSColor(calibratedHue: 0.56 + CGFloat(x) / 600, saturation: 0.35 + CGFloat(y) / 180,
+                                        brightness: 0.95, alpha: 1), atX: x, y: y)
+            }
+        }
+        try XCTUnwrap(sample.representation(using: .png, properties: [:])).write(to: child.appendingPathComponent("色样.png"))
+        try chooseColumnRow("海边")
+        try chooseColumnRow("精选")
+        card.viewMode = .list
+        card.setColumnChoice(allowed: true, selected: true)
+        settle()
+        XCTAssertEqual(selector.segmentCount, 3)
+        XCTAssertEqual(selector.selectedSegment, 2)
+        XCTAssertEqual(list.visibleDirectoryColumns, 3)
+        try capture("columns")
+        card.beginDirectoryEditing(showPanel: false)
+        settle()
+        try capture("toolbar-edit")
+        card.endDirectoryEditing()
+        settle()
+        func values(_ root: NSView) -> [String] {
+            let current = (root as? NSTextField).map { [$0.stringValue] } ?? []
+            return current + root.subviews.flatMap(values)
+        }
+        try chooseColumnRow("色样.png")
+        let metadataDeadline = Date().addingTimeInterval(3)
+        while !values(list).contains("120 × 80 像素") && Date() < metadataDeadline { settle() }
+        XCTAssertTrue(values(list).contains("120 × 80 像素"))
+        XCTAssertTrue(values(list).contains("RGB"))
+        let sizes = card.constraints.filter { $0.firstItem === card && $0.secondItem == nil && ($0.firstAttribute == .width || $0.firstAttribute == .height) }
+        let oldSizes = sizes.map { $0.constant }
+        window.setContentSize(NSSize(width: 1100, height: 820))
+        for size in sizes { size.constant = size.firstAttribute == .width ? 1020 : 740 }
+        settle()
+        try capture("image-details")
+        for (size, old) in zip(sizes, oldSizes) { size.constant = old }
+        window.setContentSize(NSSize(width: 700, height: 446))
+        settle()
+        try chooseColumnRow("封面.txt")
+        XCTAssertFalse(values(list).contains("120 × 80 像素"))
+        XCTAssertEqual(vm.state.selectedFiles.first?.path, leaf.path)
+        XCTAssertEqual(list.visibleDirectoryColumns, 3)
+        try capture("column-preview")
+        list.setSinglePaneMode(false)
+        XCTAssertEqual(list.visibleDirectoryColumns, 0)
+        XCTAssertEqual(vm.state.directory.viewMode, .columns)
+        list.setSinglePaneMode(true)
+        XCTAssertEqual(list.visibleDirectoryColumns, 1)
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        XCTAssertEqual(FFDirectoryEdgeScroll.velocity(point: .init(x: 50, y: 50), bounds: frame, elapsed: 1), .zero)
+        let slow = FFDirectoryEdgeScroll.velocity(point: .init(x: 380, y: 60), bounds: frame, elapsed: 0)
+        let fast = FFDirectoryEdgeScroll.velocity(point: .init(x: 398, y: 60), bounds: frame, elapsed: 1)
+        XCTAssertGreaterThan(fast.x, slow.x)
+        XCTAssertEqual(fast.y, 0)
+        let ancestor = FileEntry(path: parent.path, name: "海边", isDirectory: true)
+        let desc = FileEntry(path: leaf.path, name: "封面", isDirectory: false)
+        XCTAssertEqual(FFDirectoryDrag.roots([desc, ancestor, ancestor]), [ancestor])
+        let dock = FFBottomDockViewModel()
+        var payload = dock.payload
+        payload.selectedFiles = [ancestor]
+        dock.apply(capability: .folder, payload: payload)
+        dock.inspectorThumbnailPath = ancestor.path
+        dock.inspectorThumbnail = NSImage(size: NSSize(width: 32, height: 32))
+        dock.togglePreviewPin()
+        payload.selectedFiles = [desc]
+        dock.apply(capability: .folder, payload: payload)
+        XCTAssertEqual(dock.previewPin?.path, ancestor.path)
+        XCTAssertEqual(dock.payload.selectedFiles, [desc])
+        dock.togglePreviewPin()
+        XCTAssertNil(dock.previewPin)
     }
 
     /// P0-4：焦点在工具卡 / 起始页 / 预览卡时，**所有**目录卡底坞都必须降为态 1。
@@ -656,7 +974,21 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
         }
     }
 
-    /// P1-2：浅色文档缩略图必须有 0.5pt 纸张描边 + 极轻投影。
+    func testGridThumbnailNeverOutlinesTransparentCanvas() {
+        let layer = CALayer()
+        for (dark, image) in [(false,true), (true,true), (false,false)] {
+            layer.borderWidth = 0.5
+            layer.borderColor = CGColor(gray: 0, alpha: 0.1)
+            layer.shadowPath = CGPath(rect: CGRect(x: 0, y: 0, width: 80, height: 80), transform: nil)
+            FFGridThumbnailPaperEdge.applyGridShadow(to: layer, isDark: dark, hasImage: image)
+            XCTAssertEqual(layer.borderWidth, 0)
+            XCTAssertNil(layer.borderColor)
+            XCTAssertNil(layer.shadowPath)
+            XCTAssertEqual(layer.shadowOpacity, image && !dark ? 0.10 : 0, accuracy: 0.001)
+        }
+    }
+
+    /// 详情卡保留描边令牌，网格只保留轻投影。
     func testLightModeDocumentThumbnailsGetPaperEdge() throws {
         XCTAssertEqual(FFGridThumbnailPaperEdge.lineWidth, 0.5, accuracy: 0.001)
         XCTAssertEqual(FFGridThumbnailPaperEdge.strokeAlpha, 0.10, accuracy: 0.001)
@@ -671,7 +1003,7 @@ final class FFPlan09P0AndCardHeaderTests: XCTestCase {
                        "P1-2：墨色必须与 dockBackingEdge / expandedEdge 同源 (15,23,42)")
         let gridRaw = try XCTUnwrap(Self.snapshotSource("UI__FileGridView.swift"))
         XCTAssertTrue(Self.codeOnly(gridRaw).contains("applyPaperEdge(hasImage:"),
-                      "P1-2：网格真实缩略图必须走纸张边界")
+                      "P1-2：网格真实缩略图必须走透明轮廓投影")
         let cardRaw = try XCTUnwrap(Self.snapshotSource("UI__SwiftUI__BottomDock__FFBottomDockInspectorView.swift"))
         XCTAssertTrue(Self.codeOnly(cardRaw).contains("FFGridThumbnailPaperEdge.lineWidth"),
                       "P1-2：展开详情卡缩略图必须同源")

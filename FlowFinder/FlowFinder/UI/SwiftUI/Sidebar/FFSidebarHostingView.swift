@@ -42,7 +42,7 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     // MARK: - F04 · 拖放 / 点击 / 滚动
 
     /// 落点回调：被拖入的文件 URL + 命中的行（由 SidebarView 执行真实业务）。
-    var onDropFiles: (([URL], FFSidebarRowKind, Int) -> Void)?
+    var onDropFiles: (([URL], FFSidebarRowKind, Int, NSDragOperation) -> Bool)?
     /// H05：落在收藏区**行间插入线**上 —— 在该位置插入收藏（不移动文件）。
     var onDropFavoritesAtInsertion: (([URL], Int) -> Void)?
     /// H05：行间插入带的半高（pt）。4pt 是「能命中但不会把整行都吃掉」的实测手感：
@@ -156,6 +156,7 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         let sidebarView = FFSidebarSwiftUIView(model: model, sectionLayoutBox: box)
         self.hosting = NSHostingView(rootView: sidebarView)
         super.init(frame: .zero)
+        model.basketAnchor = self
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -271,6 +272,8 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
                                        showsDropStack: !model.showsToolPage && model.dropStackPluginEnabled,
                                        dropStackCount: model.dropStackCount,
                                        dropStackHovered: model.dropTargetRowID == Self.dropStackIdentity,
+                                       basketExpanded: model.basketExpanded,
+                                       basketHeight: model.basketHeight,
                                        scrollOffset: scrollOffset,
                                        collapsedSections: state.collapsed,
                                        hiddenSections: state.hidden)
@@ -380,6 +383,9 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         guard bounds.contains(local) else { return nil }
         // 整行（含外置卷行尾「推出」热区）统一由宿主直接处理 mouseDown/mouseUp，
         // 彻底避免 NSHostingView.hitTest 在全列遮罩下吞掉或漏掉推出按钮点击。
+        if model.basketExpanded && layoutModel.dropStackFrame.contains(local) {
+            return hosting.hitTest(local) ?? hosting
+        }
         if row(at: local) != nil {
             return self
         }
@@ -517,6 +523,9 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
     ///
     /// F04：只更新 `model.scrollOffset`（@Published），不在这里重建整棵 SwiftUI 树。
     override func scrollWheel(with event: NSEvent) {
+        if model.basketExpanded && layoutModel.dropStackFrame.contains(convert(event.locationInWindow, from: nil)) {
+            return
+        }
         guard layoutModel.maxScrollOffset > 0 else {
             super.scrollWheel(with: event)
             return
@@ -601,8 +610,7 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
            model.favorites[hit.index].isMissing {
             return false
         }
-        onDropFiles?(urls, hit.kind, hit.index)
-        return true
+        return onDropFiles?(urls, hit.kind, hit.index, sender.draggingSourceOperationMask) ?? false
     }
 
     /// 只看剪贴板里有没有文件 URL —— 自家列表 / 网格 / Finder 一视同仁。
@@ -638,7 +646,20 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
             model.setFavoriteInsertionIndex(nil)
             return []
         }
-        return resolveDropTarget(at: point)
+        let proposed = resolveDropTarget(at: point)
+        guard !proposed.isEmpty, model.favoriteInsertionIndex == nil,
+              let hit = row(at: point) else { return proposed }
+        let path: String
+        switch hit.kind {
+        case .favorite: path = model.favorites[hit.index].path
+        case .place: path = model.places[hit.index].path
+        default: return proposed
+        }
+        let operation = FFSidebarTransfer.operations(droppedURLs(sender), into: path,
+            sourceMask: sender.draggingSourceOperationMask,
+            command: NSEvent.modifierFlags.contains(.command)).dragOperation
+        if operation.isEmpty { model.setDropTargetRow(nil) }
+        return operation
     }
 
     /// 落点判定（悬停高亮与松手分发共用）。抽出来是为了让单测能直接喂坐标，
@@ -660,6 +681,11 @@ final class FFSidebarHostingView: NSView, FFRegionAware {
         if hit.kind == .favorite,
            model.favorites.indices.contains(hit.index),
            model.favorites[hit.index].isMissing {
+            model.setDropTargetRow(nil)
+            return []
+        }
+        if hit.kind == .smartFolder ||
+            (hit.kind == .place && !FFSidebarTransfer.accepts(model.places[hit.index].path)) {
             model.setDropTargetRow(nil)
             return []
         }

@@ -131,3 +131,20 @@ public struct FileEntry: Identifiable, Equatable, Hashable {
         return name.lowercased()
     }
 }
+
+
+extension FileEntry {
+    static func selectionRoots(_ entries: [FileEntry]) -> [FileEntry] {
+        let parents = Set(entries.filter { $0.isDirectory && !$0.isSymlink }.map { $0.path })
+        var seen = Set<String>()
+        return entries.filter { entry in
+            guard seen.insert(entry.path).inserted else { return false }
+            var path = (entry.path as NSString).deletingLastPathComponent
+            while path.count > 1 {
+                if parents.contains(path) { return false }
+                path = (path as NSString).deletingLastPathComponent
+            }
+            return true
+        }
+    }
+}
